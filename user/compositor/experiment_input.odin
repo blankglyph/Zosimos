@@ -5,20 +5,31 @@ import "os:abi"
 import rt "os:native"
 import "os:protocol"
 
-// Private requests on the test supervisor's source grant. A point requests
-// a hit test. A synthetic key must carry the resulting focus revision.
+// Private requests on the test supervisor's source grant. Selection and
+// clear are distinct. A synthetic key must carry the resulting focus revision.
 SOURCE :: 14
 KEYS   :: 16
 
-Point :: [2]u32
 Injected :: struct #packed { revision: u64, event: Key_Event }
-#assert(size_of(Point) != size_of(Injected))
+#assert(size_of(Selection) != size_of(Injected))
 
-select_point :: proc "contextless" (source: int, point: Point) -> u64 {
-	bytes := transmute([size_of(point)]u8)point
-	revision := rt.request(source, SOURCE, string(bytes[:]))
+request_selection :: proc "contextless" (source: int, request: Selection) -> int {
+	bytes := transmute([size_of(request)]u8)request
+	return rt.request(source, SOURCE, string(bytes[:]))
+}
+
+select_target :: proc "contextless" (source: int, request: Selection) -> u64 {
+	revision := request_selection(source, request)
 	require(revision > 0)
 	return u64(revision)
+}
+
+select_point :: proc "contextless" (source: int, point: Point) -> u64 {
+	return select_target(source, {version=SELECTION_VERSION, kind=.Point, point=point})
+}
+
+clear_focus :: proc "contextless" (source: int) -> u64 {
+	return select_target(source, {version=SELECTION_VERSION, kind=.Clear})
 }
 
 // Forward the scene's single-use request to the trusted renderer. It
@@ -73,16 +84,15 @@ apply_focus :: proc "contextless" (target: int) -> int {
 	return rt.request(scene_focus, protocol.INPUT_FOCUS, string(arg[:]), watch)
 }
 
-serve_input :: proc "contextless" (k: ^Keyboard, surfaces: []Surface, frames: []Copy_Frame, m: ^abi.Message, screen: int) {
+serve_input :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, surfaces: []Surface, frames: []Copy_Frame, m: ^abi.Message, screen: int) {
 	rc := abi.INVALID
 	if m.op == SOURCE {
 		switch m.length {
-		case size_of(Point):
-			point: Point
-			copy((cast(^[size_of(point)]u8)&point)[:], m.bytes[:m.length])
-			target := hit_test(surfaces, point[0], point[1])
+		case size_of(Selection):
+			target := selection_target(m, windows, surfaces)
+			if target < 0 { m^ = {}; rt.reply(target); return }
 			when BOOT_GRID {
-				if point == {} {
+				if target == 0 {
 					when abi.PRESENT_TRACE {
 						selecting := false
 						for f in frames { if f.activation != 0 { selecting = true } }
@@ -102,7 +112,10 @@ serve_input :: proc "contextless" (k: ^Keyboard, surfaces: []Surface, frames: []
 					}
 					when !ROUTING_TEST { clear_indicators(screen, surfaces, frames) }
 				} else {
-					rc = prepare_selection(k, frames, target)
+					// A bulk front can become visible to composition before
+					// its first switch has been acknowledged.
+					if frames[target-1].published == 0 { rc = abi.NOT_FOUND }
+					else { rc = prepare_selection(k, frames, target) }
 				}
 			} else {
 				if change_focus(k, surfaces, target) { rc = int(k.revision) }

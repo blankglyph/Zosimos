@@ -63,6 +63,7 @@ attach_actions :: proc "contextless" (actions: int) {
 // Shells, reader ownership and diagnostics stay in the terminal processes.
 // The desktop holds only view, presentation and focus-selection grants.
 Grid_Window :: struct {
+	id: Window_Id,
 	session, snapshot, paint: int,
 	completion: int,
 	control: View_Control,
@@ -154,7 +155,7 @@ bind_view :: proc "contextless" (d: ^Grid_Desktop, i: int) -> bool {
 	w := &d.windows[i]
 	if w.state == .Lost { return false }
 	if w.paint == 0 {
-		w.paint = paint_grant(d.scene.route, i)
+		w.paint = paint_grant(d.scene.route, i, &w.id)
 		if w.paint == abi.CLOSED { w.paint = 0; return false }
 		require(w.paint > 0)
 	}
@@ -218,18 +219,13 @@ clear_selection :: proc "contextless" (d: ^Grid_Desktop) {
 	if !v.replace && !v.repaint { require(rt.set_ready(VIEW_ACTION+u64(i), false) == 0) }
 	d.focused = false
 	when FOCUS_TEST { gated = false }
-	select_point(d.source, {})
+	clear_focus(d.source)
 }
 
 request_frame :: proc "contextless" (d: ^Grid_Desktop, i: int, pause := false) {
 	v := &d.windows[i].control
 	if !v.attached { return } // Resume after the matching first presentation.
-	area: protocol.Rect
-	for placement in d.layout.windows[:d.layout.count] {
-		if placement.key == u64(i+1) { area = placement.area }
-	}
-	require(area != {})
-	v.selection = select_point(d.source, {area.x+1, area.y+1})
+	v.selection = select_target(d.source, {version=SELECTION_VERSION, kind=.Window, window=d.windows[i].id})
 	when FOCUS_TEST {
 		if pause {
 			gated = true
@@ -445,7 +441,7 @@ close_window :: proc "contextless" (d: ^Grid_Desktop, extent: protocol.Extent) {
 	when SERVICE_TEST {
 		require(rt.request(stale_snapshot[i], SCREEN_READ, "") == abi.CLOSED)
 		require(rt.request(w.paint, PAINT+u64(i), "") == abi.CLOSED)
-		require(paint_grant(d.scene.route, i) == abi.INVALID)
+		require(paint_grant(d.scene.route, i, &w.id) == abi.INVALID)
 	}
 	rt.close(w.paint)
 	w.paint = 0
@@ -480,7 +476,7 @@ boot_desktop :: proc "contextless" () -> ! {
 	read_shells(&d)
 	confirm := rt.handle("restored")
 	ready := restore_scene(&d, extent)
-	select_point(d.source, {})
+	clear_focus(d.source)
 	when SERVICE_TEST { scene_faults: int }
 	if ready && rt.program() == "desktop" { select_window(&d, 0) }
 	for {
@@ -498,7 +494,7 @@ boot_desktop :: proc "contextless" () -> ! {
 			}
 			if drawn {
 				// Flush even desktop shortcuts typed during the rebuild.
-				select_point(d.source, {})
+				clear_focus(d.source)
 				packet := [1]u8{protocol.RECOVERY_VERSION}
 				require(rt.request(confirm, protocol.GRID_READY, string(packet[:])) == 0)
 				rt.close(confirm)
@@ -551,7 +547,7 @@ boot_desktop :: proc "contextless" () -> ! {
 				d.scene.route = replace_service(d.scene.completion, true)
 				restore_scene(&d, extent)
 				// Flush shortcuts from the interval without a visible scene.
-				select_point(d.source, {})
+				clear_focus(d.source)
 			} else {
 				clear_selection(&d)
 			}

@@ -10,7 +10,7 @@ Source: [`shared/terminal/`](../../shared/terminal/) (text model, session logic,
 flowchart LR
     INPUT["input service<br/>US keymap, repeat"] -- "KEY_EVENT, KEY_RESET" --> KBD["keyboard driver"]
     DESK["desktop supervisor"] -- "INPUT_ACTION" --> INPUT
-    DESK -- "SOURCE (focus point)" --> COMP["compositor"]
+    DESK -- "SOURCE (window selection)" --> COMP["compositor"]
     COMP -- "INPUT_FOCUS" --> INPUT
     SESS["terminal session<br/>text, input queue"] -- "INPUT_READ, INPUT_STATUS, INPUT_TARGET" --> INPUT
     DESK -- "SESSION_CONTROL" --> SESS
@@ -54,7 +54,7 @@ Init starts the input service (`grid` as `input`) and two terminal sessions (`gr
 | View | Session | SCREEN_READ (18) | Pull snapshots |
 | View | Compositor | PAINT (12 or 13) | Publish frames |
 | Session | Input service | Read, status and target methods (25, 26, 30 or 32, 33, 34) | Pull input with a generation, observe status and change the reader within the selected window |
-| Compositor | Input service | INPUT_FOCUS (23) | Activate the hit-tested target or suspend delivery |
+| Compositor | Input service | INPUT_FOCUS (23) | Activate the selected target or suspend delivery |
 | Input service | Compositor | SCENE_LIFETIME (44) | Observe closure independently of desktop recovery |
 | Compositor | Init | SCENE_FOCUS (43) | Fetch a fresh focus endpoint |
 | Replacement input service | Session | SESSION_INPUT (31) | Supply three checked endpoints for that session |
@@ -204,7 +204,7 @@ At expiry, the service asks for [one snapshot](../design/decisions.md#059--sampl
 
 ### Focus in the compositor
 
-The desktop clears focus through SOURCE. The compositor suspends delivery and removes the old focus cue itself, even when that renderer has stopped responding. A point in the current layout requests [one focused presentation](../design/decisions.md#060--activate-input-after-the-selected-frame) on the hit-tested window. The compositor alone holds INPUT_FOCUS and calls it for the new target only after the display accepts the tagged frame. The service resets the driver stream, discards queued work, cancels the reader’s held keys and installs a new generation. During Ctrl+] navigation, it checks the [last batch of the old generation](../code/abi.md#graphical-terminal-io) for releases and additional bracket taps. Holding ] alone never repeats the shortcut. The desktop can read named actions such as toggle focus and replace view. The normal boot denies synthetic injection. Separate diagnostics retain the compositor’s synthetic KEYS protocol.
+The desktop clears focus through SOURCE. The compositor suspends delivery and removes the old focus cue itself, even when that renderer has stopped responding. The desktop names a [live window](../design/decisions.md#105--select-windows-by-lifetime) on the current SOURCE grant to request [one focused presentation](../design/decisions.md#060--activate-input-after-the-selected-frame). The compositor alone holds INPUT_FOCUS and calls it for the new target only after the display accepts the tagged frame. The service resets the driver stream, discards queued work, cancels the reader’s held keys and installs a new generation. During Ctrl+] navigation, it checks the [last batch of the old generation](../code/abi.md#graphical-terminal-io) for releases and additional bracket taps. Holding ] alone never repeats the shortcut. The desktop can read named actions such as toggle focus and replace view. The normal boot denies synthetic injection. Separate diagnostics retain the compositor’s synthetic KEYS protocol.
 
 ### Input in the session
 

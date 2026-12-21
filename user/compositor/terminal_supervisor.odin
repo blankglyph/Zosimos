@@ -44,9 +44,8 @@ attach :: proc "contextless" (d: ^Desktop) {
 }
 
 focus_window :: proc "contextless" (d: ^Desktop, active: bool) {
-	point := Point{}
-	if active { point = {d.area.x+1, d.area.y+1} }
-	d.revision = select_point(d.source, point)
+	if active { d.revision = select_point(d.source, {d.area.x+1, d.area.y+1}) }
+	else { d.revision = clear_focus(d.source) }
 	command := "+" if active else "-"
 	when !BOOT_GRID { require(rt.request(d.session.route, CONTROL, command) == 0) }
 	require(rt.request(d.reader.route, CONTROL, command) == 0)
@@ -72,7 +71,7 @@ replace_scene :: proc "contextless" (d: ^Desktop) {
 
 detach :: proc "contextless" (d: ^Desktop, fault: bool) {
 	// A replacement compositor starts without a target or focus revision.
-	if d.focused { select_point(d.source, {}) }
+	if d.focused { clear_focus(d.source) }
 	d.focused = false
 	require(rt.request(d.session.route, CONTROL, "-") == 0)
 	// Retain copies across the exit to check both revocation boundaries.

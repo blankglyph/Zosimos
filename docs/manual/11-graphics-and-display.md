@@ -90,7 +90,7 @@ On the grid the desktop requests a scene from init. Init supplies `screen` and `
 | `l` (layout) or `t` (takeover), version byte 1 and two 16-byte rectangles (grid) | [Validate the proposal](../../user/compositor/grid_layout.odin) and return a fresh SOURCE endpoint. An all-zero rectangle detaches that slot. Malformed geometry returns INVALID, an extra slot returns NO_SPACE and an ordinary change with active focus returns BUSY. |
 | `"source"` (diagnostic only) | Input-source endpoint (method 14) for focus testing and synthetic keys. |
 | One byte *n* (diagnostic only) | A key-reader endpoint for surface *n* (method `16 + n`) |
-| `r` and one slot byte (grid) | A focused slot returns BUSY. For another attached slot, cancel pending activation, revoke previous paint endpoints, cancel unfinished staging and return a fresh PAINT endpoint. Detached slots return INVALID. |
+| `r`, version byte 1 and one slot byte (grid) | A focused slot returns BUSY. For another attached slot, cancel pending activation, revoke previous paint endpoints, cancel unfinished staging and return a fresh PAINT endpoint with the scene-local 64-bit window ID. Detached slots return INVALID. |
 
 The [grid scene](../../user/compositor/grid_scene.odin) keeps slot zero and slot one tied to the same sessions even when only the right terminal remains. On close it clears the old rectangles, revokes the dropped PAINT method, scrubs the images it owns and drops their references. The centered survivor keeps its original buffers and PAINT method and takes focus after presentation. With neither slot open, the scene draws a Ctrl+Enter hint. A takeover retires both old surfaces. A rejected proposal leaves the old grants and scene intact.
 
@@ -151,7 +151,9 @@ The [test clock](../../user/compositor/frame_schedule.odin) starts with an immed
 
 ### Input routing
 
-The compositor hit-tests a point to prepare [one focus presentation](../design/decisions.md#060--activate-input-after-the-selected-frame). The trusted view supplies the request through Acquire_Focus or Bulk_Frame. Bochs submits the top accent last. The paired grid switches the entire image together. After display acceptance, including the final switch and flush on the paired grid, the compositor checks the claimed selection against the current keyboard revision before calling INPUT_FOCUS through its private grant. An unrelated redraw or buffer release cannot activate input. Synthetic diagnostics use a revision and per-surface queue. See [Terminal and input](12-terminal-and-input.md#126-the-keyboard-path).
+The [selection request](../../user/compositor/selection.odin) on SOURCE names a live window for keyboard navigation. The scene preserves the ID across movement and view replacement. Closing the window, losing its terminal session or taking over the grid retires the ID. A fresh layout revokes the previous SOURCE endpoint. A separate point request selects the frontmost visible hit. A miss leaves focus untouched. Clearing focus has its own operation, so the origin is an ordinary coordinate.
+
+The scene prepares [one focus presentation](../design/decisions.md#060--activate-input-after-the-selected-frame). The trusted view supplies the request through Acquire_Focus or Bulk_Frame. Bochs submits the top accent last. The paired grid switches the entire image together. After display acceptance, including the final switch and flush on the paired grid, the compositor checks the claimed selection against the current keyboard revision before calling INPUT_FOCUS through its private grant. An unrelated redraw or buffer release cannot activate input. Synthetic diagnostics use a revision and per-surface queue. See [Terminal and input](12-terminal-and-input.md#126-the-keyboard-path).
 
 ## 11.5 Layout and compositor recovery
 

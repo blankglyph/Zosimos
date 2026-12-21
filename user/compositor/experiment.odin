@@ -345,6 +345,7 @@ composite :: proc "contextless" () -> ! {
 	frames: [WINDOWS]Copy_Frame
 	when !abi.BULK { output: Frame_Output }
 	keyboard: Keyboard
+	windows: Grid_Windows
 	when BOOT_GRID { keyboard.revision = 1 }
 	// Grid indices are permanent session slots, including empty ones.
 	count := len(surfaces) if BOOT_GRID else 0
@@ -369,7 +370,9 @@ composite :: proc "contextless" () -> ! {
 					drain_output(screen, &keyboard, surfaces[:], frames[:])
 					synchronous_control = true
 				}
-				rc := failed_panel(screen, int(m.bytes[1]), &keyboard, surfaces[:], frames[:], m.bytes[0] == 'x')
+				slot, lost := int(m.bytes[1]), m.bytes[0] == 'x'
+				rc := failed_panel(screen, slot, &keyboard, surfaces[:], frames[:], lost)
+				if rc == 0 && lost { windows.ids[slot] = 0 }
 				finish_output(screen)
 				m^ = {}
 				rt.reply(rc)
@@ -404,7 +407,7 @@ composite :: proc "contextless" () -> ! {
 			}
 		}
 		if m.op == SOURCE || (m.op >= KEYS && m.op < KEYS+u64(count)) {
-			serve_input(&keyboard, surfaces[:count], frames[:count], m, screen)
+			serve_input(&keyboard, &windows, surfaces[:count], frames[:count], m, screen)
 			continue
 		}
 		if m.op == CONTROL {
@@ -417,8 +420,9 @@ composite :: proc "contextless" () -> ! {
 					rt.reply(abi.DENIED)
 					continue
 				}
+				paint := m.length == 3 && m.bytes[0] == 'r' && m.bytes[1] == SELECTION_VERSION
 				when abi.BULK {
-					if m.length != 2 || m.bytes[0] != 'r' {
+					if !paint {
 						if m.length >= 2 && m.bytes[0] == 't' {
 							if _, status := decode_grid(m, extent); status == 0 { cancel_selection(frames[:]) }
 						}
@@ -426,9 +430,15 @@ composite :: proc "contextless" () -> ! {
 						synchronous_control = true
 					}
 				}
-				h := grid_control(m, &keyboard, screen, extent, storage, surfaces[:], frames[:])
+				slot := -1
+				if paint { slot = int(m.bytes[2]) }
+				h := grid_control(m, &windows, slot, &keyboard, screen, extent, storage, surfaces[:], frames[:])
 				finish_output(screen)
 				m^ = {}
+				if h > 0 && paint {
+					bytes := transmute([size_of(Window_Id)]u8)windows.ids[slot]
+					m.length = u64(copy(m.bytes[:], bytes[:]))
+				}
 				if h > 0 { rt.reply(0, h) } else { rt.reply(h) }
 				continue
 			}

@@ -119,6 +119,7 @@ Status labels: **Implemented** (tested in the indicated configuration), **Partia
 | [102](../design/decisions.md#102--bound-latest-ready-presentation-on-the-host) | Let the host accept a second ready image while waiting for the first. | [16](16-testing.md#testing-bounded-latest-ready-presentation) | [Bounded host presenter](../../tools/present_latest.h) on the immediate paired guest. |
 | [103](../design/decisions.md#103--integrate-the-host-window-with-the-guest-keyboard) | Forward focused key edges and reconnect a lost window to the same VM. | [16](16-testing.md#testing-the-interactive-vulkan-window) | [Interactive session controller](../../tools/interactive.py) and [keyboard](../../tools/present_input.h). Software qualification passed on the tested KVM host. |
 | [104](../design/decisions.md#104--ship-one-paired-kit-with-two-host-windows) | Default to Vulkan on KVM and provide GTK compatibility on the same paired guest. | [Getting started](../guides/getting-started.md#choose-a-window) | [Kit builder](../../tools/mvp.py) and [launcher](../../tools/mvp_vm.py). |
+| [105](../design/decisions.md#105--select-windows-by-lifetime) | Separate window identity, authority and focus selection. | [11](11-graphics-and-display.md#input-routing) | [Fixed grid and routing diagnostic](../../user/compositor/routing_probe.odin). |
 
 ## 17.3 Hardware decisions
 

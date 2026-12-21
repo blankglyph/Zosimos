@@ -73,3 +73,74 @@ keyboard_backpressure_keeps_key_state_consistent :: proc(t: ^testing.T) {
 	testing.expect(t, !change_focus(&k, stack, 0) && k.target == 0)
 	testing.expect(t, !change_focus(&k, stack, 1) && k.revision == max(u64))
 }
+
+selection_packet :: proc(request: Selection) -> abi.Message {
+	m := abi.Message{length=size_of(request)}
+	bytes := transmute([size_of(request)]u8)request
+	copy(m.bytes[:], bytes[:])
+	return m
+}
+
+@(test)
+selection_separates_clear_origin_and_covered_window :: proc(t: ^testing.T) {
+	windows: Grid_Windows
+	back := bind_window(&windows, 0)
+	front := bind_window(&windows, 1)
+	stack := []Surface{
+		{area={0,0,20,10}, visible=true},
+		{area={0,0,10,10}, visible=true},
+	}
+	testing.expect(t, back != 0 && front != 0 && back != front)
+	m := selection_packet({version=SELECTION_VERSION, kind=.Point})
+	testing.expect_value(t, selection_target(&m, &windows, stack), 2)
+	m = selection_packet({version=SELECTION_VERSION, kind=.Window, window=back})
+	testing.expect_value(t, selection_target(&m, &windows, stack), 1)
+	stack[0].visible = false
+	testing.expect_value(t, selection_target(&m, &windows, stack), abi.NOT_FOUND)
+	stack[0].visible = true
+	m = selection_packet({version=SELECTION_VERSION, kind=.Point, point={10,0}})
+	testing.expect_value(t, selection_target(&m, &windows, stack), 1)
+	m = selection_packet({version=SELECTION_VERSION, kind=.Point, point={20,0}})
+	testing.expect_value(t, selection_target(&m, &windows, stack), abi.NOT_FOUND)
+	m = selection_packet({version=SELECTION_VERSION, kind=.Clear})
+	testing.expect_value(t, selection_target(&m, &windows, stack), 0)
+}
+
+@(test)
+window_name_survives_rebind_but_never_recycles :: proc(t: ^testing.T) {
+	windows: Grid_Windows
+	old := bind_window(&windows, 0)
+	testing.expect_value(t, bind_window(&windows, 0), old)
+	windows.ids[0] = 0
+	replacement := bind_window(&windows, 0)
+	testing.expect(t, replacement != 0 && old != replacement)
+	stack := []Surface{{visible=true}}
+	m := selection_packet({version=SELECTION_VERSION, kind=.Window, window=old})
+	testing.expect_value(t, selection_target(&m, &windows, stack), abi.NOT_FOUND)
+	windows.last = max(Window_Id)
+	testing.expect_value(t, bind_window(&windows, 1), Window_Id(0))
+	testing.expect_value(t, bind_window(&windows, 0), replacement)
+}
+
+@(test)
+selection_rejects_old_or_ambiguous_requests :: proc(t: ^testing.T) {
+	windows: Grid_Windows
+	id := bind_window(&windows, 0)
+	stack := []Surface{{area={0,0,2,2}, visible=true}}
+	for request in ([]Selection{
+		{version=0, kind=.Clear},
+		{version=SELECTION_VERSION, kind=.Window},
+		{version=SELECTION_VERSION, kind=.Window, window=id, point={1,1}},
+		{version=SELECTION_VERSION, kind=.Point, window=id},
+		{version=SELECTION_VERSION, kind=.Clear, window=id},
+		{version=SELECTION_VERSION, kind=.Clear, point={1,1}},
+	}) {
+		m := selection_packet(request)
+		testing.expect_value(t, selection_target(&m, &windows, stack), abi.INVALID)
+	}
+	m := selection_packet({version=SELECTION_VERSION, kind=.Clear})
+	m.bytes[1] = 255
+	testing.expect_value(t, selection_target(&m, &windows, stack), abi.INVALID)
+	m = {length=size_of(Point)}
+	testing.expect_value(t, selection_target(&m, &windows, stack), abi.INVALID)
+}

@@ -19,18 +19,49 @@ when ROUTING_TEST {
 		areas := Grid_Areas{{270,368,WIDTH,HEIGHT}, {990,368,WIDTH,HEIGHT}}
 		source := send_layout(scene, areas[:], true)
 		require(source > 0)
+		// Retire the left window, then reopen its slot. Neither a stale
+		// endpoint nor an old name on a current endpoint may select it.
+		old: Window_Id
+		paint := paint_grant(scene, 0, &old)
+		require(paint > 0)
+		detached := areas
+		detached[0] = {}
+		temporary := send_layout(scene, detached[:])
+		require(temporary > 0)
+		clear := Selection{version=SELECTION_VERSION, kind=.Clear}
+		require(request_selection(source, clear) == abi.CLOSED)
+		require(rt.request(paint, PAINT, "") == abi.CLOSED)
+		rt.close(source)
+		rt.close(paint)
+		source = send_layout(scene, areas[:])
+		require(source > 0)
+		rt.close(temporary)
 		points: [2]Point
+		ids: [2]Window_Id
 		for client, i in clients {
 			area := areas[i]
 			points[i] = {area.x+1, area.y+1}
-			view := paint_grant(scene, i)
-			require(view > 0 && rt.request(client, CONTROL, "", view) == 0)
+			view := paint_grant(scene, i, &ids[i])
+			require(view > 0 && ids[i] != old)
+			if i == 0 {
+				first := ids[i]
+				rt.close(view)
+				view = paint_grant(scene, i, &ids[i])
+				require(view > 0 && first == ids[i])
+			}
+			require(request_selection(view, clear) == abi.DENIED)
+			require(rt.request(client, CONTROL, "", view) == 0)
 			rt.close(view)
 		}
 		selected := 0
 		for {
-			select_point(source, {})
+			clear_focus(source)
 			revision := select_point(source, points[selected])
+			// Reject both malformed and stale requests without cancelling
+			// the pending presentation or turning a miss into a clear.
+			require(request_selection(source, {version=SELECTION_VERSION, kind=.Window, window=old}) == abi.NOT_FOUND)
+			require(request_selection(source, {version=SELECTION_VERSION, kind=.Point}) == abi.NOT_FOUND)
+			require(rt.request(source, SOURCE, "12345678") == abi.INVALID)
 			// Even the desktop's authorized hit-test route cannot inject.
 			require(inject(source, revision, {.Press,'x'}) == abi.DENIED)
 			require(focus_view(clients[selected], revision) == 0)

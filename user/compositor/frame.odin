@@ -8,7 +8,7 @@ import "os:protocol"
 Copy_Frame :: struct {
 	pending: Surface,
 	sequence, published: u64,
-	// Only the hit-tested paint grant can claim this request. Once
+	// Only the selected paint grant can claim this request. Once
 	// claimed it belongs to the single write in progress.
 	focus_request, activation: u64,
 	damage: Damage,

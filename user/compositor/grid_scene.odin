@@ -21,9 +21,16 @@ send_layout :: proc "contextless" (scene: int, areas: []protocol.Rect, takeover 
 	return rt.invoke(abi.SYS_CALL, scene, 0, abi.REPLY_HANDLE)
 }
 
-paint_grant :: proc "contextless" (scene, slot: int) -> int {
-	request := [2]u8{'r',u8(slot)}
-	return rt.request(scene, CONTROL, string(request[:]))
+paint_grant :: proc "contextless" (scene, slot: int, window: ^Window_Id) -> int {
+	request := [3]u8{'r', SELECTION_VERSION, u8(slot)}
+	h := rt.request(scene, CONTROL, string(request[:]))
+	if h > 0 {
+		m := rt.message()
+		require(m.length == size_of(Window_Id))
+		copy((cast(^[size_of(Window_Id)]u8)window)[:], m.bytes[:m.length])
+		require(window^ != 0)
+	}
+	return h
 }
 
 hint_tile :: proc "contextless" (screen: int, m: ^abi.Message) -> int {
@@ -78,12 +85,13 @@ failed_panel :: proc "contextless" (screen, i: int, keyboard: ^Keyboard, surface
 	return 0
 }
 
-grid_control :: proc "contextless" (m: ^abi.Message, keyboard: ^Keyboard, screen: int, extent: protocol.Extent,
+grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, paint_slot: int, keyboard: ^Keyboard, screen: int, extent: protocol.Extent,
                                     storage: []protocol.RGB, surfaces: []Surface, frames: []Copy_Frame) -> int {
-	if m.length == 2 && m.bytes[0] == 'r' {
-		i := int(m.bytes[1])
+	if paint_slot >= 0 {
+		i := paint_slot
 		if i >= len(surfaces) || surfaces[i].area == {} { return abi.INVALID }
 		if keyboard.target == i+1 { return abi.BUSY }
+		if bind_window(windows, i) == 0 { return abi.NO_SPACE }
 		cancel_selection(frames[i:i+1])
 		require(rt.revoke(PAINT+u64(i)) == 0)
 		when abi.BULK { forget_paint(i) }
@@ -117,6 +125,7 @@ grid_control :: proc "contextless" (m: ^abi.Message, keyboard: ^Keyboard, screen
 		if !takeover && front.area == areas[i] { continue }
 		require(submit(screen, protocol.PRESENT, front.area, BACKGROUND) == 0)
 		if takeover || areas[i] == {} {
+			windows.ids[i] = 0
 			require(rt.revoke(PAINT+u64(i)) == 0)
 			when abi.BULK { forget_paint(i) }
 			require(retire_surface(&front, &frames[i]))
