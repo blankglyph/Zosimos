@@ -43,7 +43,7 @@ USER_OBJECTS := build/syscall.o build/memcpy.o
 LINK_USER = $(LINK_ELF) -T arch/x86_64/user.ld -o $@ $(@:.elf=.o) $(USER_OBJECTS)
 
 CORE := $(wildcard shared/abi/*.odin shared/image/*.odin)
-SHARED := $(CORE) $(wildcard shared/sha256/*.odin shared/application/*.odin shared/native/*.odin shared/virtio/*.odin shared/protocol/*.odin shared/catalog/*.odin shared/storage/*.odin shared/store/*.odin)
+SHARED := $(CORE) $(wildcard shared/sha256/*.odin shared/application/*.odin shared/native/*.odin shared/virtio/*.odin shared/protocol/*.odin shared/render/*.odin shared/catalog/*.odin shared/storage/*.odin shared/store/*.odin)
 PROGRAMS := init console display shell echo filesystem files grid grid-view keyboard appcheck appstage appload
 APPS := $(addprefix build/,$(addsuffix .elf,$(PROGRAMS)))
 
@@ -66,6 +66,7 @@ test: test-store-v2 image build/fault.elf build/probe.elf build/alternate-probe.
 	$(ODIN) test shared/image -collection:os=shared -out:build/image-tests
 	$(ODIN) test shared/catalog -collection:os=shared -out:build/catalog-tests
 	$(ODIN) test shared/protocol -collection:os=shared -out:build/launch-tests
+	$(ODIN) test shared/render -collection:os=shared -out:build/render-tests
 	$(ODIN) test loader -collection:os=shared -out:build/loader-tests
 	$(ODIN) test kernel -collection:os=shared -out:build/kernel-tests
 	$(ODIN) test user/shell -collection:os=shared -out:build/shell-tests

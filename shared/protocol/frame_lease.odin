@@ -45,6 +45,25 @@ accept_frame :: proc "contextless" (lease: ^Frame_Lease, id: Frame_Id, readers: 
 	return true
 }
 
+// A controller retaining a read grant may lend the same immutable image
+// to a replacement worker. Register its fresh mapping before it runs.
+// Neither a completion nor a failed registration releases the retained read.
+lend_frame :: proc "contextless" (lease: ^Frame_Lease, id: Frame_Id, retained, fresh: int) -> bool {
+	if lease.phase != .Reading || lease.id != id || retained <= 0 || fresh <= 0 || fresh == retained {
+		return false
+	}
+	held := false
+	free := -1
+	for reader, i in lease.readers {
+		if reader == fresh { return false }
+		if reader == retained { held = true }
+		if reader == 0 { free = i }
+	}
+	if !held || free < 0 { return false }
+	lease.readers[free] = fresh
+	return true
+}
+
 // Cancel an unpublished write or a definitively rejected submission
 // after access has been withdrawn. Uncertain acceptance must stay held.
 discard_frame :: proc "contextless" (lease: ^Frame_Lease, id: Frame_Id) -> bool {

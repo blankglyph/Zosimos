@@ -10,13 +10,14 @@ when abi.OBJECT_TEST {
 	PROBE_PAGES :: abi.LEAF_PAGES+1
 	PROBE_BYTES :: PROBE_PAGES*abi.PAGE
 	PROBE_SYNC :: 2
-	Probe_Mode :: enum u8 { Write, Read, Revoke, Execute, End, Absent, Producer, Reader, Abandon }
+	Probe_Mode :: enum u8 { Write, Read, Revoke, Execute, End, Absent, Producer, Reader, Abandon, Render, Render_Fault }
 
 	// The only user image in this fixture is the diagnostic init. Its
 	// children run the same code without any factory or statistics grant.
 	object_child :: proc "contextless" () -> ! {
 		mode := Probe_Mode(rt.startup().data[0])
 		if rt.invoke(abi.PROBE_CREATE, abi.FACTORY, 1) != abi.DENIED { rt.exit(1) }
+		if mode == .Render || mode == .Render_Fault { render_child(mode) }
 		if mode == .Producer || mode == .Reader || mode == .Abandon { frame_child(mode) }
 		first := cast(^u8)uintptr(abi.PROBE_BASE)
 		last := cast(^u8)uintptr(abi.PROBE_BASE+PROBE_BYTES-1)
@@ -106,6 +107,7 @@ when abi.OBJECT_TEST {
 		retire(97)
 		check_object_slots()
 		check_frame_handoff(&elf)
+		check_render_recovery(&elf)
 		if rt.invoke(abi.SYS_STATS, abi.FRAME_STATS) != baseline { rt.exit(1) }
 		id := rt.invoke(abi.PROBE_CREATE, abi.FACTORY, PROBE_PAGES)
 		if id <= 0 || rt.invoke(abi.SYS_STATS, abi.FRAME_STATS) != baseline-cost { rt.exit(1) }

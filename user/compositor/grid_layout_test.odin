@@ -32,14 +32,14 @@ closing_left_preserves_right_identity :: proc(t: ^testing.T) {
 	extent := protocol.Extent{1920,1080}
 	layout := Layout{generation=1}
 	both, ok := grid_areas({true,true}, extent)
-	testing.expect(t, ok && commit_grid(&layout, both, extent))
+	testing.expect(t, ok && commit_grid(&layout, {1,0,both}, {true,true}, extent))
 	right, alone := grid_areas({false,true}, extent)
 	testing.expect(t, alone && right[0] == {} && right[1] == {630,368,660,344})
-	testing.expect(t, commit_grid(&layout, right, extent) && layout.count == 1 && layout.windows[0].key == 2)
+	testing.expect(t, commit_grid(&layout, {1,1,right}, {false,true}, extent) && layout.count == 1 && layout.windows[0].key == 2)
 	stack := [2]Surface{{}, {right[1],nil,true}}
 	testing.expect(t, hit_test(stack[:], 960, 540) == 2)
 	empty, none := grid_areas({}, extent)
-	testing.expect(t, none && empty == {} && commit_grid(&layout, empty, extent) && layout.count == 0)
+	testing.expect(t, none && empty == {} && commit_grid(&layout, {1,2,empty}, {}, extent) && layout.count == 0)
 	_, narrow := grid_areas({true,true}, {1319,1080})
 	testing.expect(t, !narrow)
 }
@@ -69,4 +69,30 @@ validate_entire_grid_before_replacement :: proc(t: ^testing.T) {
 		decoded, result := decode_grid(&m, extent)
 		testing.expect(t, result == abi.INVALID && decoded == {})
 	}
+}
+
+@(test)
+policy_cannot_replay_or_change_window_membership :: proc(t: ^testing.T) {
+	layout := Layout{generation=1}
+	extent := protocol.Extent{1920,1080}
+	open := [protocol.GRID_WINDOWS]bool{true,true}
+	areas, _ := grid_areas(open, extent)
+	first := Grid_Proposal{1,0,areas}
+	testing.expect(t, commit_grid(&layout, first, open, extent))
+	moved := Grid_Proposal{1,1,areas}
+	moved.areas[0].y = 0
+	testing.expect(t, commit_grid(&layout, moved, open, extent))
+	saved := layout
+	testing.expect(t, layout.windows[0].area.y == 0 && layout.windows[0].key == 1 && layout.windows[1].key == 2)
+	testing.expect(t, !commit_grid(&layout, first, open, extent))
+	testing.expect(t, !commit_grid(&layout, {2,2,areas}, open, extent))
+	testing.expect(t, !commit_grid(&layout, {1,2,areas}, {true,false}, extent))
+	for bad in ([]protocol.Rect{{},areas[0],{990,368,659,344},{max(u32),0,660,344}}) {
+		proposal := Grid_Proposal{1,2,areas}
+		proposal.areas[1] = bad
+		testing.expect(t, !commit_grid(&layout, proposal, open, extent) && layout == saved)
+	}
+	testing.expect(t, next_generation(&layout) && !commit_grid(&layout, first, open, extent))
+	layout.revision = max(u64)
+	testing.expect(t, !commit_grid(&layout, {2,max(u64),areas}, open, extent))
 }

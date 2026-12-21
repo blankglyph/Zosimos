@@ -78,3 +78,22 @@ old_grant_and_sequence_cannot_release_rebound_storage :: proc(t: ^testing.T) {
 	_, wrap := begin_frame_write(&lease, 4, 7)
 	testing.expect(t, !stale && !foreign_object && !wrap && lease.phase == .Free)
 }
+
+@(test)
+retained_source_survives_worker_replacement :: proc(t: ^testing.T) {
+	lease: Frame_Lease
+	id, ok := begin_frame_write(&lease, 1, 2)
+	testing.expect(t, ok && submit_frame(&lease, id))
+	testing.expect(t, !lend_frame(&lease, id, 7, 8))
+	testing.expect(t, accept_frame(&lease, id, []int{7}))
+	saved := lease
+	testing.expect(t, !lend_frame(&lease, id, 7, 7) && !lend_frame(&lease, id, 0, 8))
+	testing.expect(t, !lend_frame(&lease, id, 6, 8) && !lend_frame(&lease, id, 7, 0))
+	testing.expect(t, !lend_frame(&lease, {1,2,2}, 7, 8) && lease == saved)
+	testing.expect(t, lend_frame(&lease, id, 7, 8) && !lend_frame(&lease, id, 7, 9))
+	testing.expect(t, finish_frame_read(&lease, id, 8) && !collect_frame_release(&lease, id))
+	testing.expect(t, lend_frame(&lease, id, 7, 9) && !finish_frame_read(&lease, id, 8))
+	testing.expect(t, finish_frame_read(&lease, id, 7) && !collect_frame_release(&lease, id))
+	testing.expect(t, finish_frame_read(&lease, id, 9) && !lend_frame(&lease, id, 9, 10))
+	testing.expect(t, collect_frame_release(&lease, id))
+}

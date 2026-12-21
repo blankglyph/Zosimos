@@ -49,10 +49,31 @@ grid_areas :: proc "contextless" (open: [protocol.GRID_WINDOWS]bool, extent: pro
 	return areas, true
 }
 
-commit_grid :: proc "contextless" (layout: ^Layout, areas: Grid_Areas, extent: protocol.Extent) -> bool {
+// The policy sees only the eligible slots and geometry. The controller
+// supplies the current generation and revision and owns all associations.
+// Keep the paired backend's fixed dimensions and order until it is replaced.
+Grid_Proposal :: struct {
+	generation, base: u64,
+	areas: Grid_Areas,
+}
+
+valid_grid :: proc "contextless" (areas: Grid_Areas, extent: protocol.Extent) -> bool {
+	for area in areas {
+		if area == {} { continue }
+		if area.width != protocol.WINDOW_WIDTH || area.height != protocol.WINDOW_HEIGHT ||
+		   !fits(area, extent) { return false }
+	}
+	return areas[1] == {} || areas[0].x+areas[0].width <= areas[1].x
+}
+
+commit_grid :: proc "contextless" (layout: ^Layout, proposal: Grid_Proposal,
+                                  eligible: [protocol.GRID_WINDOWS]bool, extent: protocol.Extent) -> bool {
+	if proposal.generation != layout.generation || proposal.base != layout.revision ||
+	   layout.revision == max(u64) || !valid_grid(proposal.areas, extent) { return false }
 	placements: [protocol.GRID_WINDOWS]Placement
 	n := 0
-	for area, i in areas {
+	for area, i in proposal.areas {
+		if (area != {}) != eligible[i] { return false }
 		if area == {} { continue }
 		placements[n] = {u64(i+1),1,0,area}
 		n += 1
@@ -71,12 +92,7 @@ decode_grid :: proc "contextless" (m: ^abi.Message, extent: protocol.Extent) -> 
 	if m.length != 2+size_of(Grid_Areas) { return {}, abi.INVALID }
 	areas: Grid_Areas
 	copy((cast(^[size_of(areas)]u8)&areas)[:], m.bytes[2:m.length])
-	for area in areas {
-		if area == {} { continue }
-		if area.width != protocol.WINDOW_WIDTH || area.height != protocol.WINDOW_HEIGHT ||
-		   !fits(area, extent) { return {}, abi.INVALID }
-	}
-	if areas[1] != {} && areas[0].x+areas[0].width > areas[1].x { return {}, abi.INVALID }
+	if !valid_grid(areas, extent) { return {}, abi.INVALID }
 	return areas, 0
 }
 

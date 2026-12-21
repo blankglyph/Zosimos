@@ -330,10 +330,13 @@ replace_view :: proc "contextless" (d: ^Grid_Desktop) {
 // Recompute placement without changing a window's session, input route
 // or paint method. A failed proposal leaves the last layout intact.
 place_windows :: proc "contextless" (d: ^Grid_Desktop, extent: protocol.Extent, takeover := false) {
-	areas, ok := grid_areas({placed(d.windows[0].state), placed(d.windows[1].state)}, extent)
+	eligible := [protocol.GRID_WINDOWS]bool{placed(d.windows[0].state), placed(d.windows[1].state)}
 	next := d.layout
 	if takeover { require(next_generation(&next)) }
-	require(ok && commit_grid(&next, areas, extent))
+	proposal := Grid_Proposal{generation=next.generation, base=next.revision}
+	areas, ok := grid_areas(eligible, extent)
+	proposal.areas = areas
+	require(ok && commit_grid(&next, proposal, eligible, extent))
 	source := send_layout(d.scene.route, areas[:], takeover)
 	require(source > 0)
 	if d.source > 0 { rt.close(d.source) }
