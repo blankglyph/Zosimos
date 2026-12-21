@@ -39,7 +39,7 @@ ELF := $(COMMON) -target:freestanding_amd64_sysv -reloc-mode:static -debug
 | `-target:freestanding_amd64_win64` | Loader only. UEFI uses the Microsoft x64 calling convention. |
 | `-target:freestanding_amd64_sysv -reloc-mode:static -debug` | Kernel and programs: System V, static addresses, DWARF for GDB. |
 
-The [MVP targets](../../tools/mvp.mk) build the same guest programs in `build/mvp/` for Bochs and `build/mvp-paired/` for the paired candidate. Odin records source filenames only, including in the UEFI loader. The ELF build omits `-debug` and links with `-s` to remove symbols and assembly debug sections. This keeps build-machine paths out of the kit and leaves the development images usable with GDB.
+The [MVP targets](../../tools/mvp.mk) build the same guest programs in `build/mvp/` for Bochs and `build/mvp-paired/` for the paired kit. Odin records source filenames only, including in the UEFI loader. The ELF build omits `-debug` and links with `-s` to remove symbols and assembly debug sections. This keeps build-machine paths out of the kit and leaves the development images usable with GDB.
 
 Linker scripts place code and data at fixed addresses.
 
@@ -104,10 +104,9 @@ The base image is built from `PROGRAMS := init console display shell echo filesy
 
 | Target | Image | Machine | What you get |
 |---|---|---|---|
-| `make run-mvp` | `.zosimos-mvp/boot.img` | [Q35 graphical profile](../guides/getting-started.md#supported-vm-and-limits) | Persistent terminal with the example in Downloads on first launch. Requires Python 3.11 or later. |
-| `make run-mvp-paired` | `.zosimos-mvp-paired/boot.img` | Q35 with Virtio-GPU 2D and GTK | [Persistent paired display](../guides/getting-started.md#try-the-paired-display-candidate) in a separate workspace. |
-| `make mvp-paired-image` | `build/zosimos-mvp-paired.zip` | Same paired profile | Extract into a new folder and run `python3 run.py`. |
-| `make mvp-image` | `build/zosimos-mvp.zip` | Same Q35 profile | Boot and data images, inventory, launcher and guide. Extract into an empty folder and run `python3 run.py`. |
+| `make run-mvp` | `.zosimos-mvp-paired/boot.img` | [Q35 paired profile](../guides/getting-started.md#supported-vm-and-limits) | Persistent terminal, Vulkan on KVM or GTK on TCG. Use `FRONTEND=gtk` to select GTK on KVM. |
+| `make run-mvp-bochs` | `.zosimos-mvp/boot.img` | Legacy Q35 Bochs display | Keeps older source workspaces separate. |
+| `make mvp-image` | `build/zosimos-mvp.zip` | Q35 with Virtio-GPU 2D | Boot and data images, inventory, launcher, Vulkan presenter and [guide](../guides/getting-started.md#start-from-the-image-kit). |
 | `make run` | `build/zosimos.img` | PC, serial | Serial shell in the host terminal with two RAM storage providers. Ctrl+C stops QEMU. |
 | `make run-display` | `build/grid-storage.img` | Q35, Bochs display, Virtio keyboard and block device, **no serial port** | Graphical grid with [persistent storage](../guides/storage.md#pick-a-boot-mode) in `.zosimos-grid/`. Type in the QEMU window. |
 | `make run-volatile-display` | `build/zosimos.img` | Q35, same display and keyboard, **no serial port** | Disposable grid session with RAM storage. |
@@ -119,7 +118,7 @@ The base image is built from `PROGRAMS := init console display shell echo filesy
 | `make storage-init` then `make storage-run` | Rebuilt per run with a `mounts` member | PC, serial, data images | Persistent storage on one to three provisioned virtio, SATA or NVMe images in `.zosimos-data/`. |
 | `make debug` | `build/zosimos.img` | PC, serial, paused | QEMU waits for GDB on `build/gdb.sock`. |
 
-`make clean` removes `build/`. It preserves the default `.zosimos-data/`, `.zosimos-grid/` and `.zosimos-mvp/` workspaces.
+`make clean` removes `build/`. It preserves the default `.zosimos-data/`, `.zosimos-grid/`, `.zosimos-mvp-paired/`, `.zosimos-mvp-vulkan/` and `.zosimos-mvp/` workspaces.
 
 ### QEMU configurations
 
@@ -133,9 +132,9 @@ The base image is built from `PROGRAMS := init console display shell echo filesy
 
 The PC machine has no PCIe ECAM table, so the kernel keeps the legacy PIT timer and drivers poll without device interrupts.
 
-**Q35 release profile.** `make run-mvp` and the extracted Bochs kit use [the same launcher](../../tools/mvp_vm.py). They expose one CPU (`-smp 1`), allow guest reboot, disconnect serial and use the Bochs, Virtio keyboard and persistent block devices shown below. The boot drive is read-only. The data disk is writable.
+**Q35 release profile.** `make run-mvp` and the extracted kit use [the same launcher](../../tools/mvp_vm.py). They expose one CPU, allow guest reboot, disconnect serial and use Virtio-GPU at slot 08.0, the Virtio keyboard and persistent block device. The boot drive is read-only. The data disk is writable.
 
-The [execution profile](../design/decisions.md#091--qualify-graphical-performance-on-kvm) changes the host options for a single guest image. `make run-mvp`, `make run-mvp-paired`, `make run-virtio-grid` and both extracted kits default to `-cpu host -accel kvm` on x86-64 Linux. They require access to `/dev/kvm` and stop on failure. For functional use choose `ACCEL=tcg` with any of these Make targets or `python3 run.py --accel tcg` in the kit. This requests `-cpu max -accel tcg`. Both choices identify the profile in the terminal and the VM name. The persistent candidate substitutes Virtio-GPU at slot 08.0 for Bochs. Only `make run-virtio-grid` uses volatile storage among these graphical targets. The old serial and display diagnostics keep their own machine settings.
+The [execution profile](../design/decisions.md#091--qualify-graphical-performance-on-kvm) changes host options for one guest image. The default is `-cpu host -accel kvm` with a separate Vulkan window on x86-64 Linux. Use `FRONTEND=gtk` with Make or `--frontend gtk` in the kit for the GTK window. Without access to `/dev/kvm`, select `ACCEL=tcg` or `--accel tcg` to request `-cpu max -accel tcg` with GTK. See [host requirements](../guides/getting-started.md#choose-a-window). The legacy `run-mvp-paired` target opens GTK on the paired workspace. `run-mvp-vulkan` keeps its separate earlier workspace. The old serial and display diagnostics keep their own machine settings.
 
 **Q35 diagnostic display profile** (the `run-*display` and `run-terminal` targets)
 

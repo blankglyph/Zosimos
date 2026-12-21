@@ -1,13 +1,14 @@
 # Use a separate persistent workspace for the guided release exercise.
-MVP_FOLDER ?= .zosimos-mvp
+MVP_FOLDER ?= .zosimos-mvp-paired
+MVP_BOCHS_FOLDER ?= .zosimos-mvp
 MVP_PAIRED_FOLDER ?= .zosimos-mvp-paired
 MVP_VULKAN_FOLDER ?= .zosimos-mvp-vulkan
 
 .PHONY: run-mvp-vulkan test-mvp-vulkan
 run-mvp-vulkan: mvp-paired-programs build/presenter-interactive
-	python3 tools/interactive.py "$(MVP_VULKAN_FOLDER)" $(ACCEL_OPTION)
+	python3 tools/mvp.py run "$(MVP_VULKAN_FOLDER)" --frontend vulkan $(ACCEL_OPTION)
 
-test-mvp-vulkan: build/zosimos-mvp-paired.zip build/presenter-interactive
+test-mvp-vulkan: build/zosimos-mvp.zip build/presenter-interactive
 	python3 tools/test_interactive.py $(ACCEL_OPTION)
 
 .PHONY: mvp-programs mvp-image run-mvp test-mvp
@@ -22,21 +23,28 @@ mvp-programs mvp-paired-programs:
 mvp-binaries: $(GUEST)/BOOTX64.EFI $(GUEST)/kernel.elf \
               $(addprefix $(GUEST)/,$(addsuffix .elf,$(PROGRAMS) block workspace))
 
-mvp-image: mvp-programs
+mvp-image: mvp-paired-programs build/presenter-interactive
 	python3 tools/mvp.py image
 
-run-mvp: mvp-programs
-	python3 tools/mvp.py run "$(MVP_FOLDER)" $(ACCEL_OPTION)
+# GTK and TCG source launches need no Vulkan development packages.
+run-mvp: mvp-paired-programs
+ifeq ($(filter gtk,$(FRONTEND))$(filter tcg,$(ACCEL)),)
+run-mvp: build/presenter-interactive
+endif
+	python3 tools/mvp.py run "$(MVP_FOLDER)" $(ACCEL_OPTION) $(if $(FRONTEND),--frontend "$(FRONTEND)")
+
+.PHONY: run-mvp-bochs
+run-mvp-bochs: mvp-programs
+	python3 tools/mvp.py run "$(MVP_BOCHS_FOLDER)" --bochs $(ACCEL_OPTION)
 
 test-mvp: mvp-image
 	python3 tools/test_profiles.py
 	python3 tools/test_mvp.py $(ACCEL_OPTION)
 
-mvp-paired-image: mvp-paired-programs
-	python3 tools/mvp.py image --paired
+mvp-paired-image: mvp-image
 
 run-mvp-paired: mvp-paired-programs
-	python3 tools/mvp.py run "$(MVP_PAIRED_FOLDER)" --paired $(ACCEL_OPTION)
+	python3 tools/mvp.py run "$(MVP_PAIRED_FOLDER)" --frontend gtk $(ACCEL_OPTION)
 
 .PHONY: mvp-paired-probes
 mvp-paired-probes: mvp-paired-programs
@@ -56,12 +64,12 @@ endif
 
 test-mvp-paired: mvp-paired-image mvp-paired-probes
 	python3 tools/test_profiles.py
-	python3 tools/test_mvp.py --paired $(if $(filter 1,$(MVP_WINDOW)),--window) $(ACCEL_OPTION)
+	python3 tools/test_mvp.py $(if $(filter 1,$(MVP_WINDOW)),--window) $(ACCEL_OPTION)
 	python3 tools/test_paired_mvp.py $(ACCEL_OPTION)
 
 # Reuse the selected archive unchanged across measurements. Build it on
-# first use only. An explicit mvp-paired-image refreshes the candidate.
-build/zosimos-mvp-paired.zip:
+# first use only. An explicit mvp-image refreshes the kit.
+build/zosimos-mvp.zip:
 	$(MAKE) mvp-paired-image
 
 build/observe-refresh: tools/observe_refresh.c | build
@@ -72,7 +80,7 @@ measure-mvp-cadence measure-mvp-latest measure-mvp-vulkan measure-mvp-interactiv
 endif
 
 .PHONY: mvp-cadence-app test-mvp-cadence measure-mvp-cadence
-mvp-cadence-app: build/zosimos-mvp-paired.zip
+mvp-cadence-app: build/zosimos-mvp.zip
 	$(MAKE) local-app APP=examples/scrollbench PACKAGE=build/scrollbench.pkg
 
 test-mvp-cadence: mvp-cadence-app

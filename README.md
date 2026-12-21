@@ -18,9 +18,9 @@ For the [graphical walkthrough](docs/guides/getting-started.md), run
 make run-mvp
 ```
 
-Graphical MVP launches default to **KVM** on x86-64 Linux. Without access to `/dev/kvm`, choose `make run-mvp ACCEL=tcg` or `python3 run.py --accel tcg` in the extracted kit. Both [profiles](docs/guides/getting-started.md#choose-an-execution-profile) use the same images. The launcher never silently switches to software emulation. The persistent Bochs kit remains unqualified for visible 60 Hz.
+The default is **KVM with a host Vulkan window** on x86-64 Linux. See the [host requirements](docs/guides/getting-started.md#choose-a-window) for the X11, Vulkan and QEMU D-Bus dependencies. For QEMU’s GTK window use `make run-mvp FRONTEND=gtk`. Without KVM access use `make run-mvp ACCEL=tcg` for functional testing. Switching windows keeps the same guest and data disk.
 
-Type in the QEMU window. This builds the OS and a separate example application. Your files persist in `.zosimos-mvp/` between launches. See the [keyboard reference](docs/guides/getting-started.md#keyboard-reference) and use `shutdown` in the guest to finish. To try it without a compiler, extract the boot kit into an empty folder and run `python3 run.py` there.
+The first launch builds the OS and a separate example application. Your files persist in `.zosimos-mvp-paired/`. Focus the Zosimos window, see the [keyboard reference](docs/guides/getting-started.md#keyboard-reference) and use `shutdown` in the guest to finish. To try it without a compiler, [extract the boot kit](docs/guides/getting-started.md#start-from-the-image-kit) into an empty directory and run `python3 run.py` there.
 
 Use `make mvp-image` to build a fresh kit in `build/zosimos-mvp.zip`. Use `make test-mvp` to exercise the [full workflow](docs/manual/18-roadmap-and-limits.md#185-acceptance-test) twice on disposable copies.
 
@@ -72,9 +72,9 @@ Run `make run-serial-display` for the [mirrored serial console](docs/manual/11-g
 
 Run `make run-virtio-display` to use the [Virtio-GPU 2D driver](docs/manual/10-devices-and-drivers.md#104-the-virtio-gpu-grant) instead. This builds a separate Q35 diagnostic image with a trusted DMA-capable display service and no IOMMU enforcement. Keep this image in the test VM. The ordinary image never requests the GPU grant. Both paths still render text on the CPU.
 
-Use `make run-mvp-paired` for the [persistent Virtio-GPU candidate](docs/guides/getting-started.md#try-the-paired-display-candidate) in `.zosimos-mvp-paired/`. It uses a trusted Q35 VM with KVM and GTK by default. Use `make test-mvp-paired` for [acceptance and fault tests](docs/manual/16-testing.md#persistent-paired-display) on disposable disks.
+The [persistent kit](docs/guides/getting-started.md#choose-an-execution-profile) uses Virtio-GPU 2D. Only the tested KVM and Vulkan configuration passed the 60 Hz software check. Physical delivery remains unverified. Use `make test-mvp-paired` for [acceptance and fault tests](docs/manual/16-testing.md#persistent-paired-display) on disposable disks.
 
-Use `make run-virtio-grid` to try [complete-frame presentation](docs/manual/11-graphics-and-display.md#paired-scanout) with two graphical terminals and the Virtio keyboard in a trusted Q35 VM. This opt-in image uses **volatile storage**. It defaults to KVM. Use `make run-virtio-grid ACCEL=tcg` for software emulation. The normal kit still uses Bochs. The new path has yet to qualify for visible 60 Hz.
+Use `make run-virtio-grid` to try [complete-frame presentation](docs/manual/11-graphics-and-display.md#paired-scanout) with two graphical terminals and the Virtio keyboard in a trusted Q35 VM. This opt-in image uses **volatile storage**. It defaults to KVM. Use `make run-virtio-grid ACCEL=tcg` for software emulation.
 
 ### Try the graphical terminal
 
@@ -150,11 +150,12 @@ Run `make local-app` to build [greet](examples/greet/main.odin) independently of
 - `make test-memory-objects` checks [protected CPU buffers and waitable release](docs/manual/04-memory.md#protected-cpu-objects) in a separate single-CPU Q35 image.
 - `make test-frame-schedule` checks a [paced grid view](tools/test_frame_schedule.py) on one Q35 CPU. It verifies terminal content and focus. Display cadence requires a separate visible test.
 - `make test-display` runs 16 [Q35 display scenarios](docs/manual/16-testing.md#165-display-and-graphical-scenarios), including a full-screen pixel comparison between Virtio-GPU and the boot framebuffer, denied device access, recovery during command entry and serial fallback. A separate test image [restores two windows after a compositor fault](tools/test_display.py#L265) and routes synthetic keys to the focused window.
+- `make test-mvp-vulkan` checks the [packaged Vulkan presenter](docs/manual/16-testing.md#testing-the-interactive-vulkan-window), including keyboard focus, recovery and two reboots.
 - `make test-mvp-cadence` installs [scrollbench](examples/scrollbench/main.odin) on a disposable paired kit and verifies scrolling alongside typing and durable saves. `make measure-mvp-cadence` [samples the GTK window](docs/manual/16-testing.md#installed-application-workload) on X11.
 - `make test-cadence` checks the [numbered scrolling workload](docs/manual/16-testing.md#measuring-presentation) headlessly. `make measure-cadence` opens GTK and SDL QEMU windows in turn on an X11 desktop and reports guest and window timings. Add `CADENCE_FRONTENDS=gtk CADENCE_FLAGS=--compare` to compare immediate and paced switches on GTK. The headless checks default to TCG and the graphical measurements default to KVM.
 - `make measure-mvp-host HOST_MODE=trace` [traces the installed workload](docs/manual/16-testing.md#tracing-the-installed-workload) through QEMU and GTK. Use `HOST_MODE=compare` on X11 to compare both observers with each disabled.
 - `make measure-mvp-present` [tests an experimental X11 presenter](docs/manual/16-testing.md#testing-a-separate-host-presenter) using a private QEMU display connection on the same disposable paired kit.
-- `make measure-mvp-vulkan` [tests host Vulkan timing](docs/manual/16-testing.md#testing-host-vulkan) over that connection. Both experiments leave the guest and the release kits unchanged.
+- `make measure-mvp-vulkan` [tests host Vulkan timing](docs/manual/16-testing.md#testing-host-vulkan) over that connection. Both experiments leave the guest and the kit unchanged.
 - `make measure-host` [traces the GTK display path](docs/manual/16-testing.md#tracing-host-delivery) in a short QEMU run. Add `HOST_MODE=compare` to measure the effect of the trace and X11 polling.
 - `make test-virtio-grid` checks [paired presentation](tools/virtio_grid.py) through scrolling while typing, delayed staging and commit, renderer stalls, focus changes, service recovery, lost switches and device detach.
 - `make test-grid` runs 71 Q35 scenarios with COM1 removed. The [grid tests](docs/manual/16-testing.md#165-display-and-graphical-scenarios) use QMP key events and pixel comparisons to check editing, focus, command control, window recovery, input isolation, interrupted saves, reboot and power-off across two terminals. `make test-contention` uses `nm` to locate the scheduler trace and measures [focus changes with two busy workers](tools/test_contention.py).

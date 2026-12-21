@@ -10,7 +10,7 @@ from unittest.mock import patch
 import zipfile
 
 from bundle import BUILD
-from mvp import ARCHIVE, PAIRED_ARCHIVE, PAIRED_BUILD, prepare_workspace
+from mvp import ARCHIVE, PRESENTER, PAIRED_BUILD, prepare_workspace
 from mvp_vm import FUNCTIONAL, add_accel, flags, paired_display, select_profile
 from storage import exclusive
 from test_display import monitor, verify_accel
@@ -122,7 +122,12 @@ def check_workspace(*, paired=False):
     print("PASS interrupted setup, workspace reuse, profile isolation and missing disk refusal", flush=True)
 
 
-def check_kit(folder, *, paired=False):
+def check_kit(folder):
+    assert (folder / "interactive.py").read_bytes() == Path("tools/interactive.py").read_bytes()
+    binary = (folder / PRESENTER.name).read_bytes()
+    assert binary == PRESENTER.read_bytes()
+    assert binary.startswith(b"\x7fELF\x02\x01")
+    assert os.fsencode(Path.cwd()) not in binary and os.fsencode(Path.home()) + b"/" not in binary
     assert (folder / "run.py").read_bytes() == Path("tools/mvp_vm.py").read_bytes()
     assert (folder / "README.md").read_bytes() == Path("docs/guides/getting-started.md").read_bytes()
     # A ZIP allowlist alone cannot detect developer paths inside guest binaries.
@@ -136,11 +141,11 @@ def check_kit(folder, *, paired=False):
     initial = Volume(disk)
     initial.verify()
     manifest = json.loads((folder / "mounts.json").read_text())
-    assert paired_display(manifest) == paired
+    assert paired_display(manifest)
     assert manifest["disks"] == [dict(name=disk.name, kind="virtio", id=initial.identity)]
     assert manifest["bindings"] == dict.fromkeys(NAMES, initial.identity)
     package = initial.read("downloads/greet.pkg")
-    assert package == ((PAIRED_BUILD if paired else BUILD) / "greet.pkg").read_bytes()
+    assert package == (PAIRED_BUILD / "greet.pkg").read_bytes()
     assert not initial.read_registrations()
     # Compare even unused sectors with a new disk of the same identity.
     fresh = folder / "expected.img"
@@ -152,22 +157,34 @@ def check_kit(folder, *, paired=False):
     return package
 
 
-def acceptance(number, accel, *, paired=False, window=False):
-    prefix = "mvp-paired" if paired else "mvp"
+def extract_kit(kit, folder):
+    assert sorted(kit.namelist()) == [
+        "README.md", "boot.img", "interactive.py", "mounts.json",
+        "presenter-interactive", "run.py", "volume-0.img"]
+    assert not kit.comment and all(not info.comment and not info.extra for info in kit.infolist())
+    assert (kit.getinfo(PRESENTER.name).external_attr >> 16) & 0o100
+    kit.extractall(folder)
+    # Python zipfile drops the executable bit. Compare against the source
+    # build before running the extracted presenter in a disposable workspace.
+    package = check_kit(folder)
+    (folder / PRESENTER.name).chmod(0o700)
+    return package
+
+
+def acceptance(number, accel, *, window=False):
+    prefix = "mvp"
     if window:
         prefix += "-window"
     name = f"{prefix}-kvm-{number}" if accel == "kvm" else f"{prefix}-{number}"
-    with tempfile.TemporaryDirectory(dir=BUILD) as tmp, zipfile.ZipFile(PAIRED_ARCHIVE if paired else ARCHIVE) as kit:
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp, zipfile.ZipFile(ARCHIVE) as kit:
         folder = Path(tmp)
-        assert sorted(kit.namelist()) == ['README.md', 'boot.img', 'mounts.json', 'run.py', 'volume-0.img']
-        kit.extractall(folder)
-        package = check_kit(folder, paired=paired)
+        package = extract_kit(kit, folder)
         boot = folder / "boot.img"
         before = sha256(boot.read_bytes()).digest()
         disk = folder / "volume-0.img"
         events = []
         with monitor(events=events) as (qmp, execute), (BUILD/f"{name}.log").open("wb") as log:
-            profile = flags(accel, paired=paired, headless=not window)
+            profile = flags(accel, paired=True, headless=not window)
             # Guard the release defaults separately from the four-CPU
             # diagnostic harness. Extra idle CPUs can consume host cores.
             for option, value in (("-smp", "1"), ("-m", "2G"), ("-serial", "none"), ("-net", "none")):
@@ -197,13 +214,12 @@ def acceptance(number, accel, *, paired=False, window=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--paired", action="store_true")
     parser.add_argument("--window", action="store_true", help="use the kit window during functional checks")
     add_accel(parser, FUNCTIONAL)
     args = parser.parse_args()
     select_profile(args.accel)
     if not __debug__:
         raise SystemExit("Run test-mvp with Python assertions enabled")
-    check_workspace(paired=args.paired)
+    check_workspace(paired=True)
     for number in (1, 2):
-        acceptance(number, args.accel, paired=args.paired, window=args.window)
+        acceptance(number, args.accel, window=args.window)

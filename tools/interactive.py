@@ -1,6 +1,7 @@
-"""Opt-in source launcher for the interactive paired Q35 guest."""
-import argparse
+"""Vulkan host window and VM lifecycle shared by the kit and source launcher."""
+from array import array
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import select
@@ -10,11 +11,38 @@ import sys
 import tempfile
 import time
 
-from bundle import BUILD
-from mvp import prepare_workspace
-from mvp_vm import GRAPHICAL, add_accel, flags, select_profile
-from presenter import DISPLAY, attach, display_monitor
-from storage import exclusive
+DISPLAY = ["-display", "dbus,p2p=on,gl=off", "-qmp", "unix:present-control,server=on,wait=off"]
+
+
+@contextmanager
+def display_monitor(folder):
+    with socket.socket(socket.AF_UNIX) as control:
+        control.settimeout(5)
+        control.connect(str(folder/"present-control"))
+        with control.makefile("rb") as replies:
+            if "QMP" not in json.loads(replies.readline()):
+                raise AssertionError("missing presenter monitor greeting")
+
+            def command(name, fd=None, **args):
+                wire = (json.dumps(dict(execute=name, arguments=args))+"\n").encode()
+                rights = [] if fd is None else [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array("i", [fd]))]
+                if control.sendmsg([wire], rights) != len(wire):
+                    raise AssertionError("short monitor write")
+                while True:
+                    response = json.loads(replies.readline())
+                    if "event" not in response:
+                        if "return" not in response:
+                            raise AssertionError(response)
+                        return
+            command("qmp_capabilities")
+            yield command
+
+
+def attach(folder, peer):
+    # Only the display peer goes to the UI. The launcher owns QMP.
+    with display_monitor(folder) as command:
+        command("getfd", peer.fileno(), fdname="display")
+        command("add_client", protocol="@dbus-display", fdname="display")
 
 
 def status(ui, expected, timeout=10):
@@ -26,10 +54,10 @@ def status(ui, expected, timeout=10):
 
 
 @contextmanager
-def window(*, test=False, records=None, log=None):
+def window(binary, *, test=False, records=None, log=None):
     # Check the host and create the surface before allowing any guest work.
     # stdout carries only lifecycle events. No benchmark traces in a session.
-    cmd = [BUILD/"presenter-interactive"]
+    cmd = [binary]
     fds = ()
     if records:
         fds = (records.fileno(),)
@@ -87,12 +115,12 @@ class Session:
 
 
 @contextmanager
-def machine(folder, accel, extra=()):
+def machine(folder, profile, extra=()):
     # Keep the privileged socket out of the workspace, even when its parent
     # is shared. The presenter receives only the private display endpoint.
     with tempfile.TemporaryDirectory(prefix="zosimos-") as directory:
         control = Path(directory).resolve()
-        profile = flags(accel, paired=True)
+        profile = profile.copy()
         i = profile.index("-display")
         profile[i:i+2] = [*DISPLAY[:3], f"unix:{control}/present-control,server=on,wait=off"]
         cmd = [os.environ.get("QEMU", "qemu-system-x86_64"), *profile, "-S", *extra]
@@ -109,13 +137,13 @@ def machine(folder, accel, extra=()):
                         vm.kill()
 
 
-def run(folder, accel):
+def run(folder, profile, binary):
     print("Zosimos · paired Vulkan · type shutdown in the guest to exit safely", flush=True)
-    with machine(folder, accel) as session:
+    with machine(folder, profile) as session:
         retries = 0
         while True:
             try:
-                with window() as (ui, peer):
+                with window(binary) as (ui, peer):
                     session.connect(ui, peer)
                     ui.wait()
                     if session.finished(ui):
@@ -135,20 +163,3 @@ def run(folder, accel):
             else:
                 print("Presenter disconnected. Reconnecting to the paused VM.", file=sys.stderr)
             retries += 1
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("folder", type=Path)
-    add_accel(parser, GRAPHICAL)
-    args = parser.parse_args()
-    select_profile(args.accel)
-    try:
-        args.folder.mkdir(mode=0o700, exist_ok=True)
-        with exclusive(args.folder):
-            prepare_workspace(args.folder, paired=True)
-            run(args.folder, args.accel)
-    except BlockingIOError:
-        parser.error("This workspace is already in use.")
-    except (OSError, ValueError, RuntimeError, EOFError, AssertionError, subprocess.CalledProcessError) as error:
-        parser.error(f"Cannot run the paired Vulkan window. {error}")

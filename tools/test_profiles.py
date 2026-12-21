@@ -24,8 +24,8 @@ class Profiles(unittest.TestCase):
             session = machine.return_value.__enter__.return_value
             session.finished.side_effect = [False, True]
             window.return_value.__enter__.return_value = (Mock(), Mock())
-            interactive.run(Path("test"), "kvm")
-            machine.assert_called_once_with(Path("test"), "kvm")
+            interactive.run(Path("test"), ["-display", "gtk"], Path("presenter"))
+            machine.assert_called_once_with(Path("test"), ["-display", "gtk"])
             self.assertEqual((window.call_count, session.connect.call_count), (2, 2))
             choice.assert_not_called()
 
@@ -36,7 +36,7 @@ class Profiles(unittest.TestCase):
             session = machine.return_value.__enter__.return_value
             session.finished.return_value = False
             window.return_value.__enter__.return_value = (Mock(), Mock())
-            interactive.run(Path("test"), "kvm")
+            interactive.run(Path("test"), ["-display", "gtk"], Path("presenter"))
             self.assertEqual((machine.call_count, window.call_count, choice.call_count), (1, 3, 2))
 
     def test_guest_shutdown_does_not_restart_a_window(self):
@@ -56,11 +56,15 @@ class Profiles(unittest.TestCase):
             folder = Path(tmp)
             manifest = folder / "mounts.json"
             manifest.write_text('{}')
-            mvp_vm.run(folder, "tcg")
+            with self.assertRaisesRegex(ValueError, "wrong MVP display"):
+                mvp_vm.run(folder, "tcg")
+            mvp_vm.run(folder, "tcg", bochs=True)
             baseline = start.call_args.args[0]
             self.assertIn(mvp_vm.BOCHS, baseline)
             self.assertNotIn("-display", baseline)
             manifest.write_text('{"display":"virtio-gpu-2d"}')
+            with self.assertRaisesRegex(ValueError, "wrong MVP display"):
+                mvp_vm.run(folder, "tcg", bochs=True)
             mvp_vm.run(folder, "tcg")
             candidate = start.call_args.args[0]
             self.assertEqual(candidate[-2:], ["-display", "gtk,gl=off,show-menubar=off,zoom-to-fit=off"])
@@ -111,9 +115,9 @@ class Profiles(unittest.TestCase):
     def test_kit_does_not_retry_failed_kvm_as_tcg(self):
         with tempfile.TemporaryDirectory() as tmp:
             launcher = Path(tmp) / "run.py"
-            (Path(tmp) / "mounts.json").write_text('{}')
+            (Path(tmp) / "mounts.json").write_text('{"display":"virtio-gpu-2d"}')
             shutil.copyfile("tools/mvp_vm.py", launcher)
-            with patch.dict(os.environ, OVMF=str(launcher)), patch.object(sys, "argv", ["run.py"]), \
+            with patch.dict(os.environ, OVMF=str(launcher)), patch.object(sys, "argv", ["run.py", "--frontend", "gtk"]), \
                     patch("os.open", return_value=1234), patch("os.close"), \
                     patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "qemu")) as start, \
                     redirect_stdout(StringIO()) as label:
@@ -126,7 +130,7 @@ class Profiles(unittest.TestCase):
     def test_explicit_tcg_needs_no_device_or_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
             launcher = Path(tmp) / "run.py"
-            (Path(tmp) / "mounts.json").write_text('{}')
+            (Path(tmp) / "mounts.json").write_text('{"display":"virtio-gpu-2d"}')
             shutil.copyfile("tools/mvp_vm.py", launcher)
             with patch.dict(os.environ, OVMF=str(launcher)), patch("os.open") as device, \
                     patch("subprocess.run") as start, redirect_stdout(StringIO()) as label:
@@ -139,6 +143,50 @@ class Profiles(unittest.TestCase):
                 start.assert_called_once()
                 self.assertIn("tcg", start.call_args.args[0])
                 self.assertIn("TCG/max", label.getvalue())
+
+    def test_kvm_defaults_to_the_kit_presenter_and_never_retries_as_gtk(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(mvp_vm, "firmware", return_value="OVMF.fd"), \
+                patch("subprocess.run") as gtk, patch("interactive.run") as vulkan:
+            folder = Path(tmp)
+            (folder / "mounts.json").write_text('{"display":"virtio-gpu-2d"}')
+            presenter = folder / "presenter-interactive"
+            presenter.touch(mode=0o700)
+            with patch.object(mvp_vm, "__file__", str(folder / "run.py")):
+                mvp_vm.run(folder, "kvm")
+            profile = mvp_vm.flags("kvm", paired=True)
+            vulkan.assert_called_once_with(folder, profile, presenter)
+            vulkan.side_effect = RuntimeError("no display")
+            with self.assertRaisesRegex(RuntimeError, "--frontend gtk"):
+                mvp_vm.run(folder, "kvm", frontend="vulkan", binary=presenter)
+            gtk.assert_not_called()
+            presenter.unlink()
+            with self.assertRaisesRegex(RuntimeError, "Missing or invalid"):
+                mvp_vm.run(folder, "kvm", binary=presenter)
+            presenter.touch(mode=0o600)
+            with self.assertRaisesRegex(RuntimeError, "chmod u.x"):
+                mvp_vm.run(folder, "kvm", binary=presenter)
+            gtk.assert_not_called()
+            mvp_vm.run(folder, "kvm", frontend="gtk")
+            gtk.assert_called_once()
+            self.assertEqual(gtk.call_args.args[0][1:], profile)
+
+    def test_tcg_requires_gtk_before_workspace_creation(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            folder = Path(tmp) / "new"
+            args = ["mvp.py", "run", str(folder), "--accel", "tcg", "--frontend", "vulkan"]
+            with patch.object(sys, "argv", args), self.assertRaises(SystemExit):
+                runpy.run_path("tools/mvp.py", run_name="__main__")
+            self.assertFalse(folder.exists())
+
+    def test_kit_cannot_launch_twice_on_one_disk(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run") as start, redirect_stdout(StringIO()):
+            from storage import exclusive
+            launcher = Path(tmp) / "run.py"
+            shutil.copyfile("tools/mvp_vm.py", launcher)
+            with exclusive(Path(tmp)), patch.object(sys, "argv", ["run.py", "--accel", "tcg"]):
+                with self.assertRaisesRegex(SystemExit, "already in use"):
+                    runpy.run_path(str(launcher), run_name="__main__")
+            start.assert_not_called()
 
     def test_query_requires_active_accelerator(self):
         for accel, enabled in [("kvm", True), ("tcg", False)]:

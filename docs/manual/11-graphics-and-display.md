@@ -1,6 +1,6 @@
 # 11 · Graphics and display
 
-Zosimos keeps display ownership, composition and rendering in separate processes. All drawing happens on the CPU. The Bochs kit sends pixels in IPC messages. The paired Virtio grid also lends protected window images for bulk reads. This chapter covers the display protocol and service, the serial console mirror, the compositor, layout and recovery, the memory budget, and the accepted direction for accelerated graphics.
+Zosimos keeps display ownership, composition and rendering in separate processes. The guest draws on the CPU. The default KVM window presents these images through Vulkan on the host. The legacy Bochs path sends pixels in IPC messages. The paired Virtio grid also lends protected window images for bulk reads. This chapter covers the display protocol and service, the serial console mirror, the compositor, layout and recovery, the memory budget, and the accepted direction for accelerated graphics.
 
 Source: [`shared/protocol/display.odin`](../../shared/protocol/display.odin), [`user/display/`](../../user/display/), [`shared/terminal/display.odin`](../../shared/terminal/display.odin), [`user/compositor/`](../../user/compositor/). See the [display tests](16-testing.md#165-display-and-graphical-scenarios). Decisions: [ADR 024](../design/decisions.md#024--qualify-hardware-by-profile), [HW-10 to HW-14](../design/hardware-profiles.md#graphics-and-display), [ADR 036](../design/decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions), [ADR 039](../design/decisions.md#039--allocate-private-memory-separately-at-launch).
 
@@ -30,7 +30,7 @@ The display service receives **PRESENT (5)** with a value reply and no endpoint 
 | [Output_Batch](../../shared/protocol/bulk.odin) with a read-only offer | Stage up to two windows and trusted cues | 0, empty after releasing the image |
 | Bytes `03 01` on the paired grid only | Commit the pending output | 0, empty after the final fence |
 
-At most **165** RGB triples fit after the rectangle ((512 − 16) / 3), so the Bochs kit sends large areas as fills or as many small tiles. The service rejects the whole request with INVALID, before changing any pixel, if the rectangle is empty or extends beyond the screen, the pixel count is neither 1 nor width × height, or any endpoint offer is attached. Both display backends accept this rectangle format. The Bochs grid adds a frame trailer ([11.4](#114-the-compositor)).
+At most **165** RGB triples fit after the rectangle ((512 − 16) / 3), so the legacy Bochs path sends large areas as fills or as many small tiles. The service rejects the whole request with INVALID, before changing any pixel, if the rectangle is empty or extends beyond the screen, the pixel count is neither 1 nor width × height, or any endpoint offer is attached. Both display backends accept this rectangle format. The Bochs grid adds a frame trailer ([11.4](#114-the-compositor)).
 
 Two related methods exist for set-up:
 
@@ -47,7 +47,7 @@ Ordinary programs cannot reach the display: they receive no display endpoint and
 
 ### Paired scanout
 
-[`make run-mvp-paired`](../guides/getting-started.md#try-the-paired-display-candidate) with persistent storage and [`make run-virtio-grid`](../../tools/virtio_grid.py) with volatile storage both select [ADR 087](../design/decisions.md#087--present-complete-images-through-virtio-gpu-2d) on the trusted Q35 fixture. The scene submits a full background first. It groups ready window changes with trusted header and caret updates in one batch. The paired service and its callers check the two-byte versioned query before drawing. An incompatible query fails. The desktop can request dimensions. Only the scene submits window content.
+[`make run-mvp`](../guides/getting-started.md#choose-a-window) with persistent storage and [`make run-virtio-grid`](../../tools/virtio_grid.py) with volatile storage both select [ADR 087](../design/decisions.md#087--present-complete-images-through-virtio-gpu-2d) on the trusted Q35 fixture. The scene submits a full background first. It groups ready window changes with trusted header and caret updates in one batch. The paired service and its callers check the two-byte versioned query before drawing. An incompatible query fails. The desktop can request dimensions. Only the scene submits window content.
 
 On boot and reset the [paired driver](../../user/display/virtio.odin) checks that output zero is enabled and reports a usable preference. It creates 1920 × 1080 resources even if the host window changes size and checks the layout against each 8 MiB backing. The single-resource diagnostic still validates the reported dimensions directly.
 
@@ -196,7 +196,7 @@ The [paired grid](#bulk-composition) splits the same four images between three o
 
 The [protected memory object diagnostic](04-memory.md#protected-cpu-objects) exercises CPU mappings under [ADR 084](../design/decisions.md#084--use-protected-memory-objects-and-bounded-copies). Under [ADR 085](../design/decisions.md#085--release-each-buffer-after-its-last-use), [each allocation](../../shared/protocol/frame_lease.odin) has a separate lifetime. A source can return to the writer once all reads finish, even if a copied output is still in use. A device scanning directly from the source would have to finish first.
 
-The Bochs kit can expose intermediate tiles. The paired grid uses [protected image reads](#bulk-composition) and builds the next frame on a second resource. The [cadence harness](16-testing.md#measuring-presentation) distinguishes guest completion from a matching window image. Sustained visible 60 Hz remains unverified.
+The legacy Bochs path can expose intermediate tiles. The paired grid uses [protected image reads](#bulk-composition) and builds the next frame on a second resource. The [cadence harness](16-testing.md#measuring-presentation) distinguishes guest completion from a matching window image. Sustained visible 60 Hz remains unverified.
 
 | Decision | Rule |
 |---|---|
@@ -214,7 +214,7 @@ The Bochs kit can expose intermediate tiles. The paired grid uses [protected ima
 |---|---|---|
 | `make run-serial-display` | Q35, Bochs, serial | Console mirroring |
 | `make run-virtio-display` | Q35, Virtio-GPU, serial | Virtio-GPU 2D backend |
-| `make run-mvp-paired` | Q35, KVM by default, Virtio-GPU and keyboard, persistent disk | [Persistent candidate](16-testing.md#persistent-paired-display) |
+| `make run-mvp-paired` | Q35, KVM by default, Virtio-GPU and keyboard, persistent disk | [Persistent paired guest](16-testing.md#persistent-paired-display) |
 | `make run-virtio-grid` | Q35, KVM by default, Virtio-GPU and keyboard, RAM storage | [Paired scanout](#paired-scanout) |
 | `make run-display` | Q35, Bochs, virtio keyboard, no serial | Normal graphical grid |
 | `make run-terminal` | Q35, Bochs, serial | Terminal diagnostic with compositor fault (Ctrl+R) |

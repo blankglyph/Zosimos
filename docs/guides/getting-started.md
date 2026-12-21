@@ -1,45 +1,45 @@
 # Get started with the Zosimos graphical terminal
 
-Zosimos runs in a QEMU window on Linux. Use a scratch workspace and a new folder for the walkthrough. A reset can lose unsaved work and the experimental disk format can change. Choose either starting method below.
+Zosimos boots in a 1920 × 1080 window on an x86-64 Linux desktop. Use a new directory for this walkthrough. A reset can lose unsaved work and the experimental disk format can change.
 
 ## Choose an execution profile
 
-| Profile | From the extracted kit | From source |
+| Host and window | From the extracted kit | From source |
 |---|---|---|
-| KVM with the host CPU model (default) | `python3 run.py` | `make run-mvp` |
-| TCG with the max CPU model | `python3 run.py --accel tcg` | `make run-mvp ACCEL=tcg` |
+| KVM with Vulkan (default) | `python3 run.py` | `make run-mvp` |
+| KVM with GTK | `python3 run.py --frontend gtk` | `make run-mvp FRONTEND=gtk` |
+| TCG with GTK | `python3 run.py --accel tcg` | `make run-mvp ACCEL=tcg` |
 
-KVM needs an x86-64 Linux host with hardware virtualization, QEMU KVM support and access to `/dev/kvm`. If KVM is unavailable the launcher stops. Choose TCG explicitly for software emulation. The same guest image and data disk work in both profiles. Shut down the guest before switching. Look for the profile in the launch terminal and QEMU window title.
+KVM needs hardware virtualization, QEMU KVM support and access to `/dev/kvm`. Use TCG for software emulation if KVM is unavailable. The launcher stops if the chosen configuration cannot start. The same paired Virtio-GPU 2D guest and data disk work with all three choices. Type `shutdown` in the guest and wait for it to exit before switching.
 
-KVM is the target for 60 Hz qualification. TCG is for functional use and regression testing. The default kit uses Bochs and may visibly redraw in stages. The optional paired display candidate uses Virtio-GPU 2D. Neither display has passed the physical 60 Hz check.
+## Choose a window
 
-## Try the paired display candidate
-
-Use `make run-mvp-paired` from source or extract `zosimos-mvp-paired.zip` into a new directory and run `python3 run.py`. Use the same TCG option as above if needed. You need QEMU with GTK and room for an unscaled 1920 × 1080 window. The launcher sets host GL off. The guest builds each image off screen before switching to it.
-
-The candidate uses `.zosimos-mvp-paired/` from source. Set `MVP_PAIRED_FOLDER` for another empty workspace. To build a fresh candidate archive, run `make mvp-paired-image`. The result is `build/zosimos-mvp-paired.zip`. Keep each profile in its own directory and leave the display entry in `mounts.json` intact. To return to Bochs, use `make run-mvp` or reopen your original kit. The two workspaces have independent files.
+- **Vulkan** uses a separate X11 window with QEMU’s D-Bus display and keyboard. Leave room for an unscaled 1920 × 1080 client area. The tested x86-64 presenter needs glibc 2.38 or newer, GLib and GIO, Pixman, Vulkan, XCB with ICCCM and XKB, and xkbcommon with X11 support. The Vulkan driver must support FIFO latest-ready with four images, present ID and wait version 2, calibrated timestamps and display-stage presentation timing. Only the tested KVM and Vulkan configuration passed the 60 Hz software check. Physical delivery and tearing remain unverified.
+- **GTK** uses QEMU’s own GTK window with host GL off. Select it if Vulkan, X11 or the D-Bus display is unavailable. It requires QEMU with GTK support and makes no timing guarantee. The GTK source launch does not compile the Vulkan presenter.
 
 ## Start from the image kit
 
-Use a Linux desktop with Python 3.11 or later, `qemu-system-x86_64` with a graphical display backend and combined x64 OVMF firmware. A split CODE/VARS pair alone will not work with this launcher. From the directory containing the ZIP, extract into a new folder you can write to.
+Use a Linux desktop with Python 3.11 or later, `qemu-system-x86_64` with the selected display backend and combined x64 OVMF firmware. A split CODE/VARS pair alone will not work with this launcher. From the directory containing the ZIP, extract into a new folder you can write to.
 
 ```sh
 kit=$(mktemp -d "$HOME/zosimos-kit.XXXXXX") &&
 python3 -m zipfile -e zosimos-mvp.zip "$kit" &&
-cd "$kit" && python3 run.py
+cd "$kit" && chmod u+x presenter-interactive && python3 run.py
 ```
+
+Python’s ZIP extractor drops the executable bit. The `chmod` command restores it for the presenter. You can also extract with `unzip` and run one of the commands above from the extracted directory. Keep `run.py`, `interactive.py` and `presenter-interactive` together. Use a terminal so that you can see errors and recovery prompts.
 
 If firmware detection fails, point `OVMF` at the combined file, for example `OVMF=/usr/share/edk2/x64/OVMF.4m.fd python3 run.py`. The same override works with Make. Keep `boot.img`, `volume-0.img` and `mounts.json` together. The read-only boot image identifies its writable data disk. Run `python3 run.py` in the same directory again to keep your work. Extract the ZIP into a different empty directory for a fresh start. Never extract over a workspace you want to keep.
 
 ## Start from source
 
-In addition to the VM tools above, install GNU Make, Odin, NASM, LLVM LLD (`ld.lld` and `lld-link`) and mtools (`mformat`, `mmd`, `mcopy`). Odin also needs a working host C toolchain with Clang, `ld` and development libraries to link the package checker. The reference environment uses Odin `dev-2026-12:709b1cf51` and QEMU 11.1.3. From the repository root run
+In addition to the VM tools above, install GNU Make, Odin, NASM, LLVM LLD (`ld.lld` and `lld-link`) and mtools (`mformat`, `mmd`, `mcopy`). Odin also needs a working host C toolchain with Clang, `ld` and development libraries to link the package checker. For a Vulkan launch or a complete kit build, also install `pkg-config`, a C compiler, recent Vulkan headers with the extensions above and the development packages for `gio-unix-2.0`, `pixman-1`, `vulkan`, `xcb-icccm`, `xcb`, `xkbcommon-x11`, `xkbcommon` and `xcb-xkb`. The reference environment uses Odin `dev-2026-12:709b1cf51` and QEMU 11.1.3. From the repository root run
 
 ```sh
 make run-mvp
 ```
 
-The first launch builds the OS and example separately and creates `.zosimos-mvp/`. Subsequent launches preserve the volume and its Downloads folder. This workspace survives `make clean`. For a **fresh workspace** without changing your usual one, run
+The first launch builds the OS and example separately and creates `.zosimos-mvp-paired/`. Subsequent launches preserve the volume and its Downloads folder. This workspace survives `make clean`. For a **fresh workspace** without changing your usual one, run
 
 ```sh
 work=$(mktemp -d "$HOME/zosimos-work.XXXXXX") &&
@@ -49,9 +49,11 @@ make run-mvp MVP_FOLDER="$work"
 
 Use the printed path as `MVP_FOLDER` to return. Only run one VM per workspace. To build a fresh kit, run `make mvp-image`. The archive in `build/zosimos-mvp.zip` includes a new volume with the example package. Your workspace stays private.
 
+Older source workspaces stay separate. Use `make run-mvp-bochs` for an existing `.zosimos-mvp/` Bochs workspace and `make run-mvp-vulkan` for the earlier `.zosimos-mvp-vulkan/` workspace. Keep each original `mounts.json` and disk together. The launcher refuses a workspace for a different guest display.
+
 ## Edit and save
 
-Type in the **QEMU window**. Wait for `zosimos>` and the **Focused** label, then run these commands one at a time. Use a new project name if `demo` already exists and substitute it throughout the walkthrough.
+Focus the **Zosimos window** and release any held keys before typing. Wait for `zosimos>` and the **Focused** label, then run these commands one at a time. Use a new project name if `demo` already exists and substitute it throughout the walkthrough.
 
 ```text
 echo hello
@@ -105,6 +107,8 @@ The editor writes `^` for Ctrl. Use the US keyboard layout. **Ctrl+]** means hol
 
 ## Recovery
 
+In Vulkan mode a window close request reminds you to type `shutdown`. If the presenter exits unexpectedly, the launcher pauses the same VM and tries one replacement window. Refocus it to continue. A further loss prompts in the launching terminal. Press Enter to reconnect. Typing `poweroff` forces the VM off and can lose unsaved work. Reconnection requires QEMU to be running.
+
 | What you see | What to do |
 |---|---|
 | `Input lost - Ctrl+]` or `Waiting - Ctrl+]` | Press **Ctrl+]** to resume or switch. Check the line before submitting it. |
@@ -120,7 +124,7 @@ The paired display can reset once after a graphics failure. If it fails again, t
 
 ## Supported VM and limits
 
-The launcher uses x86-64 Q35 with one virtual CPU, 2 GiB RAM and combined x64 OVMF. The 1920 × 1080 display is Bochs at PCI slot 4 by default or Virtio-GPU 2D at slot 8 in the paired candidate. Both use a 16 MiB Virtio block disk at slot 5, a Virtio keyboard at slot 9 and a read-only UEFI boot drive. Serial, networking, legacy keyboard, PIT and HPET are disabled. Trust the host, firmware, emulated devices and drivers. The VM has no enforced IOMMU isolation. Physical machines are unsupported.
+The launcher uses x86-64 Q35 with one virtual CPU, 2 GiB RAM and combined x64 OVMF. The 1920 × 1080 display is Virtio-GPU 2D at PCI slot 8. The guest uses a 16 MiB Virtio block disk at slot 5, a Virtio keyboard at slot 9 and a read-only UEFI boot drive. Serial, networking, legacy keyboard, PIT and HPET are disabled. Trust the host, firmware, emulated devices and drivers. The VM has no enforced IOMMU isolation. Physical machines are unsupported.
 
 The two-window terminal uses an ASCII grid. There is no mouse interface. Files under `@temporary` disappear on reboot. Local applications currently receive output access only. The prototype displays `v0.1` and uses native ABI 22.
 
@@ -128,4 +132,6 @@ The two-window terminal uses an ASCII grid. There is no mouse interface. Files u
 
 Run `make test-mvp` for TCG or `make test-mvp ACCEL=kvm` for KVM. The headless test boots two fresh copies of the kit, checks the active accelerator, types through the virtual keyboard, compares guest pixels and verifies each saved disk after guest shutdown. It leaves existing workspaces alone.
 
-Use `make test-mvp-paired` for the same checks on the paired candidate plus delayed output, focus, recovery and saved data checks on disposable disks. Add `ACCEL=kvm MVP_WINDOW=1` to run the two acceptance passes with GTK windows. Keep the keyboard idle during those automated runs. They check guest pixels and cannot verify monitor timing.
+Use `make test-mvp-paired` for the same checks plus delayed output, focus, recovery and saved data checks on disposable disks. Add `ACCEL=kvm MVP_WINDOW=1` to run the two acceptance passes with GTK windows. Keep the keyboard idle during those automated runs. They check guest pixels and cannot verify monitor timing.
+
+Use `make test-mvp-vulkan` on a compatible KVM desktop to check the packaged presenter, focus changes, remapping, reconnection and editing through the host keyboard path. Leave the test window focused during typing. These tests use disposable disks.

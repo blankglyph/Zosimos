@@ -8,7 +8,7 @@ import time
 import zipfile
 
 from bundle import BUILD
-from mvp import PAIRED_ARCHIVE, PAIRED_BUILD
+from mvp import ARCHIVE, PAIRED_BUILD
 from mvp_vm import FUNCTIONAL, GPU, add_accel, select_profile
 from storage import GRID_APPS, GRID_DEVICES, prepare
 from test_display import boot, capture, configure_q35, monitor, terminal_grid, verify_accel
@@ -20,7 +20,7 @@ from volume import Volume
 def fixture(display, *, scroll=False):
     # Only replace the specified roles in a disposable boot image. Keep the
     # candidate's kernel, grants, mount identities and original boot image.
-    with tempfile.TemporaryDirectory(dir=BUILD) as tmp, zipfile.ZipFile(PAIRED_ARCHIVE) as kit:
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp, zipfile.ZipFile(ARCHIVE) as kit:
         folder = Path(tmp)
         kit.extractall(folder)
         state = json.loads((folder / "mounts.json").read_text())

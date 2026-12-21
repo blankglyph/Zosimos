@@ -8,7 +8,7 @@ Run the suites one after another from the repository root. They share `build/` a
 
 | Command | Runs | Machine |
 |---|---|---|
-| `make test-mvp` | Seven [profile checks](../../tools/test_profiles.py) and two complete [acceptance runs](18-roadmap-and-limits.md#185-acceptance-test) from fresh extractions of the boot kit | QEMU Q35 |
+| `make test-mvp` | [Profile checks](../../tools/test_profiles.py) and two complete [acceptance runs](18-roadmap-and-limits.md#185-acceptance-test) from fresh extractions of the boot kit | QEMU Q35 |
 | `make test-mvp-paired` | [Persistent paired display](#persistent-paired-display) with the same profile checks and acceptance workflow, then delayed output and lost completions | QEMU Q35 |
 | `make test-store-v2` | The v2 record codec host tests | Host |
 | `make test` | All **301** host tests in 18 packages (starting with `test-store-v2`), then **15** guest scenarios | Host, then QEMU PC |
@@ -179,7 +179,7 @@ The [contention scenario](../../tools/test_contention.py) runs last. Use `make t
 
 ### Persistent paired display
 
-Run `make test-mvp-paired` for the [persistent candidate](../guides/getting-started.md#try-the-paired-display-candidate). The default is headless TCG. Use `make test-mvp-paired ACCEL=kvm MVP_WINDOW=1` for two graphical GTK acceptance runs with host GL off. The [harness](../../tools/test_mvp.py) checks interrupted provisioning, workspace reuse, refusal of a missing disk and rejection of a different display profile without changing either image. Each acceptance run uses a fresh extraction and checks all 16 steps, including guest reboot at 1920 × 1080.
+Run `make test-mvp-paired` for the [persistent paired guest](../guides/getting-started.md#choose-a-window). The default is headless TCG. Use `make test-mvp-paired ACCEL=kvm MVP_WINDOW=1` for two graphical GTK acceptance runs with host GL off. The [harness](../../tools/test_mvp.py) checks interrupted provisioning, workspace reuse, refusal of a missing disk and rejection of a different display profile without changing either image. Each acceptance run uses a fresh extraction and checks all 16 steps, including guest reboot at 1920 × 1080.
 
 The [fault checks](../../tools/test_paired_mvp.py) run headlessly on the requested accelerator. They substitute test programs on disposable boot images. The archive excludes those programs. The lost completion test requires the QEMU trace event `virtio_gpu_cmd_get_display_info` and uses COM1 to observe driver attachment and loss. All input goes through the Virtio keyboard.
 
@@ -191,7 +191,7 @@ These tests cover functional behavior. A QEMU screenshot can show an unacknowled
 
 ### Installed application workload
 
-Use [scrollbench](../../examples/scrollbench/main.odin) to exercise the [persistent candidate](#persistent-paired-display) with an ordinary [local application](../guides/local-applications.md). Both targets reuse `build/zosimos-mvp-paired.zip` and build it only if missing. To select a new candidate explicitly run `make mvp-paired-image` first. The [harness](../../tools/mvp_cadence.py) creates a fresh extraction for each run. It checks the paired profile and launcher, imports the package into Downloads and types the install command. The application gets only `os.output`. Neither the program nor any timing hooks enter the boot image.
+Use [scrollbench](../../examples/scrollbench/main.odin) to exercise the [persistent paired guest](#persistent-paired-display) with an ordinary [local application](../guides/local-applications.md). Both targets reuse `build/zosimos-mvp.zip` and build it only if missing. To select a new candidate explicitly run `make mvp-image` first. The [harness](../../tools/mvp_cadence.py) creates a fresh extraction for each run. It checks the paired profile and launcher, imports the package into Downloads and types the install command. The application gets only `os.output`. Neither the program nor any timing hooks enter the boot image.
 
 | Command | Exercise |
 |---|---|
@@ -286,7 +286,7 @@ make measure-mvp-host HOST_MODE=window MVP_CADENCE_FLAGS="--seconds 60 --millihe
 make measure-mvp-vulkan MVP_CADENCE_FLAGS="--seconds 60 --millihertz 59973"
 ```
 
-The [Vulkan worker](../../tools/present_vulkan.h) needs Vulkan headers and a loader with a driver supporting an XCB surface, BGRA8 transfer, FIFO presentation, coherent upload memory, `VK_KHR_present_id2`, `VK_KHR_present_wait2`, `VK_KHR_calibrated_timestamps` and `VK_EXT_present_timing`. The presenter itself uses GIO Unix, Pixman, XCB and XCB ICCCM. It requests Vulkan 1.3. Unsupported configurations fail the trial. QEMU still uses GL off. Ordinary builds and both kits have no Vulkan dependency.
+The [Vulkan worker](../../tools/present_vulkan.h) needs Vulkan headers and a loader with a driver supporting an XCB surface, BGRA8 transfer, FIFO presentation, coherent upload memory, `VK_KHR_present_id2`, `VK_KHR_present_wait2`, `VK_KHR_calibrated_timestamps` and `VK_EXT_present_timing`. The presenter itself uses GIO Unix, Pixman, XCB and XCB ICCCM. It requests Vulkan 1.3. Unsupported configurations fail the trial. QEMU still uses GL off. The kit builds a separate latest-ready presenter. The GTK source launch needs no Vulkan dependencies.
 
 Inspect `build/installed-<accel>-vulkan-<seconds>s-<millihertz>[-sample].json` and the matching `.present` log. The header (`V`) identifies the requested stage, clock, domain ID, nominal period in nanoseconds and swapchain image count. Match each complete snapshot (`F`) and submission (`S`) with upload release (`R`), host wait return (`W`) and driver feedback (`T`). The worker uses two upload regions, one outstanding presentation and a semaphore per swapchain image. It reuses an upload region only after the transfer fence signals.
 
@@ -312,22 +312,22 @@ Check `peak_outstanding`, `queued_before_prior_wait`, `replaced` and `untimed_id
 
 ### Testing the interactive Vulkan window
 
-Run `make run-mvp-vulkan` from the source tree on a Linux X11 desktop. Use the [latest-ready setup](#testing-bounded-latest-ready-presentation) plus the development packages for `xcb-xkb`, `xkbcommon` and `xkbcommon-x11`. Keep room for an unscaled 1920 × 1080 client area. The [launcher](../../tools/interactive.py) uses KVM by default and keeps its persistent data in `.zosimos-mvp-vulkan`. Set `MVP_VULKAN_FOLDER` for another isolated workspace. The two original launchers and kit archives are unchanged.
+Run `make run-mvp` from the source tree on a Linux X11 desktop. Use the [latest-ready setup](#testing-bounded-latest-ready-presentation) plus the development packages for `xcb-xkb`, `xkbcommon` and `xkbcommon-x11`. Keep room for an unscaled 1920 × 1080 client area. The [launcher](../../tools/mvp_vm.py) defaults to KVM with the [Vulkan presenter](../../tools/interactive.py). Both it and the GTK option use `.zosimos-mvp-paired` unless you change `MVP_FOLDER`. The standalone kit contains the same presenter. See the [window options](../guides/getting-started.md#choose-a-window).
 
 - Click the window to focus it. Use the guest's US key positions, including **Ctrl+Enter** for another terminal, **Ctrl+]** to switch and **Ctrl+C** to stop a command. The [input thread](../../tools/present_input.h) uses physical XKB names and [QEMU keyboard edges](https://www.qemu.org/docs/master/interop/dbus-display.html#org-qemu-display1-keyboard-interface). Host shortcuts remain available. Guest repeat stops on loss of focus. Release keys held across focus changes before pressing them again.
 - Type `shutdown` in the guest to exit safely. A window close request displays that instruction in the title. Guest reboot keeps the presenter. An unmap parks input and a remap redraws the retained image. The guest still owns its recovery prompts. Press F12 only when the guest requests it.
 - If the presenter exits while the VM is running, the launcher pauses QEMU and reconnects once. A further failure leaves the VM paused for an explicit retry in the launching terminal. Keep that terminal open. A forced stop can lose unsaved work. This recovery covers a failed host window while QEMU and its monitor still work. It cannot recover a crashed VM.
 
-Run `make test-mvp-vulkan` for the [disposable interactive workflow](../../tools/test_interactive.py). The tests require libX11 and visible windows. They direct synthetic X11 events solely to a test presenter. The regular presenter ignores these events. The test moves focus to a temporary child, hides and restores the window, kills the presenter while Shift is held, reconnects to the same guest and checks typing, editing, two terminals, cancellation, reboots, shutdown and the saved disk. Guest screenshots check the guest grids. Also review the actual window and physical keyboard by hand before release.
+Run `make test-mvp-vulkan` for the [disposable interactive workflow](../../tools/test_interactive.py). Build the current kit with `make mvp-image` first if an older ZIP is present. The tests require libX11 and visible windows. They direct synthetic X11 events solely to a test presenter. The regular presenter ignores these events. The test moves focus to a temporary child, hides and restores the window, kills the presenter while Shift is held, reconnects to the same guest and checks typing, editing, two terminals, cancellation, reboots, shutdown and the saved disk. Guest screenshots check the guest grids. Also review the actual window and physical keyboard by hand before release.
 
-For the [MVP software check](../design/decisions.md#089--verify-presentation-by-displayed-content), choose the guest first. The [measurement targets](../../tools/mvp.mk) reuse an existing `build/zosimos-mvp-paired.zip` even after guest source changes. To qualify current source, run `make mvp-paired-image` in a clean checkout first. To repeat a frozen comparison, keep the selected ZIP unchanged. Record its SHA-256 and the presenter hash with the report. Check the report's `boot_sha256` against the extracted `boot.img`.
+For the [MVP software check](../design/decisions.md#089--verify-presentation-by-displayed-content), choose the guest first. The [measurement targets](../../tools/mvp.mk) reuse an existing `build/zosimos-mvp.zip` even after guest source changes. To qualify current source, run `make mvp-image` in a clean checkout first. To repeat a frozen comparison, keep the selected ZIP unchanged. The interactive check compares the packaged launcher and presenter against the current build before running the extracted binary. Record the ZIP and presenter hashes with the report. Check the report's `boot_sha256` against the extracted `boot.img`.
 
 Leave the test window focused, visible and unscaled. The commands below assume an output already running at 59.973 Hz. They do not change desktop settings.
 
 ```sh
 make measure-mvp-interactive MVP_CADENCE_FLAGS="--seconds 600 --millihertz 59973 --refresh"
-sha256sum build/zosimos-mvp-paired.zip build/presenter-interactive
-unzip -p build/zosimos-mvp-paired.zip boot.img | sha256sum
+sha256sum build/zosimos-mvp.zip build/presenter-interactive
+unzip -p build/zosimos-mvp.zip boot.img | sha256sum
 python3 tools/refresh.py build/installed-kvm-vulkan-600s-59973-sample-latest-interactive-refresh.json
 ```
 

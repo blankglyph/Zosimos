@@ -1,45 +1,11 @@
 """Private host display connection for the paired workload only."""
-from array import array
 from contextlib import contextmanager, ExitStack
-import json
 import socket
 import subprocess
 
 from bundle import BUILD
 from host_delivery import KeyTransitions, WARM, distribution
-
-DISPLAY = ["-display", "dbus,p2p=on,gl=off", "-qmp", "unix:present-control,server=on,wait=off"]
-
-
-@contextmanager
-def display_monitor(folder):
-    with socket.socket(socket.AF_UNIX) as control:
-        control.settimeout(5)
-        control.connect(str(folder/"present-control"))
-        with control.makefile("rb") as replies:
-            if "QMP" not in json.loads(replies.readline()):
-                raise AssertionError("missing presenter monitor greeting")
-
-            def command(name, fd=None, **args):
-                wire = (json.dumps(dict(execute=name, arguments=args))+"\n").encode()
-                rights = [] if fd is None else [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array("i", [fd]))]
-                if control.sendmsg([wire], rights) != len(wire):
-                    raise AssertionError("short monitor write")
-                while True:
-                    response = json.loads(replies.readline())
-                    if "event" not in response:
-                        if "return" not in response:
-                            raise AssertionError(response)
-                        return
-            command("qmp_capabilities")
-            yield command
-
-
-def attach(folder, peer):
-    # Only the display peer goes to the UI. The launcher owns QMP.
-    with display_monitor(folder) as command:
-        command("getfd", peer.fileno(), fdname="display")
-        command("add_client", protocol="@dbus-display", fdname="display")
+from interactive import DISPLAY, attach
 
 
 @contextmanager

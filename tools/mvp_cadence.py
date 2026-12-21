@@ -14,7 +14,7 @@ import presenter
 from bundle import BUILD
 from cadence import WARM, cpu_seconds, host_trials, idle_cost, line, observer, sampled_content
 from host_delivery import analyze_delivery, set_tracing
-from mvp import PAIRED_ARCHIVE
+from mvp import ARCHIVE
 from mvp_vm import FUNCTIONAL, GRAPHICAL, add_accel, flags, paired_display, select_profile
 from test_display import monitor, terminal_grid, verify_accel
 from test_grid import BANNER, PROMPT, Grid
@@ -292,9 +292,13 @@ def measure(accel, seconds, rate, window, sample, *, mode=None, trial=0, present
     output = BUILD/f"{name}.json"
     output.unlink(missing_ok=True)
     package = PACKAGE.read_bytes()
-    with tempfile.TemporaryDirectory(dir=BUILD) as tmp, zipfile.ZipFile(PAIRED_ARCHIVE) as kit:
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp, zipfile.ZipFile(ARCHIVE) as kit:
         folder = Path(tmp)
-        kit.extractall(folder)
+        if interactive:
+            from test_mvp import extract_kit
+            extract_kit(kit, folder)
+        else:
+            kit.extractall(folder)
         assert paired_display(json.loads((folder/"mounts.json").read_text()))
         assert (folder/"run.py").read_bytes() == Path("tools/mvp_vm.py").read_bytes()
         boot, disk = folder/"boot.img", folder/"volume-0.img"

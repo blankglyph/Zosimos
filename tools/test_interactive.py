@@ -9,13 +9,12 @@ import time
 import zipfile
 
 from bundle import BUILD
-from interactive import machine, status, window
-from mvp import PAIRED_ARCHIVE
-from mvp_vm import GRAPHICAL, add_accel, select_profile
-from presenter import attach
+from interactive import attach, machine, status, window
+from mvp import ARCHIVE, PRESENTER
+from mvp_vm import GRAPHICAL, add_accel, flags, select_profile
 from test_display import monitor, verify_accel
 from test_grid import Grid, BANNER, PROMPT, editor_rows
-from test_mvp import workflow
+from test_mvp import extract_kit, workflow
 from volume import Volume
 
 
@@ -143,8 +142,8 @@ class Interactive(Grid):
 
 
 @contextmanager
-def connected(session, g):
-    with window(test=True) as (ui, peer):
+def connected(session, g, binary):
+    with window(binary, test=True) as (ui, peer):
         session.connect(ui, peer)
         status(ui, "ARMED", 20)
         g.driver = Driver(ui)
@@ -156,7 +155,7 @@ def connected(session, g):
 
 @contextmanager
 def measured_window(folder, g, log):
-    with (BUILD/f"{g.name}.present").open("wb") as records, window(records=records, log=log) as (ui, peer):
+    with (BUILD/f"{g.name}.present").open("wb") as records, window(folder / PRESENTER.name, records=records, log=log) as (ui, peer):
         attach(folder, peer)
         peer.close()
         status(ui, "CONNECTED")
@@ -171,8 +170,8 @@ def measured_window(folder, g, log):
             g.driver.close()
 
 
-def recovery(session, g):
-    with connected(session, g) as ui:
+def recovery(session, g, binary):
+    with connected(session, g, binary) as ui:
         g.driver.verify_window(g.verify("boot"))
         g.edge(True, "shift")
         g.key("a")
@@ -211,7 +210,7 @@ def recovery(session, g):
         ui.kill()
         ui.wait()
         assert not session.finished(ui)
-    with connected(session, g) as ui:
+    with connected(session, g, binary) as ui:
         g.driver.verify_window(g.verify("recovered"))
         g.key("e")
         g.lines[-1] += "e"
@@ -233,14 +232,14 @@ def recovery(session, g):
 
 def exercise(accel):
     events = []
-    with tempfile.TemporaryDirectory(dir=BUILD) as tmp, zipfile.ZipFile(PAIRED_ARCHIVE) as kit:
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp, zipfile.ZipFile(ARCHIVE) as kit:
         folder = Path(tmp)
-        kit.extractall(folder)
+        extract_kit(kit, folder)
         digest = sha256((folder/"boot.img").read_bytes()).digest()
-        with monitor(events=events) as (qmp, execute), machine(folder, accel, qmp) as session:
+        with monitor(events=events) as (qmp, execute), machine(folder, flags(accel, paired=True), qmp) as session:
             g = Interactive(execute, "interactive", single=False)
             verify_accel(execute, accel)
-            expected = recovery(session, g)
+            expected = recovery(session, g, folder / PRESENTER.name)
             assert session.vm.wait(timeout=15) == 0
         assert sha256((folder/"boot.img").read_bytes()).digest() == digest
         saved = Volume(folder/"volume-0.img")

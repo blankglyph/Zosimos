@@ -98,7 +98,7 @@ Follow [Getting started](../guides/getting-started.md) to boot the kit or run `m
 
 ## 18.5 Acceptance test
 
-Run `make test-mvp` for Bochs or [`make test-mvp-paired`](16-testing.md#persistent-paired-display) for the persistent Virtio-GPU candidate. Each runs two fresh passes through the [automated scenario](../../tools/test_mvp.py). Each pass covers all 16 steps in a single run with COM1 disconnected. Use the QEMU keyboard and visible output, the same boot image and data volume throughout, a separately compiled example program and a command that can be made unresponsive.
+Run `make test-mvp` for the persistent Virtio-GPU guest or [`make test-mvp-paired`](16-testing.md#persistent-paired-display) to include fault tests. Each runs two fresh passes through the [automated scenario](../../tools/test_mvp.py). Each pass covers all 16 steps in a single run with COM1 disconnected. Use the QEMU keyboard and visible output, the same boot image and data volume throughout, a separately compiled example program and a command that can be made unresponsive.
 
 1. Boot Zosimos in QEMU.
 2. Reach the graphical `zosimos>` prompt automatically.

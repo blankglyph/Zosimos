@@ -39,7 +39,7 @@ flowchart LR
 
 The [paired timing experiment](../../decisions.md#092--test-pacing-at-the-final-output-switch) leaves the view free to render and tests a bounded wait just before switching a staged image. The normal path submits immediately.
 
-**Presentation.** The [paired grid](../../decisions.md#087--present-complete-images-through-virtio-gpu-2d) groups window damage and trusted decorations into one update. The scene [collects staging and commit asynchronously](../../decisions.md#090--keep-output-staging-and-commit-asynchronous), so it can revoke focus during a delayed read or switch. Staging releases the retained fronts. Acknowledgement requires the fenced transfer, scanout switch and flush. The Bochs kit still writes directly to visible memory.
+**Presentation.** The [paired grid](../../decisions.md#087--present-complete-images-through-virtio-gpu-2d) groups window damage and trusted decorations into one update. The scene [collects staging and commit asynchronously](../../decisions.md#090--keep-output-staging-and-commit-asynchronous), so it can revoke focus during a delayed read or switch. Staging releases the retained fronts. Acknowledgement requires the fenced transfer, scanout switch and flush. The legacy Bochs path still writes directly to visible memory.
 
 **Focus belongs to the compositor.** The compositor hit-tests the visible scene. It starts a fresh input interval only after the display accepts the selected window's frame, so typing cannot reach a window the user cannot see ([ADR 060](../../decisions.md#060--activate-input-after-the-selected-frame)). It draws focus cues itself, so a stalled renderer cannot block switching windows ([ADR 065](../../decisions.md#065--keep-window-control-independent-of-renderer-progress)).
 
