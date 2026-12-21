@@ -6,7 +6,7 @@ Terms as they are used in Zosimos. Where a word has a general meaning, the entry
 |---|---|
 | **ABI** | The binary contract shared by the loader, kernel and programs: addresses, records, syscall numbers and status codes. Currently version 22. See [System calls](07-system-call-reference.md). |
 | **Acceptance (of an offer)** | A server takes the next offer in order. ACCEPT_ENDPOINT copies it. ACCEPT_LOCAL checks an endpoint to the receiver itself without making a copy. |
-| **Acceptance test** | The 16-step scenario that must pass before v0.1.0 is tagged. See [Roadmap](18-roadmap-and-limits.md#185-acceptance-test). |
+| **Acceptance test** | The 16-step graphical workflow verified for v0.1.0. See [Roadmap](18-roadmap-and-limits.md#185-acceptance-test). |
 | **ADR** | Architecture decision record, in [decisions.md](../design/decisions.md). |
 | **Address space** | The page tables and private pages of one task. |
 | **Alias (shell)** | A local name such as `@repo` created with `bind`, holding a directory grant until the shell exits. |
@@ -46,7 +46,7 @@ Terms as they are used in Zosimos. Where a word has a general meaning, the entry
 | **IPC** | Inter-process communication. A client sends a request with CALL or SUBMIT. The server uses RECEIVE and REPLY. |
 | **Launcher** | Init's LAUNCH service, reached through an `os.launcher` endpoint. |
 | **Method** | The 64-bit operation number stored in an endpoint and required in every call through it. |
-| **Milestone (M1–M8)** | The ordered steps toward v0.1.0. |
+| **Milestone (M1–M8)** | The eight stages completed for v0.1.0. |
 | **Mount record** | The `mounts` member of a storage image: volume IDs per PCI slot and per collection. |
 | **NX, W^X** | No-execute pages, and the rule that no page is both writable and executable. |
 | **Offer** | An endpoint listed in a CALL for the server to accept. |

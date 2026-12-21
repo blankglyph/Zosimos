@@ -18,6 +18,7 @@ Quick lookup for numbers, methods, labels and messages. Definitions live in [`sh
 | `USER_END` | `0x40200000` | End of the image, stack and startup window |
 | `PRIVATE_BASE` | `0x40400000` | First address for optional private launch memory |
 | `PRIVATE_MAX_PAGES` | 1,024 | 4 MiB upper bound. START maps only the approved pages. |
+| [`OBJECT_BASE`](../../kernel/memory_object.odin#L8-L15) | `0x41000000` | Twelve 8 MiB slots for protected CPU objects |
 | `DEVICE_BASE` | `0x48000000` | Device register window |
 | `DEVICE_DMA` | `0x48010000` | Eight DMA pages |
 | `DEVICE_INFO` | `0x48020000` | Read-only device information |
@@ -28,6 +29,8 @@ Quick lookup for numbers, methods, labels and messages. Definitions live in [`sh
 | `DISPLAY_LIMIT` | 64 MiB | Display mapping limit |
 | `GPU_BYTES` | 8 or 16 MiB | One or two 8 MiB Virtio-GPU backings |
 | Local APIC (kernel) | `0x30000000` | Supervisor-only, Q35 |
+| `REQUEST_RESULT_OFFSET` | 3,752 | COLLECT result in the buffer page |
+| `WAIT_RESULT_OFFSET` | 3,768 | WAIT_ANY readiness, closure and expiry in the buffer page |
 | `HANDLES_OFFSET` | 3,792 | Handle list in the buffer page |
 | `COMPLETION_OFFSET` | 4,048 | Completion record in the buffer page |
 | `HANDLE_COUNT` | 32 | Slots per task |
@@ -61,6 +64,7 @@ Quick lookup for numbers, methods, labels and messages. Definitions live in [`sh
 | −27 | `UNCERTAIN` | Storage |
 | −28 | `AT_ROOT` | Storage |
 | −29 | `MOVE_UNCERTAIN` | Storage client |
+| −30 | `RESTART_LIMIT` | Storage |
 
 ## System call numbers
 
@@ -86,7 +90,7 @@ Quick lookup for numbers, methods, labels and messages. Definitions live in [`sh
 | 34 | RETIRE_RESERVATION | 35 | TASK_ACCESS |
 | 36 | INSPECT | 37 | TERMINATE |
 | 38 | SUBMIT | 39 | COLLECT |
-| 40 | ACCEPT_LOCAL | | |
+| 40 | ACCEPT_LOCAL | 41 | POWER |
 
 Constants used with them: `SELF` = 1, `FACTORY` = 2, `PORT` = 3, `FRAME_STATS` = 4, `RECEIVE_POLL` = 1, `REPLY_VALUE` = 1, `REPLY_HANDLE` = 2, `FOREVER` = −1, permission flags `X` = 1, `W` = 2, `R` = 4.
 
@@ -107,7 +111,11 @@ Methods are meaningful only for the service that defines them. The same number c
 | Init | STOP_COMMAND | 55 | value | Desktop shells |
 | Init | INIT_LOG | 35 | value | Console or first terminal |
 | Init | SECOND_LOG | 38 | value | Second terminal |
-| Init | INPUT_EXIT, SCENE_EXIT | 36, 37 | value | Desktop supervisor |
+| Init | POWER_METHOD | 0x504f5752 | handle | Main graphical shells |
+| Init | PREPARE_INSTALLED | 0x4c440001 | handle | Main shells on the persistent grid |
+| Init | LOAD_FIRST + slot | 0x4c440010, 0x4c440011 | value | Installed program loader |
+| Init | STAGE_RESOLVE, INSTALL_RESOLVE, UNINSTALL_RESOLVE | 0x53460010, 0x53460011, 0x53460013 | handle | Persistent shell and authorized workers |
+| Init | LIVE_BUILDS | 0x53460012 | value | Home volume provider |
 | Init | CONSOLE_READY | 4 | value | Console during setup (`os.console_setup`) |
 | Init | RESOLVE | 5 | handle | Shell (`os.collections`) |
 | Init | WINDOW_LAUNCH | 9 | handle | Desktop supervisor (`os.launcher`) |
@@ -130,6 +138,9 @@ Methods are meaningful only for the service that defines them. The same number c
 | Terminal session | TERMINAL_INFO | 8 | value | Diagnostic supervisor |
 | Terminal session | SESSION_CONTROL | 11 | value | Desktop supervisor (`session`) |
 | Terminal session | SCREEN_READ | 18 | value | Desktop supervisor and view (`snapshot`) |
+| Terminal session | TERMINAL_CLEAR | 45 | value | Active grid shell |
+| Terminal session | DRAFT_EDIT, DRAFT_ADMIN | 0x44520001, 0x44520002 | value | Editor and owning shell respectively |
+| Terminal session | DRAFT_PENDING | 0x44520003 | value | Init observes readiness during power checks |
 | Terminal session | LINE_EDIT | 19 | value | Shell (`os.terminal.line`), editor and workspace (`line`) |
 | Launching shell | SAVE_AS_METHOD | 0x53617665 | handle | Editor (`save-as`) |
 | Editor | SAVE_AS_LIFETIME | 0x53617666 | value | Launching shell observes closure |
@@ -147,6 +158,8 @@ Methods are meaningful only for the service that defines them. The same number c
 | Input service | Read, status, target | 25, 26, 30 or 32, 33, 34 | value | One terminal session |
 | Diagnostic view | CONTROL | 11 | value | Diagnostic supervisor |
 | Keyboard driver | KEY_EVENT | 20 | value | Input service (`os.keyboard`) |
+| Keyboard driver | KEY_RESET | 22 | value | Input service |
+| Filesystem | QUIESCE | 0x53460016 | handle | Power barrier requested through init |
 | Keyboard driver | KEY_READY | 21 | value | Init (start-up check) |
 | Filesystem | ROOT + *n* | `0x53460000` + *n* | handle | Init (one per collection, *n* = 0–5) |
 | Filesystem | session | from `0x100000001` | handle (collections) or value | The client that opened it |
@@ -161,6 +174,11 @@ Methods are meaningful only for the service that defines them. The same number c
 | `os.document.read.v1` | Launcher via tag 255, after output | [Selected document](08-native-runtime-and-apps.md#opening-a-selected-document) for a declared reader |
 | `os.launcher` | Init | LAUNCH (shell) or WINDOW_LAUNCH (desktop) on init |
 | `os.shell.start` | Init | SHELL_START on this terminal |
+| `os.power` | Init | Request [guest reboot or shutdown](09-init-and-supervision.md#913-responsiveness) |
+| `os.prepare.v1` | Init | Prepare an installed command on the persistent grid |
+| `os.stage.v1`, `os.install.v1`, `os.uninstall.v1` | Init | Resolve the corresponding [personal application grant](../code/storage.md#installation-records) |
+| `builds`, `mapping` | Init → `appload` | Read the selected build and stream its pages to init |
+| `draft` | Shell → editor | Maintain the private recovery copy in this terminal |
 | `os.commands` | Init | Register preparation and obtain a launch ticket for this slot |
 | `os.inspect`, `os.stop` | Init | List and stop managed commands |
 | `cancel` | Init → terminal | Cancel only the matching command in this slot |
@@ -171,7 +189,6 @@ Methods are meaningful only for the service that defines them. The same number c
 | `os.com1_irq` | Init | COM1 Interrupt capability |
 | `os.console_setup` | Init | CONSOLE_READY on init |
 | `diagnostics` | Init | INIT_LOG for the console or first terminal, SECOND_LOG for the second |
-| `input_exit`, `scene_exit` | Init | Retained service exits for the desktop |
 | `os.boot_display` | Init | PRESENT on the display service |
 | `os.display_setup` | Init | DISPLAY_READY on the console |
 | `os.keyboard` | Init | KEY_EVENT on the keyboard driver |
@@ -201,9 +218,9 @@ Methods are meaningful only for the service that defines them. The same number c
 
 | Member | Kind |
 |---|---|
-| `init`, `console`, `display`, `virtio-display`, `shell`, `filesystem`, `block`, `grid`, `grid-view`, `keyboard` | Boot roles, loaded by fixed key |
+| `init`, `console`, `display`, `virtio-display`, `shell`, `filesystem`, `block`, `grid`, `grid-view`, `keyboard`, `appload` | Boot roles, loaded by fixed key |
 | `app.N` | Applications, reachable only through `apps` |
-| `apps` | Application index (format 1) |
+| `apps` | [Application index](09-init-and-supervision.md#96-the-application-index) (format 2 with an action byte per entry) |
 | `mounts` | Volume bindings (storage images) |
 | `font-license.txt` | Font notice |
 | `notices.txt` | Third-party notices (shaping image) |
@@ -214,7 +231,7 @@ Methods are meaningful only for the service that defines them. The same number c
 |---|---|---|
 | `00:04.0` | Bochs display `1234:1111` | Display service |
 | `00:05.0`–`00:07.0` | virtio-blk `1af4:1042`, ICH9 AHCI `8086:2922`, NVMe `1b36:0010` | Block drivers |
-| `00:08.0` | Virtio-GPU `1af4:1050` | Virtio-GPU display service (diagnostic) |
+| `00:08.0` | Virtio-GPU `1af4:1050` | Paired display service or serial GPU diagnostic |
 | `00:09.0` | virtio-input `1af4:1052` | Keyboard driver |
 | other | The virtio boot disk and platform devices | Not assignable |
 

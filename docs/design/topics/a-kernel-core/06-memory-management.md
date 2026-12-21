@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [A · Kernel core](README.md) · Previous: [5 · CPU scheduling](05-cpu-scheduling.md) · Next: [7 · Inter-process communication](07-inter-process-communication.md)
 
-**Status: Partial.** Private address spaces with eager allocation and strong page permissions. The normal image has no demand paging, swap or general shared memory and uses only RAM below 256 MiB. The paired grid uses [protected CPU objects](../../../manual/04-memory.md#protected-cpu-objects) for synchronous handoff.
+**Status: Partial.** Private address spaces with eager allocation and strong page permissions. The normal image has no demand paging, swap or general shared memory and uses only RAM below 256 MiB. The paired grid uses [protected CPU objects](../../../manual/04-memory.md#protected-cpu-objects) for synchronous view updates and [asynchronous output staging](../../../manual/11-graphics-and-display.md#scheduling).
 
 ## Overview
 
@@ -19,17 +19,18 @@ Memory management gives each program its own view of memory. Programs use *virtu
 ```mermaid
 flowchart TB
     n0["0x00000000 · null page<br/>unmapped, so null pointers fault"]:::off
-    k["0x00001000 – 0x3fffffff · kernel identity map<br/>shared by every task, supervisor only"]:::kern
+    k["0x00001000 – 0x3fffffff · kernel mappings<br/>shared by every task, supervisor only"]:::kern
     img["0x40000000 · program image, up to 2,019,328 bytes<br/>read-only, read-execute or read-write"]:::user
     g["0x401ed000 · stack guard page<br/>never mapped"]:::off
     st["0x401ee000 · 64 KiB stack<br/>read-write, no execute"]:::user
     buf["0x401fe000 · private buffer page<br/>IPC messages and result records"]:::user
     su["0x401ff000 · startup page<br/>read-only arguments and grant names"]:::user
     pr["0x40400000 · private launch memory<br/>authorized roles only"]:::opt
+    obj["0x41000000 · protected CPU objects<br/>authorized owners and readers"]:::opt
     dev["0x48000000 · device window<br/>drivers and filesystem providers only"]:::opt
     bun["0x50000000 · boot bundle<br/>init only, read-only"]:::opt
     dis["0x60000000 · display window<br/>display service only"]:::opt
-    n0 ~~~ k ~~~ img ~~~ g ~~~ st ~~~ buf ~~~ su ~~~ pr ~~~ dev ~~~ bun ~~~ dis
+    n0 ~~~ k ~~~ img ~~~ g ~~~ st ~~~ buf ~~~ su ~~~ pr ~~~ obj ~~~ dev ~~~ bun ~~~ dis
     classDef off fill:#eeeeee,color:#000000,stroke:#757575,stroke-dasharray:4 3
     classDef kern fill:#b39ddb,color:#000000,stroke:#5e35b1
     classDef user fill:#90caf9,color:#000000,stroke:#1565c0

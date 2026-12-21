@@ -1,6 +1,6 @@
 # 7 · System call reference
 
-Native ABI **22** has 42 system calls, numbered 0–41. They are deliberately flat: each does one checked operation on capabilities, memory or a device. User-space protocols are built on top of them in Odin (see [Native runtime](08-native-runtime-and-apps.md)).
+Native ABI **22** has 42 standard system calls, numbered 0–41. They are deliberately flat: each does one checked operation on capabilities, memory or a device. User-space protocols are built on top of them in Odin (see [Native runtime](08-native-runtime-and-apps.md)).
 
 Source: [`shared/abi/abi.odin`](../../shared/abi/abi.odin) (numbers and records), [`kernel/syscall.odin`](../../kernel/syscall.odin) (dispatch), [`kernel/capability.odin`](../../kernel/capability.odin), [`kernel/events.odin`](../../kernel/events.odin), [`kernel/device.odin`](../../kernel/device.odin).
 
@@ -16,7 +16,7 @@ Some calls also read or write the caller's [private buffer page](04-memory.md#45
 
 | Region | Read by | Written by |
 |---|---|---|
-| Message (bytes 0–527) | CALL, SUBMIT, REPLY, START (as a startup record), MAP (whole page) | RECEIVE (on delivery), the reply to CALL, COLLECT on reply, ENDPOINT_INFO (`op`) |
+| Message (bytes 0–527) | CALL, SUBMIT, REPLY, START (as a startup record), MAP (whole page) | RECEIVE (on delivery), the reply to CALL, COLLECT on reply, ENDPOINT_INFO and ACCEPT_LOCAL (`op`) |
 | Request result (3752–3767) | — | COLLECT |
 | Wait result (3768–3791) | — | WAIT_ANY |
 | Handle list (3792–4047) | CALL (offers), WAIT_ANY (watch list) | — |
@@ -40,7 +40,7 @@ Some calls also read or write the caller's [private buffer page](04-memory.md#45
 | −11 | `ABANDONED` | REPLY consumed the obligation after caller death or detachment. The server keeps the offered handle. |
 | −12 | `CANCELLED` | A request or its guard was cancelled. Check the disposition. |
 
-`FOREVER` (−1) is the timeout value for an unbounded WAIT_ANY. Services define further negative codes in their own protocols, for example the [storage codes](14-storage.md#143-the-storage-protocol) −20 to −27.
+`FOREVER` (−1) is the timeout value for an unbounded WAIT_ANY. Services define further negative codes in their own protocols, for example the [storage codes](14-storage.md#143-the-storage-protocol) −20 to −30.
 
 ## 7.3 Calls
 
@@ -62,7 +62,7 @@ Some calls also read or write the caller's [private buffer page](04-memory.md#45
 | 3 | `RECEIVE(self, mode = 0)` | Own receive capability (handle 1) | Number of offers (0–8) of the accepted call | DENIED, BUSY (previous call not replied), INVALID (mode > 1), WOULD_BLOCK (mode 1 and nothing pending) |
 | 38 | [`SUBMIT(endpoint, expected, guard = 0)`](../code/abi.md#waitable-requests) | Matching endpoint and reply contract, optional guard endpoint. No offers. | Local request handle | INVALID, DENIED, CLOSED, CANCELLED, BUSY, NO_SPACE |
 | 39 | `COLLECT(request, cancel = 0)` | Local request, cancel 0 or 1 | 0 and separate disposition. Reply restores the message. | INVALID, DENIED, WOULD_BLOCK |
-| 4 | `REPLY(result, transfer = 0)` | An accepted, unreplied call | 0. The caller wakes with `result`, or with the moved handle. | ABANDONED if the accepted caller died or detached. INVALID: no caller, message length > 512, non-zero result with a transfer, handle contract without a handle on success. DENIED: transfer to a value-contract caller, unsuitable or stale transfer, a wait handle sent to its own child. CLOSED: transferring a tombstone. |
+| 4 | `REPLY(result, transfer = 0)` | An accepted, unreplied call | 0. A synchronous caller wakes with `result` or the moved handle. A submitted request saves the reply for COLLECT. | ABANDONED if the accepted caller died or detached. INVALID: no caller, message length > 512, non-zero result with a transfer, handle contract without a handle on success. DENIED: transfer to a value-contract caller, unsuitable or stale transfer, a wait handle sent to its own child. CLOSED: transferring a tombstone. |
 | 40 | `ACCEPT_LOCAL(expected)` | A synchronous call with a live offer to this receiver and reply kind 1 or 2 | 0 and the offered method in `message.op`. Consumes the offer without allocating a handle. | INVALID, NOT_FOUND, DENIED, CLOSED. On failure the offer stays pending. |
 | 22 | `ACCEPT_ENDPOINT(method = 0, expected = 0)` | An accepted call with pending offers | New handle: a copy of the next offer | INVALID: no caller, bad parameters (`expected` > 2, or a method without `expected`). NOT_FOUND: no offers left. DENIED: typed mismatch or unsuitable offer. CLOSED: offer revoked. NO_SPACE. A failure leaves the offer pending. |
 | 27 | `ENDPOINT_INFO(endpoint)` | An endpoint | 1 (`REPLY_VALUE`) or 2 (`REPLY_HANDLE`). Also writes the endpoint's method into `message.op`. | DENIED, CLOSED |
@@ -123,7 +123,9 @@ See [passing capabilities](06-capabilities-and-ipc.md#66-passing-capabilities) f
 | 30 | `REARM_SERIAL(interrupt)` | Interrupt | 0. Clears the pending COM1 event and unmasks IRQ4. | DENIED |
 | 31 | `DEVICE_IRQ(handle = 0)` | With 0: a task that owns an attached device on Q35. With a handle: Device_IRQ. | With 0: a new Device_IRQ handle for the device's MSI or MSI-X vector. With a handle: 0 after clearing the pending flag. | NOT_FOUND (PC profile, no owned device, no MSI capability), BUSY (already acquired), INVALID, NO_SPACE, DENIED |
 
-Any other number returns INVALID.
+### Private build extensions
+
+The [paired grid](../../shared/abi/bulk.odin) also uses BUFFER_INIT, BUFFER_SELF, BUFFER_READ and BUFFER_SUBMIT for [protected CPU images](04-memory.md#protected-cpu-objects). CALL_BUFFER is a flag in the fourth argument of CALL. Only authorized roles can offer or borrow these images. Object probes and presentation traces have separate build flags. The [dispatcher](../../kernel/syscall.odin) returns INVALID for unknown numbers.
 
 ## 7.4 Records shared with the kernel
 
@@ -161,6 +163,8 @@ The boot handoff, the startup record and the system calls share one version numb
 | 18 | DEADLOCK for CALL, WAIT and indefinite child-only WAIT_ANY. No change to call numbers or layouts. |
 | 19 | START takes a private page count in argument four. Startup appends the approved count. |
 | 20 | Task access, inspection and termination. Completion gains Terminated. REPLY handles abandoned calls. |
+| 21 | SUBMIT and COLLECT, request results at offset 3752, cancellation and guarded submission. |
+| 22 | ACCEPT_LOCAL authenticates an offered endpoint to its own receiver. POWER lets init request Q35 power-off or reset. |
 
 See the [migration guide](../guides/abi-migration.md) for earlier ABI changes. The Virtio-GPU grant record has its own version (`GPU_GRANT_VERSION` is 1 for the serial diagnostic and 2 for the paired grid, with version 3 reserved for [optional timing pages](10-devices-and-drivers.md#104-the-virtio-gpu-grant)) so it can change without changing the native ABI.
 

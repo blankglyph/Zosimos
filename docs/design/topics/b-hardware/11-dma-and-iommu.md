@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [B · Hardware](README.md) · Previous: [10 · Device discovery and drivers](10-device-discovery-and-drivers.md) · Next: [12 · Power and thermal](12-power-and-thermal.md)
 
-**Status: Accepted design.** The target requires hardware-enforced DMA isolation. Nothing implements it yet, so DMA-capable drivers are fully trusted in the diagnostic VM.
+**Status: Accepted design.** The target requires hardware-enforced DMA isolation. The [release VM and diagnostic images](../../../manual/10-devices-and-drivers.md#101-the-device-model) trust DMA-capable drivers and devices. Neither has IOMMU enforcement.
 
 ## Overview
 

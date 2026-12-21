@@ -27,6 +27,8 @@ Zosimos handles failure in layers. Each layer names who notices, who decides and
 | A terminal view fails | The desktop retries up to three times, then shows a trusted retry panel in that slot. | The session, its programs and the sibling window |
 | The compositor or input service fails | Init reports the exit. The desktop asks for a replacement, gives views fresh grants, requests complete redraws and requires explicit refocus. | Applications, terminal sessions and drafts |
 | The desktop supervisor fails | Init replaces it. The successor rebuilds the layout from both sessions' records. | Shells, sessions and open windows |
+| The host Vulkan presenter exits | The [launcher](../../../guides/getting-started.md#recovery) pauses the VM and tries one automatic reconnection. A second failure requires a decision in the host terminal. | Guest state, while QEMU and the monitor still work |
+| The paired display driver exits | After a single device reset attempt, another unrecoverable display failure parks input. The last image may still say **Focused**. F12 requires a working display service. | Durable saves on disk |
 | A storage provider fails | Init allows three replacements per provider. Clients must reopen with fresh authority. | Durable revisions and independent volumes. A new RAM instance starts empty. |
 | Power fails during a save | Mount recovers the complete old or new revision, or refuses the volume. | Every acknowledged save |
 | A reply is lost | The caller treats the result as uncertain and reconciles by identity and commit token before retrying. | Correctness: no blind retry |
@@ -76,7 +78,7 @@ sequenceDiagram
 
 - **Editor loss.** The [terminal session](../../decisions.md#079--keep-a-private-recovery-copy-in-each-terminal) keeps one private draft through a stop or crash. Reopen with `edit` in the original context and choose a fresh name to save.
 - **Exhaustion.** After a shared service reaches its limit, the surviving boot devices offer [one rebuild per fresh F12 gesture](../../decisions.md#082--retry-a-stopped-desktop-through-the-boot-devices). A terminal view has a separate per-window retry panel. Driver loss has no such fallback.
-- **Stalled services.** [Lifecycle tests](../../../../tools/test_lifecycle.py) cover missing acceptance and missing replies at boot and shutdown. The [grid tests](../../../../tools/test_grid.py#L2210) also cover late replies.
+- **Stalled services.** [Lifecycle tests](../../../../tools/test_lifecycle.py) cover missing acceptance and missing replies at boot and shutdown. The [grid tests](../../../../tools/test_grid.py#L2215) also cover late replies.
 - **Storage.** [A fourth provider fault](../../../../tools/test_lifecycle.py) retires the role for this boot. Unaffected volumes remain usable. Power commands still require every disk barrier. Only [confirmed retirement of the dedicated temporary provider](../../decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement) permits omission.
 
 ## Missing and open

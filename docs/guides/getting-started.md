@@ -19,15 +19,21 @@ KVM needs hardware virtualization, QEMU KVM support and access to `/dev/kvm`. Us
 
 ## Start from the image kit
 
-Use a Linux desktop with Python 3.11 or later, `qemu-system-x86_64` with the selected display backend and combined x64 OVMF firmware. A split CODE/VARS pair alone will not work with this launcher. From the directory containing the ZIP, extract into a new folder you can write to.
+Download **`zosimos-mvp.zip`** and **`zosimos-mvp.zip.sha256`** from the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) release into the same directory. Use the two files under **Assets**. The source archives contain the code for [building from source](#start-from-source).
+
+Use a Linux desktop with Python 3.11 or later, `qemu-system-x86_64` with the selected display backend and combined x64 OVMF firmware. A split CODE/VARS pair alone will not work with this launcher. In the download directory, check the ZIP and extract it into a new folder. The commands stop if the checksum fails.
 
 ```sh
+sha256sum -c zosimos-mvp.zip.sha256 &&
 kit=$(mktemp -d "$HOME/zosimos-kit.XXXXXX") &&
 python3 -m zipfile -e zosimos-mvp.zip "$kit" &&
-cd "$kit" && chmod u+x presenter-interactive && python3 run.py
+cd "$kit" &&
+chmod u+x presenter-interactive &&
+pwd &&
+python3 run.py
 ```
 
-Python’s ZIP extractor drops the executable bit. The `chmod` command restores it for the presenter. You can also extract with `unzip` and run one of the commands above from the extracted directory. Keep `run.py`, `interactive.py` and `presenter-interactive` together. Use a terminal so that you can see errors and recovery prompts.
+Keep the directory printed by `pwd` to reopen the same workspace. For GTK or TCG, substitute the corresponding [launch command](#choose-an-execution-profile) on the last line. Python’s ZIP extractor drops the executable bit. The `chmod` command restores it for the presenter. You can also extract with `unzip` and run one of the commands above from the extracted directory. Keep `run.py`, `interactive.py` and `presenter-interactive` together. Use a terminal so that you can see errors and recovery prompts.
 
 If firmware detection fails, point `OVMF` at the combined file, for example `OVMF=/usr/share/edk2/x64/OVMF.4m.fd python3 run.py`. The same override works with Make. Keep `boot.img`, `volume-0.img` and `mounts.json` together. The read-only boot image identifies its writable data disk. Run `python3 run.py` in the same directory again to keep your work. Extract the ZIP into a different empty directory for a fresh start. Never extract over a workspace you want to keep.
 
@@ -47,7 +53,7 @@ printf 'Workspace saved in %s\n' "$work" &&
 make run-mvp MVP_FOLDER="$work"
 ```
 
-Use the printed path as `MVP_FOLDER` to return. Only run one VM per workspace. To build a fresh kit, run `make mvp-image`. The archive in `build/zosimos-mvp.zip` includes a new volume with the example package. Your workspace stays private.
+Use the printed path as `MVP_FOLDER` to return. Only run one VM per workspace. To build a fresh kit, run `make mvp-image`. The archive in `build/zosimos-mvp.zip` includes a new volume with the example package. Your workspace stays private. Each build creates a new disk identity. The published checksum applies only to the downloaded ZIP.
 
 Older source workspaces stay separate. Use `make run-mvp-bochs` for an existing `.zosimos-mvp/` Bochs workspace and `make run-mvp-vulkan` for the earlier `.zosimos-mvp-vulkan/` workspace. Keep each original `mounts.json` and disk together. The launcher refuses a workspace for a different guest display.
 
@@ -130,7 +136,7 @@ The two-window terminal uses an ASCII grid. There is no mouse interface. Files u
 
 ## Check a source build
 
-Run `make test-mvp` for TCG or `make test-mvp ACCEL=kvm` for KVM. The headless test boots two fresh copies of the kit, checks the active accelerator, types through the virtual keyboard, compares guest pixels and verifies each saved disk after guest shutdown. It leaves existing workspaces alone.
+Both `make test-mvp` and `make test-mvp-paired` build the full kit, so even headless runs need the presenter build dependencies listed above. Run `make test-mvp` for TCG or `make test-mvp ACCEL=kvm` for KVM. The headless test boots two fresh copies of the kit, checks the active accelerator, types through the virtual keyboard, compares guest pixels and verifies each saved disk after guest shutdown. It leaves existing workspaces alone.
 
 Use `make test-mvp-paired` for the same checks plus delayed output, focus, recovery and saved data checks on disposable disks. Add `ACCEL=kvm MVP_WINDOW=1` to run the two acceptance passes with GTK windows. Keep the keyboard idle during those automated runs. They check guest pixels and cannot verify monitor timing.
 

@@ -4,9 +4,9 @@ A handle identifies a slot and generation in one task's capability table. The ke
 
 ## [kernel/syscall.odin](../../kernel/syscall.odin)
 
-### [`syscall`](../../kernel/syscall.odin#L200)
+### [`syscall`](../../kernel/syscall.odin#L223)
 
-Decodes a user request from a saved `Frame`. The assembly wrapper puts the request number in `RAX` and the four arguments in `RDI`, `RSI`, `RDX` and `RCX`. [Lines 201–203](../../kernel/syscall.odin#L201-L203) call them `a` through `d` and look up `a` as a potential handle. Some operations use it as a plain value instead.
+Decodes a user request from a saved `Frame`. The assembly wrapper puts the request number in `RAX` and the four arguments in `RDI`, `RSI`, `RDX` and `RCX`. [Lines 224–226](../../kernel/syscall.odin#L224-L226) call them `a` through `d` and look up `a` as a potential handle. Some operations use it as a plain value instead.
 
 ```odin
 f := &task.frame
@@ -14,30 +14,50 @@ a, b, c, d := f.rdi, f.rsi, f.rdx, f.rcx
 cap := lookup(task, a)
 ```
 
-**[Lines 178–195](../../kernel/syscall.odin#L178-L195)** handle version, exit, messaging, creation, waiting and [capability operations](../../kernel/capability.odin). `SYS_EXIT` never comes back. For calls that block, `trap` records a temporary result and `wake` supplies the final one later.
+The [first cases](../../kernel/syscall.odin#L227-L256) cover the ABI version, guest power, device attachment, endpoint creation, interrupts and endpoint inspection.
+
+**[Lines 257–292](../../kernel/syscall.odin#L257-L292)** handle exit, messaging, creation, waiting and [capability operations](../../kernel/capability.odin). `SYS_EXIT` never comes back. SUBMIT and COLLECT split a [waitable request](abi.md#waitable-requests) into submission and retrieval. For calls that block, `trap` records a temporary result and `wake` supplies the final one later.
 
 ```odin
-switch f.rax {
-case abi.SYS_VERSION: return abi.VERSION
 case abi.SYS_EXIT: finish(task, abi.Completion{kind=.Exited, exit_code=int(a)})
+case abi.SYS_SUBMIT: return submit(task, a, b, c)
+case abi.SYS_COLLECT: return collect_request(task, a, b)
 case abi.SYS_CALL:
 	if b > abi.MAX_OFFERS { return abi.INVALID }
+	when abi.BULK {
+		if d == abi.CALL_BUFFER {
+			o := owned_buffer(&task.space)
+			if b != 0 || c != abi.REPLY_VALUE || o == nil { return abi.DENIED }
+			if !o.mappings[0].write { return abi.BUSY }
+		}
+	}
 	return call(task, a, handle_list(task)[:b], c)
 case abi.SYS_STARTUP_HANDLE: return startup_handle(task, a)
 case abi.SYS_RECEIVE: return receive(task, cap, b)
 case abi.SYS_REPLY: return reply(task, int(a), b)
 case abi.SYS_CREATE: return create(task, cap)
+case abi.SYS_CREATE_RESERVED:
+	if b == 0 { return abi.INVALID }
+	return create(task, cap, b, c)
+case abi.SYS_RETIRE_RESERVATION: return retire_reservation(cap, b)
+case abi.SYS_TASK_ACCESS: return task_access(task, cap, b)
+case abi.SYS_INSPECT: return inspect_task(cap)
+case abi.SYS_TERMINATE:
+	if rc := can_terminate(task, cap); rc != 0 { return rc }
+	retire_task(cap.target, abi.Completion{kind=.Terminated})
+	return 0
 case abi.SYS_MAKE_WAIT: return make_wait(task, a)
 case abi.SYS_WAIT: return wait_child(task, a)
 case abi.SYS_CLOSE: return close_handle(task, a)
 case abi.SYS_DUPLICATE: return duplicate(task, resolve(task, a))
 case abi.SYS_MINT_ENDPOINT: return mint_endpoint(task, cap, b, c)
 case abi.SYS_ACCEPT_ENDPOINT: return accept_endpoint(task, a, b)
+case abi.SYS_ACCEPT_LOCAL: return accept_local(task, a, &message(task).op)
 case abi.SYS_REVOKE_DESCENDANTS: return revoke_descendants(task, a, tasks[:])
 case abi.SYS_REVOKE: return revoke(task, cap, b, tasks[:])
 ```
 
-**[Lines 196–204](../../kernel/syscall.odin#L196-L204)** require a control handle to a child still in `.Building`. MAP validates the image address and copies a full page from the parent's buffer.
+**[Lines 293–301](../../kernel/syscall.odin#L293-L301)** require a control handle to a child still in `.Building`. MAP validates the image address and copies a full page from the parent's buffer.
 
 ```odin
 case abi.SYS_MAP, abi.SYS_GRANT_COPY, abi.SYS_GRANT, abi.SYS_GRANT_WITH_REPLY_CAP, abi.SYS_START, abi.SYS_ABORT:
@@ -46,12 +66,12 @@ case abi.SYS_MAP, abi.SYS_GRANT_COPY, abi.SYS_GRANT, abi.SYS_GRANT_WITH_REPLY_CA
 	switch f.rax {
 	case abi.SYS_MAP:
 		if b >= abi.IMAGE_LIMIT || b < abi.USER_BASE || b%abi.PAGE != 0 { return abi.INVALID }
-		if free_count == 0 { return abi.NO_SPACE }
+		if available_frames(&child.space) == 0 { return abi.NO_SPACE }
 		if !map_page(&child.space, b, c, buffer(task), abi.PAGE) { return abi.INVALID }
 		return 0
 ```
 
-**[GRANT and START](../../kernel/syscall.odin#L259-L266)** operate on the building child. GRANT looks up the source in the parent’s table. START interprets the same buffer as `Startup`, treats nonzero `c` as essential and restricts a nonzero private page count `d` to init.
+**[GRANT and START](../../kernel/syscall.odin#L302-L309)** operate on the building child. GRANT looks up the source in the parent’s table. START interprets the same buffer as `Startup`, treats nonzero `c` as essential and restricts a nonzero private page count `d` to init.
 
 ```odin
 case abi.SYS_GRANT, abi.SYS_GRANT_WITH_REPLY_CAP:
@@ -64,7 +84,7 @@ case abi.SYS_START:
 	return prepare(child, b, start, c != 0, d)
 ```
 
-**[Lines 267–268](../../kernel/syscall.odin#L267-L268)** handle ABORT. The kernel tears down the partial space, clears the task and consumes its handle.
+**[Lines 310–312](../../kernel/syscall.odin#L310-L312)** handle ABORT. The kernel tears down the partial space, clears the task and consumes its handle.
 
 ```odin
 case abi.SYS_ABORT:
@@ -72,7 +92,7 @@ case abi.SYS_ABORT:
 }
 ```
 
-**[Lines 215–222](../../kernel/syscall.odin#L215-L222)** limit port I/O to a `.Port` capability and offsets 0 through 7 from COM1. OUT uses the low byte of `c`. SLEEP_TICK changes the task state so dispatch skips it until a tick.
+**[Lines 313–321](../../kernel/syscall.odin#L313-L321)** limit port I/O to a `.Port` capability and offsets 0 through 7 from COM1. OUT uses the low byte of `c`. SLEEP_TICK changes the task state so dispatch skips it until a tick.
 
 ```odin
 case abi.SYS_IN, abi.SYS_OUT:
@@ -86,7 +106,7 @@ case abi.SYS_SLEEP_TICK:
 	return 0
 ```
 
-**[Lines 252–254](../../kernel/syscall.odin#L252-L254)** dispatch clock reads and route waits and readiness publication to the [event implementation](../../kernel/events.odin). See the [wait contract](abi.md#waitable-events).
+**[Lines 322–324](../../kernel/syscall.odin#L322-L324)** dispatch clock reads and route waits and readiness publication to the [event implementation](../../kernel/events.odin). See the [wait contract](abi.md#waitable-events).
 
 ```odin
 case abi.SYS_WAIT_ANY: return wait_handles(task, a, int(b), c, d, monotonic_ns())
@@ -94,15 +114,16 @@ case abi.SYS_MONOTONIC_NS: return monotonic_ns()
 case abi.SYS_SET_READY: return set_ready(task, cap, b, c)
 ```
 
-**[The statistics call](../../kernel/syscall.odin#L255)** returns the number of exhausted turns for selector zero. A separate frame statistics grant permits reading the free-frame count. Other statistics requests give `DENIED` and unknown syscall numbers give `INVALID`.
+**[The statistics call](../../kernel/syscall.odin#L325)** returns the number of exhausted turns for selector zero. A separate frame statistics grant permits reading the free-frame count. In memory tests, init can also query unreserved capacity with its factory handle. Other statistics requests give `DENIED`. The [end of the dispatcher](../../kernel/syscall.odin#L333-L359) handles optional tracing, bulk buffers and object tests before rejecting unknown numbers.
 
 ```odin
 case abi.SYS_STATS:
+	when MEMORY_TEST {
+		if task == &tasks[0] && cap.kind == .Factory { return free_count-held_frames }
+	}
 	if a == 0 { return task.preemptions }
 	if cap.kind == .Frame_Stats { return free_count }
 	return abi.DENIED
-}
-return abi.INVALID
 ```
 
 [`handle_at`](../../kernel/syscall.odin#L7) combines the generation with the slot. [`resolve`](../../kernel/syscall.odin#L11) checks both and returns a pointer to the table entry. Deriving an endpoint from this stable address lets the kernel [track copies across tasks](abi.md#capability-lifetime-and-revocation).
@@ -137,7 +158,7 @@ empty_slot :: proc "contextless" (task: ^Task, for_wait := false) -> int {
 
 The search returns `NO_SPACE` when full. It only inspects the table, so a successful check does not itself install a capability.
 
-### [`buffer`](../../kernel/syscall.odin#L32)
+### [`buffer`](../../kernel/syscall.odin#L33)
 
 Returns the physical frame base for `abi.BUFFER` in one task's private address space. Two tasks both use virtual address `0x401fe000`, usually backed by different frames. The shared identity map lets the kernel access either frame while keeping the current page tables active.
 
@@ -147,7 +168,7 @@ buffer :: proc "contextless" (task: ^Task) -> u64 {
 }
 ```
 
-### [`message`](../../kernel/syscall.odin#L36)
+### [`message`](../../kernel/syscall.odin#L37)
 
 Views the first 528 bytes of the task's buffer as an `abi.Message` through the identity mapping. This cast does no copying. Assignments through the returned pointer change that task's message page. MAP and START interpret the underlying 4 KiB page differently.
 
@@ -157,16 +178,17 @@ message :: proc "contextless" (task: ^Task) -> ^abi.Message {
 }
 ```
 
-### [`call`](../../kernel/syscall.odin#L52)
+### [`call`](../../kernel/syscall.odin#L60)
 
-Starts a synchronous request to the target of an endpoint. [Offer validation](../../kernel/syscall.odin#L53-L60) rejects closed handles and checks the reply contract and all offered sources before blocking. The client stays blocked until a reply, peer failure or revocation of a queued call supplies the result.
+Starts a synchronous request to the target of an endpoint. [Offer validation](../../kernel/syscall.odin#L61-L68) rejects closed handles and checks the reply contract and all offered sources before blocking. The client stays blocked until a reply, peer failure or revocation of a queued call supplies the result.
 
-**[Lines 61–72](../../kernel/syscall.odin#L61-L72)** require the endpoint's allowed operation to match the message and the payload to fit in 512 bytes. The grant determines whether the caller needs space for a returned capability. Even method zero is valid. A full table only prevents calls requiring a slot. Check for a [circular wait](abi.md#circular-waits) after checking capacity but before reserving the slot or publishing offers.
+**[Lines 69–81](../../kernel/syscall.odin#L69-L81)** require the endpoint's allowed operation to match the message and the payload to fit in 512 bytes. The grant determines whether the caller needs space for a returned capability. Even method zero is valid. An outstanding waitable request to the same server causes `BUSY`. A full table only prevents calls requiring a slot. Check for a [circular wait](abi.md#circular-waits) after checking capacity but before reserving the slot or publishing offers.
 
 ```odin
 msg := message(task)
 if cap.kind != .Endpoint || cap.target == task || cap.op != msg.op { return abi.DENIED }
 if msg.length > len(msg.bytes) { return abi.INVALID }
+if task.request.peer == cap.target { return abi.BUSY }
 // A blocked, single-threaded client cannot reuse this slot. Check before
 // delivery so the service can commit work knowing its reply will fit.
 slot := 0
@@ -178,7 +200,7 @@ if would_deadlock(task, cap.target) { return abi.DEADLOCK }
 task.reply_slot = slot
 ```
 
-**[Lines 73–81](../../kernel/syscall.odin#L73-L81)** set `.Calling` and remember the server in `peer`. Deliver immediately to a receiver already waiting. Only a validated call that must queue takes a ticket.
+**[Lines 82–90](../../kernel/syscall.odin#L82-L90)** set `.Calling` and remember the server in `peer`. Deliver immediately to a receiver already waiting. Only a validated call that must queue takes a ticket.
 
 ```odin
 task.call_slot = abi.slot_of(handle)
@@ -192,22 +214,22 @@ if cap.target.state == .Receiving {
 }
 ```
 
-**[Line 82](../../kernel/syscall.odin#L82)** returns zero to the kernel dispatcher. The task cannot see that provisional value while blocked. `reply` or `finish` will replace it through `wake`.
+**[Line 91](../../kernel/syscall.odin#L91)** returns zero to the kernel dispatcher. The task cannot see that provisional value while blocked. `reply` or `finish` will replace it through `wake`.
 
 ```odin
 return 0
 ```
 
-### [`receive`](../../kernel/syscall.odin#L85)
+### [`receive`](../../kernel/syscall.odin#L94)
 
-Accepts one request on the server's own receive capability. A wrong capability returns DENIED. An outstanding caller returns BUSY so a second request cannot overwrite the first reply destination.
+Accepts one request on the server's own receive capability. A wrong capability returns DENIED. An outstanding reply returns BUSY, even if its client has gone away. The server must issue REPLY to clear that obligation.
 
-In either mode [`pending_client`](../../kernel/events.odin#L40) selects the lowest nonzero ticket among clients still queued for this server. WAIT_ANY and handoff eligibility use the same scan without consuming the ticket. When no caller remains, polling returns immediately so the server can continue watching other events. Only blocking mode parks the server.
+In either mode [`pending_client`](../../kernel/events.odin#L49) selects the lowest nonzero ticket among clients still queued for this server. WAIT_ANY and handoff eligibility use the same scan without consuming the ticket. When no caller remains, polling returns immediately so the server can continue watching other events. Only blocking mode parks the server.
 
 ```odin
 receive :: proc "contextless" (task: ^Task, cap: Cap, mode: u64 = 0) -> int {
 	if cap.kind != .Receive { return abi.DENIED }
-	if task.caller != nil { return abi.BUSY }
+	if task.caller != nil || task.abandoned { return abi.BUSY }
 	if mode > abi.RECEIVE_POLL { return abi.INVALID }
 	if client := pending_client(task, tasks[:]); client != nil { return deliver(task, client) }
 	// An observed caller may have lost its endpoint since WAIT_ANY.
@@ -217,12 +239,19 @@ receive :: proc "contextless" (task: ^Task, cap: Cap, mode: u64 = 0) -> int {
 }
 ```
 
-### [`deliver`](../../kernel/syscall.odin#L44)
+### [`deliver`](../../kernel/syscall.odin#L45)
 
 Copies a pending request into the server, clears its queue ticket, records which client may receive its reply and wakes the server with the number of offered endpoints.
 
 ```odin
 deliver :: proc "contextless" (server, client: ^Task) -> int {
+	if client.request.peer == server {
+		message(server)^ = client.request.message
+		client.request.ticket = 0
+		server.caller = client
+		wake(server, 0)
+		return 0
+	}
 	message(server)^ = message(client)^
 	client.call_ticket = 0
 	server.caller = client
@@ -231,74 +260,102 @@ deliver :: proc "contextless" (server, client: ^Task) -> int {
 }
 ```
 
-`message(server)^ = message(client)^` copies the complete fixed-size structure between private pages. Only `length` bytes of payload are meaningful. `server.caller` survives the wake, while the client remains `.Calling` until the server replies. Both arrival orders use this same helper.
+`message(server)^ = message(client)^` copies the complete fixed-size structure between private pages. Only `length` bytes of payload are meaningful. A synchronous client remains `.Calling` while the server works. For SUBMIT, the first branch reads the saved request, clears its separate ticket and reports zero offers. The submitting client can keep running.
 
-### [`reply`](../../kernel/syscall.odin#L96)
+### [`reply`](../../kernel/syscall.odin#L105)
 
 Completes exactly one accepted call. The server gets zero for a successful reply. Its client gets either the supplied result or a transferred handle.
 
-**[Lines 97–100](../../kernel/syscall.odin#L97-L100)** require an outstanding caller and an in-range reply length. An ordinary reply returns the supplied result. Either type of endpoint can reply with a negative service error.
+**[Lines 106–116](../../kernel/syscall.odin#L106-L116)** consume an abandoned reply with `ABANDONED` before any handle moves. Otherwise they require an outstanding caller and an in-range reply length. An ordinary reply returns the supplied result. Either type of endpoint can reply with a negative service error.
 
 ```odin
+if task.abandoned {
+	when abi.BULK { release_reader(task) }
+	task.abandoned = false
+	return abi.ABANDONED
+}
 client := task.caller
 if client == nil { return abi.INVALID }
 if message(task).length > len(message(task).bytes) { return abi.INVALID }
+async := client.request.peer == task
+slot := client.request.reply_slot if async else client.reply_slot
 value := result
 ```
 
-**[Lines 101–109](../../kernel/syscall.odin#L101-L109)** check the contract before changing either table. A capability reply moves an endpoint or wait handle with result zero. A nonnegative result on its own cannot stand in for a handle. The server can correct a rejected reply.
+**[Lines 117–125](../../kernel/syscall.odin#L117-L125)** check the contract before changing either table. A capability reply moves an endpoint or wait handle with result zero. A nonnegative result on its own cannot stand in for a handle. The server can correct a rejected reply.
 
 ```odin
 if transfer != 0 {
-	if client.reply_slot == 0 { return abi.DENIED }
+	if slot == 0 { return abi.DENIED }
 	if result != 0 { return abi.INVALID }
-	value = move_reply(task, client, transfer, tasks[:])
+	value = move_reply(task, client, transfer, tasks[:], slot)
 	if value < 0 { return value }
-} else if client.reply_slot != 0 && result >= 0 {
+} else if slot != 0 && result >= 0 {
 	// A successful capability reply must actually supply the handle.
 	return abi.INVALID
 }
 ```
 
-**[Lines 110–113](../../kernel/syscall.odin#L110-L113)** copy the reply message, clear `caller` and wake the client with the selected value. Validation failures return before consuming the outstanding reply.
+**[Lines 126–134](../../kernel/syscall.odin#L126-L134)** clear `caller`. A synchronous reply copies the message and wakes the client. A waitable reply saves the message and value in the request and marks it `.Replied` for COLLECT. Validation failures return before consuming the outstanding reply.
 
 ```odin
-message(client)^ = message(task)^
 task.caller = nil
+if async {
+	client.request.message = message(task)^
+	finish_request(&client.request, .Replied, value)
+	return 0
+}
+message(client)^ = message(task)^
 wake(client, value)
 return 0
 ```
 
-### [`create`](../../kernel/syscall.odin#L116)
+### [`create`](../../kernel/syscall.odin#L137)
 
-Reserves a suspended child for a caller holding `.Factory`. It first finds a free handle in the parent's table and a `.Free` task, then asks `new_space` for four private page-table frames.
+Reserves a suspended child for a caller holding `.Factory`. `admit` selects a task slot and checks capacity. A nonzero key also reserves a handle slot and frame budget for repeat launches. `new_space` then allocates the four private page-table frames.
 
 ```odin
-create :: proc "contextless" (task: ^Task, cap: Cap) -> int {
+create :: proc "contextless" (task: ^Task, cap: Cap, key: u64 = 0, pages: u64 = 0) -> int {
 	if cap.kind != .Factory { return abi.DENIED }
-	slot := empty_slot(task)
+	index := admit(tasks[:], reservations[:], key, pages, free_count-held_frames)
+	if index < 0 { return index }
+	child := &tasks[index]
+	r := &reservations[index]
+	// Starting an ordinary child also needs a fresh generation for
+	// converting its control handle to the unique exit wait in place.
+	slot := empty_slot(task, for_wait=true)
+	if r.key != 0 { slot = r.slot }
 	if slot < 0 { return slot }
-	for &child in tasks {
-		if child.state != .Free { continue }
-		if !new_space(&child.space, false) { return abi.NO_SPACE }
-		child.state = .Building
-		task.caps[slot] = Cap{kind=.Control, target=&child}
-		return handle_at(task, u64(slot))
+	if key != 0 {
+		if task.caps[slot].kind != .Empty || task.generations[slot] >= MAX_GENERATION { return abi.NO_SPACE }
+		if r.key == 0 {
+			r^ = {key=key, limit=int(pages), held=int(pages), slot=slot}
+			held_frames += r.held
+			reserved_slots |= u64(1) << uint(slot)
+		}
+		child.space.reservation = r
 	}
-	return abi.NO_SPACE
+	if !new_space(&child.space, false) { return abi.NO_SPACE }
+	child.state = .Building
+	task.caps[slot] = Cap{kind=.Control, target=child}
+	return handle_at(task, u64(slot))
 }
 ```
 
 Only a successful allocation changes the child to `.Building` and installs `.Control` in the parent. The positive result is that handle. The child cannot run until START. Missing authority gives `DENIED`. Exhausted handles, tasks or frames give `NO_SPACE`.
 
-### [`grant`](../../kernel/syscall.odin#L140)
+### [`grant`](../../kernel/syscall.odin#L163)
 
 Installs one capability in a building child. The dispatcher has already checked the control handle. The `slot` belongs to the child and `source` came from the parent.
 
-**[Lines 123–133](../../kernel/syscall.odin#L123-L133)** check the child slot. Port delegation and frame statistics use a plain grant with a zero argument.
+**[Lines 164–178](../../kernel/syscall.odin#L164-L178)** check the child slot. A plain grant from `.Delegate_Port` gives port access for operation zero or the serial interrupt for operation four. Frame statistics use operation zero.
 
 ```odin
 if !grant_slot_available(child, slot) { return abi.INVALID }
+if !reply_cap && source.kind == .Delegate_Port && op == 4 {
+	child.caps[slot].kind = .Interrupt
+	return 0
+}
 if !reply_cap && op == 0 {
 	if source.kind == .Delegate_Port {
 		child.caps[slot].kind = .Port
@@ -311,7 +368,7 @@ if !reply_cap && op == 0 {
 }
 ```
 
-**[Lines 134–137](../../kernel/syscall.odin#L134-L137)** accept a receive or control source for a live service. An endpoint grant stores the method unchanged and records the reply contract.
+**[Lines 179–182](../../kernel/syscall.odin#L179-L182)** accept a receive or control source for a live service. An endpoint grant stores the method unchanged and records the reply contract.
 
 ```odin
 if source.kind != .Receive && source.kind != .Control { return abi.DENIED }
@@ -320,7 +377,7 @@ child.caps[slot] = Cap{kind=.Endpoint, target=source.target, op=op, reply_cap=re
 return 0
 ```
 
-### [`make_wait`](../../kernel/syscall.odin#L162)
+### [`make_wait`](../../kernel/syscall.odin#L185)
 
 Consumes an ordinary child’s control handle and returns a fresh wait handle in the same slot. A service can perform this step before replying. A retained exit status is still collectable. The conversion rejects essential or unfinished children.
 
@@ -339,7 +396,7 @@ make_wait :: proc "contextless" (task: ^Task, handle: u64) -> int {
 }
 ```
 
-### [`completion_slot`](../../kernel/syscall.odin#L175)
+### [`completion_slot`](../../kernel/syscall.odin#L198)
 
 Access the last 48 bytes of the waiter’s buffer through its kernel mapping. WAIT can return a full [completion](abi.md#structured-process-completion) without disturbing a pending IPC message.
 
@@ -349,9 +406,9 @@ completion_slot :: proc "contextless" (task: ^Task) -> ^abi.Completion {
 }
 ```
 
-### [`wait_child`](../../kernel/syscall.odin#L179)
+### [`wait_child`](../../kernel/syscall.odin#L202)
 
-Collects one ordinary child's exit result. `.Wait` is single-use. **[Lines 180–189](../../kernel/syscall.odin#L180-L189)** check the handle type and reject a circular wait before clearing the slot. DEADLOCK leaves the same wait handle usable. Both failure paths clear the completion record.
+Collects one ordinary child's exit result. `.Wait` is single-use. **[Lines 203–212](../../kernel/syscall.odin#L203-L212)** check the handle type and reject a circular wait before clearing the slot. DEADLOCK leaves the same wait handle usable. Both failure paths clear the completion record.
 
 ```odin
 cap := lookup(task, handle)
@@ -366,7 +423,7 @@ if would_deadlock(task, cap.target) {
 clear_handle(task, abi.slot_of(handle))
 ```
 
-**[Lines 190–194](../../kernel/syscall.odin#L190-L194)** handle a child that finished first. Copy its completion into the waiter’s page, free the task slot and return zero for a successful wait.
+**[Lines 213–217](../../kernel/syscall.odin#L213-L217)** handle a child that finished first. Copy its completion into the waiter’s page, free the task slot and return zero for a successful wait.
 
 ```odin
 if cap.target.state == .Exited {
@@ -376,7 +433,7 @@ if cap.target.state == .Exited {
 }
 ```
 
-**[Lines 201–203](../../kernel/syscall.odin#L201-L203)** handle a caller that arrived first. Set `.Waiting` and point `peer` at the child. The returned zero is provisional. `notify_exit` copies the completion to the same place as the immediate path and wakes the waiting task with zero.
+**[Lines 218–220](../../kernel/syscall.odin#L218-L220)** handle a caller that arrived first. Set `.Waiting` and point `peer` at the child. The returned zero is provisional. `notify_exit` copies the completion to the same place as the immediate path and wakes the waiting task with zero.
 
 ```odin
 task.state = .Waiting

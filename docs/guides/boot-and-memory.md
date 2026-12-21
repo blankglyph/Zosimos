@@ -4,7 +4,7 @@
 
 The [Makefile](../../Makefile) calls Odin in freestanding mode. That means the compiler emits code for a machine where the usual operating-system services are absent. GNU Make links the firmware application with `lld-link` and the static ELF programs with `ld.lld`. NASM assembles the small sections that depend on the CPU calling convention or privileged instructions.
 
-[The image builder](../../tools/bundle.py) makes a 64 MiB FAT volume with mtools. It writes the removable-media boot path `EFI/BOOT/BOOTX64.EFI`, `KERNEL.ELF`, `BOOT.TAR` and `BOOT.CRC`. The default flat ustar archive contains `init`, `console`, `display`, `grid`, `grid-view`, `keyboard`, `shell`, `filesystem`, the font notice and an `apps` index for `echo`, `files` and `workspace`. [Persistent storage](../code/storage.md#access-and-lifetime) adds the block driver and a mount record. The CRC32 catches accidental corruption of the archive. Anyone able to replace the archive can also replace its checksum.
+[The image builder](../../tools/bundle.py) makes a 64 MiB FAT volume with mtools. It writes the removable-media boot path `EFI/BOOT/BOOTX64.EFI`, `KERNEL.ELF`, `BOOT.TAR` and `BOOT.CRC`. The default flat ustar archive contains `init`, `console`, `display`, `grid`, `grid-view`, `keyboard`, `shell`, `filesystem`, `appload`, the font notice and an `apps` index for `appcheck`, `appstage`, `echo`, `files` and `workspace`. [Persistent storage](../code/storage.md#access-and-lifetime) adds the block driver and a mount record. The CRC32 catches accidental corruption of the archive. Anyone able to replace the archive can also replace its checksum.
 
 ```mermaid
 flowchart LR
@@ -32,7 +32,7 @@ Read [the loader](../../loader/main.odin) alongside [the UEFI declarations](../.
 
 The loader reserves 8 MiB starting at 64 MiB for the fixed-address kernel. It reads up to 4 MiB each for the kernel file and archive. [The shared ELF reader](../../shared/image/image.odin) accepts static little-endian x86-64 executables with up to eight nonempty load segments. It checks bounds, page-aligned virtual starts, non-overlap, permissions and the entry point. The loader copies the kernel's initialized bytes and zeros the remainder of each segment, including the uninitialized data section called BSS.
 
-The loader parses the first program, `init`, into a list of segments. The kernel receives those recipes and the archive location in [the versioned Boot structure](../../shared/abi/abi.odin). Loading later ELF files is init's job. This keeps both ELF and tar parsing outside the kernel.
+The loader parses the first program, `init`, into a list of segments. The kernel receives those recipes and the archive location in [the versioned Boot structure](../../shared/abi/abi.odin). Init parses later boot executables. A [private loader](../code/storage.md#installed-command-selection) reads installed builds and sends page descriptions and data to init. This keeps both ELF and tar parsing outside the kernel.
 
 The loader copies optional [linear display metadata](../manual/03-boot.md#36-display-discovery) before getting the final firmware memory map and key. It reads ACPI metadata without further firmware calls, then calls `ExitBootServices`. A stale key causes a new map request and retry, up to three attempts total. On success, the loader disables interrupts and jumps to the ELF entry with the boot pointer in RDI. The firmware application uses the Win64 calling convention and the kernel uses System V. [The handoff stub](../../loader/entry.asm) bridges the two.
 
@@ -62,10 +62,13 @@ The CPU is already in 64-bit mode. [The CPU entry code](../../arch/x86_64/cpu.as
 | `0x40000000–0x401ecfff` | Private user executable, data and unused space |
 | `0x401ed000–0x401edfff` | Unmapped stack guard |
 | `0x401ee000–0x401fdfff` | 16 stack pages, growing downward |
-| `0x401fe000–0x401fefff` | Private message, staging, handle list and completion page |
+| `0x401fe000–0x401fefff` | Private IPC buffer, staging space, handle list and result records |
 | `0x401ff000–0x401fffff` | Read-only startup page |
+| From `0x40400000` | Up to 4 MiB of authorized private launch memory |
+| From `0x41000000` | [CPU objects](../manual/04-memory.md#protected-cpu-objects) for authorized owners and readers on the paired grid or in the object test |
+| From `0x48000000` | [Device mappings](../manual/10-devices-and-drivers.md#102-device-grants) for drivers and storage providers |
 | From `0x50000000` | Only init can read the page-rounded boot archive, at most 4 MiB |
-| From `0x60000000` | On the [diagnostic display](../../tools/test_display.py#L139), only the display service maps the page-rounded scanout area or the [Virtio-GPU backing pages](../manual/10-devices-and-drivers.md#104-the-virtio-gpu-grant) |
+| From `0x60000000` | Only the display service maps the [Virtio-GPU backing pages](../manual/10-devices-and-drivers.md#104-the-virtio-gpu-grant) or the page-rounded scanout area on [Bochs](../../tools/test_display.py#L113) |
 
 ### How the private buffer is shared between operations
 
@@ -74,7 +77,9 @@ The [ABI declarations](../../shared/abi/abi.odin) reserve distinct regions of th
 | Byte offsets | Contents | When they change |
 |---|---|---|
 | 0–527 | Two 64-bit words and 512 payload bytes | IPC copies this region on delivery and reply. |
-| 528–3791 | Space outside the message | The launcher uses this space when staging pages or a startup record. |
+| 528–3751 | Staging space | Init can reuse it for a page or startup record. |
+| 3752–3767 | `Request_Result` | COLLECT reports a [submitted request’s disposition and value](../code/abi.md#waitable-requests). |
+| 3768–3791 | `Wait_Result` | WAIT_ANY reports ready slots, closed slots and deadline expiry. |
 | 3792–4047 | 32 full-width handles | The caller supplies CALL offers or WAIT_ANY inputs here. The kernel checks these against the caller's table. |
 | 4048–4095 | Six 64-bit completion words | WAIT writes the result here, clearing it on a rejected wait. |
 

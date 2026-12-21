@@ -1,6 +1,6 @@
 # Build and install a local application
 
-The first M6 example is [greet](../../examples/greet/main.odin), an Odin command that writes `Hello from a local application!` and exits. It requests only `os.output`. **Import makes the package visible as a file.** Use `install` to register a verified personal copy and `apps` to check the result across cold boots. Run `greet` directly in either main terminal on the persistent grid. Use [the app manager](#uninstall-a-personal-app) to remove it.
+The example command is [greet](../../examples/greet/main.odin), an Odin command that writes `Hello from a local application!` and exits. It requests only `os.output`. **Import makes the package visible as a file.** Use `install` to register a verified personal copy and `apps` to check the result across cold boots. Run `greet` directly in either main terminal on the persistent grid. Use [the app manager](#uninstall-a-personal-app) to remove it.
 
 For the [graphical walkthrough](getting-started.md), `make run-mvp` puts the package in Downloads on first launch. After installation, `greet --wait` deliberately waits after printing a message. Press **Ctrl+C** to stop it.
 
@@ -18,7 +18,9 @@ The first command builds `build/greet.pkg` independently of the boot image. The 
 
 ## Bring a package to the graphical terminal
 
-If this is a new workspace, run `make run-display` once, wait for the prompt and close QEMU. With the VM stopped, import into a new name on its existing volume.
+The [kit and `make run-mvp`](getting-started.md) already include `@downloads/greet.pkg`. Skip to [checking it in the guest](#check-a-package-in-the-guest) to use that copy. To import another build, shut down first, substitute the extracted kit directory or `.zosimos-mvp-paired` for `.zosimos-grid` below and use a fresh destination such as `@downloads/greet2.pkg`. Restart with the same launcher and use the new name throughout.
+
+The following example uses the separate Bochs grid. For a new workspace, run `make run-display` once, wait for the prompt and type `shutdown`. With the VM stopped, import into a new name on that volume.
 
 ```sh
 python3 tools/storage.py --folder .zosimos-grid import build/greet.pkg @downloads/greet.pkg
@@ -41,7 +43,7 @@ Use **Ctrl+C** to stop a check. If the package changes during the read, inspect 
 
 ## Stage a private copy
 
-Use the main shell in `make run-display`. If you are in a workspace, type `exit` to return to the main shell. Use a disposable workspace for experiments. Staging separately is optional. Each distinct build occupies space until it is [reclaimed](#install-and-check-a-build). Use the current guest and image tools with a volume that contains seals.
+Use a main shell in the same persistent graphical workspace. If you are in a workspace, type `exit` to return to the main shell. Use a disposable workspace for experiments. Staging separately is optional. Each distinct build occupies space until it is [reclaimed](#install-and-check-a-build). Use the current guest and image tools with a volume that contains seals.
 
 ```text
 stage @downloads/greet.pkg

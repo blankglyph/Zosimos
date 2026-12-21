@@ -4,11 +4,11 @@ Start at `efi_main` for the order of events. The loader has two jobs before it g
 
 ## [loader/main.odin](../../loader/main.odin)
 
-### [`efi_main`](../../loader/main.odin#L28)
+### [`efi_main`](../../loader/main.odin#L30)
 
 Boots the kernel from the same volume as the UEFI application. Success leaves firmware permanently. Failures print a reason and return an error to firmware.
 
-**[Lines 30–41](../../loader/main.odin#L30-L41)** open the volume and reserve 2,048 pages (8 MiB) at `KERNEL_BASE`. The first `2` in `allocate(2, 2, ...)` requests that exact address. The second marks the pages as loader data. Separate buffers hold the raw ELF file, archive, handoff and memory map.
+**[Lines 33–44](../../loader/main.odin#L33-L44)** open the volume and reserve 2,048 pages (8 MiB) at `KERNEL_BASE`. The first `2` in `allocate(2, 2, ...)` requests that exact address. The second marks the pages as loader data. Separate buffers hold the raw ELF file, archive, handoff and memory map.
 
 ```odin
 bs := system.boot
@@ -25,7 +25,7 @@ b := cast(^abi.Boot)uintptr(info)
 b^ = abi.Boot{magic=abi.MAGIC, version=abi.VERSION, bundle=bundle, memory_map=memory_map}
 ```
 
-**[Lines 42–56](../../loader/main.odin#L42-L56)** check the kernel against its destination range, compare the tar file's CRC32 with the four bytes in `BOOT.CRC`, then find and validate `init` against the user image range. A failed lookup leaves a zero length, which `parse` rejects before reading a header.
+**[Lines 45–59](../../loader/main.odin#L45-L59)** check the kernel against its destination range, compare the tar file's CRC32 with the four bytes in `BOOT.CRC`, then find and validate `init` against the user image range. A failed lookup leaves a zero length, which `parse` rejects before reading a header.
 
 ```odin
 n := read_file(root, "KERNEL.ELF", raw, 4<<20)
@@ -45,7 +45,7 @@ if !image.parse(init_base, init_size, abi.USER_BASE, abi.IMAGE_LIMIT, &b.init) {
 }
 ```
 
-**[Lines 57–63](../../loader/main.odin#L57-L63)** copy only the kernel segments. `file_size` bytes come from disk. Zeroing the rest through `memory_size` gives globals in BSS their initial values. The descriptors for `init` still point into the archive.
+**[Lines 60–66](../../loader/main.odin#L60-L66)** copy only the kernel segments. `file_size` bytes come from disk. Zeroing the rest through `memory_size` gives globals in BSS their initial values. The descriptors for `init` still point into the archive.
 
 ```odin
 for i in 0..<b.kernel.count {
@@ -63,11 +63,11 @@ The [GOP lookup](../../loader/graphics.odin) copies the first available protocol
 
 After a successful exit, `enter_kernel` jumps to the ELF entry with `b`, the populated `abi.Boot` record.
 
-### [`reserve`](../../loader/main.odin#L21)
+### [`reserve`](../../loader/main.odin#L23)
 
 Asks UEFI for a contiguous block below the kernel's 256 MiB identity-map limit. Returns its physical base, or zero on allocation failure.
 
-On **[lines 22–23](../../loader/main.odin#L22-L23)**, `address` starts as the highest permitted byte. Allocation mode `1` lets firmware replace it with a suitable base. Type `2` keeps this loader data out of the kernel's free list. Integer division in `(bytes+4095)/4096` rounds a partial page up. For example, 4,097 bytes require two pages.
+On **[lines 23–27](../../loader/main.odin#L23-L27)**, `address` starts as the highest permitted byte. Allocation mode `1` lets firmware replace it with a suitable base. Type `2` keeps this loader data out of the kernel's free list. Integer division in `(bytes+4095)/4096` rounds a partial page up. For example, 4,097 bytes require two pages.
 
 ```odin
 reserve :: proc "contextless" (bs: ^Boot_Services, bytes: u64) -> u64 {
@@ -77,7 +77,7 @@ reserve :: proc "contextless" (bs: ^Boot_Services, bytes: u64) -> u64 {
 }
 ```
 
-### [`fail`](../../loader/main.odin#L14)
+### [`fail`](../../loader/main.odin#L16)
 
 Prints `loader: `, the supplied reason and a serial line ending. The return value `0x8000_0000_0000_0001` has the x64 UEFI error bit set and code 1. Each `return fail(...)` in `efi_main` both records the specific cause on COM1 and ends that boot attempt.
 
@@ -90,7 +90,7 @@ fail :: proc "contextless" (reason: string) -> u64 {
 }
 ```
 
-### [`log`](../../loader/main.odin#L11)
+### [`log`](../../loader/main.odin#L13)
 
 Sends the bytes of an early boot message to `putc`. `transmute([]u8)s` views the existing string as bytes without allocating a copy. The caller supplies any `\r\n`. This path can report a failure even if the boot volume never opened.
 
@@ -100,7 +100,7 @@ log :: proc "contextless" (s: string) {
 }
 ```
 
-### [`putc`](../../loader/main.odin#L7)
+### [`putc`](../../loader/main.odin#L9)
 
 Writes one diagnostic byte directly to COM1. In `loader/entry.asm` [lines 4–8](../../loader/entry.asm#L4-L8), the Win64 argument arrives in `CL`. The stub moves it to `AL`, puts port `0x3f8` in `DX` and executes `out dx, al`. This early path assumes a usable UART and does no readiness polling.
 
@@ -114,7 +114,7 @@ putc:
 
 [Assembly implementation](../../loader/entry.asm#L4)
 
-### [`enter_kernel`](../../loader/main.odin#L8)
+### [`enter_kernel`](../../loader/main.odin#L10)
 
 Transfers control from the Win64 loader to the System V kernel entry. This call never returns.
 
@@ -132,11 +132,11 @@ enter_kernel:
 
 ## [loader/uefi.odin](../../loader/uefi.odin)
 
-### [`volume`](../../loader/uefi.odin#L40)
+### [`volume`](../../loader/uefi.odin#L45)
 
 Finds the root directory of the device that supplied this running loader. Returns a `^File` that `efi_main` later closes, or `nil` at the first failed lookup.
 
-**[Lines 41–46](../../loader/uefi.odin#L41-L46)** request the Loaded Image protocol using the application handle and `loaded_id`. The returned pointer describes this image. Its `device` field identifies the boot device.
+**[Lines 46–51](../../loader/uefi.odin#L46-L51)** request the Loaded Image protocol using the application handle and `loaded_id`. The returned pointer describes this image. Its `device` field identifies the boot device.
 
 ```odin
 loaded_id := Guid{0x5b1b31a1, 0x9562, 0x11d2, {0x8e,0x3f,0,0xa0,0xc9,0x69,0x72,0x3b}}
@@ -147,24 +147,24 @@ if bs.handle_protocol(handle, &loaded_id, &li) != 0 { return nil }
 device := (cast(^Loaded_Image)li).device
 ```
 
-**[Lines 47–48](../../loader/uefi.odin#L47-L48)** request the Simple File System protocol from that device with the second GUID. The cast gives the returned pointer a table of callable methods.
+**[Lines 52–53](../../loader/uefi.odin#L52-L53)** request the Simple File System protocol from that device with the second GUID. The cast gives the returned pointer a table of callable methods.
 
 ```odin
 if bs.handle_protocol(device, &fs_id, &fs) != 0 { return nil }
 system := cast(^File_System)fs
 ```
 
-**[Line 49](../../loader/uefi.odin#L49)** passes the filesystem as its own first argument. `&root` lets firmware write back a directory handle, which `read_file` can open names relative to.
+**[Line 54](../../loader/uefi.odin#L54)** passes the filesystem as its own first argument. `&root` lets firmware write back a directory handle, which `read_file` can open names relative to.
 
 ```odin
 if system.open_volume(system, &root) != 0 { return nil }
 ```
 
-### [`read_file`](../../loader/uefi.odin#L53)
+### [`read_file`](../../loader/uefi.odin#L58)
 
 Reads a complete boot file into the caller's buffer at `address`. Returns its size in bytes. Zero covers open or read failure, an empty file and a file larger than `capacity`.
 
-**[Lines 54–57](../../loader/uefi.odin#L54-L57)** widen the short ASCII filenames used here into a zero-initialized array of 32 UTF-16 code units. The unused slot after the name supplies the terminator. Mode `1` opens for reading.
+**[Lines 59–62](../../loader/uefi.odin#L59-L62)** widen the short ASCII filenames used here into a zero-initialized array of 32 UTF-16 code units. The unused slot after the name supplies the terminator. Mode `1` opens for reading.
 
 ```odin
 path: [32]u16
@@ -173,14 +173,14 @@ f: ^File
 if root.open(root, &f, &path[0], 1, 0) != 0 { return 0 }
 ```
 
-**[Lines 58–59](../../loader/uefi.odin#L58-L59)** use `n` in both directions. It starts as the maximum byte count and comes back as the number read.
+**[Lines 63–64](../../loader/uefi.odin#L63-L64)** use `n` in both directions. It starts as the maximum byte count and comes back as the number read.
 
 ```odin
 n := capacity
 status := f.read(f, &n, rawptr(uintptr(address)))
 ```
 
-**[Lines 60–65](../../loader/uefi.odin#L60-L65)** ask for one extra byte into a separate variable and close the file. If the buffer filled exactly and the file ended, `remaining` becomes zero. A value of one means the first read left data behind, so the prefix is rejected.
+**[Lines 65–70](../../loader/uefi.odin#L65-L70)** ask for one extra byte into a separate variable and close the file. If the buffer filled exactly and the file ended, `remaining` becomes zero. A value of one means the first read left data behind, so the prefix is rejected.
 
 ```odin
 extra: u8
@@ -279,9 +279,9 @@ System_Table :: struct {
 | [`Boot_Services.misc`](../../loader/uefi.odin#L30) | Ten skipped slots before protocol lookup. |
 | [`Boot_Services.locate_protocol`](../../loader/uefi.odin#L31) | Looks up the graphics interface before the final memory map. |
 | [`Boot_Services.crc32`](../../loader/uefi.odin#L33) | Computes the 32-bit checksum of exactly `bundle_size` archive bytes. The method returns firmware status separately from the checksum written through `result`. |
-| [`System_Table`](../../loader/uefi.odin#L33) | Partial view of the firmware table passed to `efi_main`. Its boot services pointer provides allocation, protocol, checksum and handoff operations. |
-| [`System_Table.before_boot`](../../loader/uefi.odin#L34) | The first 96 bytes of the x64 table. Kept as a single array because this loader needs only the following pointer. |
-| [`System_Table.boot`](../../loader/uefi.odin#L35) | Boot services table used by the loader until `exit_boot_services` succeeds. |
+| [`System_Table`](../../loader/uefi.odin#L35) | Partial view of the firmware table passed to `efi_main`. Its boot services pointer provides allocation, protocol, checksum and handoff operations. |
+| [`System_Table.before_boot`](../../loader/uefi.odin#L36) | The first 96 bytes of the x64 table. Kept as a single array because this loader needs only the following pointer. |
+| [`System_Table.boot`](../../loader/uefi.odin#L37) | Boot services table used by the loader until `exit_boot_services` succeeds. |
 
 ## [loader/entry.asm](../../loader/entry.asm)
 

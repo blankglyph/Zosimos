@@ -4,11 +4,11 @@ Each task has one saved CPU context. A trap preserves that context, the kernel u
 
 ## [kernel/task.odin](../../kernel/task.odin)
 
-### [`bootstrap`](../../kernel/task.odin#L91)
+### [`bootstrap`](../../kernel/task.odin#L105)
 
 Builds `init` in slot zero using the loader's already parsed image. This is the only task created before there is a user-space launcher.
 
-**[Lines 92–103](../../kernel/task.odin#L92-L103)** request the space with archive access and walk each segment one page at a time. `n` begins at zero on every iteration. While there are file bytes left, it becomes the smaller of a page and the remaining bytes. Once past the file, `map_page` receives a zero count and leaves the whole frame zeroed.
+**[Lines 106–117](../../kernel/task.odin#L106-L117)** request the space with archive access and walk each segment one page at a time. `n` begins at zero on every iteration. While there are file bytes left, it becomes the smaller of a page and the remaining bytes. Once past the file, `map_page` receives a zero count and leaves the whole frame zeroed.
 
 ```odin
 root := &tasks[0]
@@ -25,7 +25,7 @@ for i in 0..<boot.init.count {
 }
 ```
 
-**[Lines 104–108](../../kernel/task.odin#L104-L108)** give `init` a task factory, COM1 delegation and frame accounting. Its startup page names `init` and tells it how many bytes of the archive are valid.
+**[Lines 118–122](../../kernel/task.odin#L118-L122)** give `init` a task factory, COM1 delegation and frame accounting. Its startup page names `init` and tells it how many bytes of the archive are valid.
 
 ```odin
 root.caps[abi.FACTORY].kind = .Factory
@@ -35,17 +35,17 @@ start := abi.Startup{version=abi.VERSION, bundle_size=boot.bundle_size, label_le
 copy(start.label[:], transmute([]u8)string("init"))
 ```
 
-**[Line 109](../../kernel/task.odin#L109)** calls `prepare` with `critical=true`. There is no launcher to report a failed first task to, so setup errors panic the kernel.
+**[Line 123](../../kernel/task.odin#L123)** calls `prepare` with `critical=true`. There is no launcher to report a failed first task to, so setup errors panic the kernel.
 
 ```odin
 if prepare(root, boot.init.entry, &start, true) != 0 { panic_kernel("init entry") }
 ```
 
-### [`prepare`](../../kernel/task.odin#L72)
+### [`prepare`](../../kernel/task.odin#L74)
 
 Finishes a task's initial register state and memory layout. Returns zero once it can run. The normal caller holds a control handle to a building task. `bootstrap` uses the same path for `init`.
 
-**[Lines 73–86](../../kernel/task.odin#L73-L86)** reject a bad address, label or data length or ABI version with `INVALID`. The expression `pte & (PRESENT|NX) != PRESENT` requires a present page with the no-execute bit clear. A failed check gives `BAD_IMAGE`. Before mapping, `check_private` validates the optional range and the total frame cost. The kernel replaces the staged page count and display fields with the authorized values.
+**[Lines 75–88](../../kernel/task.odin#L75-L88)** reject a bad address, label or data length or ABI version with `INVALID`. The expression `pte & (PRESENT|NX) != PRESENT` requires a present page with the no-execute bit clear. A failed check gives `BAD_IMAGE`. Before mapping, `check_private` validates the optional range and the total frame cost. The kernel replaces the staged page count and display fields with the authorized values.
 
 ```odin
 if entry < abi.USER_BASE || entry >= abi.IMAGE_LIMIT ||
@@ -61,10 +61,10 @@ if task == display_owner {
 	start.display = {fb.width, fb.height, fb.stride, fb.format}
 }
 if !prepare_stack(&task.space, start) { return abi.NO_SPACE }
-map_private(&task.space, int(pages))
+if !map_private(&task.space, int(pages)) { return abi.NO_SPACE }
 ```
 
-**[Lines 87–93](../../kernel/task.odin#L87-L93)** copy the supplied label for diagnostics, record whether failure is fatal and install a receive capability targeting this task.
+**[Lines 89–95](../../kernel/task.odin#L89-L95)** copy the supplied label for diagnostics, record whether failure is fatal and install a receive capability targeting this task.
 
 ```odin
 task.label_len = int(start.label_len)
@@ -76,25 +76,26 @@ for cap, slot in task.caps {
 task.caps[abi.SELF] = Cap{kind=.Receive, target=task}
 ```
 
-**[Line 83](../../kernel/task.odin#L83)** builds the frame that `iretq` will consume. `0x23` and `0x1b` select user code and data. `0x202` sets the interrupt flag and the fixed bit 1. `STACK_TOP-8` gives the stack alignment a System V function expects after a call. There is no real return address, so user programs call `exit`.
+**[Line 96](../../kernel/task.odin#L96)** builds the frame that `iretq` will consume. `0x23` and `0x1b` select user code and data. `0x202` sets the interrupt flag and the fixed bit 1. `STACK_TOP-8` gives the stack alignment a System V function expects after a call. There is no real return address, so user programs call `exit`.
 
 ```odin
 task.frame = Frame{rip=entry, cs=0x23, ss=0x1b, flags=0x202, rsp=abi.STACK_TOP-8}
 ```
 
-**[Lines 85–87](../../kernel/task.odin#L85-L87)** encode the little-endian x87 control word `0x037f` and SSE control register `0x1f80` in the zeroed save area. The task becomes `.Ready` only after this state is complete.
+**[Lines 98–101](../../kernel/task.odin#L98-L101)** encode the little-endian x87 control word `0x037f` and SSE control register `0x1f80` in the zeroed save area. The task gets one full CPU turn before it becomes `.Ready`.
 
 ```odin
 task.fx[0], task.fx[1] = 0x7f, 3
 task.fx[24], task.fx[25] = 0x80, 0x1f
+task.budget = {remaining=turn_ns()}
 task.state = .Ready
 ```
 
-### [`init_timer`](../../kernel/task.odin#L52)
+### [`init_timer`](../../kernel/task.odin#L57)
 
 Set up the PIT fallback on vector 32 at about 100 Hz. On Q35 [`local_timer`](../../kernel/clock.odin) calibrates a free-running counter and the APIC one-shot timer. [Dispatch](#dispatch) checks due times against that clock.
 
-**[Lines 54–57](../../kernel/task.odin#L54-L57)** send `0x11` to both 8259 interrupt controllers to begin initialization. The next pair sets vector bases 32 and 40, leaving the low vectors for CPU exceptions.
+**[Lines 59–62](../../kernel/task.odin#L59-L62)** send `0x11` to both 8259 interrupt controllers to begin initialization. The next pair sets vector bases 32 and 40, leaving the low vectors for CPU exceptions.
 
 ```odin
 port_out(0x20, 0x11)
@@ -103,7 +104,7 @@ port_out(0x21, 32)
 port_out(0xa1, 40)
 ```
 
-**[Lines 58–61](../../kernel/task.odin#L58-L61)** describe how the controllers connect. Value 4 is a bit mask for the master's IRQ2 input, and value 2 is the slave's identity. The final pair selects 8086 mode.
+**[Lines 63–66](../../kernel/task.odin#L63-L66)** describe how the controllers connect. Value 4 is a bit mask for the master's IRQ2 input, and value 2 is the slave's identity. The final pair selects 8086 mode.
 
 ```odin
 port_out(0x21, 4)
@@ -112,14 +113,14 @@ port_out(0x21, 1)
 port_out(0xa1, 1)
 ```
 
-**[Lines 62–63](../../kernel/task.odin#L62-L63)** set the masks. A set bit disables the corresponding line. `0xfe` leaves only IRQ0 open on the master and `0xff` masks every slave input.
+**[Lines 67–68](../../kernel/task.odin#L67-L68)** set the masks. A set bit disables the corresponding line. `0xfe` leaves only IRQ0 open on the master and `0xff` masks every slave input.
 
 ```odin
 port_out(0x21, 0xfe)
 port_out(0xa1, 0xff)
 ```
 
-**[Lines 64–66](../../kernel/task.odin#L64-L66)** send `0x36` to the timer control port to configure channel 0 for a repeating square wave. Port `0x40` takes the divisor 11,932 in two writes, low byte first. Dividing the roughly 1.193 MHz input by that value gives about one tick per 10 ms.
+**[Lines 69–71](../../kernel/task.odin#L69-L71)** send `0x36` to the timer control port to configure channel 0 for a repeating square wave. Port `0x40` takes the divisor 11,932 in two writes, low byte first. Dividing the roughly 1.193 MHz input by that value gives about one tick per 10 ms.
 
 ```odin
 port_out(0x43, 0x36)
@@ -127,20 +128,23 @@ port_out(0x40, 11932 & 255)
 port_out(0x40, 11932 >> 8)
 ```
 
-### [`trap`](../../kernel/task.odin#L380)
+### [`trap`](../../kernel/task.odin#L384)
 
 Read the clock at entry and save the user frame and floating-point state. A kernel exception halts the machine. A user fault records the vector, error and instruction pointer, plus CR2 for a page fault, then ends the task.
 
-For timer and device vectors, [`service_interrupt`](../../kernel/task.odin#L432) acknowledges the source. The elapsed clock continues advancing. On Q35 [`charge`](../../kernel/task.odin#L135) subtracts only the time up to trap entry. Device interrupts rotate the runnable queue. A timer prompts a new check of the deadline and CPU budget. The fallback PIT clock advances in 10 ms steps.
+For timer and device vectors, [`service_interrupt`](../../kernel/task.odin#L436) acknowledges the source. The elapsed clock continues advancing. On Q35 [`charge`](../../kernel/task.odin#L156) subtracts only the time up to trap entry. Device interrupts rotate the runnable queue. A timer prompts a new check of the deadline and CPU budget. The fallback PIT clock advances in 10 ms steps.
 
 For `int 0x80`, the kernel runs the [system call](syscalls.md#syscall), writes the signed result into RAX and measures elapsed time again. Direct kernel work counts toward the caller’s budget, even on validation failure or when the caller blocks. A blocked or exhausted task yields its place. The scheduler scan runs outside that charge.
 
 ### [`wake`](../../kernel/task.odin#L126)
 
-Completes a blocked operation by putting its result in the task's saved `RAX`, marking the task `.Ready` and clearing its outgoing `peer` link. Converting the signed result to `u64` preserves the register bit pattern for negative errors.
+Completes a blocked operation by putting its result in the task's saved `RAX`, marking the task `.Ready` and clearing its outgoing `peer` link. For a bulk call, `wake` restores the caller’s buffer before clearing the ticket, reply slot and offer count. Converting the signed result to `u64` preserves the register bit pattern for negative errors.
 
 ```odin
 wake :: proc "contextless" (task: ^Task, result: int) {
+	when abi.BULK {
+		if task.state == .Calling && task.frame.rcx == abi.CALL_BUFFER { restore_buffer(task) }
+	}
 	task.frame.rax = u64(result)
 	task.state = .Ready
 	task.peer = nil
@@ -153,25 +157,25 @@ wake :: proc "contextless" (task: ^Task, result: int) {
 
 Waking a client clears its queue ticket and outgoing slot reservation, including on peer loss. The incoming `caller` link survives. A task can still owe a reply after waking.
 
-### [`scan_waits`](../../kernel/task.odin#L199)
+### [`scan_waits`](../../kernel/task.odin#L202)
 
-Scan all tasks at one instant before choosing a worker. [The operation that just ran](../../kernel/task.odin#L176) can limit which parked tasks need another handle check. A queued call can affect its receiver. A value reply can affect its caller. A timer alone changes no handle levels. These limits apply only within one dispatch on the single CPU, including any immediate rescan. Always check every due wait in full. A device interrupt, return from idle or unclassified operation restores full checks. [`check_events`](../../kernel/events.odin) samples readiness, closure and expiry together and wakes a parked task with its [private record](abi.md#waitable-events). A sleeper wakes only at its tick boundary. The scan returns the earliest outstanding wakeup and whether an absolute wait newly expired.
+Scan all tasks at one instant before choosing a worker. [The operation that just ran](../../kernel/task.odin#L179) can limit which parked tasks need another handle check. A queued call can affect its receiver. A value reply can affect its caller. A timer alone changes no handle levels. These limits apply only within one dispatch on the single CPU, including any immediate rescan. Always check every due wait in full. A device interrupt, return from idle or unclassified operation restores full checks. [`check_events`](../../kernel/events.odin) samples readiness, closure and expiry together and wakes a parked task with its [private record](abi.md#waitable-events). A sleeper wakes only at its tick boundary. The scan returns the earliest outstanding wakeup and whether an absolute wait newly expired.
 
-### [`dispatch`](../../kernel/task.odin#L282)
+### [`dispatch`](../../kernel/task.odin#L285)
 
-[`select_task`](../../kernel/task.odin#L247) scans live waits and selects a runnable task. The [host checks](../../kernel/contention_test.odin) call this same function with controlled timestamps. The [diagnostic kernel](../../kernel/schedule_trace.odin) records the first dispatch after expiry and checks each task’s saved allowance. The normal build omits the trace.
+[`select_task`](../../kernel/task.odin#L250) scans live waits and selects a runnable task. The [host checks](../../kernel/contention_test.odin) call this same function with controlled timestamps. The [diagnostic kernel](../../kernel/schedule_trace.odin) records the first dispatch after expiry and checks each task’s saved allowance. The normal build omits the trace.
 
-Begin with the current slot after an ordinary syscall, or the next slot on rotation. A batch of expired absolute waits can cause [one early rotation](../design/decisions.md#047--allow-one-early-rotation-per-quantum) in the current task’s remaining turn. Later expirations still wake all due tasks. A bounded Q35 [handoff](../../kernel/task.odin#L233) can favor a runnable service if it just accepted the departing caller or that caller has the [oldest pending request](../../kernel/events.odin#L40) and the service owes no reply. A reply can continue the same chain. Otherwise pick the first runnable slot in circular order. Rescan if a deadline passed during selection.
+Begin with the current slot after an ordinary syscall, or the next slot on rotation. A batch of expired absolute waits can cause [one early rotation](../design/decisions.md#047--allow-one-early-rotation-per-quantum) in the current task’s remaining turn. Later expirations still wake all due tasks. A bounded Q35 [handoff](../../kernel/task.odin#L236) can favor a runnable service if it just accepted the departing caller or that caller has the [oldest pending request](../../kernel/events.odin#L49) and the service owes no reply. A reply can continue the same chain. Otherwise pick the first runnable slot in circular order. Rescan if a deadline passed during selection.
 
 With no runnable task, [arm the clock](../../kernel/clock.odin) for the earliest outstanding wakeup and idle. An indefinite idle disarms the Q35 local timer. The CPU resumes the scheduler on interrupt.
 
 A runnable task keeps its balance and rotation flag through preemption and blocking. Only an exhausted task receives a fresh turn at dispatch. Set the alarm for the earlier of the remaining CPU allowance and the next wait deadline. An existing earlier alarm is safe while busy because the handler rechecks elapsed time. Record the start of the new charging interval and [resume](#resume).
 
-### [`finish`](../../kernel/task.odin#L312)
+### [`finish`](../../kernel/task.odin#L315)
 
 Ends a task after `SYS_EXIT` or a user exception. Essential tasks stop the session even if the exit code was zero. An ordinary child releases its memory immediately, while its status may outlive it.
 
-Switch to kernel page tables, free the address space and close every owned handle. This also detaches running children and frees abandoned exit records.
+`finish` switches to kernel page tables. Both this path and [remote termination](../../kernel/syscall.odin#L280-L283) use `retire_task` to free the address space and close every owned handle. This also detaches running children and frees abandoned exit records.
 
 ```odin
 finish :: proc "contextless" (task: ^Task, completion: abi.Completion) -> ! {
@@ -182,30 +186,46 @@ finish :: proc "contextless" (task: ^Task, completion: abi.Completion) -> ! {
 		halt()
 	}
 	load_tables(kernel_root)
+	retire_task(task, completion)
+	dispatch(true)
+}
+
+// A remote victim is never the running task. Its user mappings can be
+// released without switching away from the caller's address space.
+retire_task :: proc "contextless" (task: ^Task, completion: abi.Completion) {
+	when TRACE_SCHEDULER {
+		for &peer, i in tasks { if &peer == task { trace_expected[i] = {}; break } }
+	}
+	detach(task)
+	when abi.BULK { detach_loans(task) }
 	destroy_space(&task.space)
 	for cap, i in task.caps {
 		if cap.kind != .Empty && cap.kind != .Receive { close_handle(task, u64(handle_at(task, u64(i)))) }
 	}
 	task.caps[abi.SELF] = {}
 	notify_exit(task, completion, tasks[:])
-	dispatch(true)
 }
 ```
 
-### [`notify_exit`](../../kernel/task.odin#L339)
+### [`notify_exit`](../../kernel/task.odin#L343)
 
-Copy the completion record before waking a waiting owner with zero. Wake other blocked callers with CLOSED. Invalidate every endpoint to the dying task before its slot can be reused. Keep the record only if a control or wait handle still exists. This includes init between START and MAKE_WAIT.
+Copy the completion record before waking a waiting owner with zero. Wake other blocked callers with CLOSED. A queued waitable request becomes `.Rejected`. An accepted one becomes `.Unknown` because the service may already have acted. A server that lost its own caller must consume one abandoned reply. Invalidate every endpoint to the dying task before its slot can be reused. Keep the record only if a control or wait handle still exists. This includes init between START and MAKE_WAIT.
 
 ```odin
 notify_exit :: proc "contextless" (task: ^Task, completion: abi.Completion, peers: []Task) {
 	task.state = .Exited
+	task.budget = {}
 	task.completion = completion
-	task.caller = nil
+	task.caller, task.peer = nil, nil
 	// The owner might still hold Control between START and MAKE_WAIT.
 	// A blocked WAIT already consumed its handle and gets the result directly.
 	retain := false
 	for &other in peers {
-		if other.caller == task { other.caller = nil }
+		if other.request.peer == task {
+			r := &other.request
+			finish_request(r, .Rejected if r.ticket != 0 else .Unknown, abi.CLOSED)
+		}
+		if other.caller == task { other.caller, other.abandoned = nil, true }
 		if other.peer == task {
 			if other.state == .Waiting {
 				completion_slot(&other)^ = completion
@@ -215,6 +235,7 @@ notify_exit :: proc "contextless" (task: ^Task, completion: abi.Completion, peer
 			}
 		}
 		invalidate(&other, task, 0, true)
+		check_request(&other)
 		for cap in other.caps {
 			if (cap.kind == .Control || cap.kind == .Wait) && cap.target == task {
 				retain = true
@@ -225,7 +246,7 @@ notify_exit :: proc "contextless" (task: ^Task, completion: abi.Completion, peer
 }
 ```
 
-### [`hex`](../../kernel/task.odin#L372)
+### [`hex`](../../kernel/task.odin#L376)
 
 Prints exactly 16 lowercase hexadecimal digits to the kernel log. Each loop shifts the next group of four bits to the bottom, masks with `15` and looks up that digit. Writing to `buf[15-i]` puts the least significant digit on the right and preserves leading zeros. For example, vector 14 appears as `000000000000000e`.
 
@@ -238,11 +259,11 @@ hex :: proc "contextless" (value: u64) {
 }
 ```
 
-### [`setup_cpu`](../../kernel/task.odin#L46)
+### [`setup_cpu`](../../kernel/task.odin#L51)
 
 Installs the CPU state needed to enter and leave user mode. The assembly in `arch/x86_64/cpu.asm` sets up the processor in four steps.
 
-**[Lines 37–50](../../arch/x86_64/cpu.asm#L37-L50)** put the kernel stack in TSS.RSP0 and the emergency stack in IST1. The shifts place the pieces of the TSS address into its descriptor.
+**[Lines 42–55](../../arch/x86_64/cpu.asm#L42-L55)** put the kernel stack in TSS.RSP0 and the emergency stack in IST1. The shifts place the pieces of the TSS address into its descriptor.
 
 ```nasm
 setup_cpu:
@@ -261,7 +282,7 @@ setup_cpu:
     mov [tss_desc+8], eax
 ```
 
-**[Lines 51–65](../../arch/x86_64/cpu.asm#L51-L65)** install the new selectors. `lgdt` installs the new descriptor table. A far return reloads the code selector, then `ltr` selects the TSS.
+**[Lines 56–70](../../arch/x86_64/cpu.asm#L56-L70)** install the new selectors. `lgdt` installs the new descriptor table. A far return reloads the code selector, then `ltr` selects the TSS.
 
 ```nasm
     lgdt [gdtr]
@@ -281,7 +302,7 @@ setup_cpu:
     ltr ax
 ```
 
-**[Lines 67–85](../../arch/x86_64/cpu.asm#L67-L85)** build 256 interrupt gates from the vector addresses. Each gate occupies 16 bytes. `0xee` allows a user program to invoke vector 128. Vector 8 uses IST1 so a double fault has a separate stack.
+**[Lines 72–90](../../arch/x86_64/cpu.asm#L72-L90)** build 256 interrupt gates from the vector addresses. Each gate occupies 16 bytes. `0xee` allows a user program to invoke vector 128. Vector 8 uses IST1 so a double fault has a separate stack.
 
 ```nasm
     lea rdi, [idt]
@@ -305,7 +326,7 @@ setup_cpu:
     lidt [idtr]
 ```
 
-**[Lines 87–99](../../arch/x86_64/cpu.asm#L87-L99)** enable the no-execute bit and supervisor write protection, prepare floating-point and SSE support and initialize the x87 unit. These settings make the memory permissions and context saves used later effective.
+**[Lines 92–104](../../arch/x86_64/cpu.asm#L92-L104)** enable the no-execute bit and supervisor write protection, prepare floating-point and SSE support and initialize the x87 unit. These settings make the memory permissions and context saves used later effective.
 
 ```nasm
 mov ecx, 0xc0000080            ; EFER.NXE
@@ -323,13 +344,13 @@ fninit
 ret
 ```
 
-[Assembly implementation](../../arch/x86_64/cpu.asm#L37)
+[Assembly implementation](../../arch/x86_64/cpu.asm#L42)
 
-### [`resume`](../../kernel/task.odin#L50)
+### [`resume`](../../kernel/task.odin#L52)
 
 Restores the selected user context and transfers control to its saved instruction pointer. The same routine enters a brand-new program and continues a preempted one.
 
-In `arch/x86_64/cpu.asm`, **[lines 174–181](../../arch/x86_64/cpu.asm#L174-L181)** compare the root in `RDX` with CR3 to avoid a redundant address-space switch. `fxrstor64 [rsi]` restores floating-point and SSE state. `mov rsp, rdi` makes the selected task's `Frame` act like a stack.
+In `arch/x86_64/cpu.asm`, **[lines 179–186](../../arch/x86_64/cpu.asm#L179-L186)** compare the root in `RDX` with CR3 to avoid a redundant address-space switch. `fxrstor64 [rsi]` restores floating-point and SSE state. `mov rsp, rdi` makes the selected task's `Frame` act like a stack.
 
 ```nasm
 resume:
@@ -342,7 +363,7 @@ resume:
     mov rsp, rdi
 ```
 
-**[Lines 182–196](../../arch/x86_64/cpu.asm#L182-L196)** pop the saved registers in the order they appear in `Frame`. Each pop also advances the stack pointer by one word.
+**[Lines 187–201](../../arch/x86_64/cpu.asm#L187-L201)** pop the saved registers in the order they appear in `Frame`. Each pop also advances the stack pointer by one word.
 
 ```nasm
 pop r15
@@ -362,18 +383,18 @@ pop rbx
 pop rax
 ```
 
-**[Lines 197–198](../../arch/x86_64/cpu.asm#L197-L198)** skip the vector and error words with `add rsp, 16`. `iretq` restores RIP, CS, flags, RSP and SS, returning to user mode.
+**[Lines 202–203](../../arch/x86_64/cpu.asm#L202-L203)** skip the vector and error words with `add rsp, 16`. `iretq` restores RIP, CS, flags, RSP and SS, returning to user mode.
 
 ```nasm
 add rsp, 16
 iretq
 ```
 
-[Assembly implementation](../../arch/x86_64/cpu.asm#L174)
+[Assembly implementation](../../arch/x86_64/cpu.asm#L179)
 
-### [`idle`](../../kernel/task.odin#L51)
+### [`idle`](../../kernel/task.odin#L53)
 
-Waits when no task can run. The assembly sequence in `arch/x86_64/cpu.asm` [lines 110–114](../../arch/x86_64/cpu.asm#L110-L114) is `sti`, `hlt`, `cli`, `ret`. It enables interrupts for the wait, sleeps until an interrupt and masks interrupts again before the scheduler continues. The [idle interrupt path](../../arch/x86_64/cpu.asm#L140-L148) clears IF in the saved kernel flags before IRETQ. This prevents a second interrupt from replacing the vector in RAX before the scheduler can acknowledge it. The user frame stays untouched.
+Waits when no task can run. The assembly sequence in `arch/x86_64/cpu.asm` [lines 115–119](../../arch/x86_64/cpu.asm#L115-L119) is `sti`, `hlt`, `cli`, `ret`. It enables interrupts for the wait, sleeps until an interrupt and masks interrupts again before the scheduler continues. The [idle interrupt path](../../arch/x86_64/cpu.asm#L137-L153) clears IF in the saved kernel flags before IRETQ. This prevents a second interrupt from replacing the vector in RAX before the scheduler can acknowledge it. The user frame stays untouched.
 
 ```nasm
 idle:
@@ -383,11 +404,11 @@ idle:
     ret
 ```
 
-[Assembly implementation](../../arch/x86_64/cpu.asm#L110)
+[Assembly implementation](../../arch/x86_64/cpu.asm#L115)
 
-### [`fault_address`](../../kernel/task.odin#L49)
+### [`fault_address`](../../kernel/task.odin#L54)
 
-Reads CR2 into `RAX` and returns it in `arch/x86_64/cpu.asm` [lines 107–109](../../arch/x86_64/cpu.asm#L107-L109). For a page fault, CR2 identifies the virtual address the instruction tried to access. The saved `rip` instead identifies the instruction itself. On other exception vectors CR2 may still describe an earlier page fault.
+Reads CR2 into `RAX` and returns it in `arch/x86_64/cpu.asm` [lines 112–114](../../arch/x86_64/cpu.asm#L112-L114). For a page fault, CR2 identifies the virtual address the instruction tried to access. The saved `rip` instead identifies the instruction itself. On other exception vectors CR2 may still describe an earlier page fault.
 
 ```nasm
 fault_address:
@@ -395,7 +416,7 @@ fault_address:
     ret
 ```
 
-[Assembly implementation](../../arch/x86_64/cpu.asm#L107)
+[Assembly implementation](../../arch/x86_64/cpu.asm#L112)
 
 ### Saved CPU state
 
@@ -458,7 +479,7 @@ State :: enum { Free, Building, Ready, Receiving, Calling, Waiting, Sleeping, Wa
 ### Capabilities
 
 ```odin
-Kind :: enum { Empty, Receive, Factory, Delegate_Port, Port, Control, Endpoint, Wait, Frame_Stats, Closed }
+Kind :: enum { Empty, Receive, Factory, Delegate_Port, Port, Control, Endpoint, Wait, Request, Task_Access, Frame_Stats, Interrupt, Device_IRQ, Closed }
 Cap :: struct {
 	kind: Kind,
 	reply_cap: bool,
@@ -474,10 +495,14 @@ Cap :: struct {
 | [`Kind.Empty`](../../kernel/task.odin#L14) | Unused slot and default result of an out-of-range lookup. Grants no operations. |
 | [`Kind.Receive`](../../kernel/task.odin#L14) | Accepts messages on the holder's own service. Can also supply the target for a grant to a child. |
 | [`Kind.Factory`](../../kernel/task.odin#L14) | Allows `init` to create a building task and receive a control handle. |
-| [`Kind.Delegate_Port`](../../kernel/task.odin#L14) | Lets `init` give COM1 access to a child using GRANT with operation zero. Direct IN and OUT require `.Port`. |
+| [`Kind.Delegate_Port`](../../kernel/task.odin#L14) | Lets `init` give COM1 access with operation zero or its interrupt with operation four. Direct IN and OUT require `.Port`. |
 | [`Kind.Port`](../../kernel/task.odin#L14) | Allows byte I/O on offsets 0 through 7 of COM1 through the kernel. |
 | [`Kind.Control`](../../kernel/task.odin#L14) | Identifies a child for construction. After start it can supply a service target. MAKE_WAIT consumes control of a nonessential child and returns a fresh wait handle in the same slot. |
 | [`Kind.Endpoint`](../../kernel/task.odin#L14) | Permits a call to one target with one operation. The grant fixes whether success requires a returned capability. |
+| [`Kind.Request`](../../kernel/task.odin#L14) | Watches a submitted request and allows collection or cancellation. |
+| [`Kind.Task_Access`](../../kernel/task.odin#L14) | Allows [inspection, termination or both](../../kernel/process.odin#L7-L22) according to the granted rights. |
+| [`Kind.Interrupt`](../../kernel/task.odin#L14) | Watches the serial interrupt and permits rearming it. |
+| [`Kind.Device_IRQ`](../../kernel/task.odin#L14) | Watches a device interrupt and permits clearing its pending state. |
 | [`Kind.Frame_Stats`](../../kernel/task.odin#L14) | Permits reading the free-frame count. |
 | [`Kind.Closed`](../../kernel/task.odin#L14) | Revoked or disconnected endpoint. The holder can close this slot. |
 | [`Kind.Wait`](../../kernel/task.odin#L14) | Grants exactly one collection of a child's result. WAIT clears the handle even when the child is still running. |
@@ -499,6 +524,8 @@ Task :: struct #align(16) {
 	caps: [abi.HANDLE_COUNT]Cap,
 	generations: [abi.HANDLE_COUNT]u64,
 	peer, caller: ^Task,
+	request: Request,
+	abandoned: bool, // Accepted caller died or cancelled. Consume one late reply.
 	// Independent roles: a server may itself be queued on another service.
 	last_ticket, call_ticket: u64,
 	reply_slot: int,
@@ -529,21 +556,23 @@ current: int
 | [`Task.peer`](../../kernel/task.odin#L29) | Outgoing dependency. A calling task names its server here and a waiting task names its child. `wake` clears this pointer. |
 | [`Task.caller`](../../kernel/task.odin#L29) | Incoming reply obligation. `deliver` records the client here and `reply` consumes it. This can remain set while the server sleeps. |
 | [`Task.generations`](../../kernel/task.odin#L28) | Slot generations used to reject stale handles. |
-| [`Task.last_ticket`](../../kernel/task.odin#L31) | Counter for queued calls to this receiver. At the limit, [compact live tickets](../../kernel/events.odin#L53) before assigning the next one. |
-| [`Task.call_ticket`](../../kernel/task.odin#L31) | This task’s outgoing queue position. Zero after delivery, on cancellation or when no call is queued. Independent of the incoming counter. |
-| [`Task.reply_slot`](../../kernel/task.odin#L32) | Slot reserved in the blocked caller for a returned handle, or zero for an ordinary result. |
-| [`Task.call_slot`](../../kernel/task.odin#L33) | Exact slot used for a pending call. Revoking a different copy leaves the call intact. |
-| [`Task.offers`](../../kernel/task.odin#L34) | Full handles offered by the blocked client, checked again on acceptance. |
-| [`Task.offer_count`](../../kernel/task.odin#L35) | Remaining offers. Acceptance removes the first and wake clears all remaining offers. |
-| [`Task.startup_slots`](../../kernel/task.odin#L36) | Tracks original grants. Moving or closing a handle clears its bit permanently. |
-| [`Task.critical`](../../kernel/task.odin#L37) | Causes `finish` to print the service's name and halt on any exit or fault. Set for init and the console. Init supervises the shell as an ordinary waitable task. |
-| [`Task.completion`](../../kernel/task.odin#L38) | Tagged exit code or CPU fault record. It remains available if the child finishes before the wait. |
-| [`Task.preemptions`](../../kernel/task.odin#L39) | Number of exhausted CPU turns. `spin` reads it through `SYS_STATS` with selector zero. |
-| [`Task.budget`](../../kernel/task.odin#L40) | Remaining CPU time and whether this turn already rotated early. |
-| [`Task.label`](../../kernel/task.odin#L41) | Up to 32 diagnostic bytes copied from Startup.label. |
-| [`Task.label_len`](../../kernel/task.odin#L42) | Number of valid bytes in `label`. Spaces have no special meaning. |
-| [`Task.events`](../../kernel/task.odin#L43) | Published method levels, selected slot bits, a subset for release watches and the due time and mode. |
-| [`tasks`](../../kernel/task.odin#L45) | Fixed array of 32 task records. Stable addresses let capabilities point to slots. An exited, uncollected child still occupies one. |
-| [`current`](../../kernel/task.odin#L46) | Index chosen by `dispatch` before `resume`. `trap` uses it to find the owner of the interrupted register state. |
+| [`Task.request`](../../kernel/task.odin#L30) | One [waitable request](abi.md#waitable-requests), with its own message, ticket and reply. |
+| [`Task.abandoned`](../../kernel/task.odin#L31) | The accepted client died or cancelled. REPLY consumes this state without transferring a handle. |
+| [`Task.last_ticket`](../../kernel/task.odin#L33) | Counter for queued calls to this receiver. At the limit, [compact live tickets](../../kernel/events.odin#L64) before assigning the next one. |
+| [`Task.call_ticket`](../../kernel/task.odin#L33) | This task’s outgoing queue position. Zero after delivery, on cancellation or when no call is queued. Independent of the incoming counter. |
+| [`Task.reply_slot`](../../kernel/task.odin#L34) | Slot reserved in the blocked caller for a returned handle, or zero for an ordinary result. |
+| [`Task.call_slot`](../../kernel/task.odin#L35) | Exact slot used for a pending call. Revoking a different copy leaves the call intact. |
+| [`Task.offers`](../../kernel/task.odin#L36) | Full handles offered by the blocked client, checked again on acceptance. |
+| [`Task.offer_count`](../../kernel/task.odin#L37) | Remaining offers. Acceptance removes the first and wake clears all remaining offers. |
+| [`Task.startup_slots`](../../kernel/task.odin#L38) | Tracks original grants. Moving or closing a handle clears its bit permanently. |
+| [`Task.critical`](../../kernel/task.odin#L39) | Causes `finish` to print the service's name and halt on any exit or fault. Set for init and the console. Init supervises the shell as an ordinary waitable task. |
+| [`Task.completion`](../../kernel/task.odin#L40) | Tagged exit code, CPU fault record or forced termination. It remains available if the child finishes before the wait. |
+| [`Task.preemptions`](../../kernel/task.odin#L41) | Number of exhausted CPU turns. `spin` reads it through `SYS_STATS` with selector zero. |
+| [`Task.budget`](../../kernel/task.odin#L42) | Remaining CPU time and whether this turn already rotated early. |
+| [`Task.label`](../../kernel/task.odin#L43) | Up to 32 diagnostic bytes copied from Startup.label. |
+| [`Task.label_len`](../../kernel/task.odin#L44) | Number of valid bytes in `label`. Spaces have no special meaning. |
+| [`Task.events`](../../kernel/task.odin#L45) | Published method levels, selected slot bits, a subset for release watches and the due time and mode. |
+| [`tasks`](../../kernel/task.odin#L47) | Fixed array of 32 task records. Stable addresses let capabilities point to slots. An exited, uncollected child still occupies one. |
+| [`current`](../../kernel/task.odin#L48) | Index chosen by `dispatch` before `resume`. `trap` uses it to find the owner of the interrupted register state. |
 
 [Back to the function index](README.md)

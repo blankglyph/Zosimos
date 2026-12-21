@@ -4,7 +4,7 @@ Try typing `echo   hello`. The shell displays the line as you type, including al
 
 ## [user/shell/main.odin](../../user/shell/main.odin)
 
-### [`shell.user_main`](../../user/shell/main.odin#L131)
+### [`shell.user_main`](../../user/shell/main.odin#L160)
 
 The [recovery fixture](../../user/shell/recovery.odin) adds grant checks, forced exits and a worker only in the recovery test image.
 
@@ -85,13 +85,26 @@ report_exit :: proc "contextless" (code: int) {
 Handle an empty line and [help](../../user/shell/help.odin) locally. The [storage path](../../user/shell/namespace.odin) checks argument counts before opening objects or handing off input. For an ordinary launch, pass the first word as the exact name and the rest as separate arguments. The [runtime](abi.md#choosing-output) gives the command a branch of the shell’s WRITE endpoint.
 
 ```odin
-command := rt.launch_command(launcher, []rt.Grant{{protocol.OUTPUT, rt.handle(protocol.OUTPUT)}}, words[0], ..words[1:count])
+grants := [1]rt.Grant{{protocol.OUTPUT, rt.handle(protocol.OUTPUT)}}
+command := rt.launch_command(execution(), grants[:], words[0], ..words[1:count])
+// Boot lookup never depends on an available package volume. Only
+// a failed lookup leaves the original preparation ticket usable.
+if command.child == abi.NOT_FOUND && !workspace && operation.ticket > 0 {
+	if prepare := rt.handle(protocol.PREPARE_APP); prepare > 0 {
+		command.child = prepare_application(prepare, words[0])
+		if command.child == 0 {
+			command = rt.launch_command(execution(), grants[:], words[0], ..words[1:count])
+		}
+	}
+}
 finish_command(command, .Program)
 ```
 
+The shell first tries the boot catalog. On `NOT_FOUND`, a main shell with a live ticket and the preparation grant calls [`prepare_application`](../../user/shell/operation.odin#L64) and retries the launch once on success. A workspace skips that lookup. See [local applications](../guides/local-applications.md).
+
 For `clear`, [the runtime](../../shared/native/foreground.odin) acquires a separate foreground grant and closes it after clearing the grid. The shell’s next prompt starts at the top. No new input activation is needed.
 
-[`launch_interactive`](../../user/shell/namespace.odin) requests a child controller before a graphical launch. A workspace takes it in the slot used for the serial keyboard. For `edit`, the shell uses the controller to acquire the child’s pair, passes only the pair for input and closes its own copies. It retains the controller for [Save As](../design/decisions.md#071--let-the-shell-authorize-save-as). Output-only commands skip this step.
+[`launch_interactive`](../../user/shell/namespace.odin#L355) requests a child controller before a graphical launch. A workspace takes it in the slot used for the serial keyboard. For `edit`, the shell uses the controller to acquire the child’s pair, passes only the pair for input and closes its own copies. It retains the controller for [Save As](../design/decisions.md#071--let-the-shell-authorize-save-as). Output-only commands skip this step.
 
 While waiting for `edit`, [`serve_picker`](../../user/shell/save_as.odin) handles requests on a dedicated grant. Only the shell knows the command’s original path. It can suggest a name without consulting a missing provider. The selected name is a literal path, including spaces. A fresh reader and line grant in each direction isolate the selection from the editor’s input queue. Esc restores the editor. Ctrl+C still stops the tracked job.
 

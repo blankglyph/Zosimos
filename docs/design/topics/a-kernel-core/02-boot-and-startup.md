@@ -19,7 +19,8 @@ Each stage trusts the one before it. A secure design limits what each stage pars
 | OVMF firmware | The FAT boot volume | The loader image and boot services |
 | [Loader](../../../../loader/main.odin) | Kernel and init ELF headers, the ustar index, ACPI tables, the display mode | A versioned `Boot` record with page recipes, never firmware pointers |
 | [Kernel](../../../../kernel/main.odin) | Only the `Boot` record and the UEFI memory map | A running init with read-only access to the boot bundle |
-| [Init](../../../../user/init/main.odin) | The application index and every later executable | Everything else |
+| [Init](../../../../user/init/main.odin) | The application index and later boot executables | Services and applications with scoped grants |
+| [Installed program loader](../../../../user/appload/main.odin) | The selected installed build | A checked load plan and executable bytes for init |
 
 ```mermaid
 sequenceDiagram

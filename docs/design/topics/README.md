@@ -4,7 +4,7 @@ This section documents the design of Zosimos by what an operating system does, f
 
 The [decision records](../decisions.md) and [hardware profiles](../hardware-profiles.md) are authoritative. These pages explain and link to them. If a page disagrees with a record, the record is right. For the same decisions listed by number, see the [decision index](../../manual/17-design-decisions.md).
 
-Status reflects native ABI 22 and the source tree as of 2026-12-19.
+Status reflects native ABI 22 and the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) release. See [the tested configuration and limits](../../manual/18-roadmap-and-limits.md).
 
 ## How the pages are organized
 
@@ -59,7 +59,7 @@ flowchart BT
 | **Accepted design** | A decision record selects the rule, but nothing implements it yet. |
 | **Not started** | No decision record and no implementation. Other records may already set boundaries for it. |
 
-Everything runs only on the diagnostic x86-64 QEMU machines with one CPU ([ADR 002](../decisions.md#002--one-reproducible-machine-shape)). No topic is qualified on physical hardware.
+The guest runs on the diagnostic x86-64 QEMU machines with one active CPU ([ADR 002](../decisions.md#002--one-reproducible-machine-shape)). No topic is qualified on physical hardware.
 
 ## Where things stand
 

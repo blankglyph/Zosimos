@@ -152,6 +152,8 @@ The session starts at **revision 1**. A committed change to the text, wraps, out
 
 ## 12.6 The keyboard path
 
+In the [default Vulkan window](../design/decisions.md#103--integrate-the-host-window-with-the-guest-keyboard), the host forwards key transitions to QEMU only while the window is focused and armed. Losing focus releases forwarded keys. Keys held when focus returns must be released before the next press. The guest still selects the terminal and foreground reader.
+
 For a compact list of shortcuts and recovery instructions see the [keyboard reference](../guides/getting-started.md#keyboard-reference).
 
 ```mermaid
@@ -198,7 +200,7 @@ The [input service](../../user/compositor/boot_input.odin) translates Linux key 
 
 The [service](../../user/compositor/input_service.odin) ignores device repeat reports. It repeats the latest repeatable key after 450 ms, then every 40 ms, skipping missed periods. It cancels on release and focus change. Tab, Enter and shortcuts never repeat. Shift+Tab and function keys remain unmapped during ordinary input. Only the keyboard driver handles **F12**, and only while the [emergency retry prompt](#128-recovery) is active. Only the US layout is implemented.
 
-At expiry, the service asks for [one snapshot](../design/decisions.md#059--sample-queued-key-releases-before-repeating) even if the driver has yet to signal readiness. It validates the whole reply, applies current-generation keys in order and handles a pending client request before repeating. The driver samples the producer once, so a release behind another report is included and newer arrivals wait for the next turn. It then checks whether the key is still held, authorized and due. A release stops repeat. An ignored device report leaves the deadline intact. Applications read the resulting bytes through their existing READ grant. See [the repeat timing test](../../tools/test_grid.py#L415) for the difference between scheduled time and delivery to a reader.
+At expiry, the service asks for [one snapshot](../design/decisions.md#059--sample-queued-key-releases-before-repeating) even if the driver has yet to signal readiness. It validates the whole reply, applies current-generation keys in order and handles a pending client request before repeating. The driver samples the producer once, so a release behind another report is included and newer arrivals wait for the next turn. It then checks whether the key is still held, authorized and due. A release stops repeat. An ignored device report leaves the deadline intact. Applications read the resulting bytes through their existing READ grant. See [the repeat timing test](../../tools/test_grid.py#L418) for the difference between scheduled time and delivery to a reader.
 
 ### Focus in the compositor
 
@@ -210,9 +212,9 @@ The [terminal](../../user/compositor/terminal_session.odin) reads status on bind
 
 A status read acknowledges the snapshot it returns. Another change can occur before the terminal sees the reply, even within the same generation. The terminal checks closures first. If it observes changed status while serving buffered text, it reads that status and returns `WOULD_BLOCK`. The runtime waits and retries. Only a fresh readiness check permits delivery.
 
-If either grant closes, the terminal drops the entire input binding. The current line, caret, view and application grants survive. After an authorized issuer offers a complete new set through [SESSION_INPUT](../code/abi.md#graphical-terminal-io), the terminal resets the stream for a surviving reader and checks current status. Ctrl+] restores delivery. The [status diagnostic](../../tools/test_grid.py#L457) supplies a new set from a live service. On normal boot the replacement service rebinds both live terminals. The application keeps its original READ and LINE_EDIT handles and waits for fresh input.
+If either grant closes, the terminal drops the entire input binding. The current line, caret, view and application grants survive. After an authorized issuer offers a complete new set through [SESSION_INPUT](../code/abi.md#graphical-terminal-io), the terminal resets the stream for a surviving reader and checks current status. Ctrl+] restores delivery. The [status diagnostic](../../tools/test_grid.py#L460) supplies a new set from a live service. On normal boot the replacement service rebinds both live terminals. The application keeps its original READ and LINE_EDIT handles and waits for fresh input.
 
-The service limits repeats once 32 of its 64 queue positions are occupied. If deliberate input overflows the queue, it stops delivery and sends a warning action. The view shows `Input lost - Ctrl+]`. The user can refocus to resume with fresh input. See [Q35 checks](../../tools/test_grid.py#L291).
+The service limits repeats once 32 of its 64 queue positions are occupied. If deliberate input overflows the queue, it stops delivery and sends a warning action. The view shows `Input lost - Ctrl+]`. The user can refocus to resume with fresh input. See [Q35 checks](../../tools/test_grid.py#L294).
 
 ### Changing the reader
 
@@ -224,13 +226,13 @@ At [ordinary Save](../design/decisions.md#072--keep-the-editor-responsive-during
 
 The first valid READ is the readiness signal. The input service resets the driver, including its prefetched key and completed backlog, and starts a new generation. It preserves the compositor’s focus selection. Ordinary return from an output-only command preserves the reader. A deliberate stop renews the activation and discards pending keys. After a failure the view shows `Input lost - Ctrl+]`. Wait for the warning and prompt, then press Ctrl+] to resume. That shortcut is consumed.
 
-### What this does not yet guarantee
+### Input recovery and its limits
 
-The [nested job checks](../../tools/test_grid.py#L1100) cover synchronous return and failed handoffs. Input service recovery preserves live terminals. [Ctrl+C](13-shell-and-commands.md#1311-stopping-a-command) travels through input status, so a full byte queue cannot hide it. The [session copy](../design/decisions.md#079--keep-a-private-recovery-copy-in-each-terminal) survives editor termination. The editor rejects excess input without discarding the existing draft.
+The [nested job checks](../../tools/test_grid.py#L1112) cover synchronous return and failed handoffs. Input service recovery preserves live terminals. [Ctrl+C](13-shell-and-commands.md#1311-stopping-a-command) travels through input status, so a full byte queue cannot hide it. The [session copy](../design/decisions.md#079--keep-a-private-recovery-copy-in-each-terminal) survives editor termination. The editor rejects excess input without discarding the existing draft. A session exit or VM reset can still lose unsaved text.
 
 ### The accepted input design
 
-[M2](18-roadmap-and-limits.md#m2--keyboard-input) covers the Q35 keyboard. The two supervised terminals and [diagnostic editors](../../tools/test_grid.py#L2890) each have a private read, status and target grant. A window cannot use the other window’s methods, even if it knows the current generation. Normal terminal applications still use READ and leave focus and generation checks to the services. [M3](18-roadmap-and-limits.md#m3--window-management) applies these rules to two full terminal sessions.
+[M2](18-roadmap-and-limits.md#m2--keyboard-input) covers the Q35 keyboard. The two supervised terminals and [diagnostic editors](../../tools/test_grid.py#L2892) each have a private read, status and target grant. A window cannot use the other window’s methods, even if it knows the current generation. Normal terminal applications still use READ and leave focus and generation checks to the services. [M3](18-roadmap-and-limits.md#m3--window-management) applies these rules to two full terminal sessions.
 
 | Decision | Rule |
 |---|---|
@@ -258,7 +260,7 @@ Each [grid view](../../user/compositor/grid_view.odin) runs as `reader` or `read
 | Replace | Exit for clean replacement. |
 | Repaint | Force a full redraw in diagnostic images. |
 
-The view reads complete snapshots through SCREEN_READ and compares glyphs with the last accepted [bitmap grid](../../shared/terminal/grid.odin). Ordinary unchanged images need no frame. On a partial redraw the view first clears the whole changed span, including old ink and any vacated caret. It can then omit blank margins when sending each ASCII glyph. Full frames still render complete cells. A focus change still needs a tagged presentation even if only the compositor’s decoration changes. The [compositor](../../user/compositor/grid_chrome.odin) clips client updates to the body, restores pixels beneath the previous caret and draws the current one from validated coordinates. It draws the header itself. An acknowledgement to the desktop cannot grant keyboard input.
+The view reads complete snapshots through SCREEN_READ and compares glyphs with the last accepted [bitmap grid](../../shared/terminal/grid.odin). Ordinary unchanged images need no frame. The [paired grid](11-graphics-and-display.md#bulk-composition) can reuse matching rows in its working image and lend that image to the scene for a bounded copy. On the Bochs path the view first clears the whole changed span, including old ink and any vacated caret. It can then omit blank margins when sending each ASCII glyph. Full frames still render complete cells. A focus change still needs a tagged presentation even if only the compositor’s decoration changes. The [compositor](../../user/compositor/grid_chrome.odin) clips client updates to the body, restores pixels beneath the previous caret and draws the current one from validated coordinates. It draws the header itself. An acknowledgement to the desktop cannot grant keyboard input.
 
 The compositor can show `Waiting - Ctrl+]` during replacement or if an attached view takes over a second to acknowledge selection. Press Ctrl+] to switch to a healthy sibling. The delay triggers no restart. A late frame cannot take the keyboard back.
 
@@ -286,6 +288,8 @@ The first frame, a new paint grant or a snapshot retry requires a full repaint. 
 | Desktop supervisor exits | Attached views stop and input pauses. The [successor](11-graphics-and-display.md#115-layout-and-compositor-recovery) rebuilds open views and failed panels while keeping closed slots detached. Press Ctrl+] to restore focus. | Both sessions, shells and drafts |
 | Compositor faults | [The desktop restores the layout](11-graphics-and-display.md#115-layout-and-compositor-recovery) and reconnects the open views. Each window returns inactive. Press Ctrl+] to refocus. | Sessions, shells, input service and applications |
 | Input service faults | A new provider binds each route. The scene fetches its fresh focus grant. Press Ctrl+] to resume. | Both sessions, shells, applications, views, keyboard driver and compositor |
+| Host Vulkan window exits unexpectedly | The launcher pauses QEMU and tries one replacement. Follow the [reconnection prompt](../guides/getting-started.md#recovery) in the host terminal after further losses. | The same VM and its running sessions |
+| Paired display driver exits | Input stops. A stale focus cue can remain. F12 needs a working guest display driver. | Durable saves survive a restart. Uncommitted changes can be lost. |
 | Keyboard driver exits, including generation exhaustion | The boot display identifies driver loss. Input stays disabled for this boot. Resetting the VM can lose unsaved changes. | Existing work stays in memory until reset. |
 | Desktop, input or compositor restart limit reached | Wait for the full-screen prompt. Press and release **F12** for [one retry](../design/decisions.md#082--retry-a-stopped-desktop-through-the-boot-devices). After redraw, press **Ctrl+]** to focus a window. A failed attempt needs a new gesture. | Both surviving sessions, foreground work, private drafts and automatic retry limits |
 

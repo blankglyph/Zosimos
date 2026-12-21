@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [B · Hardware](README.md) · Previous: [9 · Time](../a-kernel-core/09-time.md) · Next: [11 · DMA and IOMMU](11-dma-and-iommu.md)
 
-**Status: Partial.** All drivers run in user space under kernel-checked device grants. Devices are accepted only at fixed QEMU PCI slots. General discovery, USB, hotplug and driver restart are missing.
+**Status: Partial.** All drivers run in user space under kernel-checked device grants. Devices are accepted only at fixed QEMU PCI slots. General discovery, USB, hotplug and general driver restart are missing.
 
 ## Overview
 
@@ -12,7 +12,7 @@ A driver translates between a piece of hardware and the rest of the OS. Before a
 - **Grant access** to its registers, its interrupts and memory for DMA.
 - **Recover** when the driver fails, including stopping a device that is still busy.
 
-Monolithic kernels run drivers in kernel mode. Zosimos runs every driver as an ordinary process, so a driver bug cannot corrupt the kernel. With DMA, a device can still reach memory directly ([11 · DMA and IOMMU](11-dma-and-iommu.md)).
+Monolithic kernels run drivers in kernel mode. Zosimos runs drivers in separate address spaces. A faulty DMA-capable driver can still direct its device to overwrite kernel or application memory ([11 · DMA and IOMMU](11-dma-and-iommu.md)).
 
 ## How it works
 
@@ -22,7 +22,7 @@ Monolithic kernels run drivers in kernel mode. Zosimos runs every driver as an o
 |---|---|---|
 | 4 | Bochs display | [Display service](../../../../user/display/main.odin) |
 | 5, 6, 7 | Modern virtio-blk, Intel AHCI or QEMU NVMe | [Block driver](../../../../user/block/) |
-| 8 | Virtio-GPU (diagnostic image) | Display service |
+| 8 | Virtio-GPU 2D (release grid or serial diagnostic) | Display service |
 | 9 | Virtio keyboard | [Keyboard driver](../../../../user/keyboard/main.odin) |
 
 The kernel checks vendor and device IDs, class and BAR layout before mapping anything, and refuses overlapping devices. It maps four things into the driver's device window at `0x48000000`:
@@ -56,7 +56,7 @@ flowchart LR
 
 **Talking to clients.** A filesystem provider receives only the storage driver's exchange page, not its registers or DMA frames. It sends BLOCK requests on an endpoint and exchanges one block at a time. The serial console gets a Port capability limited to the eight COM1 registers and the COM1 interrupt.
 
-**When a driver exits.** The kernel turns off bus mastering and decoding. The slot stays quarantined until reboot, because the device might still have an outstanding transfer.
+**When a driver exits.** The kernel turns off bus mastering and decoding. DMA targets stay quarantined until reboot because the device might still have an outstanding transfer. The [paired display](../../../manual/09-init-and-supervision.md#911-display-recovery) allows one in-process device reset. Only the serial Bochs diagnostic replaces a failed display process.
 
 ## Design decisions
 

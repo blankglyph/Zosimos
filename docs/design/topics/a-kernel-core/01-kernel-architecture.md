@@ -6,7 +6,7 @@
 
 ## Overview
 
-The kernel is the only code that runs with full hardware privilege. A *monolithic* kernel such as Linux puts drivers, filesystems and networking inside that privileged code. A *microkernel* keeps only the minimum there and runs everything else as separate processes that communicate through messages. A bug in a user-space driver then crashes that driver, not the machine.
+The kernel is the only code that runs with full hardware privilege. A *monolithic* kernel such as Linux puts drivers, filesystems and networking inside that privileged code. A *microkernel* keeps only the minimum there and runs everything else as separate processes that communicate through messages. Private address spaces contain ordinary driver faults. Without an IOMMU, Zosimos must still [trust DMA-capable drivers](../b-hardware/11-dma-and-iommu.md).
 
 ```mermaid
 flowchart TB

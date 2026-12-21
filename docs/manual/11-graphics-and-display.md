@@ -76,7 +76,7 @@ The display tests fault the service during command entry and check the full repa
 
 ## 11.4 The compositor
 
-On the graphical boot a separate **compositor** process (`grid` launched as `scene`) owns the screen's PRESENT endpoint. Views draw into private compositor surfaces and the compositor publishes complete frames.
+On the graphical boot a separate **compositor** process (`grid` launched as `scene`) owns the screen's PRESENT endpoint. On the paired grid each view renders into its own working image. The compositor retains the front for each window and submits changes to the display service.
 
 Source: [`experiment.odin`](../../user/compositor/experiment.odin) (`composite`), [`surface.odin`](../../user/compositor/surface.odin), [`frame.odin`](../../user/compositor/frame.odin), [`copy_ipc.odin`](../../user/compositor/copy_ipc.odin).
 
@@ -196,7 +196,7 @@ The [paired grid](#bulk-composition) splits the same four images between three o
 
 The [protected memory object diagnostic](04-memory.md#protected-cpu-objects) exercises CPU mappings under [ADR 084](../design/decisions.md#084--use-protected-memory-objects-and-bounded-copies). Under [ADR 085](../design/decisions.md#085--release-each-buffer-after-its-last-use), [each allocation](../../shared/protocol/frame_lease.odin) has a separate lifetime. A source can return to the writer once all reads finish, even if a copied output is still in use. A device scanning directly from the source would have to finish first.
 
-The legacy Bochs path can expose intermediate tiles. The paired grid uses [protected image reads](#bulk-composition) and builds the next frame on a second resource. The [cadence harness](16-testing.md#measuring-presentation) distinguishes guest completion from a matching window image. Sustained visible 60 Hz remains unverified.
+The legacy Bochs path can expose intermediate tiles. The paired grid uses [protected image reads](#bulk-composition) and builds the next frame on a second resource. The [cadence harness](16-testing.md#measuring-presentation) distinguishes guest completion from a matching window image. The [60 Hz software check](18-roadmap-and-limits.md#181-the-v010-release) passed on the tested KVM and Vulkan setup. Physical scanout and tearing remain unverified.
 
 | Decision | Rule |
 |---|---|
@@ -214,9 +214,9 @@ The legacy Bochs path can expose intermediate tiles. The paired grid uses [prote
 |---|---|---|
 | `make run-serial-display` | Q35, Bochs, serial | Console mirroring |
 | `make run-virtio-display` | Q35, Virtio-GPU, serial | Virtio-GPU 2D backend |
-| `make run-mvp-paired` | Q35, KVM by default, Virtio-GPU and keyboard, persistent disk | [Persistent paired guest](16-testing.md#persistent-paired-display) |
+| `make run-mvp` | Q35, paired Virtio-GPU, keyboard and persistent disk | [Release guest](16-testing.md#persistent-paired-display) with Vulkan on KVM by default. Use `FRONTEND=gtk` for GTK or `ACCEL=tcg` for emulation with GTK. |
 | `make run-virtio-grid` | Q35, KVM by default, Virtio-GPU and keyboard, RAM storage | [Paired scanout](#paired-scanout) |
-| `make run-display` | Q35, Bochs, virtio keyboard, no serial | Normal graphical grid |
+| `make run-display` | Q35, Bochs, virtio keyboard, no serial | Persistent Bochs grid |
 | `make run-terminal` | Q35, Bochs, serial | Terminal diagnostic with compositor fault (Ctrl+R) |
 | `make test-display` | Several Q35 setups | 16 scenarios, including a pixel comparison between Virtio-GPU and the boot framebuffer, denied access, display recovery and the two-window compositor experiment |
 | `make test-virtio-grid` | Q35, one CPU | Concurrent scrolling and typing, delayed views, focus, editing, recovery and device loss |

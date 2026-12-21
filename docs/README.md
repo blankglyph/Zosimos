@@ -1,6 +1,8 @@
 # Zosimos documentation
 
-To run Zosimos, start with [the graphical walkthrough](guides/getting-started.md) or the [serial shell](../README.md#serial-shell). To see how it works, [follow `echo hello` from the shell to a new process](guides/architecture.md). For a complete description of the design and the running system, chapter by chapter, read [the Zosimos manual](manual/README.md).
+Download the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) kit and [verify the ZIP](guides/getting-started.md#start-from-the-image-kit), or run `make run-mvp` from source. Both start the same Q35 graphical system. [Choose a window](guides/getting-started.md#choose-an-execution-profile) for KVM or software emulation.
+
+For a first session, start with [the graphical walkthrough](guides/getting-started.md) or the [serial shell](../README.md#serial-shell). To see how it works, [follow `echo hello` from the shell to a new process](guides/architecture.md). For a complete description of the design and the running system, chapter by chapter, read [the Zosimos manual](manual/README.md).
 
 | Folder | What belongs here | Start with |
 | --- | --- | --- |

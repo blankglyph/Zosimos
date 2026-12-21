@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [F · User-facing](README.md) · Previous: [26 · Console, terminal and shell](26-console-terminal-and-shell.md) · Next: [28 · Input](28-input.md)
 
-**Status: Partial.** A software compositor runs two terminal windows over the boot framebuffer or Virtio-GPU 2D. Acceleration, shared surfaces and multiple displays are design only.
+**Status: Partial.** A software compositor runs two terminal windows over the boot framebuffer or Virtio-GPU 2D. The [release](../../../guides/getting-started.md) uses paired Virtio-GPU 2D with Vulkan or GTK on the host. Guest acceleration, shared client surfaces and multiple displays remain design only.
 
 ## Overview
 
@@ -20,15 +20,15 @@ The compositor sees every pixel and routes every key, so its security and its re
 
 **Pipeline today** ([manual 11](../../../manual/11-graphics-and-display.md)):
 
-1. The [display service](../../../../user/display/main.odin) owns the boot framebuffer (Bochs display, mapped at `0x60000000`) or, in a diagnostic image, a Virtio-GPU 2D device. It accepts PRESENT requests.
-2. The [compositor](../../../../user/compositor/experiment.odin) owns a front and a staging image for each window. These live in 666 pages of private launch memory, so pixels never sit in shared memory ([ADR 039](../../decisions.md#039--allocate-private-memory-separately-at-launch)).
-3. Each terminal view reads its session's snapshot, renders a bitmap ASCII font into its staging image through a PAINT grant and reports what changed.
+1. The [display service](../../../../user/display/main.odin) owns the two Virtio-GPU resources on the paired grid or the boot framebuffer on Bochs. It accepts PRESENT requests.
+2. The [compositor](../../../../user/compositor/experiment.odin) retains a front image for each window. On the paired grid each view owns its working image. On Bochs the compositor owns both images per window in [private launch memory](../../decisions.md#039--allocate-private-memory-separately-at-launch).
+3. Each terminal view reads its session's snapshot, renders bitmap text and uses its PAINT grant to submit changes.
 4. The compositor merges damaged regions, draws trusted decorations (header, focus accent, caret) and presents the changed regions to the display.
 
 ```mermaid
 flowchart LR
     S["Terminal session<br/>text and caret"] -->|"versioned snapshot"| V["Terminal view<br/>draws the bitmap font"]
-    V -->|"PAINT changed cells<br/>into the staging image"| C["Compositor<br/>front and staging images,<br/>trusted decorations"]
+    V -->|"PAINT image or tiles"| C["Compositor<br/>retained fronts,<br/>trusted decorations"]
     C -->|"PRESENT changed regions"| D["Display service"]
     D --> FB[("Framebuffer<br/>or Virtio-GPU")]
 ```
@@ -39,7 +39,7 @@ flowchart LR
 
 The [paired timing experiment](../../decisions.md#092--test-pacing-at-the-final-output-switch) leaves the view free to render and tests a bounded wait just before switching a staged image. The normal path submits immediately.
 
-**Presentation.** The [paired grid](../../decisions.md#087--present-complete-images-through-virtio-gpu-2d) groups window damage and trusted decorations into one update. The scene [collects staging and commit asynchronously](../../decisions.md#090--keep-output-staging-and-commit-asynchronous), so it can revoke focus during a delayed read or switch. Staging releases the retained fronts. Acknowledgement requires the fenced transfer, scanout switch and flush. The legacy Bochs path still writes directly to visible memory.
+**Presentation.** The [paired grid](../../decisions.md#087--present-complete-images-through-virtio-gpu-2d) groups window damage and trusted decorations into one update. The scene [collects staging and commit asynchronously](../../decisions.md#090--keep-output-staging-and-commit-asynchronous), so it can revoke focus during a delayed read or switch. Staging releases the retained fronts. Acknowledgement requires the fenced transfer, scanout switch and flush. The legacy Bochs path still writes directly to visible memory. The [60 Hz software check](../../../manual/18-roadmap-and-limits.md#181-the-v010-release) passed with KVM and the interactive Vulkan presenter. It measures delivery to the host window. Physical scanout remains unverified.
 
 **Focus belongs to the compositor.** The compositor hit-tests the visible scene. It starts a fresh input interval only after the display accepts the selected window's frame, so typing cannot reach a window the user cannot see ([ADR 060](../../decisions.md#060--activate-input-after-the-selected-frame)). It draws focus cues itself, so a stalled renderer cannot block switching windows ([ADR 065](../../decisions.md#065--keep-window-control-independent-of-renderer-progress)).
 
@@ -76,6 +76,8 @@ sequenceDiagram
 | [HW-12](../../hardware-profiles.md#gpu-driver-strategy), [HW-13](../../hardware-profiles.md#gpu-hardware-sequence) | Native user-space GPU services. Staged hardware sequence. |
 | [HW-14](../../hardware-profiles.md#display-server-and-compositor) | One system compositor per session with replaceable desktop shells. Screen capture needs consent, a visible indicator and revocation. |
 | [HW-15](../../hardware-profiles.md#hardware-acceleration) | Keep the desktop responsive during background GPU compute. Qualify media engines separately and require profiling and measured benefit for each optimization. |
+| [ADR 087](../../decisions.md#087--present-complete-images-through-virtio-gpu-2d), [088](../../decisions.md#088--transfer-window-damage-in-bulk), [090](../../decisions.md#090--keep-output-staging-and-commit-asynchronous) | Stage changed regions on a hidden resource and acknowledge the complete switch independently of buffer release. |
+| [ADR 089](../../decisions.md#089--verify-presentation-by-displayed-content), [103](../../decisions.md#103--integrate-the-host-window-with-the-guest-keyboard), [104](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows) | Qualify the interactive window by content. Ship one paired guest with two host window options. |
 | [Compositor recovery](../../hardware-profiles.md#compositor-failure-recovery) | Rebuild the scene from live clients and the last committed layout. |
 | [ADR 032](../../decisions.md#032--keep-text-layout-native-and-the-shaper-replaceable) | Zosimos owns text layout. HarfBuzz shapes text behind a replaceable interface. |
 | [ADR 036](../../decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions) | Redraw only changed regions, checked against the last presented frame. |
@@ -83,11 +85,11 @@ sequenceDiagram
 
 ## Missing and open
 
-- **Acceleration.** No GPU acceleration, Vulkan or shared client surfaces.
+- **Acceleration.** No guest GPU acceleration, guest Vulkan or shared client surfaces.
 - **Displays.** No multiple monitors or scaling.
 - **Text.** No production fonts or fallback. Shaped and flowing text still redraws fully.
 - **Desktop.** No desktop shells or screen capture.
-- **Memory.** The compositor reserves both window pairs at launch, even with one window open ([known issues](../../../manual/18-roadmap-and-limits.md#183-known-issues)).
+- **Memory.** The [two-window budget](../../../manual/11-graphics-and-display.md#116-memory-budget) is fixed. With both views running the paired grid uses 670 pages for images and their tables. Bochs allocates 668 pages in the scene alone.
 
 ## Related topics
 

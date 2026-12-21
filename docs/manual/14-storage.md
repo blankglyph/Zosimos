@@ -111,6 +111,7 @@ Storage-specific status codes:
 | −27 | `UNCERTAIN` | Publication started but its outcome is unknown |
 | −28 | `AT_ROOT` | The requested parent would be above the granted root |
 | −29 | `MOVE_UNCERTAIN` | The client cannot confirm a move. Inspect both names before retrying. |
+| −30 | `RESTART_LIMIT` | The [provider](../../user/init/storage.odin#L27) has exhausted its restart attempts. |
 
 ## 14.4 Sessions
 
@@ -202,8 +203,9 @@ An uncertain first save can leave the caller without an object ID. Inspect the n
 
 | Command | Storage |
 |---|---|
+| `make run-mvp` or the [extracted kit](../guides/getting-started.md#start-from-the-image-kit) | A 16 MiB Virtio disk with `@downloads/greet.pkg` in a new workspace. The default source directory is `.zosimos-mvp-paired/`. The kit keeps its disk beside `run.py`. Only `@temporary` uses RAM. |
 | `make run-display` | A persistent 16 MiB data drive in `.zosimos-grid/` and a separate RAM `@temporary`. |
-| `make run`, `make run-volatile-display` | Two RAM providers. Everything is lost at shutdown. |
+| `make run`, `make run-volatile-display`, `make run-virtio-grid` | Two RAM providers. Everything is lost at shutdown. |
 | `make storage-init` then `make storage-run` | One to three data images in `.zosimos-data/`, plus a RAM `@temporary` |
 
 **The `mounts` record.** A storage image's bundle contains a 64-byte `mounts` member: three little-endian 64-bit volume IDs in PCI slot order (5, 6, 7, zero for an empty slot) followed by five volume IDs for `home`, `documents`, `projects`, `downloads` and `archive`. Init starts a driver and a provider for each present volume and routes each collection to the provider with the matching ID. A collection whose volume is missing shows `offline`. Bindings are by volume ID, so reordering devices or changing preferences never redirects existing data.

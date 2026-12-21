@@ -46,12 +46,14 @@ Every task has its own top-level table (CR3). User memory lives in the second gi
 | `0x40000000–0x401ecfff` | **Image window**: the program's ELF segments (`USER_BASE` up to `IMAGE_LIMIT`, 2,019,328 bytes) | R, RX or RW |
 | `0x401ed000–0x401edfff` | Stack guard page (never mapped) | none |
 | `0x401ee000–0x401fdfff` | 16 stack pages (64 KiB), growing down from `0x401fe000` | RW, NX |
-| `0x401fe000–0x401fefff` | **Private buffer page** (`abi.BUFFER`): IPC message, handle list, completion record | RW, NX |
+| `0x401fe000–0x401fefff` | **Private buffer page** (`abi.BUFFER`): IPC message, handle list, request, wait and completion records | RW, NX |
 | `0x401ff000–0x401fffff` | **Startup page** (`abi.STARTUP`): launch data and grant names | R, NX |
 | `0x40400000–0x407fffff` | Private launch memory, only the approved prefix | RW, NX |
+| `0x41000000–0x46ffffff` | Up to twelve 8 MiB [CPU object slots](#protected-cpu-objects) on the paired grid and in the object test | R or RW, NX |
 | `0x48000000–0x48021fff` | Device window, only for a driver or filesystem with an [attached device](10-devices-and-drivers.md#102-device-grants) | see below |
+| `0x48022000–0x48023fff` | Optional [display timing pages](10-devices-and-drivers.md#104-the-virtio-gpu-grant) in the timing experiment | R then RW, NX |
 | `0x50000000–0x503fffff` | The boot bundle, **init only** | R, NX |
-| `0x60000000–0x63ffffff` | Display window, only for the display service | RW, NX, uncached |
+| `0x60000000–0x63ffffff` | Display window, only for the display service | RW, NX. Only the Bochs mapping is uncached. |
 
 The image, stack and startup window `0x40000000–0x401fffff` is 2 MiB and is mapped by one leaf page table per task. Programs therefore share virtual addresses: `echo` and `shell` both run at `0x40000000`, in different address spaces.
 
@@ -62,7 +64,8 @@ flowchart TB
     PDPT -->|"entry 1: 1–2 GiB"| UPD["user_pd<br/>private"]
     UPD -->|"entry 0: 0x40000000"| LEAF["leaves<br/>image, guard, stack,<br/>buffer, startup"]
     UPD -.->|"entries 2–3: 0x40400000"| PRIV["private launch memory<br/>(authorized roles only)"]
-    UPD -.->|"entry 64: 0x48000000"| DEV["device table<br/>(drivers only)"]
+    UPD -.->|"entries 8–55: 0x41000000"| OBJ["CPU objects<br/>(owners and readers)"]
+    UPD -.->|"entry 64: 0x48000000"| DEV["device table<br/>(drivers or storage providers)"]
     UPD -.->|"entries 128–129: 0x50000000"| BUN["bundle tables<br/>(init only)"]
     UPD -.->|"entries 256–287: 0x60000000"| DISP["display tables<br/>(display only)"]
 ```
@@ -126,7 +129,7 @@ Because the page is read-only and survives every IPC, the runtime can hand out s
 |---|---|
 | `0x48000000` | Up to 64 KiB of the device's register BAR, uncached |
 | `0x48010000` | Eight pinned DMA frames (`abi.DEVICE_DMA`), physical addresses listed in the info page |
-| `0x48020000` | Read-only `abi.Device_Info` page (`abi.DEVICE_INFO`): 256 bytes of PCI configuration, the DMA frame addresses, BAR index and mapped size |
+| `0x48020000` | Read-only device information (`abi.DEVICE_INFO`) with PCI configuration, DMA frame addresses, BAR index and mapped size. The [GPU record](../../shared/abi/virtio_gpu.odin) also lists the backing ranges. |
 | `0x48021000` | Shared 4 KiB exchange page (`abi.EXCHANGE`), storage devices only |
 
 A filesystem provider attached to a storage driver receives **only** the exchange page at `0x48021000`, mapped to the same frame as the driver's. That single page is the bulk data path between them.
@@ -135,9 +138,9 @@ A filesystem provider attached to a storage driver receives **only** the exchang
 
 ### Protected CPU objects
 
-[ADR 084](../design/decisions.md#084--use-protected-memory-objects-and-bounded-copies) adds a separate [Q35 test image](../../tools/test_memory_objects.py). Only its factory can arrange CPU grants. The [kernel](../../kernel/memory_object.odin) reserves 12 virtual slots at 0x41000000, spaced 8 MiB apart. An object occupies one slot and charges only the requested zeroed pages and their leaf tables to its owner. Mapping a second reader reuses the same tables. The opt-in paired grid uses the same store and slot limits.
+[ADR 084](../design/decisions.md#084--use-protected-memory-objects-and-bounded-copies) adds a separate [Q35 test image](../../tools/test_memory_objects.py). Only its factory can arrange CPU grants. The [kernel](../../kernel/memory_object.odin) reserves 12 virtual slots at 0x41000000, spaced 8 MiB apart. An object occupies one slot and charges only the requested zeroed pages and their leaf tables to its owner. Mapping a second reader reuses the same tables. The released paired grid uses the same store and slot limits.
 
-The kernel keeps the identity alias read-only. Per-recipient directory entries enforce read-only or exclusive writable access and prohibit execution. Withdrawal removes those entries before permitting conflicting access. The kernel invalidates translations for the running recipient. Other address spaces reload CR3 on the next switch. This relies on one active CPU without PCIDs. Recipient teardown removes its grants. Owner teardown removes every mapping before returning the object's frames and reservation. The test grants no device access and adds no system call to the normal image.
+The kernel keeps the identity alias read-only. Per-recipient directory entries enforce read-only or exclusive writable access and prohibit execution. Withdrawal removes those entries before permitting conflicting access. The kernel invalidates translations for the running recipient. Other address spaces reload CR3 on the next switch. This relies on one active CPU without PCIDs. Recipient teardown removes its grants. In the object test, owner teardown removes every mapping before returning the object's frames and reservation. The test grants no device access and adds no system call to the normal image.
 
 The [paired grid](11-graphics-and-display.md#bulk-composition) has a private [call extension](../../kernel/bulk.odin). Init provisions one CPU object while constructing each authorized sender. Only the accepted recipient of an explicit offer can borrow it. For CALL_BUFFER the kernel removes the parked caller’s writer mapping before granting read access. For BUFFER_SUBMIT it removes the mapping before submission, allowing the owner to run independently. A nested service can offer only its own object. No device pages take part.
 
@@ -176,6 +179,6 @@ The scheduler test init verifies that 20 rounds of CREATE, MAP and CLOSE return 
 | Boot bundle | 4 MiB | `abi.MAX_BUNDLE` |
 | Load segments | 8 per image | `abi.Image` |
 
-**[ADR 039](../design/decisions.md#039--allocate-private-memory-separately-at-launch).** Init selects the private page count by authorized role. The [Bochs grid compositor](11-graphics-and-display.md#116-memory-budget) gets 666 zeroed data pages and two tables for two windows. MAP remains limited to image pages. Private regions remain fixed at launch. The separate [protected object diagnostic](#protected-cpu-objects) exercises CPU sharing.
+**[ADR 039](../design/decisions.md#039--allocate-private-memory-separately-at-launch).** Init selects the private page count by authorized role. The [Bochs grid compositor](11-graphics-and-display.md#116-memory-budget) gets 666 zeroed data pages and two tables for two windows. The released grid divides the same pixel storage among the scene and two views using [protected CPU objects](#protected-cpu-objects). MAP remains limited to image pages. Private regions remain fixed at launch. The separate [protected object diagnostic](#protected-cpu-objects) exercises CPU sharing.
 
 **Hardware direction.** [HW-08](../design/hardware-profiles.md#accepted-choices) replaces the 256 MiB ceiling with checked 64-bit physical addressing and discontiguous memory discovery, sized for an 8 GiB desktop without mandatory swap.

@@ -170,7 +170,7 @@ On Q35 the timestamp counter measures elapsed time while the APIC timer is stopp
 
 [ADR 049](../design/decisions.md#049--charge-system-calls-to-the-calling-task) charges the task for user execution and its direct system calls, including rejected requests and the work of blocking. Time in hardware interrupt handlers, scheduler scans and idle is excluded. A call that exhausts the allowance finishes safely before ordinary rotation. For example, 6 ms of user code plus 2 ms of system calls leave 2 ms even if a device handler takes another millisecond.
 
-The [ABI 16 checks](../../kernel/events_test.odin) cover the clock, deadlines and [per-endpoint closure](06-capabilities-and-ipc.md#69-readiness-and-waiting). The [two-worker trace](../../tools/test_contention.py) distinguishes a deadline becoming due, the scheduler observing it and the task getting CPU time. An editor can then compare those times with the delay before its ordinary read returns. Rendering can take longer still when each display call blocks.
+The [wait and deadline tests](../../kernel/events_test.odin) cover the clock, deadlines and [per-endpoint closure](06-capabilities-and-ipc.md#69-readiness-and-waiting). The [two-worker trace](../../tools/test_contention.py) distinguishes a deadline becoming due, the scheduler observing it and the task getting CPU time. An editor can then compare those times with the delay before its ordinary read returns. Rendering can take longer still when each display call blocks.
 
 ## 5.9 Faults
 

@@ -58,7 +58,7 @@ The encoder merges neighbors contiguous in both address spaces. Five resulting r
 
 Each entry stores a nonzero unsigned 64-bit child ID at relative offset 0, a one-byte name length at 8 and the exact UTF-8 bytes starting at 9. No terminator or alignment padding follows. Even unaligned IDs use little-endian byte access. Entries must exactly exhaust the declared payload and match the child count.
 
-Use the [existing name rules](../../shared/storage/protocol.odin#L61). Names are 1–255 bytes, exclude NUL and slash, and cannot be `.` or `..`. Require strictly increasing bytewise order, with no case folding or normalization. A single 119-byte name fits exactly. Names of 120–255 bytes are valid and require an external leaf. Up to twelve single-byte names fit.
+Use the [existing name rules](../../shared/storage/protocol.odin#L87). Names are 1–255 bytes, exclude NUL and slash, and cannot be `.` or `..`. Require strictly increasing bytewise order, with no case folding or normalization. A single 119-byte name fits exactly. Names of 120–255 bytes are valid and require an external leaf. Up to twelve single-byte names fit.
 
 ## Validation boundary
 

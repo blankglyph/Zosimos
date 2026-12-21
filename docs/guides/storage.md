@@ -2,13 +2,17 @@
 
 ## Pick a boot mode
 
-Use `make run-display` for the persistent Q35 grid. It provisions a single 16 MiB Virtio drive on first use in `.zosimos-grid/` and holds the workspace lock until QEMU exits. Save to `@home`, `@projects`, `@documents`, `@downloads` or `@archive`. Only `@temporary` is volatile. Wait for durable confirmation and the prompt before closing the VM. Reuse the same command to reopen your files. If the disk is missing, restore the stopped workspace from backup. Provisioning never replaces a missing bound disk.
+Use [the graphical kit](getting-started.md) or `make run-mvp` for a persistent Q35 session. The kit keeps its data next to `run.py`. The source launcher uses `.zosimos-mvp-paired/` by default. Both start with a 16 MiB Virtio disk containing `@downloads/greet.pkg`. Switching between Vulkan and GTK after shutdown preserves your files.
+
+The Bochs development grid (`make run-display`) provisions its own 16 MiB disk in `.zosimos-grid/`. For offline imports and exports, pass the directory containing the intended `mounts.json` to `tools/storage.py --folder`. The launcher holds the workspace lock until QEMU exits.
+
+Save to `@home`, `@projects`, `@documents`, `@downloads` or `@archive`. Only `@temporary` is volatile. Wait for durable confirmation and the prompt before closing the VM. Reuse the same command to reopen your files. If the disk is missing, restore the stopped workspace from backup. Provisioning never replaces a missing bound disk.
 
 In a main graphical terminal, finish active jobs in both windows before typing `reboot` or `shutdown`. Both commands wait for storage. A busy job, a failed flush or a timeout leaves the guest running. Check `ps` and `storage` before trying again. Files in `@temporary` disappear on reboot.
 
 If `storage` shows `restart limit reached`, that provider is unavailable for the rest of this boot. Save any remaining drafts to a working persistent volume and check for durable confirmation. If only the dedicated `@temporary` provider has [permanently exited](../design/decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement), the shell reports its loss and can still reboot or shut down. A fresh boot starts temporary storage empty. A stalled provider or a missing disk barrier still blocks both commands.
 
-`make run` and `make run-volatile-display` give you two independent RAM providers. Five standard collections share one. `@temporary` uses the other. Both start empty on every boot.
+`make run`, `make run-volatile-display` and `make run-virtio-grid` give you two independent RAM providers. Five standard collections share one. `@temporary` uses the other. Both start empty on every boot.
 
 For separate serial storage diagnostics, use the following host commands from the repository root.
 
@@ -99,7 +103,7 @@ If another terminal renames your project, `pwd` shows its current name. Relative
 - `open NAME with files` passes one read-only document to the bundled reader. Use [`open NAME with appcheck`](local-applications.md#check-a-package-in-the-guest) to validate a local package. A path used as an ordinary application argument conveys no access.
 - `info NAME` shows identity, revision and byte length. `write NAME "text"` replaces the document in one save. Wait for `durable` on a data volume. `volatile` means the contents disappear if that provider stops.
 - `copy SOURCE DEST` creates a new document or tree. A trailing slash selects an existing directory and keeps the original name. Copies stream one file at a time and refuse to overwrite. A failed staging write leaves no placeholder for that document. A tree can still be partially copied. Inspect the destination after a stop or an uncertain result.
-- `move OLD NEW` moves a document between folders on the same volume in one step. It keeps the document ID. An editor that already has the document open will save to the new location. The target name must be free. If the result is uncertain, check both paths with `ls` and `info` before retrying. See [recovery tests](../../tools/test_grid.py#L2428).
+- `move OLD NEW` moves a document between folders on the same volume in one step. It keeps the document ID. An editor that already has the document open will save to the new location. The target name must be free. If the result is uncertain, check both paths with `ls` and `info` before retrying. See [recovery tests](../../tools/test_grid.py#L2433).
 - Across volumes, `move` copies and verifies the document, then keeps the source. Inspect the destination and its durability before using `remove OLD`. A directory can be renamed within its parent. Use `copy` or offline migration to transfer a tree. `remove` accepts files and empty directories.
 - If a save reports an uncertain outcome, reopen the file and check `info` and the contents before another write. A disconnected session must be reopened with fresh authority.
 

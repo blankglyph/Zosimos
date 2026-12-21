@@ -6,7 +6,7 @@ This manual describes how the Zosimos operating system is designed and how the c
 - **Application developers** who want to write a native program and need to know what the runtime, the launcher and the services do for them.
 - **Reviewers** who want to understand what is implemented, what is only tested in a diagnostic image and what is still a design.
 
-The manual describes **native ABI 22** and the source tree as of 2026-12-19. Where this manual and the code disagree, the code is right. Where this manual and the [decision records](../design/decisions.md) disagree about a design rule, the decision records are right. Please report or fix the discrepancy.
+The manual describes **native ABI 22** and the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) release. The [graphical walkthrough](../guides/getting-started.md) covers both the published kit and a source build. Where this manual and the code disagree, the code is right. Where this manual and the [decision records](../design/decisions.md) disagree about a design rule, the decision records are right. Please report or fix the discrepancy.
 
 ## How to read it
 
@@ -33,7 +33,7 @@ The manual describes **native ABI 22** and the source tree as of 2026-12-19. Whe
 4. [Memory](04-memory.md) — physical frames, the kernel map, per-task address spaces, the private buffer page and teardown.
 5. [Tasks, scheduling and interrupts](05-tasks-scheduling-interrupts.md) — task records, states, construction, the scheduler, traps, faults and completion.
 6. [Capabilities and IPC](06-capabilities-and-ipc.md) — handles, endpoints, synchronous calls, delegation, revocation, readiness and startup grants.
-7. [System call reference](07-system-call-reference.md) — all 42 calls, their authority checks and error codes.
+7. [System call reference](07-system-call-reference.md) — the 42 standard calls, their authority checks and error codes.
 8. [Native runtime and applications](08-native-runtime-and-apps.md) — program anatomy, the `os:native` library, launching, I/O, services and the developer workflow.
 9. [Init and supervision](09-init-and-supervision.md) — boot roles, the launch protocol, the application index, shell supervision and recovery.
 10. [Devices and drivers](10-devices-and-drivers.md) — device grants, PCI checks, DMA, interrupts and every user-space driver.
@@ -54,7 +54,7 @@ Appendices: [A · Reference tables](appendix-a-reference-tables.md) · [Glossary
 
 | Label | Meaning |
 |---|---|
-| **Implemented** | Runs in the normal boot image (`build/zosimos.img`) and is covered by a regression test. |
+| **Implemented** | Runs in the indicated release or development configuration and has regression coverage. See the [image table](02-build-and-run.md#25-images-and-how-to-run-them). |
 | **Diagnostic** | Runs only in a separate test or diagnostic image. It is evidence for a design, not a supported feature. |
 | **Accepted design** | Selected in a decision record. Not implemented, or only partly. |
 | **Open** | Not decided. |
@@ -63,7 +63,7 @@ Appendices: [A · Reference tables](appendix-a-reference-tables.md) · [Glossary
 
 **Numbers.** A KiB is 1,024 bytes and a MiB is 1,048,576 bytes. Return codes are signed machine words. Zero or a positive value means success, a negative value is an error code from [Appendix A](appendix-a-reference-tables.md#status-codes).
 
-**Links.** Links to source files point at the file, not at line numbers, so they stay valid as the code changes. The existing [function walkthroughs](../code/README.md) and [ABI reference](../code/abi.md) go deeper into individual procedures.
+**Links.** Source links open the relevant file or highlight a specific declaration or example. The existing [function walkthroughs](../code/README.md) and [ABI reference](../code/abi.md) go deeper into individual procedures.
 
 ## Relationship to the other documents
 

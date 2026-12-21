@@ -1,50 +1,52 @@
 # 18 · Roadmap and limits
 
-This chapter describes the v0.1.0 target, the behavior demonstrated in QEMU and the limits of the prototype.
+This chapter describes the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) release, the behavior demonstrated in QEMU and the limits of the prototype.
 
 ## 18.1 The v0.1.0 release
 
-[ADR 031](../design/decisions.md#031--freeze-the-v010-mvp) defines a single-user, keyboard-driven graphical terminal system in an x86-64 QEMU VM. The target configuration uses one active CPU, software rendering and a virtual keyboard with COM1 disconnected. Host tools build the boot image and the example application.
+[ADR 031](../design/decisions.md#031--freeze-the-v010-mvp) defines a single-user, keyboard-driven graphical terminal system in an x86-64 QEMU VM. The released Q35 guest uses one active CPU, software rendering and a virtual keyboard with COM1 disconnected. Host tools build the boot image and the example application.
 
-The [persistent grid](../../tools/test_grid.py#L1523) supports two terminals and durable document editing. [Application tests](../../tools/test_application.py) cover installation, execution after a host-driven restart and removal. The main graphical shells support [guest shutdown and reboot](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes).
+The [persistent grid](../../tools/test_grid.py#L1534) supports two terminals and durable document editing. [Application tests](../../tools/test_application.py) cover installation, execution after a host-driven restart and removal. The main graphical shells support [guest shutdown and reboot](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes).
 
-The [60 Hz requirement](../design/decisions.md#031--freeze-the-v010-mvp) remains open. The [current grid](11-graphics-and-display.md#114-the-compositor) can expose a partial redraw. Headless checks of final pixels cannot establish visible frame cadence.
+The [paired Virtio-GPU display](11-graphics-and-display.md#paired-scanout) stages a complete image before switching. The [60 Hz software check](../design/decisions.md#089--verify-presentation-by-displayed-content) passed on the tested KVM host with the interactive X11 Vulkan window. At 1920 × 1080 and 59,973 mHz demand, the [ten-minute workload](16-testing.md#testing-the-interactive-vulkan-window) accounted for all 35,984 numbered updates, 1,800 edits and 150 saved revisions.
+
+The 95th and 99th percentiles from synthetic key input to a matching window sample were 9.870 and 14.198 ms. There were 26 gaps above 25 ms between sampled updates, with a maximum of 33.526 ms. These results leave physical delivery, tearing, physical keyboard latency and the separate 8 ms guest-work target unverified. GTK and TCG carry no performance guarantee.
 
 ## 18.2 System behavior
 
 ### M1 · Graphical terminal
 
-The Q35 image boots straight to the grid terminal without COM1, runs the supervised shell and the file commands, edits the line through the separate line grant, and keeps the session, the unfinished command and its caret through view replacement. A shell failure restores a prompt. See [normal grid boot](../../tools/test_grid.py#L291).
+The Q35 image boots straight to the grid terminal without COM1, runs the supervised shell and the file commands, edits the line through the separate line grant, and keeps the session, the unfinished command and its caret through view replacement. A shell failure restores a prompt. See [normal grid boot](../../tools/test_grid.py#L294).
 
 ### M2 · Keyboard input
 
-The [normal Q35 grid](../../tools/test_grid.py#L291) uses a dedicated input service with scoped reads, independent status, named shortcuts, repeat and overflow handling. Init watches the input service control for exit. The [ABI 16 kernel and runtime](../../kernel/events_test.odin) implement absolute deadlines and simultaneous readiness, closure and expiry. Q35 schedules one-shot wakeups and preserves CPU allowances across blocking.
+The [normal Q35 grid](../../tools/test_grid.py#L294) uses a dedicated input service with scoped reads, independent status, named shortcuts, repeat and overflow handling. Init watches the input service control for exit. The [ABI 22 wait operations](../../kernel/events_test.odin) implement absolute deadlines and simultaneous readiness, closure and expiry. Q35 schedules one-shot wakeups and preserves CPU allowances across blocking.
 
-The [foreground checks](../../tools/test_grid.py) exercise editor, nested workspace and shell changes. [Status and readiness checks](../../tools/test_grid.py#L457) cover pending Enter, lost grants, fresh authorization and competing reads. The [repeat measurements](../../tools/test_grid.py#L415) compare ordinary key holds with supplied device repeats. The [contention test](../../tools/test_contention.py) covers dispatch, CPU accounting and keyboard traffic. The [two-window diagnostic](../../tools/test_grid.py#L2890) verifies independent input grants and single delivery with the virtual keyboard. It uses line editors. The normal image runs two full shell sessions.
+The [foreground checks](../../tools/test_grid.py) exercise editor, nested workspace and shell changes. [Status and readiness checks](../../tools/test_grid.py#L460) cover pending Enter, lost grants, fresh authorization and competing reads. The [repeat measurements](../../tools/test_grid.py#L418) compare ordinary key holds with supplied device repeats. The [contention test](../../tools/test_contention.py) covers dispatch, CPU accounting and keyboard traffic. The [two-window diagnostic](../../tools/test_grid.py#L2892) verifies independent input grants and single delivery with the virtual keyboard. It uses line editors. The normal image runs two full shell sessions.
 
-Typing `echo hello` in the [normal QEMU window](../../tools/test_grid.py#L291) produces exactly one `hello` and a new prompt with serial disconnected.
+Typing `echo hello` in the [normal QEMU window](../../tools/test_grid.py#L294) produces exactly one `hello` and a new prompt with serial disconnected.
 
 ### M3 · Window management
 
-On [normal Q35](../../tools/test_grid.py#L494), Ctrl+Enter displays both 44 × 8 terminals and Ctrl+] switches focus. Each shell and [each view](../../tools/test_grid.py#L1219) has its own restart budget. The [desktop can restart](../../tools/test_grid.py#L630) and rebuild both views from the surviving session records.
+On [normal Q35](../../tools/test_grid.py#L497), Ctrl+Enter displays both 44 × 8 terminals and Ctrl+] switches focus. Each shell and [each view](../../tools/test_grid.py#L1222) has its own restart budget. The [desktop can restart](../../tools/test_grid.py#L633) and rebuild both views from the surviving session records.
 
-[Both terminals survive service faults](../../tools/test_grid.py#L1446) with their running applications and wrapped commands intact. Ctrl+] restores delivery after recovery. [Ctrl+W releases a view](../../tools/test_grid.py#L2729) and Ctrl+Enter reopens it without restarting the program. [Version 5 snapshots](../../shared/terminal/revision_test.odin) keep content revisions across reads and window changes. [Selective redraw](../../user/compositor/damage_test.odin) updates changed cells and focus indicators through composition and display.
+[Both terminals survive service faults](../../tools/test_grid.py#L1448) with their running applications and wrapped commands intact. Ctrl+] restores delivery after recovery. [Ctrl+W releases a view](../../tools/test_grid.py#L2731) and Ctrl+Enter reopens it without restarting the program. [Version 5 snapshots](../../shared/terminal/revision_test.odin) keep content revisions across reads and window changes. [Selective redraw](../../user/compositor/damage_test.odin) updates changed cells and focus indicators through composition and display.
 
 ### M4 · Shell and process control
 
-The shell supports quoted arguments, command exit and fault reports, [scoped command output](../../tools/test_grid.py#L1172), [graphical editing and recall](../../tools/test_grid.py#L819) and command-specific help. [Tab completes commands, help topics and paths](../../tools/test_grid.py#L734) in the graphical shell.
+The shell supports quoted arguments, command exit and fault reports, [scoped command output](../../tools/test_grid.py#L1184), [graphical editing and recall](../../tools/test_grid.py#L822) and command-specific help. [Tab completes commands, help topics and paths](../../tools/test_grid.py#L737) in the graphical shell.
 
-[Clear the current grid](../../tools/test_grid.py#L871) with `clear`. [Failure messages](../../tools/test_grid.py#L854) explain how to correct commands and recover from failed launches.
+[Clear the current grid](../../tools/test_grid.py#L885) with `clear`. [Failure messages](../../tools/test_grid.py#L868) explain how to correct commands and recover from failed launches.
 
-Each graphical terminal enforces [one foreground job](../../tools/test_grid.py#L1100) with a separate context for the shell, each `workspace` and `edit`. Returning to a suspended shell gives it fresh grants.
+Each graphical terminal enforces [one foreground job](../../tools/test_grid.py#L1112) with a separate context for the shell, each `workspace` and `edit`. Returning to a suspended shell gives it fresh grants.
 
-[Ctrl+C, ps and stop](../../tools/test_grid.py#L1026) interrupt [preparation](../../tools/test_grid.py#L905), CPU-bound and blocked commands. The shell collects a distinct termination result and restores fresh input rights.
+[Ctrl+C, ps and stop](../../tools/test_grid.py#L1038) interrupt [preparation](../../tools/test_grid.py#L919), CPU-bound and blocked commands. The shell collects a distinct termination result and restores fresh input rights.
 
 ### M5 · Storage and editing
 
-[In-place editing](../../tools/test_grid.py#L1639) supports printable ASCII with LF and CRLF within 4 KiB and 256 characters per line. Users can change existing lines, resolve conflicts by reloading, free space and retry, or discard their edits.
+[In-place editing](../../tools/test_grid.py#L1648) supports printable ASCII with LF and CRLF within 4 KiB and 256 characters per line. Users can change existing lines, resolve conflicts by reloading, free space and retry, or discard their edits.
 
-A [first save](../../tools/test_grid.py#L2343) publishes the name and complete contents together. A cold restart reopened two edited project documents. A [private draft](../design/decisions.md#079--keep-a-private-recovery-copy-in-each-terminal) survives editor loss in a running terminal. It cannot survive a reset. [Interrupted saves](../../tools/test_grid.py#L2512) recovered complete revisions.
+A [first save](../../tools/test_grid.py#L2348) publishes the name and complete contents together. A cold restart reopened two edited project documents. A [private draft](../design/decisions.md#079--keep-a-private-recovery-copy-in-each-terminal) survives editor loss in a running terminal. It cannot survive a reset. [Interrupted saves](../../tools/test_grid.py#L2517) recovered complete revisions.
 
 ### M6 · Local applications
 
@@ -60,7 +62,7 @@ The [grid tests](../../tools/test_grid.py) exercise guest reboot, reopening a sa
 
 ### M8 · Release preparation
 
-Follow [Getting started](../guides/getting-started.md) to boot the kit or run `make run-mvp` from source. Each [acceptance run](#185-acceptance-test) keeps one [execution profile](../guides/getting-started.md#choose-an-execution-profile) throughout. The visible performance gate applies to KVM. TCG supports functional regression on the same image. Its results depend on the VM settings and the [trusted device assumptions](15-security-model.md).
+Follow [Getting started](../guides/getting-started.md) to boot the kit or run `make run-mvp` from source. Each [acceptance run](#185-acceptance-test) keeps one [execution profile](../guides/getting-started.md#choose-an-execution-profile) throughout. The software performance result applies to the tested KVM and Vulkan configuration. TCG supports functional regression on the same image. Its results depend on the VM settings and the [trusted device assumptions](15-security-model.md).
 
 ## 18.3 Known issues
 
@@ -69,14 +71,15 @@ Follow [Getting started](../guides/getting-started.md) to boot the kit or run `m
 | Unresponsive devices | [Boot queries](../../user/init/probe.odin) have deadlines. Serial fallback requires a usable UART. The VM without COM1 needs working graphical devices for interaction. |
 | Recovery limits | Each failed view has its own retry panel. Shared desktop recovery requires both boot drivers. [Session loss](../design/decisions.md#083--contain-session-loss-to-one-terminal) allows starting fresh in the failed slot. A persistent startup fault can still prevent access. Reset can lose unsaved drafts. |
 | Shaped and flowing text still uses full frames | Reflow or shaping can change ink outside one cell. The fixed bitmap grid uses [selective redraw](../../user/compositor/damage_test.odin). |
-| The compositor reserves both surface pairs at launch | Even an empty desktop keeps 666 data pages and two tables. A third request returns `NO_SPACE`. See [private launch memory](../../kernel/private_test.odin). |
+| Two-window limit | The [paired grid](11-graphics-and-display.md#116-memory-budget) splits four images between the scene and two views. The Bochs compositor reserves both pairs even when empty. A third window returns `NO_SPACE`. |
+| Display loss | The paired driver can reset the device once per boot. After another failure the last frame can still say **Focused** while input is parked. [F12 recovery](../guides/getting-started.md#recovery) needs a working display driver. |
 
 ## 18.4 Fixed limits
 
 | Area | Limit |
 |---|---|
 | CPUs | 1 (others ignored) |
-| RAM | Conventional memory between 1 MiB and 256 MiB |
+| RAM | QEMU supplies 2 GiB to the release guest. The frame allocator uses conventional memory between 1 MiB and 256 MiB. |
 | Tasks | 32 including init |
 | Handle slots | 32 per task (slot 0 unused, slot 1 self) |
 | Program image | 2,019,328 bytes, eight load segments |
@@ -90,11 +93,11 @@ Follow [Getting started](../guides/getting-started.md) to boot the kit or run `m
 | Diagnostic label | 32 bytes |
 | Console and terminal I/O | 256 bytes per READ or WRITE, 512-byte queues |
 | Shell line | 256 printable ASCII bytes, 128 words |
-| Shell restarts | 3 per boot (4 attempts) |
+| Shell restarts | 3 automatic replacements per shell per boot, plus [manual retry on the grid](09-init-and-supervision.md#99-shell-supervision) |
 | Terminal | 44 × 8 grid, 480 bytes per row, 64 stored rows maximum, no scrollback |
 | Storage | 456 bytes per request, 24 sessions per provider, 256 entries and 16,384 blocks per v1 volume, one contiguous extent per document, one outstanding device request per volume, 3 provider restarts |
 | Devices | PCI bus 0 slots 4 (display), 5–7 (storage), 8 (Virtio-GPU), 9 (keyboard), fixed QEMU device models |
-| Display | 64 MiB mapping, 165 pixels per PRESENT tile |
+| Display | Two 8 MiB device backings on the paired grid. Up to 64 MiB for Bochs. 165 RGB pixels per packed PRESENT tile. |
 
 ## 18.5 Acceptance test
 
@@ -128,6 +131,6 @@ Run `make test-mvp` for the persistent Virtio-GPU guest or [`make test-mvp-paire
 | Drivers and networking | USB and physical keyboards, hot-plug, general driver recovery, networking, Wi-Fi, Bluetooth, audio |
 | Storage | Filesystem v2: metadata pages, B+ trees, migration |
 | Init and recovery | Move remaining subsystem policy out of init, broader supervision, hang detection |
-| Applications | Repositories, updates, rollback, side-by-side versions, relocation, managed profiles, multiple users and authentication |
+| Applications | Repositories, automatic updates, rollback, side-by-side installations, relocation, managed profiles, multiple users and authentication |
 | Kernel and power | SMP, growing private memory after launch, demand paging, swap, ARM and mobile ports, suspend and power management |
 | Userland | Background jobs, multiprocess job control, self-hosting, third-party ports, optional isolated Linux, POSIX or Windows compatibility |

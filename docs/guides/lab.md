@@ -4,31 +4,31 @@
 
 Run `make run` in a terminal. Wait for `zosimos> `, type `echo hello`, then type `help`. Ctrl+C stops the emulator. Compare [the shell's run procedure](../../user/shell/main.odin) with [the echo entry point](../../user/echo/main.odin). Only one of those commands needs a new address space.
 
-Run `make test` from the project root. It runs 297 host tests, then boots 15 QEMU scenarios. The [harness](../../tools/test.py) checks serial transcripts under deadlines. It uses a separate disk for modified images, so test programs stay out of the ordinary boot archive.
+Run `make test` from the project root. It runs [312 host tests in 18 packages](../manual/16-testing.md#162-host-tests), then boots 15 QEMU scenarios. The [harness](../../tools/test.py) checks serial transcripts under deadlines. It uses a separate disk for modified images, so test programs stay out of the ordinary boot archive.
 
-| Host tests | What they check |
+| Selected host tests | What they check |
 |---|---|
 | [3 GOP tests](../../loader/graphics_test.odin) and [2 kernel handoff tests](../../kernel/boot_test.odin) | Padded rows, pixel formats, address bounds, headless startup, version checks and scanout page reservation |
-| [1 display grant test](../../kernel/boot_test.odin), [3 display service tests](../../user/display/display_test.odin) and [4 terminal display tests](../../shared/terminal/display_test.odin) | Pixel BAR bounds, invalid rectangles, tile limits, padding, channel order, editing, wrap, scrolling, service loss and same-mode repaint |
-| [1 DMA range test](../../kernel/virtio_gpu_test.odin) and [5 Virtio-GPU tests](../../user/display/virtio_test.odin) | Physical range limits, PCI capabilities, mode bounds, matching fences, split backing and alternating damage |
-| [1 device slot test](../../kernel/boot_test.odin) and [2 keyboard tests](../../user/compositor/keymap_test.odin) | Keyboard and block device separation, modifier keys, repeat events and shortcuts |
-| [3 grid editing tests](../../shared/terminal/line_test.odin) | Prompt protection, soft wraps, caret movement, invalid requests and overflow. Run `make test-grid` to check the [normal Q35 image and recovery fixture](../../tools/test_grid.py#L291) using virtual key events and screenshots. |
-| [4 compositor tests](../../user/compositor/recovery_test.odin) | Atomic layout updates, stale generations, changed outputs, first-frame validation and overlapping surfaces. Run `make test-display` for the [guest restart test](../../tools/test_display.py#L265). |
+| [1 display grant test](../../kernel/boot_test.odin), [5 display service tests](../../user/display/display_test.odin) and [4 terminal display tests](../../shared/terminal/display_test.odin) | Pixel BAR bounds, invalid rectangles, tile limits, padding, channel order, editing, wrap, scrolling, service loss and same-mode repaint |
+| [1 DMA range test](../../kernel/virtio_gpu_test.odin) and [9 Virtio-GPU tests](../../user/display/virtio_test.odin) | Physical range limits, PCI capabilities, mode bounds, matching fences, split backing and alternating damage |
+| [1 device slot test](../../kernel/boot_test.odin) and [3 keyboard tests](../../user/compositor/keymap_test.odin) | Keyboard and block device separation, modifier keys, repeat events and shortcuts |
+| [5 grid editing tests](../../shared/terminal/line_test.odin) | Prompt protection, soft wraps, caret movement, invalid requests and overflow. Run `make test-grid` to check the [normal Q35 image and recovery fixture](../../tools/test_grid.py#L294) using virtual key events and screenshots. |
+| [4 compositor tests](../../user/compositor/recovery_test.odin) | Atomic layout updates, stale generations, changed outputs, first-frame validation and overlapping surfaces. Run `make test-display` for the [guest restart test](../../tools/test_display.py#L280). |
 | [5 terminal protocol tests](../../shared/terminal/session_test.odin) | UTF-8 boundaries, inert control characters, malformed input, packet limits and typed edits |
 | [5 terminal text tests](../../shared/terminal/text_test.odin) | Multi-write graphemes, byte-exact rows, soft wraps, size limits and snapshot validation |
 | [3 text shaping tests](../../shared/shape/shape_test.odin) | Whole-run fallback, sequence handling, capacity errors and UTF-8 source boundaries. See [the optional guest test](../../tools/test_terminal_shaping.py) for HarfBuzz. |
-| [5 flow and session type tests](../../shared/terminal/flow_test.odin) | Read-only discovery, splits across writes, paragraph bounds, word wrapping and typed snapshots. Run `make test-terminal-session` for [switching and reflow](../../tools/test_display.py#L376). |
-| [4 terminal snapshot tests](../../shared/terminal/snapshot_test.odin) | Consistent multi-message screens, stale and malformed replies, cancellation by a new read and visible cells only. Run `make test-terminal-session` for [detachment and reattachment](../../tools/test_display.py#L376). |
-| [2 frame tests](../../user/compositor/frame_test.odin) and [3 input tests](../../user/compositor/input_test.odin) | Complete-frame publication, cancellation, stale release, hit testing, focus changes, held keys and queue limits. The [guest input test](../../tools/test_display.py#L265) uses synthetic keys. |
+| [5 flow and session type tests](../../shared/terminal/flow_test.odin) | Read-only discovery, splits across writes, paragraph bounds, word wrapping and typed snapshots. Run `make test-terminal-session` for [switching and reflow](../../tools/test_display.py#L394). |
+| [4 terminal snapshot tests](../../shared/terminal/snapshot_test.odin) | Consistent multi-message screens, stale and malformed replies, cancellation by a new read and visible cells only. Run `make test-terminal-session` for [detachment and reattachment](../../tools/test_display.py#L394). |
+| [10 frame tests](../../user/compositor/frame_test.odin) and [3 input tests](../../user/compositor/input_test.odin) | Complete-frame publication, cancellation, stale release, hit testing, focus changes, held keys and queue limits. The [guest input test](../../tools/test_display.py#L280) uses synthetic keys. |
 | [3 image tests](../../shared/image/image_test.odin) | ELF and archive boundaries, truncation and overlap |
-| [2 catalog tests](../../shared/catalog/catalog_test.odin) | Exact selection, malformed entries, duplicates and reserved boot roles |
-| [3 launch tests](../../shared/protocol/launch_test.odin) and [4 grant tests](../../shared/protocol/grants_test.odin) | Counted strings, 255 versus 256 arguments, exact payload fit with grant labels, malformed vectors and full-width offers |
-| [3 IPC tests](../../kernel/ipc_test.odin) | Method matching, reply capacity and wait transfer |
-| [7 capability tests](../../kernel/capability_test.odin) and [3 lifetime tests](../../kernel/lifetime_test.odin) | Copy, move, checked acceptance, offer order, owner loss, stale handles and revocation scope |
-| [3 event tests](../../kernel/events_test.odin) and [1 completion test](../../kernel/completion_test.odin) | Simultaneous receive and exit, revoked queued calls, invalid watches, closure and both wait orders |
+| [3 catalog tests](../../shared/catalog/catalog_test.odin) | Exact selection, malformed entries, duplicates and reserved boot roles |
+| [3 launch tests](../../shared/protocol/launch_test.odin) and [7 grant tests](../../shared/protocol/grants_test.odin) | Counted strings, 255 versus 256 arguments, exact payload fit with grant labels, malformed vectors and full-width offers |
+| [6 IPC tests](../../kernel/ipc_test.odin) | Method matching, reply capacity and wait transfer |
+| [8 capability tests](../../kernel/capability_test.odin) and [3 lifetime tests](../../kernel/lifetime_test.odin) | Copy, move, checked acceptance, offer order, owner loss, stale handles and revocation scope |
+| [6 event tests](../../kernel/events_test.odin) and [1 completion test](../../kernel/completion_test.odin) | Simultaneous receive and exit, revoked queued calls, invalid watches, closure and both wait orders |
 | [2 object tests](../../user/exercise/objects_test.odin) | Full-width session lookup, read-only and forged target denials, malformed requests and retired methods |
-| [1 queue test](../../shared/terminal/queue_test.odin) | Empty reads, backpressure and wraparound |
-| [1 storage protocol test](../../shared/storage/protocol_test.odin) and [4 volume tests](../../shared/store/volume_test.odin) | Names, wire validation, conflicts and recovery |
+| [2 queue tests](../../shared/terminal/queue_test.odin) | Empty reads, backpressure and wraparound |
+| [1 storage protocol test](../../shared/storage/protocol_test.odin) and [9 volume tests](../../shared/store/volume_test.odin) | Names, wire validation, conflicts and recovery |
 | [10 v2 codec tests](../../shared/store_v2/record_test.odin) | Record layouts, validation and inline capacity limits |
 
 | Log under `build/` | What to look for |

@@ -4,33 +4,45 @@ The loader and `init` share both readers. Both work on addresses in the caller's
 
 ## [shared/image/image.odin](../../shared/image/image.odin)
 
-### [`parse`](../../shared/image/image.odin#L19)
+### [`parse`](../../shared/image/image.odin#L53)
 
 Checks whether a file in memory can be loaded as a static x86-64 executable inside `[low, high)`. On success, `result` describes the entry point and up to eight segments. The function only describes the copies. The loader, `bootstrap` or `init.load` performs them.
 
-**[Lines 20–27](../../shared/image/image.odin#L20-L27)** require a complete ELF header before dereferencing `base`. The seven identification bytes encode the ELF magic, 64-bit class, little-endian order and version 1. The remaining checks require an executable, machine 62, matching record sizes and an aligned program table. Checking `phoff <= size` first makes `size - phoff` safe. Dividing the remainder by the record size gives the maximum number of headers that fit.
+**[Lines 53–63](../../shared/image/image.odin#L53-L63)** check the file size before dereferencing `base`, validate the header, reset the output and build the load plan one program header at a time.
 
 ```odin
-if size < size_of(Header) { return false }
-h := cast(^Header)uintptr(base)
-if string(h.ident[:7]) != "\x7fELF\x02\x01\x01" { return false }
-if h.kind != 2 || h.machine != 62 || h.version != 1 ||
-   h.ehsize != size_of(Header) || h.phsize != size_of(Program) ||
-   h.phoff % 8 != 0 || h.phoff > size || u64(h.phnum) > (size-h.phoff)/size_of(Program) {
-	return false
+parse :: proc "contextless" (base, size, low, high: u64, result: ^abi.Image) -> bool {
+	if size < size_of(Header) { return false }
+	h := cast(^Header)uintptr(base)
+	if !valid_header(h, size) { return false }
+	result^ = abi.Image{entry = h.entry}
+	ph := cast([^]Program)uintptr(base+h.phoff)
+	for i in 0..<int(h.phnum) {
+		if !add_program(result, ph[i], base, size, low, high) { return false }
+	}
+	return valid_entry(result)
 }
 ```
 
-**[Lines 28–39](../../shared/image/image.odin#L28-L39)** reset the output and inspect each program header. Types 2 and 3 would need dynamic loading or an interpreter. Only nonempty `PT_LOAD` records become segments. The subtraction checks keep both the source bytes and the destination within bounds. Each start must be page aligned, with permissions R, RW or RX.
+**[Lines 20–26](../../shared/image/image.odin#L20-L26)** validate the ELF header. The seven identification bytes encode the ELF magic, 64-bit class, little-endian order and version 1. The remaining checks require an executable, machine 62, matching record sizes and an aligned program table. Checking `phoff <= size` first makes `size - phoff` safe. Dividing the remainder by the record size gives the maximum number of headers that fit.
 
 ```odin
-result^ = abi.Image{entry = h.entry}
-entry_ok := false
-ph := cast([^]Program)uintptr(base+h.phoff)
-for i in 0..<int(h.phnum) {
-	p := ph[i]
+valid_header :: proc "contextless" (h: ^Header, size: u64) -> bool {
+	return size >= size_of(Header) && string(h.ident[:7]) == "\x7fELF\x02\x01\x01" &&
+	       h.kind == 2 && h.machine == 62 && h.version == 1 &&
+	       h.ehsize == size_of(Header) && h.phsize == size_of(Program) &&
+	       h.phoff >= size_of(Header) && h.phoff % 8 == 0 && h.phoff <= size &&
+	       u64(h.phnum) <= (size-h.phoff)/size_of(Program)
+}
+```
+
+**[Lines 29–37](../../shared/image/image.odin#L29-L37)** inspect one program header. Types 2 and 3 would need dynamic loading or an interpreter. Only nonempty `PT_LOAD` records become segments. A zero memory size requires a zero file size. The subtraction checks keep both the source bytes and the destination within bounds. Each start must be page aligned, with permissions R, RW or RX.
+
+```odin
+add_program :: proc "contextless" (result: ^abi.Image, p: Program, base, size, low, high: u64) -> bool {
 	if p.kind == 2 || p.kind == 3 { return false } // Dynamic image or interpreter
-	if p.kind != 1 || p.memsz == 0 { continue }
+	if p.kind != 1 { return true }
+	if p.memsz == 0 { return p.filesz == 0 }
 	if result.count >= len(result.segments) || p.offset > size || p.filesz > size-p.offset ||
 	   p.memsz < p.filesz || p.address < low || p.address >= high || p.memsz > high-p.address ||
 	   p.address % abi.PAGE != 0 || (p.flags != abi.R && p.flags != (abi.R|abi.W) && p.flags != (abi.R|abi.X)) {
@@ -38,30 +50,33 @@ for i in 0..<int(h.phnum) {
 	}
 ```
 
-**[Lines 40–43](../../shared/image/image.odin#L40-L43)** compare half-open memory ranges. A segment may start exactly where another ends. The test uses `memsz` so even a zero-filled tail counts as occupied.
+**[Lines 38–43](../../shared/image/image.odin#L38-L43)** compare half-open memory ranges. A segment may start exactly where another ends. The test uses `memsz` so even a zero-filled tail counts as occupied. `base+p.offset` records where to read the initialized bytes.
 
 ```odin
-for j in 0..<result.count {
-	other := result.segments[j]
+for other in result.segments[:result.count] {
 	if p.address < other.address+other.memory_size && other.address < p.address+p.memsz { return false }
 }
+result.segments[result.count] = {p.address, base+p.offset, p.filesz, p.memsz, u64(p.flags)}
+result.count += 1
+return true
 ```
 
-**[Lines 44–48](../../shared/image/image.odin#L44-L48)** require the entry inside the file-backed portion of an executable segment. For a 100-byte file segment with a 4 KiB memory extent, byte 99 can be an entry and byte 100 cannot. `base+p.offset` records where to read the initialized bytes.
+**[Lines 46–51](../../shared/image/image.odin#L46-L51)** require the entry inside the file-backed portion of an executable segment. For a 100-byte file segment with a 4 KiB memory extent, byte 99 can be an entry and byte 100 cannot.
 
 ```odin
-	if p.flags & abi.X != 0 && h.entry >= p.address && h.entry < p.address+p.filesz { entry_ok = true }
-	result.segments[result.count] = {p.address, base+p.offset, p.filesz, p.memsz, u64(p.flags)}
-	result.count += 1
+valid_entry :: proc "contextless" (result: ^abi.Image) -> bool {
+	for s in result.segments[:result.count] {
+		if s.flags & abi.X != 0 && result.entry >= s.address && result.entry < s.address+s.file_size { return true }
+	}
+	return false
 }
-return entry_ok
 ```
 
 **Use the result only on success.** An early rejection can leave the old result or a partially filled one.
 
-### [`find`](../../shared/image/image.odin#L60)
+### [`find`](../../shared/image/image.odin#L74)
 
-[`valid_key`](../../shared/image/image.odin#L51) confines the flat archive convention to lookup. The key takes 1–99 bytes without a slash or NUL. A matching header must have a NUL terminator immediately after those bytes. The reader rejects prefixed names, unexpected record types and invalid octal sizes. An empty name ends the scan.
+[`valid_key`](../../shared/image/image.odin#L65) confines the flat archive convention to lookup. The key takes 1–99 bytes without a slash or NUL. A matching header must have a NUL terminator immediately after those bytes. The reader rejects prefixed names, unexpected record types and invalid octal sizes. An empty name ends the scan.
 
 ```odin
 find :: proc "contextless" (base, size: u64, name: []u8) -> (address, length: u64) {
@@ -175,7 +190,7 @@ testing.expect_value(t, result.count, u64(1))
 testing.expect(t, !parse(base, 12, abi.USER_BASE, abi.IMAGE_LIMIT, &result))
 ```
 
-**[Lines 33–39](../../shared/image/image_test.odin#L33-L39)** clone the segment, move it forward one page, then add write permission. The three expected outcomes are rejection for overlap, success for adjacent pages and rejection for writable code.
+**[Lines 33–42](../../shared/image/image_test.odin#L33-L42)** clone the segment, move it forward one page, then add write permission. The three expected outcomes are rejection for overlap, success for adjacent pages and rejection for writable code.
 
 ```odin
 file.header.phnum = 2
@@ -183,11 +198,14 @@ file.ph[1] = file.ph[0]
 testing.expect(t, !valid(base, &result)) // overlapping pages
 file.ph[1].address += abi.PAGE
 testing.expect(t, valid(base, &result))
+file.ph[1].memsz = 0
+testing.expect(t, !valid(base, &result)) // nonempty file region with no memory
+file.ph[1].memsz = abi.PAGE
 file.ph[1].flags |= abi.W
 testing.expect(t, !valid(base, &result)) // writable executable
 ```
 
-**[Lines 40–51](../../shared/image/image_test.odin#L40-L51)** move the entry into the zero-filled tail and try extremely large file offsets, memory sizes and table offsets. Resetting earlier fields helps isolate each failure.
+**[Lines 43–54](../../shared/image/image_test.odin#L43-L54)** move the entry into the zero-filled tail and try extremely large file offsets, memory sizes and table offsets. Resetting earlier fields helps isolate each failure.
 
 ```odin
 file.header.phnum = 1
@@ -216,9 +234,9 @@ valid := proc(data: u64, out: ^abi.Image) -> bool {
 }
 ```
 
-### [`tar_checks_names_and_lengths`](../../shared/image/image_test.odin#L55)
+### [`tar_checks_names_and_lengths`](../../shared/image/image_test.odin#L58)
 
-**[Lines 56–64](../../shared/image/image_test.odin#L56-L64)** build one 1,024-byte archive in memory. The name is `init` and the size field says three bytes. The test checks that `find` returns `base+512` and length 3, skipping the header.
+**[Lines 59–67](../../shared/image/image_test.odin#L59-L67)** build one 1,024-byte archive in memory. The name is `init` and the size field says three bytes. The test checks that `find` returns `base+512` and length 3, skipping the header.
 
 ```odin
 archive: [1024]u8
@@ -232,7 +250,7 @@ testing.expect_value(t, address, base+512)
 testing.expect_value(t, size, u64(3))
 ```
 
-**[Lines 65–71](../../shared/image/image_test.odin#L65-L71)** then search for the prefix `in`, limit the input to 514 bytes (only two payload bytes) and replace an octal digit with `'9'`. Each case must give a zero length. These checks exercise name termination, truncation and size decoding separately.
+**[Lines 68–74](../../shared/image/image_test.odin#L68-L74)** then search for the prefix `in`, limit the input to 514 bytes (only two payload bytes) and replace an octal digit with `'9'`. Each case must give a zero length. These checks exercise name termination, truncation and size decoding separately.
 
 ```odin
 _, prefix_size := find(base, len(archive), name[:2])

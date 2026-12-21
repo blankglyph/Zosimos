@@ -13,7 +13,7 @@ The [accepted rule](../design/decisions.md#037--keep-init-minimal-and-responsive
 - **Own the one-use waits** needed for recovery to survive the loss of other supervisors, collect each exit once, and restart supervised shells and essential supervisors within bounded budgets.
 - **Stay responsive.** If any service stops responding, init must still accept unrelated launches, collect other exits and advance independent recovery.
 
-Subsystem policy belongs elsewhere: the desktop supervisor decides graphical recovery, storage services own volume policy, and future application services will own package parsing and discovery. Today init still knows volume bindings and probes the display and keyboard itself. Those are recorded gaps, see [9.13](#913-responsiveness).
+Subsystem policy belongs elsewhere: the desktop supervisor decides graphical recovery, storage services own volume policy, and [application workers](../code/storage.md#installed-command-selection) parse installed executables and validate packages. Today init still knows volume bindings and probes the display and keyboard itself. Those are recorded gaps, see [9.13](#913-responsiveness).
 
 ## 9.2 Init's starting authority
 
@@ -32,7 +32,7 @@ Boot roles are loaded by **fixed archive key**, never through the public applica
 
 | Key → label | Role | Grants and attachments | Essential | Who watches its exit |
 |---|---|---|---|---|
-| `display` → `display` | Boot display service | ATTACH slot 4. A replacement also gets `os.display_setup` (DISPLAY_READY on the console). | no | Init, serial boot only, three restarts |
+| `display` → `display` | Paired Virtio-GPU service in the kit, Bochs framebuffer service in the base image | ATTACH slot 8 for paired output or 4 for Bochs. Serial Bochs replacements get `os.display_setup`. | no | [Init](#911-display-recovery) parks input on paired display loss. Only serial Bochs allows three restarts. |
 | `virtio-display` → `virtio-display` | Virtio-GPU display service (diagnostic image) | ATTACH slot 8 | no | Nobody (its DMA pages are quarantined, so it is never restarted) |
 | `console` → `console` | Serial console | `os.serial` (Port), `os.com1_irq` (Interrupt), optional `os.boot_display` (PRESENT on the display), `os.console_setup` (CONSOLE_READY on init), `diagnostics` (INIT_LOG) | **yes** | The kernel halts if it fails |
 | `keyboard` → `keyboard` | Virtio keyboard driver | ATTACH slot 9 | no | Nobody |
@@ -40,12 +40,13 @@ Boot roles are loaded by **fixed archive key**, never through the public applica
 | `grid` → `scene` | Compositor | PRESENT and SCENE_FOCUS | no | Init monitors, desktop requests replacement |
 | `grid` → `terminal` or `fresh-terminal` | Two terminal processes | Per-route `keys`, `status`, `target`, `cancel` and `diagnostics` (INIT_LOG or SECOND_LOG) | no | Init monitors each session control |
 | `grid` → `desktop` or `desktop-restart` | Desktop supervisor | PRESENT, INPUT_ACTION, live session control and snapshot grants, WINDOW_LAUNCH, INPUT_EXIT, SCENE_EXIT, REPLACE_INPUT, REPLACE_SCENE, SHELL_RECOVERY, SESSION_RENEW, any surviving compositor control and GRID_READY during emergency recovery | no | Init, four automatic attempts and one per explicit retry |
-| `shell` → `shell` | Supervised command shell | `os.output`, `os.launcher`, `os.collections` with storage, `os.stage.v1`, `os.install.v1` and `os.uninstall.v1` with persistent storage, `os.prepare.v1` on the persistent grid, and either `os.input` on serial or `os.shell.start`, `os.commands`, `os.inspect` and `os.stop` on the grid | no | Init, four automatic attempts per terminal per boot and explicit retries on the grid |
+| `shell` → `shell` | Supervised command shell | `os.output`, `os.launcher`, `os.collections` with storage, `os.stage.v1`, `os.install.v1` and `os.uninstall.v1` with persistent storage, `os.prepare.v1` on the persistent grid, and either `os.input` on serial or `os.shell.start`, `os.commands`, `os.inspect`, `os.stop` and `os.power` on the grid | no | Init, four automatic attempts per terminal per boot and explicit retries on the grid |
+| `appload` → `appload` | [Installed program loader](../../user/init/loading.odin) | `builds` on the home provider and a per-command `mapping` endpoint on init | no | The requesting shell receives a wait handle. |
 | `block` → `block` | Storage driver, one per volume | ATTACH slot 5, 6 or 7 | no | Nobody |
 | `filesystem` → `persistent` | Disk-backed provider | ATTACH of the driver's exchange page, `disk` (BLOCK on its driver), the volume ID in the last 8 bytes of its startup data | no | Init, three restarts |
 | `filesystem` → `filesystem` / `temporary` | RAM providers | none | no | Init, three restarts each |
 
-The desktop requests [window launches](#98-window-launches) and owns the view waits. Init retains the one-use waits for the desktop, compositor and input service.
+The desktop requests [window launches](#98-window-launches) and owns the view waits. Init retains one-use waits for the desktop and compositor. It watches the input service’s control handle directly and [converts it to a wait on exit](../../user/init/reports.odin#L23-L34).
 
 ## 9.4 Boot sequence
 
@@ -54,23 +55,23 @@ flowchart TD
     A["check VERSION, parse and validate apps index"] -->|invalid| X["exit: essential failure, halt"]
     A --> B{"bundle has virtio-display?"}
     B -->|yes| G["start virtio-display (ATTACH slot 8)"]
-    B -->|no| D["start display (ATTACH slot 4)"]
+    B -->|no| D["start display<br/>slot 8 on the paired grid, slot 4 on Bochs"]
     D --> S["start storage providers"]
     S --> E{"display started,<br/>grid and grid-view present,<br/>screen ≥ 660 × 344?"}
     E -->|yes| KB{"keyboard starts and<br/>answers KEY_READY?"}
     KB -->|yes| GRID["graphical boot:<br/>input, two sessions, desktop,<br/>supervise both shells"]
     KB -->|no| C
-    E -->|no| C["start console (essential),<br/>with the display if any"]
+    E -->|no| C["start console (essential),<br/>mirror only on compatible displays"]
     G --> V["start storage providers"] --> C
     C --> SUP["supervise shell and accept CONSOLE_READY"]
 ```
 
 1. **Index.** Init checks `SYS_VERSION`, finds the `apps` member and validates the whole index. Any problem ends init, which halts the system.
-2. **Display.** With a `virtio-display` member, init starts the trusted Virtio-GPU service. The paired grid build attaches `display` to slot 8. The normal image uses the Bochs boot display service. On a machine without a matching device, ATTACH fails, the launch is aborted and the boot continues headless.
-3. **Graphical path.** With a grid display of at least 660 × 344, `grid` and `grid-view` in the bundle and a keyboard that answers KEY_READY, init starts one input service. It keeps display control, reserves the scene and two views and starts two protected terminal sessions. It watches the input and session controls for exit, issues fresh grants from live controls and supervises the desktop and both shells. Only the first view opens at boot. The second needs room for both grids side by side. This path skips the serial console.
-4. **Serial path.** Otherwise init starts the essential console, passing a PRESENT endpoint if the display is available and its probe did not fail. On the serial Virtio-GPU image init closes the display's control handle. With the Bochs display it keeps a wait handle to restart it.
-5. **Console setup.** The console sends an empty CONSOLE_READY request without offers. Its diagnostics grant reads queued messages from init.
-6. **Storage.** [Providers](#910-storage-providers) start before display and keyboard queries so that independent storage work can proceed.
+2. **Display.** The paired kit attaches `display` to GPU slot 8. The Bochs development image attaches it to slot 4. A separate `virtio-display` member selects the single-resource GPU diagnostic. On a machine without a matching device, ATTACH fails, the launch is aborted and the boot continues headless.
+3. **Storage.** [Providers](#910-storage-providers) start before display and keyboard queries so that independent storage work can proceed.
+4. **Graphical path.** With a grid display of at least 660 × 344, `grid` and `grid-view` in the bundle and a keyboard that answers KEY_READY, init starts one input service. It keeps display control, reserves the scene and two views and starts two protected terminal sessions. It watches the input and session controls for exit, issues fresh grants from live controls and supervises the desktop and both shells. Only the first view opens at boot. The second needs room for both grids side by side. This path skips the serial console.
+5. **Serial path.** Otherwise init starts the essential console. A responsive Bochs or single-resource Virtio-GPU service can receive PRESENT calls from the console. [Paired output](../../user/init/main.odin#L597-L601) cannot mirror serial requests. The kit disconnects COM1, so it requires a working grid for interaction. On the serial Virtio-GPU image init closes the display's control handle. With the Bochs display it keeps a wait handle to restart it.
+6. **Console setup.** The console sends an empty CONSOLE_READY request without offers. Its diagnostics grant reads queued messages from init.
 7. **Supervision.** Init starts the shell and enters its supervision loop for the rest of the boot.
 
 ## 9.5 The launch protocol
@@ -146,7 +147,7 @@ The shell holds the user's grants, so losing it should not end other work. Init 
 - **Orphans.** A dead shell's children can keep running. The kernel closes endpoints targeting the dead shell. The graphical terminal also revokes its interactive grants and all delegated foreground control on shell loss. A replacement inherits no child waits.
 - **Graphical reactivation.** On the graphical boot a replacement shell does not receive keystrokes until the user refocuses the window ([ADR 033](../design/decisions.md#033--give-each-terminal-one-foreground-job-at-a-time)).
 
-The recovery tests check all of this, including a worker that loses shell output and launches `echo` with an independent diagnostic grant during the backoff window and a final serial fault after which no further prompt may appear. [Graphical tests](../../tools/test_lifecycle.py#L351) exercise deliberate retry and failure during construction.
+The recovery tests check all of this, including a worker that loses shell output and launches `echo` with an independent diagnostic grant during the backoff window and a final serial fault after which no further prompt may appear. [Graphical tests](../../tools/test_lifecycle.py#L352) exercise deliberate retry and failure during construction.
 
 ## 9.10 Storage providers
 

@@ -17,6 +17,8 @@ Getting this wrong is visible immediately: doubled characters, keys typed into t
 
 ## How it works
 
+The [host Vulkan window](../../decisions.md#103--integrate-the-host-window-with-the-guest-keyboard) forwards physical key transitions to QEMU while focused and armed. It releases forwarded keys on focus loss and suppresses keys held across reentry until release. GTK uses QEMU’s own window. In both cases the guest receives Virtio keyboard events and decides which terminal may read them.
+
 **The path** ([manual 12.6](../../../manual/12-terminal-and-input.md#126-the-keyboard-path)):
 
 1. The [keyboard driver](../../../../user/keyboard/main.odin) reads a 64-entry virtio-input ring. Only the input service may read its key stream.

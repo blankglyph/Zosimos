@@ -9,7 +9,7 @@ Source: [`kernel/device.odin`](../../kernel/device.odin), [`kernel/display.odin`
 - **One owner per device.** Only init can ATTACH a device, and only to a child that is still being built. Each assignable PCI function can be owned by one task at a time.
 - **Known functions at known places.** The prototype has no general PCI manager. The kernel accepts only specific QEMU devices at fixed bus 0 slots and checks their vendor and device IDs, class and BAR layout before mapping anything. The read-only boot disk is never eligible.
 - **The kernel owns interrupt and bus-master configuration.** Drivers program their device through its registers. The kernel writes the PCI command register and MSI or MSI-X configuration.
-- **Trusted DMA.** There is no IOMMU enforcement yet. A driver that programs its device to DMA can reach any physical memory. These drivers are part of the trusted base in the diagnostic VM. The [hardware profiles](../design/hardware-profiles.md#processor-and-platform-requirements) require enforced DMA and interrupt remapping for development and production qualification.
+- **Trusted DMA.** There is no IOMMU enforcement yet. A driver that programs its device to DMA can reach any physical memory. The release kit and diagnostic VMs both trust these drivers and their devices. The [hardware profiles](../design/hardware-profiles.md#processor-and-platform-requirements) require enforced DMA and interrupt remapping for development and production qualification.
 
 ## 10.2 Device grants
 
@@ -23,7 +23,7 @@ Source: [`kernel/device.odin`](../../kernel/device.odin), [`kernel/display.odin`
 | 8 | 0 | Modern Virtio-GPU (`1af4:1050`, class display) | [Virtio-GPU grant](#104-the-virtio-gpu-grant) |
 | 9 | 0 | Modern virtio-input (`1af4:1052`, class input, 16 KiB BAR4) | Keyboard driver grant, no exchange page |
 
-**Checks for slots 5–7 and 9.** The register BAR must be a memory BAR (not I/O), 4–64 KiB and a power of two, located above 256 MiB, aligned to its size, and not overlapping any other granted device. The AHCI BAR must be 32-bit. The kernel sizes the BAR by writing all ones and restoring it, with decoding disabled. At least 11 frames must be free. A slot can be attached once per boot. If its driver exits, the slot stays quarantined.
+**Checks for slots 5–7 and 9.** The register BAR must be a memory BAR (not I/O), 4–64 KiB and a power of two, located above 256 MiB, aligned to its size, and not overlapping any other granted device. The AHCI BAR must be 32-bit. The kernel sizes the BAR by writing all ones and restoring it, with decoding disabled. At least 11 [unreserved frames](../../kernel/device.odin#L62) must be free. A slot can be attached once per boot. If its driver exits, the slot stays quarantined.
 
 **Driver mapping** at `0x48000000` (see [Memory](04-memory.md#47-special-windows)):
 
@@ -83,7 +83,7 @@ On exit or fault the kernel detaches every device the task owned: it disables me
 
 The [console](../../user/console/main.odin) drives the 16550 UART at `0x3f8`. It is essential on serial boots.
 
-**Grants.** `os.serial` (Port), `os.com1_irq` (Interrupt), optionally `os.boot_display` (PRESENT on the display service) a `diagnostics` grant and, briefly, `os.console_setup` (CONSOLE_READY on init).
+**Grants.** `os.serial` (Port), `os.com1_irq` (Interrupt), optionally `os.boot_display` (PRESENT on the display service), a `diagnostics` grant and, briefly, `os.console_setup` (CONSOLE_READY on init).
 
 **Setup.** 115,200 baud, 8 data bits, no parity, one stop bit, FIFOs enabled. It sends CONSOLE_READY without offers and closes setup. It watches INIT_LOG when its output queue can accept a complete diagnostic.
 
@@ -156,6 +156,6 @@ The driver publishes readiness for `BLOCK` when a submitted request completes. T
 
 The [display service](../../user/display/main.odin) owns the pixel mapping and accepts PRESENT requests ([Graphics](11-graphics-and-display.md#111-the-display-protocol)). The build selects the backend and presentation mode.
 
-- **Boot framebuffer** (default). Writes pixels directly to the uncached mapping, converting RGB to the scanout's channel order and never touching pitch padding.
-- **Virtio-GPU 2D** (`VIRTIO_GPU`). At start it sends fenced control-queue commands: GET_DISPLAY_INFO, RESOURCE_CREATE_2D (B8G8R8X8), RESOURCE_ATTACH_BACKING with the physical ranges from the grant, and SET_SCANOUT. Output 0 must be enabled, at least 640 × 480, and fit in the 8 MiB backing (1920 × 1080 fits, 3440 × 1440 does not). After writing each rectangle to the backing store it sends TRANSFER_TO_HOST_2D and RESOURCE_FLUSH for that rectangle. One command is outstanding at a time. A failed or unconfirmed command makes the service exit rather than reuse queue memory.
-- **Paired Virtio-GPU 2D** (`GPU_GRID`). [Two separately backed resources](11-graphics-and-display.md#paired-scanout) share a control queue and one MSI-X wakeup handle. Each uses a fixed 1920 × 1080 layout even if the host window changes the preferred size. The device must confirm reset before the driver can clear an old queue and rebuild it.
+- **Boot framebuffer** (Bochs development image). Writes pixels directly to the uncached mapping, converting RGB to the scanout's channel order and never touching pitch padding.
+- **Virtio-GPU 2D** (serial diagnostic, `VIRTIO_GPU`). At start it sends fenced control-queue commands: GET_DISPLAY_INFO, RESOURCE_CREATE_2D (B8G8R8X8), RESOURCE_ATTACH_BACKING with the physical ranges from the grant, and SET_SCANOUT. Output 0 must be enabled, at least 640 × 480, and fit in the 8 MiB backing (1920 × 1080 fits, 3440 × 1440 does not). After writing each rectangle to the backing store it sends TRANSFER_TO_HOST_2D and RESOURCE_FLUSH for that rectangle. One command is outstanding at a time. A failed or unconfirmed command makes the service exit rather than reuse queue memory.
+- **Paired Virtio-GPU 2D** (release kit, `GPU_GRID`). [Two separately backed resources](11-graphics-and-display.md#paired-scanout) share a control queue and one MSI-X wakeup handle. Each uses a fixed 1920 × 1080 layout even if the host window changes the preferred size. The device must confirm reset before the driver can clear an old queue and rebuild it.

@@ -8,7 +8,7 @@ These Python helpers run on the build host. The Makefile provides the compiled f
 
 Map public selectors to compiled ELF basenames in `programs`. Boot services keep fixed archive names for the loader and init. For applications, [sort the selectors and assign keys](../../tools/bundle.py#L32-L58) in the private `app.N` namespace. Each selector gets its own version 2 [index record](../guides/boot-and-memory.md#boot-application-index), including the action declared by the binary and a diagnostic label that `labels` can override.
 
-Multiple selectors for the same application binary share one key and one archive member. For example, the [process-control fixture](../../tools/test_grid.py#L1026) launches `busy` and `park` from the same image. Both see their own full selector. The shell boot role keeps its separate entry even in this fixture. The builder rejects publishing a boot service by its binary name as an application.
+Multiple selectors for the same application binary share one key and one archive member. For example, the [process-control fixture](../../tools/test_grid.py#L1038) launches `busy` and `park` from the same image. Both see their own full selector. The shell boot role keeps its separate entry even in this fixture. The builder rejects publishing a boot service by its binary name as an application.
 
 ### [`make_image`](../../tools/bundle.py#L69)
 
@@ -29,9 +29,9 @@ with path.open("wb") as disk:
     disk.truncate(64 * 1024 * 1024)
 mtools("mformat", "-F", "-v", "ZOSIMOS", "::")
 mtools("mmd", "::/EFI", "::/EFI/BOOT")
-mtools("mcopy", BUILD / "BOOTX64.EFI", "::/EFI/BOOT/")
+mtools("mcopy", binaries / "BOOTX64.EFI", "::/EFI/BOOT/")
 if not missing_kernel:
-    mtools("mcopy", BUILD / kernel, "::/KERNEL.ELF")
+    mtools("mcopy", binaries / kernel, "::/KERNEL.ELF")
 mtools("mcopy", "-", "::/BOOT.TAR", payload=archive)
 mtools("mcopy", "-", "::/BOOT.CRC", payload=crc)
 ```
@@ -120,19 +120,20 @@ The optional `echoed` argument describes what should actually appear on the wire
 
 ### [`boot`](../../tools/test.py#L51)
 
-Context manager for one QEMU scenario. On **[lines 46–52](../../tools/test.py#L50-L56)** the drive is read-only and the configured serial connection uses standard I/O. The yielded `Serial` object records guest output in `build/<name>.log`, including merged process diagnostics.
+Context manager for one QEMU scenario. On **[lines 50–57](../../tools/test.py#L50-L57)** the drive is read-only and the configured serial connection uses standard I/O. The yielded `Serial` object records guest output in `build/<name>.log`, including merged process diagnostics.
 
 ```python
 @contextmanager
-def boot(name, image):
+def boot(name, image, devices=(), *, env=None, log_stderr=False):
     drive = f"format=raw,readonly=on,if=virtio,file={image}"
-    cmd = [os.environ["QEMU"], *shlex.split(os.environ["QEMU_FLAGS"]), "-drive", drive]
+    cmd = [os.environ["QEMU"], *shlex.split(os.environ["QEMU_FLAGS"]), *devices, "-drive", drive]
     with (BUILD / f"{name}.log").open("wb") as log, subprocess.Popen(
-        cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,
+        stderr=log if log_stderr else subprocess.STDOUT
     ) as vm:
 ```
 
-**[Lines 57–66](../../tools/test.py#L57-L66)** guarantee cleanup even when an assertion fails. Ask QEMU to terminate, allow three seconds and force termination if necessary. Waiting collects the process. The PASS line is reached on normal completion.
+**[Lines 58–67](../../tools/test.py#L58-L67)** guarantee cleanup even when an assertion fails. Ask QEMU to terminate, allow three seconds and force termination if necessary. Waiting collects the process. The PASS line is reached on normal completion.
 
 ```python
     try:
@@ -147,19 +148,19 @@ def boot(name, image):
 print(f"PASS {name}", flush=True)
 ```
 
-### [`main`](../../tools/test.py#L69)
+### [`main`](../../tools/test.py#L70)
 
 Checks for a combined OVMF file, then runs 15 guest boots. Each variant reuses `build/test.img` after the previous VM has stopped.
 
-**[Lines 73–100](../../tools/test.py#L73-L100)** check ordinary boot, help, echo, editing, whitespace, unknown and reserved names and a full 256-byte command. They also check quoting, rejection of overflow and recovery at the next prompt.
+**[Lines 74–100](../../tools/test.py#L74-L100)** check ordinary boot, help, echo, editing, whitespace, unknown and reserved names and a full 256-byte command. They also check quoting, rejection of overflow and recovery at the next prompt.
 
 ```python
 with boot("normal", BUILD / "zosimos.img") as serial:
     serial.expect("Zosimos kernel: firmware exited")
     serial.prompt()
     serial.command("help", "help [command]   show usage\r\necho [words]     print words\r\n"
-                   "collections  storage  bind  workspace\r\npwd  cd  ls  mkdir  info  read  write\r\n"
-                   "edit  copy  move  remove\r\n")
+                   "ls @  collections  storage  bind  workspace\r\npwd  cd  ls  mkdir  info  read  write\r\n"
+                   "edit  copy  move  remove  open\r\n")
     serial.command("help write", 'write path "text"\r\nCreate or replace a document.\r\n')
     serial.command("write note", 'write path "text"\r\nCreate or replace a document.\r\n')
     serial.command("help exit", "No help for that name. Try help.\r\n")
@@ -181,10 +182,9 @@ with boot("normal", BUILD / "zosimos.img") as serial:
     serial.command("clear", "Use clear in a graphical grid shell.\r\n")
     serial.command("echo " + "x"*252, "Line too long. Use up to 256 characters.\r\n", echoed="echo " + "x"*251)
     serial.command("echo x\ty", "Unsupported input. Use printable ASCII.\r\n", echoed="echo x")
-    serial.command("echo recovered", "recovered\r\n")
 ```
 
-**[Lines 101–122](../../tools/test.py#L101-L122)** test a 128-word shell line, access restrictions, exact 255-byte selectors, missing names, a quoted selector and signed exit codes. Two different probe binaries share the label `shell`. Each reports its own marker and the full selector. The host compares every byte. Each deliberate fault is followed by a successful echo.
+**[Lines 102–123](../../tools/test.py#L102-L123)** test a 128-word shell line, access restrictions, exact 255-byte selectors, missing names, a quoted selector and signed exit codes. Two different probe binaries share the label `shell`. Each reports its own marker and the full selector. The host compares every byte. Each deliberate fault is followed by a successful echo.
 
 ```python
 programs = {name: name for name in ("init", "console", "shell", "echo")}
@@ -211,12 +211,15 @@ with boot("isolation", variant) as serial:
         serial.command("echo alive", "alive\r\n")
 ```
 
-**[Lines 124–154](../../tools/test.py#L124-L154)** substitute `exercise` for the shell and use the test build of init for its statistics grant. The direct launch test must report 255 preserved arguments before the workers start. Sorting the two pairs separately allows either worker to lead while requiring both to start before either finishes. The test then checks recovery and exactly 32 successful echo lines in 64 cycles. The final markers require a write over the returned endpoint and completion of all cleanup checks. The harness checks all 700 bytes written through a named endpoint and verifies that the silent and redirected children emit no bytes on the console. It requires all three [object checks](diagnostics.md#exercise_objects) in order with no intervening output.
+**[Lines 125–156](../../tools/test.py#L125-L156)** substitute `exercise` for the shell and use the test build of init for its statistics grant. The direct launch test must report 255 preserved arguments before the workers start. Sorting the two pairs separately allows either worker to lead while requiring both to start before either finishes. The test then checks recovery and exactly 32 successful echo lines in 64 cycles. The final markers require a write over the returned endpoint and completion of all cleanup checks. The harness checks all 700 bytes written through a named endpoint and verifies that the silent and redirected children emit no bytes on the console. After the circular wait checks, it requires all three [object checks](diagnostics.md#exercise_objects) in order with no intervening output. The last marker confirms that the oldest pending call was served first.
 
 ```python
-make_image(variant, dict(diagnostics, init="test-init", shell="exercise", worker="exercise"))
+make_image(variant, dict(diagnostics, init="test-init", console="quiet-console", shell="exercise", worker="exercise"))
 with boot("scheduler", variant) as serial:
     serial.expect("Zosimos kernel: starting init\r\n")
+    if serial.expect("full diagnostic queue and retained service exits passed\r\n", timeout=10):
+        raise AssertionError("diagnostic queue drained or silent child wrote output")
+    serial.expect("private launch memory passed\r\n")
     serial.expect("arguments preserved\r\n255 arguments preserved\r\n")
     output = serial.expect("preemption passed\r\n")
     lines = output.splitlines()
@@ -236,31 +239,37 @@ with boot("scheduler", variant) as serial:
     leaked = serial.expect("explicit output passed\r\n")
     if leaked:
         raise AssertionError(f"unexpected console bytes during output tests: {leaked!r}")
+    serial.expect("circular waits rejected\r\n")
     unexpected = serial.expect("object isolation and read-only access passed\r\n"
                                "object delegation and revocation passed\r\n"
                                "object reuse and fault cleanup passed\r\n")
     if unexpected:
         raise AssertionError(f"unexpected output during object tests: {unexpected!r}")
+    serial.expect("oldest pending call passed\r\n")
 ```
 
-**[Lines 156–168](../../tools/test.py#L156-L168)** withhold serial input while the [event test](../../user/events/main.odin) observes an exit and then blocks in a read. Only after two delayed writes arrive does the host inject one byte.
+**[Lines 158–169](../../tools/test.py#L158-L169)** withhold serial input while the [event test](../../user/events/main.odin) observes an exit and then blocks in a read. After two delayed writes the host injects `x`. It waits for the guest to begin a wait without a deadline, pauses for 250 ms and sends `y` to check that the clock advanced during idle.
 
 ```python
 make_image(variant, dict(programs, shell="events", writer="events"))
 with boot("events", variant) as serial:
-    serial.expect("waiting for input or exit\r\n")
+    serial.expect("wait snapshots and deadlines passed\r\nwaiting for input or exit\r\n")
     serial.expect("delayed writer\r\nexit collected before input\r\n")
     serial.expect("blocking read\r\ndelayed writer\r\n")
     serial.process.stdin.write(b"x")
     serial.process.stdin.flush()
-    serial.expect("one byte consumed\r\n")
+    serial.expect("one byte consumed\r\nwaiting without a deadline\r\n")
+    time.sleep(0.25)
+    serial.process.stdin.write(b"y")
+    serial.process.stdin.flush()
+    serial.expect("idle clock advanced\r\n")
 ```
 
-The [recovery image](../../tools/test.py#L170-L188) uses a test build of the interactive shell. The host distinguishes a clean exit, a page fault and an exit with code −6, then compares a complete echo transcript after each replacement. A worker observes its owner's death before launching echo. On the last attempt the host sends the trigger only after init reports exhaustion.
+The [recovery image](../../tools/test.py#L171-L190) uses a test build of the interactive shell. The host distinguishes a clean exit, a page fault and an exit with code −6, then compares a complete echo transcript after each replacement. A worker observes its owner's death before launching echo. On the last attempt the host sends the trigger only after init reports exhaustion.
 
-The [repeated failure images](../../tools/test.py#L207-L222) assert exact counts for a faulting shell, a missing binary and a 20-attempt resource check. See the [expected logs](../guides/lab.md#1-trace-a-command).
+The [repeated failure images](../../tools/test.py#L209-L224) assert exact counts for a faulting shell, a missing binary and a 20-attempt resource check. See the [expected logs](../guides/lab.md#1-trace-a-command).
 
-**[Lines 224–235](../../tools/test.py#L224-L235)** replace the console and then init with faulting programs to check fatal diagnostics. Two final images omit the kernel or corrupt the archive to check the loader's error paths.
+**[Lines 226–237](../../tools/test.py#L226-L237)** replace the console and then init with faulting programs to check fatal diagnostics. Two final images omit the kernel or corrupt the archive to check the loader's error paths.
 
 ```python
 for role in ("console", "init"):

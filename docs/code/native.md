@@ -125,17 +125,20 @@ Answers the current caller using the message page and `status`. Omitting `transf
 
 ```odin
 reply :: proc "contextless" (status: int, transfer: int = 0) {
-	if try_reply(status, transfer) != 0 { exit(1) }
+	rc := try_reply(status, transfer)
+	// An accepted client may have been terminated. Nothing moved.
+	if rc == abi.ABANDONED && transfer > 0 { close(transfer) }
+	if rc != 0 && rc != abi.ABANDONED { exit(1) }
 }
 ```
 
-A negative service status can be a successful reply. The wrapper exits with code 1 only when the kernel rejects the reply operation itself.
+A negative service status can be a successful reply. If the client disappeared, the kernel returns `ABANDONED` without moving the handle. This wrapper closes any proposed transfer. Other failures of `try_reply` cause exit with code 1.
 
-### [`request`](../../shared/native/native.odin#L64)
+### [`request`](../../shared/native/native.odin#L67)
 
 Builds an outgoing message and blocks for the endpoint's reply. Returns the result supplied by the kernel or service, including a wait handle for a successful launch.
 
-**[Lines 65–68](../../shared/native/native.odin#L65-L68)** reject text longer than 512 bytes before touching the page. Assigning a fresh `abi.Message` sets the operation and length and clears the payload. Then `copy` transfers the string's bytes. The source must survive that assignment, so do not pass a string backed by this same page.
+**[Lines 68–71](../../shared/native/native.odin#L68-L71)** reject text longer than 512 bytes before touching the page. Assigning a fresh `abi.Message` sets the operation and length and clears the payload. Then `copy` transfers the string's bytes. The source must survive that assignment, so do not pass a string backed by this same page.
 
 ```odin
 m := message()
@@ -144,7 +147,7 @@ m^ = abi.Message{op=op, length=u64(len(text))}
 copy(m.bytes[:], transmute([]u8)text)
 ```
 
-**[Lines 69–71](../../shared/native/native.odin#L69-L71)** invoke CALL on `handle`. An optional offer goes in the [handle list](../../shared/native/native.odin#L24) and the syscall receives its count. The reply replaces the request in the page. A caller expecting data reads it with `message()` after checking the result.
+**[Lines 72–74](../../shared/native/native.odin#L72-L74)** invoke CALL on `handle`. An optional offer goes in the [handle list](../../shared/native/native.odin#L18) and the syscall receives its count. The reply replaces the request in the page. A caller expecting data reads it with `message()` after checking the result.
 
 ```odin
 if offer == 0 { return invoke(abi.SYS_CALL, handle) }
@@ -152,7 +155,7 @@ handle_list()[0] = u64(offer)
 return invoke(abi.SYS_CALL, handle, 1)
 ```
 
-### [`handle`](../../shared/native/native.odin#L74)
+### [`handle`](../../shared/native/native.odin#L77)
 
 Look up an exact startup label and confirm the original slot has not been released or moved. A slot retained after revocation can still be closed.
 
@@ -164,9 +167,9 @@ handle :: proc "contextless" (name: string) -> int {
 }
 ```
 
-### [`launch`](../../shared/native/native.odin#L82)
+### [`launch`](../../shared/native/native.odin#L85)
 
-[`launch_on`](../../shared/native/native.odin#L92) selects the launcher handle and optionally offers up to eight named endpoints. Plain `launch` uses the default launcher with no offers. [`launch_with_output`](../../shared/native/native.odin#L87) offers a specific write endpoint. It costs one offer slot and one payload byte. Pass the executable selector and arguments separately. The [launch encoder](../../shared/protocol/grants.odin) checks the limits before writing a local message. This keeps input backed by the IPC page valid during encoding. Success returns a one-use wait handle. A negative result describes a failed request.
+[`launch_on`](../../shared/native/native.odin#L95) selects the launcher handle and optionally offers up to eight named endpoints. Plain `launch` uses the default launcher with no offers. [`launch_with_output`](../../shared/native/native.odin#L90) offers a specific write endpoint. It costs one offer slot and one payload byte. Pass the executable selector and arguments separately. The [launch encoder](../../shared/protocol/grants.odin) checks the limits before writing a local message. This keeps input backed by the IPC page valid during encoding. Success returns a one-use wait handle. A negative result describes a failed request.
 
 ```odin
 launch :: proc "contextless" (name: string, arguments: ..string) -> int {
@@ -180,21 +183,27 @@ launch_with_output :: proc "contextless" (output: int, name: string, arguments: 
 }
 
 launch_on :: proc "contextless" (launcher: int, grants: []Grant, name: string, arguments: ..string) -> int {
+	return launch_request(launcher, protocol.LAUNCH, grants, name, arguments)
+}
+
+launch_request :: proc "contextless" (launcher: int, method: u64, grants: []Grant, name: string, arguments: []string) -> int {
 	if launcher < 0 { return launcher }
 	request: abi.Message
 	offers, ok := protocol.encode_request(&request, grants, name, arguments)
 	if !ok { return abi.INVALID }
+	request.op = method
 	message()^ = request
 	handle_list()^ = offers
 	return invoke(abi.SYS_CALL, launcher, len(grants), abi.REPLY_HANDLE)
 }
+
 ```
 
 ### [`capture_output`](../../shared/native/io.odin)
 
 [Collect a child’s output and completion](abi.md#choosing-output) on a dedicated receiver. The helper watches SELF and the child, uses a polling receive after readiness, rejects unexpected methods and offers, acknowledges only copied bytes and collects the exit even after buffer exhaustion. Use a separate application buffer. Multiplexed services must dispatch other methods themselves.
 
-### [`wait`](../../shared/native/native.odin#L108)
+### [`wait`](../../shared/native/native.odin#L111)
 
 An admitted wait consumes the wait handle returned by `launch`. A [circular wait](abi.md#circular-waits) returns DEADLOCK and keeps the handle usable. A failed WAIT returns a cleared record and a negative status. On success copy the [tagged result](abi.md#structured-process-completion) from the private buffer before any subsequent wait or staging operation. A second wait on the now-empty slot returns `abi.DENIED`.
 
@@ -208,7 +217,7 @@ wait :: proc "contextless" (handle: int) -> (abi.Completion, int) {
 }
 ```
 
-### [`grant_endpoint`](../../shared/native/native.odin#L111)
+### [`grant_endpoint`](../../shared/native/native.odin#L119)
 
 Installs an endpoint in a building task. The grantor selects a target, a full-width method and whether a successful reply must move a capability. The conversion to a signed syscall argument preserves every bit of the method.
 
@@ -232,15 +241,15 @@ write :: proc "contextless" (text: string) -> (int, int) {
 }
 ```
 
-### [`terminal_edit`](../../shared/native/io.odin#L42)
+### [`terminal_edit`](../../shared/native/io.odin#L75)
 
 Send a typed operation using the [graphical terminal's editing grant](abi.md#graphical-terminal-io). Require a value reply and reject unexpected data. The shell keeps this grant when launching an output-only command.
 
-### [`terminal_layout`](../../shared/native/io.odin#L51)
+### [`terminal_layout`](../../shared/native/io.odin#L84)
 
 Query a [terminal discovery grant](abi.md#graphical-terminal-io). Check the returned status before using the layout. The diagnostic supervisor verifies the type when the session starts. The query cannot read the session text.
 
-### [`read`](../../shared/native/io.odin#L78)
+### [`read`](../../shared/native/io.odin#L123)
 
 Return the available prefix as soon as data arrives. When the queue is empty, wait for readiness outside the request. A competing reader can consume the data before the retry.
 
@@ -256,13 +265,13 @@ read :: proc "contextless" (input: int, dst: []u8) -> (int, int) {
 
 ### Partial progress
 
-[`try_write`](../../shared/native/io.odin#L9) sends a single prefix of up to 256 bytes. [Packet sizing](../../shared/protocol/terminal.odin) preserves scalar boundaries for valid UTF-8 without transforming redirected bytes. [`write_all`](../../shared/native/io.odin#L24) advances by the acknowledged count and waits on WOULD_BLOCK. A later error preserves the earlier count. [`try_read`](../../shared/native/io.odin#L64) requests up to 256 bytes and checks the reply length before copying it. [`read_byte`](../../shared/native/io.odin#L86) uses a one-byte destination. Check its status before using the byte.
+[`try_write`](../../shared/native/io.odin#L9) sends a single prefix of up to 256 bytes. [Packet sizing](../../shared/protocol/terminal.odin) preserves scalar boundaries for valid UTF-8 without transforming redirected bytes. [`write_all`](../../shared/native/io.odin#L24) advances by the acknowledged count and waits on WOULD_BLOCK. A later error preserves the earlier count. [`try_read`](../../shared/native/io.odin#L109) requests up to 256 bytes and checks the reply length before copying it. [`read_byte`](../../shared/native/io.odin#L131) uses a one-byte destination. Check its status before using the byte.
 
 ## Waiting for events
 
 [`wait_events` and `wait_until`](../../shared/native/events.odin) write ordinary handles followed by release watches to the handle list. They return a copied [wait result](abi.md#waitable-events) and status. Check `is_closed` and `is_ready` with full handles and inspect `expired` independently. Use `monotonic_ns` to form an absolute deadline once. The older `wait_any` convenience wrapper returns a negative error for any closure and otherwise a ready mask. Use `ready` only on handles from that wait before reusing slots.
 
-A server uses [`set_ready`](../../shared/native/events.odin#L26) to publish a level for one method. All live endpoints for that service and method observe it. A release watch instead observes the descendants of a particular handle. See [how the reader and writer interact](../guides/architecture.md#why-waiting-for-a-key-leaves-the-console-available).
+A server uses [`set_ready`](../../shared/native/events.odin#L75) to publish a level for one method. All live endpoints for that service and method observe it. A release watch instead observes the descendants of a particular handle. See [how the reader and writer interact](../guides/architecture.md#why-waiting-for-a-key-leaves-the-console-available).
 
 ## Managing capabilities
 

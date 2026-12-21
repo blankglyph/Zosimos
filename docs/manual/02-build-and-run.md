@@ -13,6 +13,7 @@ This chapter explains how the source becomes a bootable disk image, which images
 | mtools | Creates the FAT boot volume without mounting it (`mformat`, `mmd`, `mcopy`). |
 | `nm` | The contention test locates the diagnostic buffer in the kernel ELF. |
 | Clang, host `ld` and the C development libraries | Odin links the native host package checker used when building the example. |
+| C compiler, `pkg-config` and [presenter development packages](../guides/getting-started.md#start-from-source) | Vulkan source launch and complete kit builds, including headless kit tests. GTK and TCG source launches skip the presenter build. |
 | Python 3.11 or later | The [image builder](../../tools/bundle.py), storage tools and test harnesses. |
 | `qemu-system-x86_64` | The virtual machine. The tested host uses QEMU 11.1.3 with KVM and TCG. |
 | x64 OVMF | UEFI firmware. The Makefile looks for a combined image, for example `/usr/share/edk2/x64/OVMF.4m.fd`. Override with `OVMF=/path/to/OVMF.fd`. A split CODE/VARS installation needs a combined image or an adapted QEMU command. |
@@ -62,12 +63,13 @@ flowchart LR
     subgraph Kernel
         KO["kernel/*.odin"] --> KOBJ["kernel.o"]
         KA["arch/x86_64/cpu.asm"] --> KAO["cpu.o"]
-        KOBJ & KAO --> KELF["kernel.elf<br/>ld.lld + kernel.ld"]
+        MC["arch/x86_64/memcpy.asm"] --> MCO["memcpy.o"]
+        KOBJ & KAO & MCO --> KELF["kernel.elf<br/>ld.lld + kernel.ld"]
     end
     subgraph Programs
         UO["user/NAME/*.odin"] --> UOBJ["NAME.o"]
         SA["syscall.asm"] --> SAO["syscall.o"]
-        UOBJ & SAO --> UELF["NAME.elf<br/>ld.lld + user.ld"]
+        UOBJ & SAO & MCO --> UELF["NAME.elf<br/>ld.lld + user.ld"]
     end
     EFI & KELF & UELF --> B["tools/bundle.py"]
     B --> IMG["build/zosimos.img<br/>64 MiB FAT"]
@@ -92,13 +94,13 @@ The archive holds one regular file per member, with flat names (no directories).
 
 | Member | Meaning |
 |---|---|
-| **Boot roles**: `init`, `console`, `display`, `virtio-display`, `shell`, `filesystem`, `block`, `grid`, `grid-view`, `keyboard` | Stored under their own name. Init loads them by fixed key for specific roles. They are never launchable by a user. |
-| **Applications**: every other program, for example `echo`, `files`, `workspace` | Stored under a private key `app.N` and listed in the `apps` index. The public selector is independent of the key. |
+| **Boot roles**: `init`, `console`, `display`, `virtio-display`, `shell`, `filesystem`, `block`, `grid`, `grid-view`, `keyboard`, `appload` | Stored under their own name. Init loads them by fixed key for specific roles. They are never launchable by a user. |
+| **Applications**: every other program, for example `echo`, `files`, `workspace`, `appcheck`, `appstage` | Stored under a private key `app.N` and listed in the `apps` index. The public selector is independent of the key. |
 | **Data**: `apps`, optional `mounts`, `font-license.txt`, optional `notices.txt` | The application index (see [9.6](09-init-and-supervision.md#96-the-application-index)), the persistent volume bindings (see [14.8](14-storage.md#148-placement-and-host-tools)), the font licence, and third-party notices for the shaping image. |
 
 The builder refuses to publish a boot role or a test init as an application, rejects duplicate selectors and rejects a bundle larger than 4 MiB. When the program set contains `filesystem`, it adds `workspace` automatically.
 
-The base image is built from `PROGRAMS := init console display shell echo filesystem files grid grid-view keyboard`, so its bundle contains those executables plus `workspace`, the `apps` index for `echo`, `files` and `workspace`, and the font licence. It contains no `mounts` member, so storage is volatile.
+The [base image](../../Makefile) contains the programs in `PROGRAMS` plus `workspace` and the font licence. Its [version 2 index](09-init-and-supervision.md#96-the-application-index) lists `appcheck`, `appstage`, `echo`, `files` and `workspace`. Without `mounts`, storage is volatile. The [persistent grid](../../tools/storage.py) adds `block` and `mounts`. The [MVP builder](../../tools/mvp.py) puts `greet.pkg` on the data disk for the user to install.
 
 ## 2.5 Images and how to run them
 
@@ -208,16 +210,16 @@ Several executables are built from the same package with `-define:NAME=true`. Te
 | Executable | Package | Definition | Purpose |
 |---|---|---|---|
 | `grid.elf` | `user/compositor` | `BOOT_GRID` | Input service, terminal session, desktop supervisor and compositor roles of the normal grid. |
-| `routing-grid.elf`, `routing-init.elf` | `user/compositor`, `user/init` | `INPUT_ROUTING_TEST` plus `BOOT_GRID` on the grid | Test [Virtio input isolation](../../tools/test_grid.py#L2863) with two small windows and independent grants. |
+| `routing-grid.elf`, `routing-init.elf` | `user/compositor`, `user/init` | `INPUT_ROUTING_TEST` plus `BOOT_GRID` on the grid | Test [Virtio input isolation](../../tools/test_grid.py#L2892) with two small windows and independent grants. |
 | `status-grid.elf`, `status-init.elf` | `user/compositor`, `user/init` | `INPUT_STATUS_TEST` plus `BOOT_GRID` on the grid | Stage simultaneous input changes. Test init grants a separate diagnostic task permission to reconnect the terminal. |
 | `grid-view.elf` | `user/compositor` | `BOOT_GRID`, `TERMINAL_DEMO`, `TERMINAL_READER` | The terminal view (`reader` or `reader2`) of the normal grid. |
-| `stalled-view.elf` | `user/compositor` | `BOOT_GRID`, `TERMINAL_DEMO`, `TERMINAL_READER`, `VIEW_STALL_TEST` | [Delay one renderer](../../tools/test_grid.py#L1330) for five seconds during focus changes and close. |
+| `stalled-view.elf` | `user/compositor` | `BOOT_GRID`, `TERMINAL_DEMO`, `TERMINAL_READER`, `VIEW_STALL_TEST` | [Delay one renderer](../../tools/test_grid.py#L1342) for five seconds during focus changes and close. |
 | `terminal-demo.elf`, `terminal-reader.elf` | `user/compositor` | `TERMINAL_DEMO` (+`TERMINAL_READER`) | The grid and flow terminal diagnostic. |
 | `compositor.elf` | `user/compositor` | none | The two-window compositor recovery experiment. |
 | `shaped-reader.elf` | `user/compositor` | `SHAPING_DEMO` | Terminal view with HarfBuzz. |
-| `budget-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `VIEW_BUDGET_TEST` | [Exhaust two independent view budgets](../../tools/test_grid.py#L1210) and fail a retry before the first binding. |
-| `focus-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `FOCUS_TEST` | [Pause a switch](../../tools/test_grid.py#L1395) and inject failures before activation. |
-| `service-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST` | [Service and supervisor fault injection](../../tools/test_grid.py#L1437) with two live terminals. |
+| `budget-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `VIEW_BUDGET_TEST` | [Exhaust two independent view budgets](../../tools/test_grid.py#L1222) and fail a retry before the first binding. |
+| `focus-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `FOCUS_TEST` | [Pause a switch](../../tools/test_grid.py#L1407) and inject failures before activation. |
+| `service-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST` | [Service and supervisor fault injection](../../tools/test_grid.py#L1448) with two live terminals. |
 | `fault-view.elf` | `user/compositor` | `VIEW_FAULT_TEST` | View that faults mid-frame. |
 | `virtio-display.elf` | `user/display` | `VIRTIO_GPU` | Virtio-GPU 2D backend. |
 | `gpu-{kernel,init,grid,display}.elf` | Kernel, init, compositor, display | `GPU_GRID` | Paired Virtio-GPU graphical image. |
@@ -235,7 +237,7 @@ Several executables are built from the same package with `-define:NAME=true`. Te
 | `scene-init.elf` | `user/init` | `COMPOSITOR_TEST`, `SHELL_RESTARTS=0` | Init for the compositor and terminal diagnostics. |
 | `recovery-init.elf` | `user/init` | `RECOVERY_TEST` | Grants a separate diagnostic writer to exercise independent output across shell loss. |
 | `recovery-shell.elf` | `user/shell` | `RECOVERY_TEST` | Shell with `test-writer` in the diagnostic workspace, `test-exit`, `test-fault`, `test-error`, `test-final`, `test-grid-fault`, `test-grid-stall`, `test-grid-grants`, `test-grid-repeat`, `test-grid-load`, `test-grid-reader` and [task pressure commands](16-testing.md#166-fault-injection). |
-| `repeat-keyboard.elf` | `user/keyboard` | `REPEAT_TEST` | Supplies device repeat reports between deadlines and on empty expiry polls for the [timing test](../../tools/test_grid.py#L415). |
+| `repeat-keyboard.elf` | `user/keyboard` | `REPEAT_TEST` | Supplies device repeat reports between deadlines and on empty expiry polls for the [timing test](../../tools/test_grid.py#L418). |
 | `alternate-probe.elf` | `user/probe` | `ALTERNATE_PROBE` | Second image with the same 254-byte selector prefix. |
 | `test-filesystem.elf` | `user/filesystem` | `FAULT_TEST` | Provider with slow, fault and lost-acknowledgement triggers. |
 | `test-block.elf` | `user/block` | `RESET_TEST` | Block driver that drops its first read completion. |
