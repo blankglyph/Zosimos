@@ -1,6 +1,6 @@
 # 18 · Roadmap and limits
 
-This chapter describes the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) release, the behavior demonstrated in QEMU and the limits of the prototype. The [v0.2.0 goal](#187-v020-windowing-desktop) is a desktop with mouse input and movable, resizable application windows.
+This chapter describes the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) release, the behavior demonstrated in QEMU and the limits of the prototype. The [v0.2.0 goal](#187-v020-windowing-desktop) is to run a basic native Notepad on the Zosimos desktop.
 
 ## 18.1 The v0.1.0 release
 
@@ -137,18 +137,22 @@ Run `make test-mvp` for the persistent Virtio-GPU guest or [`make test-mvp-paire
 
 ## 18.7 v0.2.0 windowing desktop
 
-**Planned.** A user should be able to open several windows, move and resize them with the mouse, and run an independently installed graphical application. The existing keyboard workflow must remain usable. The first target is the software-rendered Q35 desktop.
+**Planned.** Launch Notepad in its own movable, resizable window on the software-rendered Q35 desktop. Create a plain-text file or open one from guest storage, edit it with the keyboard and mouse, then save it in place or under a new name. The [bundled terminal editor](13-shell-and-commands.md#138-the-editor) remains available. The current [package format](../../shared/application/package.odin) supports output only.
 
 | Milestone | What the user should be able to do |
 |---|---|
 | M9 · Mouse and cursor | Move one visible cursor, hover, click to focus, double-click, scroll and hold a button across a window boundary. Recover control if a drag is interrupted. Start with the existing terminal windows. |
 | M10 · Window management | Create, overlap, move, resize and close windows. Minimize, maximize, restore, snap and switch with Alt+Tab. Recover placement and unfinished work after compositor replacement. |
-| M11 · Graphical applications | Build and install a separate Odin package without rebuilding the OS. Open a window, receive scoped input, draw, handle resize and close through the same interface available to other apps. |
-| M12 · Toolkit and desktop | Launch applications from the desktop and switch through a taskbar. Use reusable controls, text editing, menus, layout, file selection and clipboard operations with pointer and keyboard navigation. |
+| M11 · Graphical applications | Build and install Notepad as a separate Odin package without rebuilding the OS. Use the same interfaces as other apps to draw, receive input, resize, close and access only user-selected files. |
+| M12 · Toolkit and desktop | Launch Notepad from the desktop and switch windows through the taskbar. Use menus, file dialogs and keyboard shortcuts. Move the caret, select and replace text, cut, copy, paste and undo across multiple lines. |
 
 ### Release exercise
 
-Boot to the desktop. Open two terminals and an independently installed graphical app. Overlap the windows, drag one across another and resize it from an edge and a corner. Verify that the content follows the new size and that typing goes only to the selected window. Switch back using the keyboard. Stall and then crash one app while another holds an unfinished edit. Keep working, save the edit, reboot, reopen it and launch the installed app again.
+1. Open two terminals and the installed Notepad. Create a multiline note, save it as `note.txt`, close it and open it again.
+2. Overlap the windows, drag one across another and resize it from an edge and a corner. Check that the content follows the new size. Switch by mouse and keyboard and verify that only the focused window receives typing.
+3. Edit the note and save in place. Make another change and use **Save As** to create `copy.txt`. Check that the original still contains the first edit.
+4. Make an unsaved edit. Cancel a close request and verify the draft remains. If a save fails, explain why and keep the draft available for retry or **Save As**.
+5. Stall and crash another application while the note is unsaved. Finish editing in Notepad and save. Reboot Zosimos, relaunch Notepad without reinstalling it and verify the exact contents of both files.
 
 Preserve the [v0.1.0 workflow](#185-acceptance-test) as regression coverage. Verify [focus and recovery](../design/hardware-profiles.md#window-focus-and-keyboard-input) during interrupted gestures and service replacement. The previous keyboard timing results do not establish pointer performance.
 

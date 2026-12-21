@@ -4,7 +4,7 @@ Zosimos is an experimental x86-64 operating system for learning how a daily-use 
 
 > **Experimental development**
 >
-> Expect breaking changes while the system is experimental. The [v0.1.0 design](docs/design/decisions.md#031--freeze-the-v010-mvp) targets a standalone graphical terminal in QEMU. See the [prototype limits](docs/manual/18-roadmap-and-limits.md) before trying it.
+> Expect breaking changes while the system is experimental. The [v0.1.0 release](docs/design/decisions.md#031--freeze-the-v010-mvp) includes a terminal editor in QEMU. The [v0.2.0 goal](docs/manual/18-roadmap-and-limits.md#187-v020-windowing-desktop) is to run a native graphical Notepad that can create, open, edit and save plain-text files.
 
 [Manual](docs/manual/README.md) · [Documentation index](docs/README.md) · [Code reference](docs/code/README.md) · [Design decisions](docs/design/decisions.md) · [Testing](docs/manual/16-testing.md)
 

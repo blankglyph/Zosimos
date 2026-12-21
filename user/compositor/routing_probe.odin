@@ -5,6 +5,7 @@ import "os:abi"
 import "os:gesture"
 import rt "os:native"
 import "os:protocol"
+import "os:render"
 import term "os:terminal"
 
 // Two full-size windows exercise separate front and staging images. Neither
@@ -40,6 +41,36 @@ when ROUTING_TEST {
 		across := Point{other.x+1, other.y+80}
 		require(pointer_hit(&scene, nil, across).window != route.window)
 		probe_gestures(&scene, hit, route, across)
+		probe_resize(&scene, k.target-1)
+	}
+
+	// Exercise a delayed size change on a copy of the real scene. A
+	// preview never grants input. Suppress a disputed edge during a switch.
+	probe_resize :: proc "contextless" (scene: ^Pointer_Scene, slot: int) {
+		original := scene.surfaces[slot].area
+		g, ok := start_geometry(scene.windows.ids[slot], 1, {1920,1080}, original)
+		edge := Point{original.x+original.width-1, original.y+80}
+		smaller := original
+		smaller.width -= 16
+		require(ok && preview_geometry(&g, smaller, false))
+		first, offered := next_geometry(&g, true)
+		smaller.width -= 16
+		require(offered && preview_geometry(&g, smaller, true))
+		require(pointer_hit(scene, nil, edge).window == g.window)
+		ticket := render.Output_Ticket{1,1,{1,2,1}}
+		require(!stage_geometry(&g, first, {first.area.width,first.area.height}, ticket))
+		require(reject_geometry(&g, first))
+		final, ready := next_geometry(&g, false)
+		require(ready && stage_geometry(&g, final, {smaller.width,smaller.height}, ticket))
+
+		surfaces: [protocol.GRID_WINDOWS]Surface
+		copy(surfaces[:], scene.surfaces)
+		surfaces[slot].area = final.area
+		pending := Pointer_Scene{surfaces[:],scene.windows,scene.header}
+		require(pointer_hit(scene, &pending, edge).window == 0)
+		require(pointer_hit(scene, &pending, {original.x+1,edge[1]}).window == g.window)
+		require(finish_geometry(&g, ticket, true) && g.confirmed == smaller)
+		require(pointer_hit(&pending, nil, edge).window == 0)
 	}
 
 	// Stand in for a single client control. Time and distances are test

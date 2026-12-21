@@ -32,6 +32,8 @@ Discuss only differences that matter to the choice. Weigh performance, maintaina
 
 ### Application developer experience
 
+Use [native Notepad](../manual/18-roadmap-and-limits.md#187-v020-windowing-desktop) as the v0.2.0 test of the application platform. An independent Odin package must let a user create, open, edit, save and reopen plain-text files in its own window. This exercises window input and [access to selected documents](#067--bind-declared-actions-to-caller-selected-resources) together, including what happens to a draft when a save fails. [Installed commands](#installed-command-execution) currently receive only terminal output. The graphical and document interfaces for installed apps remain open.
+
 When a choice affects applications, compare what an independent developer must write, understand, test and debug for the same task.
 
 - Can a developer build, run, test, debug and update the application without changing OS source or rebuilding the boot image?
@@ -1593,3 +1595,25 @@ The [desktop](../../user/compositor/session_recovery.odin) retires the old view 
 **Why.** One implementation of overlap and clipping keeps display validation independent of the number of windows. A renderer crash can leave the last confirmed image available. The cost is storage and potentially a copy per changed pixel. Keep an internal option for direct presentation of an eligible opaque fullscreen surface if measurements justify it. Require the same authorization, trusted overlays, revocation, release and recovery guarantees, with a composed fallback. Applications need no device-specific path.
 
 **Scope.** The [CPU output pair](../../shared/render/output.odin) and [headless recovery probe](../../user/init/render_probe.odin) exercise staging and confirmation with packed RGB. The [paired grid](../../user/display/scanout_pair.odin) retains its specialized display protocol. A persistent renderer and device-backed general output still require integration and qualification.
+
+## 107 · Budget protected window buffers on demand
+
+**Accepted · Bounded allocation and protected recovery.** Reserve essential input, display and recovery capacity before optional work. Charge protected buffers to a stable client and its graphical session across windows, including older generations and outstanding loans. Enforce both storage and object limits. Only trusted service recovery can draw on its reserve. Three windows are a release exercise. The interface must support more when resources permit.
+
+**Allocation and retirement.** Reuse writable buffers after [safe release](#085--release-each-buffer-after-its-last-use). Keep allocation off the ordinary frame path. Before opening or resizing, budget the entire change alongside the last usable state. Secure the resources before publishing any part of the change. Unwind a failed attempt, retain the previous size, content and input mapping, and report refusal. A cancelled request or producer exit cannot refund a live loan. Withdraw access and confirm destruction before returning its storage credit.
+
+**Why.** Fixed maximum allocations leave less space for other windows. A shared budget lets small clients leave room for larger ones, including games. This requires accounting through failure and may lead to a refused resize. Keep bounded tile transfers internal and conditional on measured savings with acceptable latency.
+
+**Scope.** The [admission check](../../shared/render/budget.odin) counts CPU object slots, data pages and leaf tables. The [Q35 diagnostic](../../user/init/budget_probe.odin) exercises rollback and replacement with protected mappings. The paired desktop still provisions [one object per sender](../../kernel/bulk.odin). General admission also needs simultaneous task, grant, request, device and replacement capacity. Keep desktop policy outside the kernel.
+
+## 108 · Move retained images and adapt resize work
+
+**Accepted · Controller-owned geometry.** Move a window by changing the placement of its retained content. Preserve keyboard focus during an ordinary move. Let the controller track the latest pointer position and show a trusted outline or clipped preview while client work is pending. Keep navigation, cancellation and escape independent of repaint.
+
+**Resize.** Permit live content updates when useful and affordable. Defer expensive work such as rebuilding game render targets until release. Use one numbered proposal in flight per window and remember only the latest desired bounds. Give the final position priority. Bind a response to the live window, output generation, proposal and matching image size. [Reserve the full transition](#107--budget-protected-window-buffers-on-demand) before publication. The [terminal session](#038--let-the-session-control-grid-resizing) decides whether to change its logical grid.
+
+**Confirmation and recovery.** A preview grants no input. Suppress ambiguous hits while a switch can land. Commit content and the input transform together on [matching presentation](#106--present-final-pixels-from-the-isolated-renderer). Distinguish a superseded proposal from a submitted frame that actually reached the display. Reconcile newer motion against the last confirmed result. On refusal retain the last usable state. Cancel unsubmitted changes immediately. After an uncertain switch suspend affected targeting until a fresh scene is confirmed. Retire grants after their last use. Rebuild from living clients with validated placement hints and fresh authority. Never replay held gestures.
+
+**Why.** Live reflow helps people choose a useful size, but repeated layouts can consume time needed for typing and rendering. Bounded proposals let slower clients fall back to a preview. This costs explicit tracking of proposal, submission and confirmation.
+
+**Scope.** The [controller diagnostic](../../user/compositor/geometry.odin) and [routing fixture](../../user/compositor/routing_probe.odin) exercise these transitions on synthetic changes. The ordinary desktop still uses fixed terminal sizes. Interactive resizing, application negotiation and recovery with a live drag remain unqualified.
