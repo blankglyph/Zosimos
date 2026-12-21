@@ -1,0 +1,93 @@
+# 28 · Input
+
+[Design by topic](../README.md) › [F · User-facing](README.md) · Previous: [27 · Graphics stack](27-graphics-stack.md) · Next: [29 · Audio](29-audio.md)
+
+**Status: Partial.** One virtual keyboard flows through a dedicated input service with careful focus, repeat and overflow handling. Pointer, touch, USB and non-US layouts are missing.
+
+## Overview
+
+The input path takes a physical event to the right application:
+
+1. A device driver reads raw events, such as "key 30 pressed".
+2. A translation layer applies the keyboard layout and modifiers, generates key repeat and composes text in an input method.
+3. Focus routing picks the window that should receive it.
+4. The application acts on it.
+
+Getting this wrong is visible immediately: doubled characters, keys typed into the wrong window, or a stuck key after switching apps.
+
+## How it works
+
+**The path** ([manual 12.6](../../../manual/12-terminal-and-input.md#126-the-keyboard-path)):
+
+1. The [keyboard driver](../../../../user/keyboard/main.odin) reads a 64-entry virtio-input ring. Only the input service may read its key stream.
+2. The [input service](../../../../user/compositor/input_service.odin) applies the US layout and modifiers. It schedules repeat (first after 450 ms, then every 40 ms) and ignores device repeat reports. It turns shortcuts such as Ctrl+] and Ctrl+Enter into named actions for the desktop.
+3. The compositor decides which window has focus from the visible scene.
+4. The focused terminal session pulls input when it has room and delivers it to its current foreground job.
+
+In this diagram arrows show which way input travels:
+
+```mermaid
+flowchart LR
+    hw[("Virtual keyboard")] --> drv["Keyboard driver<br/>64-entry ring"]
+    drv -->|"raw key events"| ins["Input service<br/>US layout, repeat,<br/>shortcuts, generations"]
+    ins -->|"named shortcuts"| desk["Desktop supervisor"]
+    comp["Compositor<br/>picks the focused window"] -.->|"which target is active"| ins
+    ins -->|"text and edits,<br/>pulled when ready"| sess["Focused terminal session"]
+    sess -->|"READ"| job["Foreground job:<br/>shell or editor"]
+```
+
+**Generations stop stale keys.** Each uninterrupted delivery interval has a *generation*, bound to the current window focus and foreground job. A focus or job change does three things: it resets the driver stream, cancels held keys and repeat, and starts a new generation. A delayed key from the old interval is rejected, even if it arrives through a valid grant ([ADR 040](../../decisions.md#040--bind-input-generations-to-authorized-targets)). Holding Backspace while switching windows stops deleting at the switch. The desktop gesture can continue while Ctrl stays down. Each new ] press switches focus once.
+
+```mermaid
+sequenceDiagram
+    participant K as Keyboard driver
+    participant In as Input service
+    participant A as Window A
+    participant B as Window B
+    Note over In,A: generation 7, focus on A
+    K->>In: Backspace pressed
+    In-->>A: Backspace, tagged 7
+    In-->>A: repeat, tagged 7
+    Note over In: the user presses Ctrl+] to switch
+    In->>In: cancel held keys and the repeat schedule
+    In->>K: reset the stream, check for shortcut releases and taps
+    In--xA: a queued repeat tagged 7 is dropped
+    Note over In,B: generation 8, focus on B after its frame is shown
+    K->>In: x pressed
+    In-->>B: x, tagged 8
+```
+
+**Pull, not push.** The input service never calls a recipient to deliver input. It publishes readiness, and the recipient reads when it has capacity. A stalled application therefore cannot freeze the input service or another window ([ADR 042](../../decisions.md#042--let-recipients-read-input-when-ready)).
+
+**Status on a separate channel.** Cancellation, Ctrl+C and lost-input warnings travel on a status endpoint separate from keys. A full or stalled reader still sees them ([ADR 043](../../decisions.md#043--publish-input-status-separately-from-queued-keys)).
+
+**When queues fill.** Extra automatic repeats are suppressed first, which keeps deliberate taps. If an intentional key cannot be kept, delivery stops for that generation, a pending Enter is discarded and a trusted warning appears. The user presses Ctrl+] to resume deliberately, so a half-typed command can never run by accident ([ADR 041](../../decisions.md#041--keep-controls-responsive-when-input-queues-fill)).
+
+## Design decisions
+
+| Record | Choice |
+|---|---|
+| [ADR 034](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session) | One dedicated user-space input service per graphical session, separate from the driver and compositor. |
+| [ADR 040](../../decisions.md#040--bind-input-generations-to-authorized-targets) | Bind each delivery interval to the current focus and foreground job. Reject stale input. |
+| [ADR 041](../../decisions.md#041--keep-controls-responsive-when-input-queues-fill), [ADR 042](../../decisions.md#042--let-recipients-read-input-when-ready), [ADR 043](../../decisions.md#043--publish-input-status-separately-from-queued-keys) | Keep controls responsive when queues fill. Recipients read when ready. Status travels separately from keys. |
+| [ADR 044](../../decisions.md#044--schedule-key-repeat-in-the-input-service), [ADR 059](../../decisions.md#059--sample-queued-key-releases-before-repeating) | The input service schedules key repeat and checks queued releases first. |
+| [ADR 054](../../decisions.md#054--construct-related-grants-from-one-authorized-session) | One trusted issuer builds each terminal's read, status and target grants together. |
+| [ADR 060](../../decisions.md#060--activate-input-after-the-selected-frame) | Activate input only after the selected window's frame is presented. |
+| [HW-14 focus and keyboard](../../hardware-profiles.md#window-focus-and-keyboard-input) | Focus changes explicitly by default, with optional pointer dwell. Offer physical keys and composed text. A named shortcut grants only its action. |
+
+## Missing and open
+
+- **Devices.** No mouse, pointer, touch or USB HID.
+- **Text.** No other layouts, text composition or input methods.
+- **Shortcuts.** Not configurable.
+- **Driver recovery.** The keyboard driver is not supervised.
+
+## Related topics
+
+[9 · Time](../a-kernel-core/09-time.md) · [26 · Console, terminal and shell](26-console-terminal-and-shell.md) · [27 · Graphics stack](27-graphics-stack.md) · [30 · Accessibility and internationalization](30-accessibility-and-internationalization.md)
+
+## Where to look
+
+- **Source.** [`user/keyboard/`](../../../../user/keyboard/), [`user/compositor/input_service.odin`](../../../../user/compositor/input_service.odin), [`user/compositor/boot_input.odin`](../../../../user/compositor/boot_input.odin), [`user/compositor/keymap.odin`](../../../../user/compositor/keymap.odin).
+- **Tests.** [`tools/test_grid.py`](../../../../tools/test_grid.py), [`user/compositor/input_service_test.odin`](../../../../user/compositor/input_service_test.odin).
+- **Manual.** [The keyboard path](../../../manual/12-terminal-and-input.md#126-the-keyboard-path), [Keyboard driver](../../../manual/10-devices-and-drivers.md#109-keyboard-driver).

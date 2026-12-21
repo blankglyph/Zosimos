@@ -1,0 +1,24 @@
+/build/
+__pycache__/
+
+/.odviser/
+.obsidian/
+
+# Local planning, prompts and work in progress
+/AGENTS.md
+/MICROKERNEL_DESIGN_ALTERNATIVES.md
+*CHECKLIST*.md
+*[Cc]hecklist*.md
+/docs/prompts/
+/docs/outputs/
+/docs/research/
+/docs/design/desktop-roadmap.md
+/docs/private/
+scratch/
+*.private.md
+
+/.zosimos-data/
+/.zosimos-grid/
+/.zosimos-mvp/
+/.zosimos-mvp-paired/
+/.zosimos-mvp-vulkan/

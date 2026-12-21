@@ -1,0 +1,195 @@
+package kernel
+
+import "os:abi"
+import "base:intrinsics"
+
+foreign {
+	pci_read :: proc "c" (address: u32) -> u32 ---
+	pci_write :: proc "c" (address, value: u32) ---
+	pci_command :: proc "c" (address: u32, value: u16) ---
+}
+
+// Restricted QEMU profile. Only these explicit bus 0 slots are provisioned.
+// The separate boot device is never eligible. Never recycle device pages
+// after exit while a bus master might still have an outstanding operation.
+Device :: struct {
+	owner: ^Task,
+	info, exchange: u64,
+	base, end: u64,
+	irq_reg, irq_enable: u32,
+	pending: bool,
+}
+GPU_INDEX :: 4
+DEVICE_SLOTS := [GPU_INDEX+1]u64{5, 6, 7, abi.KEYBOARD_SLOT, abi.GPU_SLOT}
+devices: [len(DEVICE_SLOTS)]Device
+
+device_index :: proc "contextless" (slot: u64) -> int {
+	// The GPU shares interrupt routing, never the disk exchange path.
+	for n, i in DEVICE_SLOTS[:GPU_INDEX] { if n == slot { return i } }
+	return -1
+}
+
+// Probe only a known, idle PCI function. Restore the BAR before decoding it again.
+pci_bar_size :: proc "contextless" (addr, reg, lo: u32, command: u16) -> u64 {
+	pci_command(addr+4, command&~6)
+	pci_write(reg, 0xffffffff)
+	mask := pci_read(reg)&0xfffffff0
+	pci_write(reg, lo)
+	pci_command(addr+4, command)
+	return u64(~mask)+1
+}
+
+attach :: proc "contextless" (child: ^Task, slot, source: u64) -> int {
+	if slot == abi.GPU_SLOT && source == 0 { return attach_gpu(child) }
+	if slot == abi.BOOT_DISPLAY_SLOT && source == 0 { return attach_display(child) }
+	index := device_index(slot)
+	if index < 0 { return abi.INVALID }
+	keyboard := slot == abi.KEYBOARD_SLOT
+	if keyboard && source != 0 { return abi.DENIED }
+	pde := &table(child.space.user_pd)[(abi.DEVICE_BASE-abi.USER_BASE)>>21]
+	if pde^ != 0 { return abi.BUSY }
+	dev := &devices[index]
+	if source != 0 {
+		driver := lookup(&tasks[0], source)
+		if driver.kind != .Control || dev.owner == nil || driver.target != dev.owner { return abi.DENIED }
+		pt := private_frame(&child.space)
+		if pt == 0 { return abi.NO_SPACE }
+		pde^=pt|BRANCH
+		table(pt)[33] = dev.exchange|BRANCH|NX
+		return 0
+	}
+	if dev.info != 0 { return abi.BUSY }
+	if free_count-held_frames < 11 { return abi.NO_SPACE }
+	addr := u32(0x80000000 | (slot<<11))
+	id := pci_read(addr)
+	if (id == abi.VIRTIO_INPUT) != keyboard { return abi.NOT_FOUND }
+	bar: u32
+	switch id {
+	case 0x10421af4, abi.VIRTIO_INPUT: bar = 4
+	case 0x29228086: bar = 5 // QEMU ICH9 AHCI
+	case 0x00101b36: bar = 0 // QEMU NVMe
+	case: return abi.NOT_FOUND
+	}
+	reg := addr+16+bar*4
+	lo := pci_read(reg)
+	if lo&1 != 0 || lo&6 == 2 || lo&6 == 6 { return abi.INVALID }
+	base := u64(lo&0xfffffff0)
+	if lo&4 != 0 {
+		if bar == 5 { return abi.INVALID }
+		base |= u64(pci_read(reg+4))<<32
+	}
+	command := u16(pci_read(addr+4))
+	size := pci_bar_size(addr, reg, lo, command)
+	if size < 4096 || size > 65536 || size&(size-1) != 0 || base < abi.RAM_LIMIT ||
+	   base > ADDRESS-size || base%size != 0 { return abi.INVALID }
+	if keyboard && (size != 0x4000 || pci_read(addr+8)>>16 != 0x0900) { return abi.NOT_FOUND }
+	for other in devices {
+		if base < other.end && base+size > other.base { return abi.DENIED }
+	}
+	when abi.GPU_TIMING {
+		if timing_base != 0 && base < timing_base+2*abi.PAGE && base+size > timing_base { return abi.DENIED }
+	}
+	pt := alloc()
+	pde^=pt|BRANCH
+	dev^={owner = child, info = alloc(), base = base, end = base+size}
+	if !keyboard { dev.exchange = alloc() }
+	info := cast(^abi.Device_Info)uintptr(dev.info)
+	info.bar, info.bytes = u64(bar), size
+	for &word, i in info.config { word = pci_read(addr+u32(i*4)) }
+	if id == 0x00101b36 { size = min(size, u64(8192)); info.bytes = size } // Exclude MSI-X table.
+	for i: u64 = 0; i < size/4096; i += 1 { table(pt)[i] = (base+i*4096)|BRANCH|NX|0x18 }
+	for &frame, i in info.dma {
+		frame = alloc()
+		table(pt)[16+i] = frame|BRANCH|NX
+	}
+	table(pt)[32] = dev.info|PRESENT|USER|NX
+	if !keyboard { table(pt)[33] = dev.exchange|BRANCH|NX }
+	pci_command(addr+4, command|0x406)
+	return 0
+}
+
+detach :: proc "contextless" (task: ^Task) {
+	if task == display_owner { display_owner = nil }
+	for &dev, i in devices {
+		if dev.owner != task { continue }
+		addr := u32(0x80000004 | (DEVICE_SLOTS[i]<<11))
+		pci_command(addr, u16(pci_read(addr))&~6)
+		disable_irq(&dev)
+		dev.owner = nil
+		if i == GPU_INDEX { log("Zosimos kernel: trusted virtio GPU detached\r\n") }
+	}
+}
+
+// Route one MSI-X vector per virtio or NVMe function, or an AHCI MSI.
+// The kernel owns the PCI interrupt configuration and table mappings.
+disable_irq :: proc "contextless" (d: ^Device) {
+	if d.irq_reg != 0 {
+		pci_write(d.irq_reg, pci_read(d.irq_reg)&~d.irq_enable)
+		d.irq_reg = 0
+		d.pending = false
+	}
+}
+
+acquire_irq :: proc "contextless" (task: ^Task) -> int {
+	if ticks_per_slice == 0 { return abi.NOT_FOUND }
+	for &dev, i in devices {
+		if dev.owner != task { continue }
+		if i == GPU_INDEX && !abi.GPU_GRID { return abi.NOT_FOUND }
+		if dev.irq_reg != 0 { return abi.BUSY }
+		slot := empty_slot(task)
+		if slot < 0 { return slot }
+		base := u32(0x80000000 | (DEVICE_SLOTS[i]<<11))
+		at := pci_read(base+52)&255
+		vector := u32(48+i)
+		for _ in 0..<48 {
+			if at < 64 || at > 244 || at%4 != 0 { break }
+			reg := base+at
+			cap := pci_read(reg)
+			if cap&255 == 0x11 {
+				table_reg := pci_read(reg+4)
+				bar := table_reg&7
+				if bar > 5 { return abi.INVALID }
+				lo := pci_read(base+16+4*bar)
+				addr := u64(lo&0xfffffff0)
+				if lo&1 != 0 || bar == 5 && lo&4 != 0 { return abi.INVALID }
+				if lo&4 != 0 { addr |= u64(pci_read(base+20+4*bar))<<32 }
+				addr += u64(table_reg&~7)
+				if addr < abi.RAM_LIMIT || addr > ADDRESS || addr%4096 > 4080 { return abi.INVALID }
+				// One supervisor-only mapping per device.
+				pde := &table(kernel_pd)[385+i]
+				if pde^ == 0 {
+					if free_count <= held_frames { return abi.NO_SPACE }
+					pde^=alloc()|PRESENT|WRITABLE
+				}
+				table(pde^&ADDRESS)[0] = (addr&ADDRESS)|PRESENT|WRITABLE|NX|0x18
+				va := (u64(385+i)<<21)+addr%4096
+				flush_page(va)
+				entry := cast(^[4]u32)uintptr(va)
+				intrinsics.volatile_store(&entry[3], u32(1))
+				intrinsics.volatile_store(&entry[0], u32(0xfee00000))
+				intrinsics.volatile_store(&entry[1], u32(0))
+				intrinsics.volatile_store(&entry[2], vector)
+				intrinsics.volatile_store(&entry[3], u32(0))
+				dev.irq_enable = 1<<31
+				pci_write(reg, (cap&~u32(1<<30))|dev.irq_enable)
+			} else if cap&255 == 5 && pci_read(base) == 0x29228086 && at <= 240 {
+				pci_write(reg+4, 0xfee00000)
+				data := reg+8
+				if cap&(1<<23) != 0 {
+					pci_write(data, 0)
+					data += 4
+				}
+				pci_write(data, vector)
+				dev.irq_enable = 1<<16
+				pci_write(reg, (cap&~u32(7<<20))|dev.irq_enable)
+			} else {
+				at = (cap>>8)&255
+				continue
+			}
+			dev.irq_reg = reg
+			task.caps[slot] = Cap{kind = .Device_IRQ, op = u64(i)}
+			return handle_at(task, u64(slot))
+		}
+	}
+	return abi.NOT_FOUND
+}

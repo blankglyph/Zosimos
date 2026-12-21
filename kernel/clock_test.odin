@@ -1,0 +1,117 @@
+#+build !freestanding
+package kernel
+
+import "core:testing"
+import "os:abi"
+
+@(test)
+clock_conversion_bounds_and_alarm_range :: proc(t: ^testing.T) {
+	// A narrow sample may straddle the 24-bit PM wrap. A slow counter
+	// read must be discarded even when the resulting rate looks plausible.
+	mid, ok := calibration_point(0xff_fffe, 4)
+	testing.expect(t, ok && mid == 1)
+	mid, ok = calibration_point(100, 100+PM_HZ/20_000)
+	testing.expect(t, ok && mid == 100+PM_HZ/40_000)
+	_, ok = calibration_point(100, 101+PM_HZ/20_000)
+	testing.expect(t, !ok)
+	_, ok = calibration_point(35_795, 35_795+9_000)
+	testing.expect(t, !ok)
+	testing.expect_value(t, counter_ns(3_750_000_000, 2_500_000_000), 1_500_000_000)
+	testing.expect_value(t, counter_ns(max(u64), 1_000_000), max(int))
+	testing.expect_value(t, counter_ns(15_999_999_999, 16_000_000_000), 999_999_999)
+	testing.expect_value(t, tick_deadline(QUANTUM_NS-1, 1), QUANTUM_NS)
+	testing.expect_value(t, tick_deadline(QUANTUM_NS, 11), 3*QUANTUM_NS)
+	testing.expect_value(t, tick_deadline(max(int), max(int)), max(int))
+	testing.expect_value(t, alarm_count(0, 1000), 1)
+	testing.expect_value(t, alarm_count(10_001, 1000), 2)
+	testing.expect_value(t, alarm_count(max(int), 100_000_000), max(u32))
+	testing.expect_value(t, alarm_count(QUANTUM_NS, 625_000), 625_000)
+}
+
+@(test)
+retain_early_alarm_only_while_busy :: proc(t: ^testing.T) {
+	// A later CPU limit should not cause another APIC write on every
+	// synchronous handoff. Never delay an earlier deadline to do this.
+	testing.expect(t, reuse_alarm(1, 3, 9, true))
+	testing.expect(t, !reuse_alarm(1, 9, 3, true))
+	testing.expect(t, !reuse_alarm(3, 3, 9, true))
+	testing.expect(t, !reuse_alarm(1, abi.FOREVER, 9, true))
+	testing.expect(t, reuse_alarm(1, 3, 3, false))
+	testing.expect(t, !reuse_alarm(1, 3, 9, false))
+	testing.expect(t, !reuse_alarm(1, 3, abi.FOREVER, false))
+	testing.expect(t, reuse_alarm(1, abi.FOREVER, abi.FOREVER, false))
+}
+
+@(test)
+one_shot_waits_and_rotation :: proc(t: ^testing.T) {
+	a,b,c: Peer
+	peers := [4]Task{setup_peer(&a)^, setup_peer(&b)^, setup_peer(&c)^, {state=.Sleeping}}
+	service: Task
+	peers[3].events.due_ns = QUANTUM_NS
+	for &task, i in peers[:3] {
+		task.caps[2] = Cap{kind=.Endpoint, target=&service}
+		due := 3_000_000 if i != 2 else 5_000_000
+		testing.expect_value(t, wait_any(&task, 4, due, 0, abi.WAIT_ABSOLUTE, 0), 0)
+	}
+	due, expired := scan_waits(peers[:], 1_000_000)
+	testing.expect(t, !expired && due == 3_000_000)
+	worker := Task{state=.Ready}
+	begin_turn(&worker)
+	testing.expect(t, !charge(&worker, 0, 3_000_000))
+	due, expired = scan_waits(peers[:], 3_000_000)
+	testing.expect(t, expired && due == 5_000_000 && early_rotation(&worker, expired))
+	testing.expect(t, peers[0].state == .Ready && peers[1].state == .Ready && peers[2].state == .Watching)
+	testing.expect(t, begin_turn(&worker) == 7_000_000 && worker.preemptions == 0)
+	// A staggered expiry wakes the waiter without rotating the worker twice.
+	due, expired = scan_waits(peers[:], 5_000_000)
+	testing.expect(t, expired && !early_rotation(&worker, expired) && due == QUANTUM_NS)
+	testing.expect(t, peers[3].state == .Sleeping)
+	due, expired = scan_waits(peers[:], QUANTUM_NS)
+	testing.expect(t, !expired && due == abi.FOREVER && peers[3].state == .Ready)
+	// Insertion followed by cancellation leaves no opportunity for a stale IRQ.
+	testing.expect_value(t, wait_any(&peers[0], 4, 30_000_000, 0, abi.WAIT_ABSOLUTE, QUANTUM_NS), 0)
+	testing.expect_value(t, wait_any(&peers[1], 4, 20_000_000, 0, abi.WAIT_ABSOLUTE, QUANTUM_NS), 0)
+	due, expired = scan_waits(peers[:], QUANTUM_NS)
+	testing.expect(t, !expired && due == 20_000_000)
+	peers[1].caps[2] = {kind=.Closed}
+	due, expired = scan_waits(peers[:], 11_000_000)
+	testing.expect(t, !expired && due == 30_000_000 && wait_result(&peers[1]).closed == 4)
+	peers[0].state = .Exited
+	due, expired = scan_waits(peers[:], 20_000_000)
+	testing.expect(t, !expired && due == abi.FOREVER)
+}
+
+@(test)
+budget_exhaustion_survives_block_and_interrupt :: proc(t: ^testing.T) {
+	worker := Task{state=.Ready}
+	other := Task{state=.Ready}
+	testing.expect_value(t, begin_turn(&worker), QUANTUM_NS)
+	testing.expect(t, early_rotation(&worker, true))
+	// 6 ms user execution and 2 ms in a synchronous call. A device
+	// interrupt and scheduler gap before resumption do not consume CPU.
+	testing.expect(t, !charge(&worker, 0, 6_000_000))
+	worker.state = .Calling
+	testing.expect(t, !charge(&worker, 7_000_000, 9_000_000))
+	testing.expect_value(t, begin_turn(&other), QUANTUM_NS)
+	testing.expect(t, early_rotation(&other, true) && charge(&other, 9_000_000, 19_000_000))
+	wake(&worker, 0)
+	testing.expect_value(t, begin_turn(&worker), 2_000_000)
+	for _ in 0..<10 {
+		worker.state = .Calling
+		testing.expect(t, !charge(&worker, 20_000_000, 20_100_000))
+		wake(&worker, 0)
+		begin_turn(&worker)
+	}
+	worker.state = .Watching
+	wake(&worker, 0)
+	testing.expect_value(t, begin_turn(&worker), 1_000_000)
+	testing.expect(t, !early_rotation(&worker, true))
+	worker.state = .Calling
+	testing.expect(t, charge(&worker, 5_020_000_000, 5_021_000_000))
+	wake(&worker, 0)
+	testing.expect(t, worker.budget.remaining == 0 && worker.budget.rotated && worker.preemptions == 1)
+	testing.expect(t, !early_rotation(&worker, true))
+	testing.expect_value(t, begin_turn(&worker), QUANTUM_NS)
+	testing.expect(t, !worker.budget.rotated)
+	testing.expect(t, charge(&worker, 0, QUANTUM_NS+1) && worker.budget.remaining == 0)
+}

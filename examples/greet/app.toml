@@ -1,0 +1,5 @@
+# Stable product identity. Another application should generate its own UUID.
+id = "87076586-fca3-4c14-9b6b-c49c35270bc8"
+command = "greet"
+abi = 22
+capabilities = ["os.output"]

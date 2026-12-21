@@ -1,0 +1,307 @@
+# 12 · Terminal and input
+
+The graphical terminal is split into independent processes: a **terminal session** that owns the text and the application's input and output, a **view** that renders the session into a window, a **compositor** that publishes the window and decides which window has focus, an **input service** that translates keys, and a **desktop supervisor** that coordinates the view and handles named shortcuts. The shell is an ordinary client of the session. This chapter describes each part, the protocols between them, and how input reaches a program.
+
+Source: [`shared/terminal/`](../../shared/terminal/) (text model, session logic, snapshots, renderer), [`user/compositor/terminal_session.odin`](../../user/compositor/terminal_session.odin), [`grid_view.odin`](../../user/compositor/grid_view.odin) (view), [`grid_chrome.odin`](../../user/compositor/grid_chrome.odin) (indicators), [`desktop.odin`](../../user/compositor/desktop.odin), [`terminal_supervisor.odin`](../../user/compositor/terminal_supervisor.odin), [`input.odin`](../../user/compositor/input.odin), [`keymap.odin`](../../user/compositor/keymap.odin). Decisions: [028](../design/decisions.md#028--separate-each-terminal-session-from-its-view), [029](../design/decisions.md#029--separate-terminal-text-from-interactive-operations), [030](../design/decisions.md#030--support-grid-and-flowing-terminal-sessions), [033](../design/decisions.md#033--give-each-terminal-one-foreground-job-at-a-time), [034](../design/decisions.md#034--run-a-dedicated-input-service-per-graphical-session), [036](../design/decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions), [038](../design/decisions.md#038--let-the-session-control-grid-resizing).
+
+## 12.1 Architecture
+
+```mermaid
+flowchart LR
+    INPUT["input service<br/>US keymap, repeat"] -- "KEY_EVENT, KEY_RESET" --> KBD["keyboard driver"]
+    DESK["desktop supervisor"] -- "INPUT_ACTION" --> INPUT
+    DESK -- "SOURCE (focus point)" --> COMP["compositor"]
+    COMP -- "INPUT_FOCUS" --> INPUT
+    SESS["terminal session<br/>text, input queue"] -- "INPUT_READ, INPUT_STATUS, INPUT_TARGET" --> INPUT
+    DESK -- "SESSION_CONTROL" --> SESS
+    VIEW["terminal view"] -- "VIEW_BIND / VIEW_ACTION" --> DESK
+    VIEW -- "SCREEN_READ" --> SESS
+    VIEW -- "PAINT" --> COMP
+    COMP -- "PRESENT" --> DISP["display"]
+    SHELL["shell"] -- "READ, WRITE, LINE_EDIT" --> SESS
+    ECHO["echo"] -- "WRITE (delegated)" --> SESS
+    INIT["init"] -- "WRITE (diagnostics)" --> SESS
+```
+
+| Lifetime | Owner | Survives |
+|---|---|---|
+| Terminal text, caret, editing boundary | Terminal session | View replacement, compositor replacement, shell replacement |
+| Local input queue | Terminal session | Cleared on focus change, foreground handoff, editor input refresh, shell loss or overflow. |
+| Held keys and repeat deadline | Input service | Reader holds and repeat stop at handoff. A held Ctrl can continue desktop focus navigation. |
+| Current command, caret and 32 recalled commands | Shell | View replacement. The session renders only the current line and caret. |
+| Pixels of the window | Compositor (front and staging images) | Nothing. A new view or compositor redraws from the session. |
+| Window placement | Desktop supervisor's layout record | Compositor replacement |
+
+Because the session never waits for a window, programs keep running and writing while the view is closed, replaced or slow.
+
+## 12.2 Wiring on the normal graphical boot
+
+Init starts the input service (`grid` as `input`) and two terminal sessions (`grid` as `terminal`). It keeps control of each session to derive scoped endpoints. The desktop supervisor then builds the first window.
+
+| Holder | Endpoint to | Method | Purpose |
+|---|---|---|---|
+| Supervised shell | Session | SHELL_START (27) as `os.shell.start` | Register a lifetime endpoint and acquire the controller |
+| Session | Supervised shell | SHELL_LIFETIME (28) | Observe shell loss without a callback |
+| Shell | Session | FOREGROUND (0x100–0x11F) | One controller per context. Start a child or resume the caller |
+| Shell | Session | READ (1) | Keystrokes for the current activation |
+| Shell | Session | WRITE (2) as `os.output` | Text output, [withdrawn on command return](../design/decisions.md#062--scope-terminal-output-to-the-command) |
+| Shell | Session | LINE_EDIT (19) | Replace the editable line and caret |
+| Shell | Session | TERMINAL_CLEAR (45) | Clear this grid through an optional foreground grant |
+| Session | Init | INIT_LOG (35) or SECOND_LOG (38) | Pull its own supervision messages such as `init: shell faulted` |
+| Desktop | Session | SESSION_CONTROL (11) as `session` | Suspend input (`-`), record closure (`c`), attach a fresh reader (`d`) or query new, open or closed state (`v`) |
+| Desktop | Session | SCREEN_READ (18) as `snapshot` | Delegated to each view |
+| View | Desktop | VIEW_BIND (70 or 71), VIEW_ACTION (72 or 73) | Pull a paint grant and requests for this slot, acknowledge presentations |
+| View | Session | SCREEN_READ (18) | Pull snapshots |
+| View | Compositor | PAINT (12 or 13) | Publish frames |
+| Session | Input service | Read, status and target methods (25, 26, 30 or 32, 33, 34) | Pull input with a generation, observe status and change the reader within the selected window |
+| Compositor | Input service | INPUT_FOCUS (23) | Activate the hit-tested target or suspend delivery |
+| Input service | Compositor | SCENE_LIFETIME (44) | Observe closure independently of desktop recovery |
+| Compositor | Init | SCENE_FOCUS (43) | Fetch a fresh focus endpoint |
+| Replacement input service | Session | SESSION_INPUT (31) | Supply three checked endpoints for that session |
+| Desktop | Init | REPLACE_INPUT (41), REPLACE_SCENE (42) | Request replacement of the observed instance |
+| Desktop | Compositor | CONTROL (11), SOURCE (14) | Surfaces and focus |
+| Desktop | Input service | INPUT_ACTION (24) | Read named actions and arm numbered session recovery shortcuts |
+| Input service | Keyboard driver | KEY_EVENT (20), KEY_RESET (22) | Read raw events and reset the stream |
+| `echo` | Session | WRITE only | Output, nothing else |
+| `edit` | Session | Fresh READ and LINE_EDIT as `keyboard` and `line` | Interactive input for this launch only |
+| `workspace` | Session | Child controller as `foreground` | Obtain its own pair and authorize nested launches |
+
+The view cannot write text or read input. The shell cannot read the screen, bind a key source or attach a view. `echo` cannot read keys or edit the line. The `probe` test program checks these denials on the grid.
+
+## 12.3 The session's text model
+
+[`Text_Buffer`](../../shared/terminal/text.odin) holds logical UTF-8 text. Two layouts share the same code ([ADR 030](../design/decisions.md#030--support-grid-and-flowing-terminal-sessions)). The layout is fixed when the session is launched and never changes.
+
+| | Grid (default) | Flow (diagnostic) |
+|---|---|---|
+| Unit | Rows of cells with soft wraps | Hard paragraphs, wrapped by each view |
+| Size | 44 columns × 8 rows on the normal boot, derived from the 660 × 344 window | 16 paragraphs |
+| Row capacity | 480 bytes of UTF-8 | 480 bytes |
+| Caret | Column and row, plus an editing offset | End of the last paragraph |
+| Line editing | LINE_EDIT supported | Grapheme erase only |
+
+Rules:
+
+- **Grapheme clusters** are the editing and placement unit. The session uses Odin's extended grapheme cluster iterator and gives each cluster a provisional width of 1 or 2 cells, independent of fonts.
+- **Controls are inert.** C0 and C1 control characters are isolated as single-cell clusters so they cannot change the segmentation of neighbouring text. Escape sequences are stored as text and never interpreted.
+- **Line endings.** `\r` is ignored and `\n` starts a new row (a hard break). CR LF and LF behave the same.
+- **Soft wraps.** A grid row that would overflow continues on the next row, marked `continued`. A cluster wider than the grid is rejected.
+- **Scrolling.** When the last row is full, the top row is dropped. There is no scrollback yet.
+- **Editing boundary.** The session tracks how many bytes at the end of the output belong to the current editable line (`edit_length`) and where the caret is within them (`cursor_back`). Only that suffix can be replaced.
+
+## 12.4 The terminal protocol
+
+Ordinary programs write plain UTF-8 through WRITE. Interactive operations need separate, typed grants ([ADR 029](../design/decisions.md#029--separate-terminal-text-from-interactive-operations)).
+
+| Method | Payload | Behaviour | Reply |
+|---|---|---|---|
+| WRITE (2) | 0–256 bytes | Must be complete, valid UTF-8 on its own. Applied atomically or not at all. Commits the editing boundary. | The full byte count. INVALID for bad UTF-8 or length, NO_SPACE if a row would exceed 480 bytes or a cluster is wider than the grid. |
+| READ (1) | One byte encoding capacity − 1 | As the serial console | 0 and 1–256 bytes, or WOULD_BLOCK |
+| READ (1) | Version 1, action 1 | The active grid editor can [refresh input](#changing-the-reader) without changing grants. | 0 with no data, or DENIED for other grid readers |
+| LINE_EDIT (19) | Version 1, a 16-bit little-endian caret offset, 0–256 printable ASCII bytes | Grid only. Replaces exactly the editable suffix with the new line and places the caret. Staged and validated before any change. | 0, INVALID (malformed, flow session) or NO_SPACE (the edited line would no longer be fully reachable on screen) |
+| TERMINAL_CLEAR (45) | Version 1, one byte | Clear the active grid and move to the first cell. Preserve dimensions and queued input. | 0, INVALID for a malformed request or unsupported layout, DENIED outside active reading, NO_SPACE on revision exhaustion |
+| TERMINAL_EDIT (7) | Version 1, action 1 | Diagnostic: erase the previous grapheme, following soft wraps, stopping at a hard break | 0 or INVALID |
+| TERMINAL_INFO (8) | Version 1 | Read-only layout query | 0 with version and layout (0 grid, 1 flow) |
+| SESSION_CONTROL (11) | See below | Supervisor only | 0 or an error |
+| SESSION_INPUT (31) | Version 1 with INPUT_READ, INPUT_STATUS and INPUT_TARGET offers in that order | Authorized issuer only. Replace a disconnected input binding. | 0 on success, BUSY if already bound |
+| SCREEN_READ (18) | A 26-byte snapshot header | View only, see [12.5](#125-snapshots) | 0 with snapshot bytes |
+
+`SESSION_CONTROL` requests:
+
+| Payload | Effect |
+|---|---|
+| Empty, one KEYS offer | Diagnostic only. Bind a key reader. BUSY if a live one is already bound. |
+| `+` | Diagnostic only. Activate input. CLOSED if no key reader is bound. |
+| `-` | Suspend input and discard the input queue. |
+| `c` | Record a closed window and suspend input. |
+| `v` | Query whether the window is new, open, closed or failed. |
+| `d` | Begin attachment and abandon a half-read snapshot. Open a new or closed slot. Keep a failed slot failed through the retry. |
+| `f` | Record a view failure and withdraw local input. Return Open for an automatic replacement or Failed for a recovery panel. |
+| `a` | Commit a successful manual retry after a complete inactive presentation. The exhausted budget stays spent. |
+
+The session publishes readiness for WRITE (always), READ (while input is queued) and SCREEN_READ (when the content revision changed since the last snapshot began). On the grid, SESSION_INPUT is ready while the binding is missing. The session processes one request at a time. A runtime `write_all` of a long string becomes several requests, each committed separately, and other writers may interleave between them.
+
+**Why LINE_EDIT replaces the whole line.** The client never supplies a start position, so it cannot reach output written before the prompt. The shell handles history and completion and applies ordinary edits with `protocol.edit_key`. It sends the complete new line and caret in one request. The session checks that the edited suffix stays reachable within the 44 × 8 grid. At 44 × 8 a 256-byte command fits after the 9-byte prompt (265 cells of 352). At 44 × 6 it would not, which is why [ADR 038](../design/decisions.md#038--let-the-session-control-grid-resizing) gives only the session authority to change the grid size.
+
+**Clearing the grid.** The [foreground controller](../code/abi.md#graphical-terminal-io) can request a clear grant once the reader is active. The shell acquires and closes that grant for each `clear`. The terminal commits a blank grid through the same snapshot path as ordinary edits. A second request against a blank grid leaves the content revision alone. The shell then writes its prompt. The editor holds only line editing and reading authority over the input area.
+
+## 12.5 Snapshots
+
+A view never sees application traffic. It pulls a **snapshot** of the session's text through a private protocol ([`snapshot.odin`](../../shared/terminal/snapshot.odin), version 5).
+
+The packed header uses 26 bytes in little-endian order.
+
+| Field | Size | Meaning |
+|---|---|---|
+| `id` | 8 | Transfer ID. Zero in a request starts a new transfer. |
+| `version` | 1 | 5 |
+| `layout` | 1 | 0 grid, 1 flow |
+| `first` | 2 | Index of the first row in this packet |
+| `columns`, `rows`, `column`, `row` | 1 each | Geometry and output position (zero in requests) |
+| `cursor_back` | 2 | Caret offset from the end of the editable line (grid only) |
+| `revision` | 8 | Session content revision. Zero only when requesting a new transfer. |
+
+The session starts at **revision 1**. A committed change to the text, wraps, output position or caret advances it once. Repeated reads, focus changes and identical edits leave it alone. The session keeps counting while closed. Revisions from different sessions are independent. The granted endpoint identifies the session.
+
+1. Start with `id`, `revision` and `first` all zero. Include the version and layout. Geometry and caret fields stay zero in requests. The session freezes its revision, rows, output position and caret under a new transfer ID.
+2. Each reply packs complete rows or paragraphs. A 16-bit byte count carries the soft continuation flag in its high bit. The original UTF-8 bytes follow. For each continuation, echo the frozen ID and revision and request the next `first`. Output can advance the live revision meanwhile. Only starting a new transfer clears the change notification.
+3. The view validates version, layout, dimensions, ID, revision, packet order, text, widths, wraps and caret. A complete snapshot can skip revisions. An older revision or a repeated transfer is invalid. A fresh transfer at the same revision must describe identical content. The view publishes the rows and revision together after the last packet passes validation.
+4. An invalid transfer leaves the previous screen intact. The view abandons partial rows and tries one fresh full read. A second failure follows the view failure path. A new view or compositor always gets a full first frame, even when the content revision stayed the same. Neither counter wraps.
+
+[ADR 036](../design/decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions) keeps full snapshots for M3. The [version 5 checks](../../shared/terminal/revision_test.odin) cover the fixed 44 × 8 grid and the flow diagnostic. The bitmap grid redraws changed regions. Optional incremental transfers are post-MVP.
+
+## 12.6 The keyboard path
+
+For a compact list of shortcuts and recovery instructions see the [keyboard reference](../guides/getting-started.md#keyboard-reference).
+
+```mermaid
+sequenceDiagram
+    participant D as Virtio keyboard
+    participant K as keyboard driver
+    participant I as input service
+    participant T as terminal session
+    participant P as shell or editor
+    D->>K: event (code, press or release)
+    K-->>I: KEY_EVENT ready
+    I->>K: fetch report with generation
+    I->>I: validate generation, translate, arm repeat
+    I-->>T: INPUT_READ ready
+    T->>I: request byte with current generation
+    T->>T: queue byte while active
+    T-->>P: READ readiness
+    P->>T: READ → bytes
+```
+
+### Keymap and shortcuts
+
+The [input service](../../user/compositor/boot_input.odin) translates Linux key codes with a single [US layout](../../user/compositor/keymap.odin).
+
+| Input | Byte |
+|---|---|
+| Letters, digits and punctuation on the main block | Printable ASCII. Shift selects the upper symbol. Caps Lock affects letters only. |
+| Space | 32 |
+| Enter, keypad Enter | 13 |
+| Backspace | 8 |
+| Tab | 9. The [shell](13-shell-and-commands.md#tab-completion) completes a command, help topic or path. The editor ignores it. |
+| Home, End, Left, Right, Delete | 1, 5, 2, 6, 4 |
+| Up, Down | 30, 31. The [shell](13-shell-and-commands.md#132-typing-a-command) uses these for command history. The editor moves between lines. |
+| **Ctrl+Q**, **Ctrl+R**, **Ctrl+S** | 17, 18, 19. The [editor](13-shell-and-commands.md#138-the-editor) handles quit, reload and save. The shell ignores these bytes. In a stopped window the header can assign **Ctrl+R** to one shell retry. |
+| **Ctrl+K** or **Ctrl+Shift+S** | 11. Open Save As in the editor. |
+| **Esc** | 27. Cancel destination selection and resume editing. |
+| **Ctrl+Enter** | Open a second terminal or reopen a closed one. Reopening requires Ctrl+] before typing |
+| **Ctrl+C** | Interrupt preparation or stop the focused terminal’s command, including an editor while text delivery is paused. Use `edit` in that shell to recover a retained draft. |
+| **Ctrl+]** | Switch between two windows, toggle focus with one window, or resume after interruption. Hold Ctrl and tap ] once per switch. |
+| **Ctrl+W** | Close the focused grid window. The shell and foreground job keep running. The remaining window takes focus automatically. |
+| **Ctrl+T** | Retry one failed view. If none has failed, replace the selected view. A new view starts inactive. |
+| **Ctrl+1**, **Ctrl+2** | Start fresh in the numbered slot only while its session loss warning is visible. Press Ctrl+] to give the new prompt focus. |
+| Any key with Alt held, other Ctrl combinations, unmapped keys | Ignored |
+
+The [service](../../user/compositor/input_service.odin) ignores device repeat reports. It repeats the latest repeatable key after 450 ms, then every 40 ms, skipping missed periods. It cancels on release and focus change. Tab, Enter and shortcuts never repeat. Shift+Tab and function keys remain unmapped during ordinary input. Only the keyboard driver handles **F12**, and only while the [emergency retry prompt](#128-recovery) is active. Only the US layout is implemented.
+
+At expiry, the service asks for [one snapshot](../design/decisions.md#059--sample-queued-key-releases-before-repeating) even if the driver has yet to signal readiness. It validates the whole reply, applies current-generation keys in order and handles a pending client request before repeating. The driver samples the producer once, so a release behind another report is included and newer arrivals wait for the next turn. It then checks whether the key is still held, authorized and due. A release stops repeat. An ignored device report leaves the deadline intact. Applications read the resulting bytes through their existing READ grant. See [the repeat timing test](../../tools/test_grid.py#L415) for the difference between scheduled time and delivery to a reader.
+
+### Focus in the compositor
+
+The desktop clears focus through SOURCE. The compositor suspends delivery and removes the old focus cue itself, even when that renderer has stopped responding. A point in the current layout requests [one focused presentation](../design/decisions.md#060--activate-input-after-the-selected-frame) on the hit-tested window. The compositor alone holds INPUT_FOCUS and calls it for the new target only after the display accepts the tagged frame. The service resets the driver stream, discards queued work, cancels the reader’s held keys and installs a new generation. During Ctrl+] navigation, it checks the [last batch of the old generation](../code/abi.md#graphical-terminal-io) for releases and additional bracket taps. Holding ] alone never repeats the shortcut. The desktop can read named actions such as toggle focus and replace view. The normal boot denies synthetic injection. Separate diagnostics retain the compositor’s synthetic KEYS protocol.
+
+### Input in the session
+
+The [terminal](../../user/compositor/terminal_session.odin) reads status on binding, watches it even when the 512-byte input queue fills and checks it before serving a local read. A new generation, inactive target or loss clears buffered input. The terminal pulls one byte at a time through INPUT_READ when it has space. Applications retain their normal READ grant.
+
+A status read acknowledges the snapshot it returns. Another change can occur before the terminal sees the reply, even within the same generation. The terminal checks closures first. If it observes changed status while serving buffered text, it reads that status and returns `WOULD_BLOCK`. The runtime waits and retries. Only a fresh readiness check permits delivery.
+
+If either grant closes, the terminal drops the entire input binding. The current line, caret, view and application grants survive. After an authorized issuer offers a complete new set through [SESSION_INPUT](../code/abi.md#graphical-terminal-io), the terminal resets the stream for a surviving reader and checks current status. Ctrl+] restores delivery. The [status diagnostic](../../tools/test_grid.py#L457) supplies a new set from a live service. On normal boot the replacement service rebinds both live terminals. The application keeps its original READ and LINE_EDIT handles and waits for fresh input.
+
+The service limits repeats once 32 of its 64 queue positions are occupied. If deliberate input overflows the queue, it stops delivery and sends a warning action. The view shows `Input lost - Ctrl+]`. The user can refocus to resume with fresh input. See [Q35 checks](../../tools/test_grid.py#L291).
+
+### Changing the reader
+
+The [terminal](../../user/compositor/foreground.odin) tracks up to 32 jobs per session. The root shell and each workspace keep distinct [controllers](../code/abi.md#graphical-terminal-io). Starting an interactive child suspends its parent. The terminal commits the old editing boundary, clears the queue, revokes all read, editing and clear grants including copies, and pauses the input service.
+
+Each child starts inactive. A workspace acquires its own reader and line editor. For `edit`, the launching shell passes the pair to the editor and keeps its controller until return. [Save As](../design/decisions.md#071--let-the-shell-authorize-save-as) renews the pair once for the shell’s picker and again for the editor, keeping the same command ID. Only the youngest job may read, and only after both grants have been issued. When a waiting shell resumes, the terminal retires every younger controller and issues a fresh pair for that shell.
+
+At [ordinary Save](../design/decisions.md#072--keep-the-editor-responsive-during-publication), the active editor keeps its pair. It asks the session to clear queued text and reset repeat state with `rt.fresh_input`. The input service refreshes the driver generation only for the selected terminal. Save As already gets that boundary when the picker returns.
+
+The first valid READ is the readiness signal. The input service resets the driver, including its prefetched key and completed backlog, and starts a new generation. It preserves the compositor’s focus selection. Ordinary return from an output-only command preserves the reader. A deliberate stop renews the activation and discards pending keys. After a failure the view shows `Input lost - Ctrl+]`. Wait for the warning and prompt, then press Ctrl+] to resume. That shortcut is consumed.
+
+### What this does not yet guarantee
+
+The [nested job checks](../../tools/test_grid.py#L1100) cover synchronous return and failed handoffs. Input service recovery preserves live terminals. [Ctrl+C](13-shell-and-commands.md#1311-stopping-a-command) travels through input status, so a full byte queue cannot hide it. The [session copy](../design/decisions.md#079--keep-a-private-recovery-copy-in-each-terminal) survives editor termination. The editor rejects excess input without discarding the existing draft.
+
+### The accepted input design
+
+[M2](18-roadmap-and-limits.md#m2--keyboard-input) covers the Q35 keyboard. The two supervised terminals and [diagnostic editors](../../tools/test_grid.py#L2890) each have a private read, status and target grant. A window cannot use the other window’s methods, even if it knows the current generation. Normal terminal applications still use READ and leave focus and generation checks to the services. [M3](18-roadmap-and-limits.md#m3--window-management) applies these rules to two full terminal sessions.
+
+| Decision | Rule |
+|---|---|
+| [033 · Foreground ownership](../design/decisions.md#033--give-each-terminal-one-foreground-job-at-a-time) | Each interactive job has its own context. Every foreground activation gets fresh read and editing grants, delegated copies included, and undelivered input expires with the activation. After an unexpected failure the user must deliberately reactivate, and that action is consumed. |
+| [034 · Input service](../design/decisions.md#034--run-a-dedicated-input-service-per-graphical-session) | One trusted input service per graphical session alone receives the driver's key stream, applies layouts, modifiers and shortcuts, and delivers committed text and editing actions. Init owns its wait handle. |
+| [040 · Input generations](../design/decisions.md#040--bind-input-generations-to-authorized-targets) | Two independent checks: a capability proves authority, and a generation identifies one uninterrupted delivery interval bound to the current window focus and foreground activation. Every focus or job change starts a fresh generation. The driver discards prefetched and already completed events at the handoff. Queued work keeps its original generation and is rejected once obsolete. |
+| [041 · Full queues](../design/decisions.md#041--keep-controls-responsive-when-input-queues-fill) | Releases, modifiers, trusted shortcuts and cancellation keep working while a reader is stalled. Automatic repeats are suppressed first. If intentional input cannot be retained, delivery stops for that generation, a pending Enter is cancelled, a trusted warning appears and recovery needs a deliberate action. |
+| [042 · Scoped reads](../design/decisions.md#042--let-recipients-read-input-when-ready) | The input service keeps a bounded queue per target and publishes readiness. Recipients read when they have room. The service never calls a recipient or waits for it. |
+| [043 · Input status](../design/decisions.md#043--publish-input-status-separately-from-queued-keys) | A separate status endpoint per target reports the generation, delivery state and unresolved interruptions, so a full receiver can still observe cancellation. Status is reconciled before input is delivered. |
+| [044 · Key repeat](../design/decisions.md#044--schedule-key-repeat-in-the-input-service) | The input service schedules repeat from the original press while the key is held, ignores device repeat reports for text and edits, never repeats a shortcut and cancels the schedule on release, handoff or lost authority. |
+| [045 · Absolute deadlines](../design/decisions.md#045--wait-for-events-until-an-absolute-deadline) | Reuse the repeat deadline across wakeups. If release and expiry coincide, handle release first. |
+| [046 · Timer interrupts](../design/decisions.md#046--arm-the-timer-for-the-earliest-required-wakeup) | The kernel arms the earliest required wakeup and accounts for CPU time separately. The input service decides whether a repeat is still valid. |
+| [050 · Endpoint closure](../design/decisions.md#050--report-each-closed-endpoint-in-a-wait) | If the status grant closes while data is ready, discard pending Enter and preserve the draft. Require a valid binding and current status before accepting fresh input. |
+
+An editor keeps reading through its ordinary input grant. The services and runtime handle generations, repeats, stale events and recovery. See [waits and deadlines](05-tasks-scheduling-interrupts.md#58-readiness-and-timeouts).
+
+## 12.7 The view
+
+Each [grid view](../../user/compositor/grid_view.odin) runs as `reader` or `reader2`. It waits for its own [version 1 control messages](../code/abi.md#graphical-terminal-io), snapshot updates and endpoint closure. The desktop can keep serving the other window and collecting exits while this view is busy.
+
+| Work | Effect |
+|---|---|
+| Bind | Fetch a PAINT grant on VIEW_BIND, draw the first complete frame and acknowledge its binding on VIEW_ACTION. |
+| Select | Fetch the current selection on VIEW_ACTION. Present under that ID and acknowledge the result. A newer selection supersedes the old one. |
+| Replace | Exit for clean replacement. |
+| Repaint | Force a full redraw in diagnostic images. |
+
+The view reads complete snapshots through SCREEN_READ and compares glyphs with the last accepted [bitmap grid](../../shared/terminal/grid.odin). Ordinary unchanged images need no frame. On a partial redraw the view first clears the whole changed span, including old ink and any vacated caret. It can then omit blank margins when sending each ASCII glyph. Full frames still render complete cells. A focus change still needs a tagged presentation even if only the compositor’s decoration changes. The [compositor](../../user/compositor/grid_chrome.odin) clips client updates to the body, restores pixels beneath the previous caret and draws the current one from validated coordinates. It draws the header itself. An acknowledgement to the desktop cannot grant keyboard input.
+
+The compositor can show `Waiting - Ctrl+]` during replacement or if an attached view takes over a second to acknowledge selection. Press Ctrl+] to switch to a healthy sibling. The delay triggers no restart. A late frame cannot take the keyboard back.
+
+The [serial diagnostic](#129-the-terminal-diagnostic) still registers a CONTROL endpoint. Its supervisor binds the paint grant, controls focus, changes the flow width and can request exit or inject a fault. Flow and shaped text use full rendering.
+
+**Rendering** ([`display.odin`](../../shared/terminal/display.odin)):
+
+- A 660 × 344 window with a 64-pixel header showing the ☿ mark, `Zosimos  /  Terminal` (or `/  Flow`) and a status with a coloured dot. The grid shows `Focused`, `Inactive` or an amber message when a selection is delayed or input is lost. A two-pixel accent bar runs along the top edge. The accent is teal when focused and grey when inactive.
+- A 44 × 8 grid of 13 × 28-pixel cells. Printable ASCII uses the console's glyph masks. Any other cluster is drawn as compact hexadecimal digits of its first code point, inside its cells.
+- A three-pixel underline caret at the editing position, hidden when inactive.
+- Flow sessions wrap each paragraph to the view's width using per-glyph advances. Wrapping is local to the view and never changes the session.
+
+The first frame, a new paint grant or a snapshot retry requires a full repaint. If the compositor rejects the previous base the view rebuilds from its validated snapshot. The [pixel and call checks](../../user/compositor/damage_test.odin) compare both paths. Applications continue to use the same text and editing grants.
+
+## 12.8 Recovery
+
+| Event | What happens on the normal grid | Preserved |
+|---|---|---|
+| Ctrl+W | The desktop clears focus, commits the close to the session and retires the grants and surface. It selects the surviving window through the usual presentation check. Ctrl+Enter restores an inactive view once the desktop collects the old reader on exit. From an empty desktop, it reopens the last selected window, defaulting to the first after supervisor loss. | Session text, foreground job and draft |
+| View exits or faults | The desktop collects it, withdraws snapshot and paint access and abandons the frozen transfer. A clean replacement costs no retry. Each session allows three automatic replacements. A replacement starts inactive. | Session, draft, caret and healthy sibling input |
+| View retries exhausted | The compositor shows `Terminal view unavailable` in the same slot. Ctrl+] skips panels. Ctrl+T retries one view. With both down, repeated attempts alternate after failure. Press Ctrl+] to select the recovered view. | Both sessions, placement and independent retry counts |
+| Session process exits | The panel says `Terminal session ended`. Unsaved changes in that session may be lost. Press the displayed Ctrl+1 or Ctrl+2 for [one fresh session](../design/decisions.md#083--contain-session-loss-to-one-terminal), then Ctrl+] to focus. Check saved files before repeating a write. | The other terminal, its own jobs and private draft. A new session starts empty. |
+| Shell exits or faults | The session revokes every controller, the active pair and any clear grants. Init reports the exit and starts a replacement within its retry budget. Ctrl+] reactivates input. | Session text and a fresh prompt |
+| Shell retries exhausted | Select `Stopped - Ctrl+]` with Ctrl+]. Press Ctrl+R only when the header shows `Retry with Ctrl+R`. After [one restart](../design/decisions.md#081--allow-one-user-requested-shell-retry-in-the-original-terminal), press Ctrl+] to resume and use `edit` to recover a draft. A failed attempt requires a new gesture. | Original terminal and private draft, sibling input and jobs |
+| Desktop supervisor exits | Attached views stop and input pauses. The [successor](11-graphics-and-display.md#115-layout-and-compositor-recovery) rebuilds open views and failed panels while keeping closed slots detached. Press Ctrl+] to restore focus. | Both sessions, shells and drafts |
+| Compositor faults | [The desktop restores the layout](11-graphics-and-display.md#115-layout-and-compositor-recovery) and reconnects the open views. Each window returns inactive. Press Ctrl+] to refocus. | Sessions, shells, input service and applications |
+| Input service faults | A new provider binds each route. The scene fetches its fresh focus grant. Press Ctrl+] to resume. | Both sessions, shells, applications, views, keyboard driver and compositor |
+| Keyboard driver exits, including generation exhaustion | The boot display identifies driver loss. Input stays disabled for this boot. Resetting the VM can lose unsaved changes. | Existing work stays in memory until reset. |
+| Desktop, input or compositor restart limit reached | Wait for the full-screen prompt. Press and release **F12** for [one retry](../design/decisions.md#082--retry-a-stopped-desktop-through-the-boot-devices). After redraw, press **Ctrl+]** to focus a window. A failed attempt needs a new gesture. | Both surviving sessions, foreground work, private drafts and automatic retry limits |
+
+## 12.9 The terminal diagnostic
+
+`make run-terminal` boots `build/terminal.img`, built by [`tools/terminal_image.py`](../../tools/terminal_image.py) with a test init and a [test supervisor](../../user/compositor/terminal_supervisor.odin) in the shell's place. COM1 supplies synthetic keys typed in the host terminal. It runs the normal shell binary under the selector `interpreter`.
+
+| Key | Effect |
+|---|---|
+| Ctrl+] | Toggle focus. While detached, reattach (inactive). |
+| Ctrl+F | Switch to the other session (grid ↔ flow). Each has its own shell. The new one starts inactive. |
+| Ctrl+W | Flow only: alternate full and half reading width |
+| Ctrl+G | Write a font sample including Arabic and Devanagari |
+| Ctrl+R | Fault the compositor and recover |
+| Ctrl+D / Ctrl+T | Close / fault the view. The session keeps running. |
+| Ctrl+E (detached) | Run `echo detached` with only the session's WRITE grant |
+| Ctrl+U (detached) | Exercise UTF-8 packet splitting and permission checks on WRITE |
+
+`make test-terminal-session` checks reattachment and detached output headlessly. The optional HarfBuzz build (`make run-shaped-terminal`, `make test-terminal-shaping`) shapes whole single-script lines through the replaceable [shaping interface](../../shared/shape/shape.odin) ([ADR 032](../design/decisions.md#032--keep-text-layout-native-and-the-shaper-replaceable)). Full shaping, bidirectional layout, font fallback and line breaking are post-MVP.

@@ -1,0 +1,161 @@
+# 10 · Devices and drivers
+
+All device drivers run in user space. The kernel's job is narrow: decide which task may own which device, map exactly that device's registers and a few DMA pages into it, route its interrupt, and cut it off when the task exits. This chapter describes those grants and each driver.
+
+Source: [`kernel/device.odin`](../../kernel/device.odin), [`kernel/display.odin`](../../kernel/display.odin), [`kernel/virtio_gpu.odin`](../../kernel/virtio_gpu.odin), [`user/console`](../../user/console/main.odin), [`user/keyboard`](../../user/keyboard/main.odin), [`user/block`](../../user/block/), [`user/display`](../../user/display/), [`shared/virtio/pci.odin`](../../shared/virtio/pci.odin).
+
+## 10.1 The device model
+
+- **One owner per device.** Only init can ATTACH a device, and only to a child that is still being built. Each assignable PCI function can be owned by one task at a time.
+- **Known functions at known places.** The prototype has no general PCI manager. The kernel accepts only specific QEMU devices at fixed bus 0 slots and checks their vendor and device IDs, class and BAR layout before mapping anything. The read-only boot disk is never eligible.
+- **The kernel owns interrupt and bus-master configuration.** Drivers program their device through its registers. The kernel writes the PCI command register and MSI or MSI-X configuration.
+- **Trusted DMA.** There is no IOMMU enforcement yet. A driver that programs its device to DMA can reach any physical memory. These drivers are part of the trusted base in the diagnostic VM. The [hardware profiles](../design/hardware-profiles.md#processor-and-platform-requirements) require enforced DMA and interrupt remapping for development and production qualification.
+
+## 10.2 Device grants
+
+`ATTACH(control, slot, driver)` ([`device.odin`](../../kernel/device.odin)):
+
+| Slot (`00:SS.0`) | `driver` | Device accepted | Result |
+|---|---|---|---|
+| 4 | 0 | QEMU Bochs display (`1234:1111`, class display) | [Boot display grant](#103-the-boot-display-grant) |
+| 5, 6, 7 | 0 | Modern virtio-blk (`1af4:1042`, BAR4), Intel ICH9 AHCI (`8086:2922`, BAR5) or QEMU NVMe (`1b36:0010`, BAR0) | Storage driver grant |
+| 5, 6, 7 | control of that slot's driver | — | Exchange page only, for the filesystem provider of that volume |
+| 8 | 0 | Modern Virtio-GPU (`1af4:1050`, class display) | [Virtio-GPU grant](#104-the-virtio-gpu-grant) |
+| 9 | 0 | Modern virtio-input (`1af4:1052`, class input, 16 KiB BAR4) | Keyboard driver grant, no exchange page |
+
+**Checks for slots 5–7 and 9.** The register BAR must be a memory BAR (not I/O), 4–64 KiB and a power of two, located above 256 MiB, aligned to its size, and not overlapping any other granted device. The AHCI BAR must be 32-bit. The kernel sizes the BAR by writing all ones and restoring it, with decoding disabled. At least 11 frames must be free. A slot can be attached once per boot. If its driver exits, the slot stays quarantined.
+
+**Driver mapping** at `0x48000000` (see [Memory](04-memory.md#47-special-windows)):
+
+| Address | Contents |
+|---|---|
+| `0x48000000` | The register BAR, uncached. For NVMe only the first 8 KiB, which excludes the MSI-X table. |
+| `0x48010000` | Eight zeroed, pinned DMA frames. Their physical addresses are in the info page. |
+| `0x48020000` | `abi.Device_Info`, read-only: the first 256 bytes of PCI configuration space, the eight DMA addresses, the BAR index and the mapped size. |
+| `0x48021000` | One 4 KiB exchange page (storage devices only). |
+
+The kernel then enables memory decoding and bus mastering and disables legacy INTx.
+
+**Provider mapping.** `ATTACH(provider, slot, driver_control)` checks that `driver_control` is init's control handle for the task that currently owns that slot, then maps **only** the same exchange frame at `0x48021000` into the provider. The provider can exchange one block at a time with its driver but cannot touch registers or DMA pages.
+
+## 10.3 The boot display grant
+
+[`attach_display`](../../kernel/display.odin) maps the firmware framebuffer for one display service. It requires all of the following:
+
+- A valid display descriptor in the boot handoff.
+- The Bochs display at `00:04.0` with memory decoding enabled and a 32-bit prefetchable BAR0 of exactly 64 MiB.
+- The framebuffer base equal to BAR0, aligned to its size, at or above 2 GiB and below `0xfec00000`, with the pitched image inside the BAR.
+- No other display owner and no Virtio-GPU grant.
+
+The kernel maps the pitched scanout (stride × height × 4 bytes, rounded up to pages) at `0x60000000`, writable, non-executable and uncached. BAR2 (device registers) is never mapped, bus mastering is not enabled, and no interrupt is routed. At START the kernel puts the width, height, stride and pixel format into this task's startup record. Every other task sees zeros there.
+
+## 10.4 The Virtio-GPU grant
+
+[`attach_gpu`](../../kernel/virtio_gpu.odin) supports two trusted Q35 images. The grant has a version specific to each build.
+
+- Requires a modern Virtio-GPU at `00:08.0` with a 64-bit, 16 KiB BAR4 at or above 2 GiB, and no boot display owner.
+- Reserves **8 MiB** for the serial image or **16 MiB** for the paired grid, zeroes those frames and maps them at `0x60000000` as the scanout backing store.
+- Describes those frames as at most 128 contiguous physical ranges in an `abi.GPU_Info` record (version 1 or 2 respectively) on the info page. If the free stack is too fragmented, the grant fails before taking any frames.
+- Maps BAR4 and eight DMA frames as for storage drivers.
+- Logs `Zosimos kernel: trusted virtio GPU attached` and, at exit, `… detached`.
+
+Only the [timing experiment](16-testing.md#testing-display-timing-feedback) also checks for a plain shared-memory device at `00:0a.0`. The kernel checks the identity, revision, class, memory decoding, alignment, size and disjoint placement of BAR2. Version 3 adds the 8 KiB mapping to the display grant, with a read-only host page at `0x48022000` and a writable guest page at `0x48023000`. The driver checks the protocol marker before writing. There is no separate attachment right, interrupt or DMA grant. Without this device the same image uses version 2.
+
+The backing and DMA pages are never returned to the allocator, and init never restarts this service.
+
+## 10.5 Interrupts
+
+**COM1.** The console receives an Interrupt capability (`os.com1_irq`). The kernel sets a pending flag when IRQ4 arrives. The console observes it with WAIT_ANY and clears it with REARM_SERIAL, which also unmasks IRQ4 at the PIC. Closing the capability masks IRQ4 again.
+
+**MSI and MSI-X (Q35 only).** A driver calls `DEVICE_IRQ(0)` after start. The kernel:
+
+1. Requires the calibrated local APIC timer (so the PC profile returns NOT_FOUND) and a device owned by the caller.
+2. Walks the PCI capability list. For an MSI-X capability it maps the MSI-X table page supervisor-only, programs entry 0 to deliver vector `48 + device index` to the local APIC, and enables MSI-X. For AHCI it may use plain MSI instead.
+3. Returns a Device_IRQ handle.
+
+The driver waits on that handle with WAIT_ANY and calls `DEVICE_IRQ(handle)` to clear the pending flag. The paired GPU requires MSI-X on vector 52. The serial GPU diagnostic uses bounded polling.
+
+## 10.6 When a driver exits
+
+On exit or fault the kernel detaches every device the task owned: it disables memory decoding and bus mastering, disables the device's interrupt and clears ownership. The register mapping disappears with the address space. **DMA frames, the info page and the exchange page are quarantined until reboot**, because the device might still complete a transfer into them. For the same reason the slot cannot be attached again during this boot.
+
+## 10.7 Serial console
+
+The [console](../../user/console/main.odin) drives the 16550 UART at `0x3f8`. It is essential on serial boots.
+
+**Grants.** `os.serial` (Port), `os.com1_irq` (Interrupt), optionally `os.boot_display` (PRESENT on the display service) a `diagnostics` grant and, briefly, `os.console_setup` (CONSOLE_READY on init).
+
+**Setup.** 115,200 baud, 8 data bits, no parity, one stop bit, FIFOs enabled. It sends CONSOLE_READY without offers and closes setup. It watches INIT_LOG when its output queue can accept a complete diagnostic.
+
+**Loop.**
+
+1. Disable UART interrupts and rearm IRQ4.
+2. Move received bytes into the 512-byte input queue while there is room, and transmit from the 512-byte output queue while the transmitter is empty.
+3. Enable the UART's receive interrupt if the input queue has room and its transmit interrupt if output is pending.
+4. Publish readiness: READ when input is queued, WRITE when output has room.
+5. Wait for its receive capability or the interrupt. Serve one call: READ, WRITE or DISPLAY_READY.
+
+**Protocol** (on any endpoint holding the method):
+
+| Method | Request | Reply |
+|---|---|---|
+| READ (1) | One byte encoding capacity − 1 (so 1–256) | 0 and 1–256 bytes, or WOULD_BLOCK |
+| READ (1) | `01 01` to start a fresh input interval | Clear the console’s input queue. Return 0 with no data. Bytes still in the UART can arrive later. |
+| WRITE (2) | 0–256 bytes | The number of bytes queued (possibly a prefix), or WOULD_BLOCK if none fit |
+| DISPLAY_READY (6) | Empty, one PRESENT offer | 0. Used only by a replacement display service. |
+
+If the input queue fills, the console stops draining the UART until a client reads. Sustained input can then overrun the hardware FIFO. Accepted WRITE bytes are also drawn on the display if one is connected (see [Graphics](11-graphics-and-display.md#113-console-mirroring-and-display-recovery)).
+
+## 10.8 Common virtio setup
+
+[`shared/virtio/pci.odin`](../../shared/virtio/pci.odin) prepares modern virtio PCI devices for the keyboard and Virtio-GPU drivers:
+
+1. Parse the vendor capabilities in the configuration copy to find the common, notify and device-specific register windows inside the mapped BAR, with bounds checks.
+2. Reset the device and wait for the reset to complete, then set ACKNOWLEDGE and DRIVER.
+3. Require `VIRTIO_F_VERSION_1`, accept only that feature, and set FEATURES_OK.
+4. Configure queue 0: size, descriptor table, available ring and used ring in DMA pages 0, 1 and 2, and either MSI-X vector 0 or the "no interrupt" flag.
+5. After the driver fills its descriptors, set DRIVER_OK.
+
+The block driver has its own equivalent in [`user/block/virtio.odin`](../../user/block/virtio.odin) that additionally negotiates FLUSH.
+
+## 10.9 Keyboard driver
+
+The [keyboard driver](../../user/keyboard/main.odin) owns the Q35 `virtio-keyboard-pci` at `00:09.0`.
+
+- **Setup.** Requires its MSI-X interrupt, queue 0 with 64 descriptors, and an input device whose EV_KEY bitmap includes Enter, A and Space. Each descriptor points at one 8-byte event buffer in DMA page 3.
+- **Events.** It reads completed events in order, reposts their buffers and keeps the first key event (type EV_KEY with value 0 release, 1 press or 2 repeat). Further events stay in the device ring until the consumer reads.
+- **Protocol.** Init uses KEY_READY (21) to check startup. An empty KEY_EVENT (20) request returns a packed 12-byte report containing the generation and Linux key code and value, or WOULD_BLOCK. The [expiry request](../code/abi.md#messages-and-services) sends byte `0x01` for one snapshot of the prefetched key plus completed events, at most 65 keys under one generation. KEY_RESET (22) discards the prefetched event and completed ring entries visible at the boundary, then returns the next generation.
+
+Only the input service holds KEY_EVENT and KEY_RESET. No window receives the device or a raw keyboard grant.
+
+## 10.10 Block drivers
+
+One [`block`](../../user/block/main.odin) process per data volume owns one controller, one hardware queue and one exchange page. It supports three controller types selected from the PCI ID:
+
+| Controller | Details | Transport code |
+|---|---|---|
+| virtio-blk | Requires VERSION_1 and FLUSH, rejects read-only devices. One 8-entry queue. Each request is a three-descriptor chain: header, 4 KiB data page, status byte. Up to two device resets after a failure. Only reads are replayed, because a failed write may have landed. | 1 |
+| AHCI (SATA) | Port 0, command slot 0, one PRDT entry. IDENTIFY must report 48-bit LBA and FLUSH CACHE EXT. Logical sectors of 512 bytes (eight per block) or 4,096 bytes. Uses READ/WRITE DMA EXT and FLUSH CACHE EXT. The nominal rotation rate selects the media class. | 2 unknown, 3 HDD, 4 SSD |
+| NVMe | One admin and one I/O queue pair of eight entries. Identify namespace 1 and require a 512-byte or 4 KiB LBA format without metadata. Uses Read, Write and Flush. | 5 |
+
+Every volume uses 4 KiB filesystem blocks. A capacity above 16,384 blocks or at most 44 blocks is rejected, matching the [v1 volume format](14-storage.md#145-the-v1-disk-format).
+
+**Block protocol** (method `BLOCK` = `0x424c4b`, value replies, 24-byte request of three 64-bit words `op`, `index`, `id`):
+
+| `op` | Meaning |
+|---|---|
+| 0, 1, 2 | Submit a read, write or flush of block `index`. `id` must be greater than every earlier request ID. For a write, the data is taken from the exchange page at submission. The driver replies 0 **before** touching the device, then performs the transfer. |
+| 3 | Reconnect after a provider restart. Replies with the capacity in blocks and rewrites the request to `{3, transport, last id}`. Any uncollected completion is discarded. |
+| 4 | Collect the completion for `id`. Replies 0 or the storage I/O error. For a read, the data is now in the exchange page. |
+
+An error the driver cannot recover from (any AHCI or NVMe failure, or a virtio failure after two resets) makes it exit, which takes the volume out of service until reboot.
+
+The driver publishes readiness for `BLOCK` when a submitted request completes. The provider waits up to five seconds for it, then collects. There is one outstanding request per volume. A new submission while a completion is uncollected returns BUSY.
+
+## 10.11 Display service
+
+The [display service](../../user/display/main.odin) owns the pixel mapping and accepts PRESENT requests ([Graphics](11-graphics-and-display.md#111-the-display-protocol)). The build selects the backend and presentation mode.
+
+- **Boot framebuffer** (default). Writes pixels directly to the uncached mapping, converting RGB to the scanout's channel order and never touching pitch padding.
+- **Virtio-GPU 2D** (`VIRTIO_GPU`). At start it sends fenced control-queue commands: GET_DISPLAY_INFO, RESOURCE_CREATE_2D (B8G8R8X8), RESOURCE_ATTACH_BACKING with the physical ranges from the grant, and SET_SCANOUT. Output 0 must be enabled, at least 640 × 480, and fit in the 8 MiB backing (1920 × 1080 fits, 3440 × 1440 does not). After writing each rectangle to the backing store it sends TRANSFER_TO_HOST_2D and RESOURCE_FLUSH for that rectangle. One command is outstanding at a time. A failed or unconfirmed command makes the service exit rather than reuse queue memory.
+- **Paired Virtio-GPU 2D** (`GPU_GRID`). [Two separately backed resources](11-graphics-and-display.md#paired-scanout) share a control queue and one MSI-X wakeup handle. Each uses a fixed 1920 × 1080 layout even if the host window changes the preferred size. The device must confirm reset before the driver can clear an old queue and rebuild it.

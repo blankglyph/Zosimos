@@ -1,0 +1,72 @@
+package kernel
+
+import "os:abi"
+
+foreign {
+	port_in :: proc "c" (port: u16) -> u8 ---
+	port_out :: proc "c" (port: u16, data: u8) ---
+	halt :: proc "c" () -> ! ---
+}
+
+log :: proc "contextless" (s: string) {
+	for c in transmute([]u8)s {
+		// A missing or stalled diagnostic UART must not block early boot.
+		for attempts := 0; port_in(0x3fd)&0x20 == 0; attempts += 1 {
+			if attempts >= 65535 { return }
+		}
+		port_out(0x3f8, c)
+	}
+}
+
+log_number :: proc "contextless" (value: u32) {
+	digits: [10]u8
+	i, n := len(digits), value
+	for {
+		i -= 1
+		digits[i] = '0' + u8(n%10)
+		n /= 10
+		if n == 0 { break }
+	}
+	log(string(digits[i:]))
+}
+
+log_display :: proc "contextless" (fb: abi.Framebuffer) {
+	if fb == {} {
+		log("Zosimos kernel: no linear framebuffer\r\n")
+		return
+	}
+	log("Zosimos kernel: framebuffer ")
+	log_number(fb.width)
+	log("x")
+	log_number(fb.height)
+	log(" stride ")
+	log_number(fb.stride)
+	log(" RGBX\r\n" if fb.format == abi.RGBX else " BGRX\r\n")
+}
+
+panic_kernel :: proc "contextless" (s: string) -> ! {
+	log("PANIC: ")
+	log(s)
+	log("\r\n")
+	halt()
+}
+
+valid_handoff :: proc "contextless" (boot: ^abi.Boot) -> bool {
+	return boot.magic == abi.MAGIC && boot.version == abi.VERSION &&
+	       (boot.display == {} || abi.valid_framebuffer(boot.display))
+}
+
+@(export=ODIN_OS == .Freestanding)
+kernel_main :: proc "c" (boot: ^abi.Boot) -> ! {
+	log("Zosimos kernel: firmware exited\r\n")
+	setup_cpu()
+	if !valid_handoff(boot) { panic_kernel("bad handoff") }
+	memory_init(boot)
+	boot_display = boot.display
+	log_display(boot.display)
+	init_timer()
+	local_timer(boot)
+	bootstrap(boot)
+	log("Zosimos kernel: starting init\r\n")
+	dispatch(false)
+}

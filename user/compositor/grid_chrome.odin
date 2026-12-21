@@ -1,0 +1,116 @@
+#+build freestanding
+package compositor
+
+import "os:abi"
+import "os:protocol"
+import term "os:terminal"
+
+// Grid windows never overlap. Keep the authoritative header and caret
+// outside both renderer-owned images, even during a full replacement.
+origin: protocol.Rect
+indicators: [protocol.GRID_WINDOWS]term.Input_Mode
+stopped_shells: [protocol.GRID_WINDOWS]bool
+
+chrome_tile :: proc "contextless" (screen: int, m: ^abi.Message) -> int {
+	r, colors, valid := protocol.decode_rect(m, {WIDTH,HEIGHT})
+	if !valid { return abi.INVALID }
+	when abi.BULK {
+		if header_target != nil {
+			if r.y+r.height > 64 || !paint(header_target, r, colors) { return abi.INVALID }
+			return 0
+		}
+	}
+	r.x += origin.x
+	r.y += origin.y
+	display_tile(screen, r, colors)
+	return 0
+}
+
+caret_area :: proc "contextless" (area: protocol.Rect, c: Grid_Caret) -> protocol.Rect {
+	left :: (WIDTH-len(term.Grid_Image{}.cells[0])*term.CELL_W)/2
+	top :: 64+(HEIGHT-64-len(term.Grid_Image{}.cells)*term.CELL_H)/2
+	return {area.x+u32(left+int(c.column)*term.CELL_W),
+	        area.y+u32(top+(int(c.row)+1)*term.CELL_H-4), term.CELL_W-1, 3}
+}
+
+erase_caret :: proc "contextless" (screen: int, s: ^Surface, c: Grid_Caret) {
+	if !s.visible || c.version == 0 { return }
+	r := caret_area(s.area, c)
+	at := int(r.y-s.area.y)*WIDTH + int(r.x-s.area.x)
+	for y in 0..<int(r.height) {
+		display_tile(screen, {r.x,r.y+u32(y),r.width,1}, s.pixels[at:][:r.width])
+		at += WIDTH
+	}
+}
+
+draw_indicator :: proc "contextless" (screen, i: int, s: ^Surface, c: Grid_Caret, requested: term.Input_Mode, full := false) {
+	mode := requested
+	if stopped_shells[i] {
+		if mode == .Focused { mode = .Retry_Shell }
+		else if mode == .Inactive { mode = .Stopped }
+	}
+	old := indicators[i]
+	if !s.visible || c.version == 0 { return }
+	when abi.BULK {
+		if !full && !synchronous_control {
+			// A pending frame owns the object. Only the logical cue may
+			// change until its read loan returns.
+			output_queue.cues[i] = mode
+			return
+		}
+	}
+	if !full && old == mode { return }
+	origin = s.area
+	// Only the compositor needs this scratch space. Keeping it on its
+	// stack avoids charging every process that uses the grid executable.
+	scratch := term.Terminal{endpoint=screen, submit=chrome_tile}
+	t := &scratch
+	term.prepare_display(t, {WIDTH,HEIGHT}, mode)
+	if full {
+		term.fill(t, 0, 0, WIDTH, 64, t.ink[0])
+		term.fill(t, 0, 2, 1, 62, {55,72,92})
+		term.fill(t, WIDTH-1, 2, 1, 62, {55,72,92})
+		term.fill(t, 0, 63, WIDTH, 1, {41,55,72})
+		term.draw_title(t, false)
+	} else {
+		if old == .Focused { erase_caret(screen, s, c) }
+		width := max(len(term.status_text(old)), len(term.status_text(mode)))*term.CELL_W+21
+		term.fill(t, WIDTH-t.left-width, 19, width, term.CELL_H, t.ink[0])
+	}
+	term.draw_mercury(t)
+	term.draw_status(t, WIDTH)
+	if mode == .Focused && !capturing_header() {
+		t.column, t.row = int(c.column), int(c.row)
+		term.draw_cursor(t)
+	}
+	// The selection cue is always the last display submission.
+	term.fill(t, 0, 0, WIDTH, 2, t.accent)
+	require(t.submit != nil)
+	indicators[i] = mode
+}
+
+capturing_header :: proc "contextless" () -> bool {
+	when abi.BULK { return header_target != nil }
+	else { return false }
+}
+
+grid_present :: proc "contextless" (screen: int, surfaces: []Surface, i: int, f: ^Copy_Frame, previous: Grid_Caret) {
+	s := &surfaces[i]
+	submit_body(screen, i, s, &f.damage)
+	if f.published == 0 || f.activation != 0 {
+		mode := term.Input_Mode.Focused if f.activation != 0 else term.Input_Mode.Inactive
+		draw_indicator(screen, i, s, f.caret, mode, f.published == 0)
+	} else if indicators[i] == .Focused {
+		if previous != f.caret { erase_caret(screen, s, previous) }
+		require(submit(screen, protocol.PRESENT, caret_area(s.area, f.caret), {91,228,197}) == 0)
+	}
+}
+
+clear_indicators :: proc "contextless" (screen: int, surfaces: []Surface, frames: []Copy_Frame) {
+	for &s, i in surfaces {
+		if abi.BULK || indicators[i] != .Inactive {
+			draw_indicator(screen, i, &s, frames[i].caret, .Inactive)
+		}
+	}
+	finish_output(screen)
+}

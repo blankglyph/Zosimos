@@ -1,0 +1,97 @@
+# 9 · Time
+
+[Design by topic](../README.md) › [A · Kernel core](README.md) · Previous: [8 · Synchronization and concurrency](08-synchronization-and-concurrency.md) · Next: [10 · Device discovery and drivers](../b-hardware/10-device-discovery-and-drivers.md)
+
+**Status: Partial.** A monotonic clock and absolute deadlines work. Wall-clock time does not exist.
+
+## Overview
+
+An OS keeps two kinds of time:
+
+- **Monotonic time** only moves forward. It drives timeouts, scheduling and animation.
+- **Wall-clock time** is calendar date and time. It can jump when someone corrects it or a network time service adjusts it.
+
+The OS also needs timers that wake tasks at the right moment, and hardware clock sources it can trust. On x86 these include the timestamp counter (TSC), the local APIC timer, the PIT, HPET and the real-time clock (RTC).
+
+## How it works
+
+**Clock source on Q35.** At boot, [`kernel/clock.odin`](../../../../kernel/clock.odin) calibrates the TSC and the local APIC timer against the ACPI PM timer. It measures across at least 35,795 PM ticks, about 10 ms, and reads each counter pair between two PM readings. A sample is retried when those readings are more than 50 µs apart, because a pause during calibration would skew the rate ([manual 3.10](../../../manual/03-boot.md#310-interrupt-controllers-and-timers)). Monotonic time then comes from the TSC, which keeps counting while the CPU idles.
+
+**Clock source on PC.** The PIT ticks periodically at about 100 Hz, and time advances in 10 ms steps.
+
+**Waiting.** WAIT_ANY accepts four kinds of timeout ([manual 5.8](../../../manual/05-tasks-scheduling-interrupts.md#58-readiness-and-timeouts)):
+
+| Timeout | Meaning |
+|---|---|
+| 0 | Poll and return at once |
+| −1 | Wait indefinitely |
+| Relative milliseconds | Rounded to global 10 ms boundaries |
+| Absolute nanoseconds | Compared against `monotonic_ns` |
+
+**Why absolute deadlines.** A relative delay restarted after every unrelated wakeup can postpone a timer forever. Computing the remaining delay before entering the kernel leaves a gap where the caller can be preempted. An absolute deadline lets a caller choose the due time once and reuse it. The kernel checks the time as it parks the task, and no timer object is needed ([ADR 045](../../decisions.md#045--wait-for-events-until-an-absolute-deadline)). The input service uses this for key repeat.
+
+The chart compares the two approaches. A repeat is due 450 ms after a key press, and two unrelated events arrive meanwhile:
+
+```mermaid
+gantt
+    title Relative timeout versus absolute deadline
+    dateFormat x
+    axisFormat %L ms
+    section Unrelated events
+    event :ev1, 200, 210
+    event :ev2, 400, 410
+    section Relative 450 ms timeout
+    first wait, interrupted :r1, 0, 200
+    restarted, interrupted :r2, 200, 400
+    restarted again :r3, 400, 850
+    repeat fires 400 ms late :crit, r4, 850, 860
+    section Absolute deadline at 450 ms
+    one wait, reused after each wakeup :a1, 0, 450
+    repeat fires on time :done, a2, 450, 460
+```
+
+**Key repeat timing.** Holding a key gives one press, a first repeat after 450 ms and then one every 40 ms until release ([ADR 044](../../decisions.md#044--schedule-key-repeat-in-the-input-service)):
+
+```mermaid
+gantt
+    title Holding Backspace for 600 ms
+    dateFormat x
+    axisFormat %L ms
+    section Key
+    held down :k1, 0, 600
+    section Actions delivered
+    press :p0, 0, 6
+    repeat :p1, 450, 456
+    repeat :p2, 490, 496
+    repeat :p3, 530, 536
+    repeat :p4, 570, 576
+```
+
+**Arming the hardware timer.** The kernel programs the one-shot APIC timer for the earliest outstanding need and disarms it during indefinite idle ([5 · CPU scheduling](05-cpu-scheduling.md)).
+
+## Design decisions
+
+| Record | Choice |
+|---|---|
+| [ADR 045](../../decisions.md#045--wait-for-events-until-an-absolute-deadline) | One monotonic clock shared by kernel and runtime. Waits accept an absolute deadline that survives unrelated wakeups. |
+| [ADR 046](../../decisions.md#046--arm-the-timer-for-the-earliest-required-wakeup) | Arm the timer for the earliest required wakeup. Stop it during indefinite idle on Q35. |
+| [ADR 044](../../decisions.md#044--schedule-key-repeat-in-the-input-service) | Key repeat timing belongs to the input service, not to a timer service. |
+| [ADR 023](../../decisions.md#023--encode-inline-v2-object-records) | Filesystem v2 records can store a modification time in signed Unix nanoseconds, gated on volume support. Access-time writes are off by default. |
+| [HW-04](../../hardware-profiles.md#processor-and-platform-requirements) | Production needs a validated invariant TSC and TSC-deadline timer. Development allows a validated alternative clock. |
+
+## Missing and open
+
+- **Wall clock.** No calendar time, RTC driver, time zones or network time sync. [ADR 045](../../decisions.md#045--wait-for-events-until-an-absolute-deadline) places wall-clock services after the MVP.
+- **Timestamps.** The v1 disk format stores none.
+- **Alarms.** No general alarm or timer service.
+- **Production timers.** TSC-deadline mode and invariant-TSC validation are not implemented.
+
+## Related topics
+
+[5 · CPU scheduling](05-cpu-scheduling.md) · [14 · File systems](../c-data/14-file-systems.md) · [28 · Input](../f-user-facing/28-input.md)
+
+## Where to look
+
+- **Source.** [`kernel/clock.odin`](../../../../kernel/clock.odin), [`shared/native/events.odin`](../../../../shared/native/events.odin).
+- **Tests.** [`kernel/clock_test.odin`](../../../../kernel/clock_test.odin), [`kernel/events_test.odin`](../../../../kernel/events_test.odin).
+- **Manual.** [Interrupt controllers and timers](../../../manual/03-boot.md#310-interrupt-controllers-and-timers), [Readiness and timeouts](../../../manual/05-tasks-scheduling-interrupts.md#58-readiness-and-timeouts).

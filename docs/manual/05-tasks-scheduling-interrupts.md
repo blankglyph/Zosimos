@@ -1,0 +1,233 @@
+# 5 · Tasks, scheduling and interrupts
+
+A **task** is one address space, one thread, one saved CPU state and one 32-slot capability table. The kernel has a fixed pool of 32 task records. This chapter covers how tasks are built, scheduled, interrupted, faulted and reclaimed.
+
+Source: [`kernel/task.odin`](../../kernel/task.odin), [`kernel/syscall.odin`](../../kernel/syscall.odin), [`kernel/events.odin`](../../kernel/events.odin), [`kernel/clock.odin`](../../kernel/clock.odin), [`arch/x86_64/cpu.asm`](../../arch/x86_64/cpu.asm).
+
+## 5.1 The task record
+
+| Field | Purpose |
+|---|---|
+| `fx` | 512-byte `fxsave` area: x87 and SSE state, saved on every kernel entry |
+| `frame` | General registers, vector, error code and the `iretq` frame (RIP, CS, RFLAGS, RSP, SS) |
+| `space` | The four page-table frames of the address space |
+| `state` | One of the states below |
+| `caps`, `generations` | The capability table and one generation counter per slot (see [Capabilities](06-capabilities-and-ipc.md#61-handles)) |
+| `peer`, `caller` | The server a blocked caller waits on, or the child a waiter waits for; the client whose call a server has accepted |
+| `request` | One [waitable submission](../code/abi.md#waitable-requests), with protected message, peer, guard and result |
+| `last_ticket`, `call_ticket` | Last ticket issued for incoming calls and the task’s own place in another receiver’s queue. Zero means no outgoing ticket. |
+| `reply_slot`, `call_slot`, `offers`, `offer_count` | State of an outstanding CALL |
+| `startup_slots` | Bit mask of slots that still hold their original startup grant |
+| `critical` | An essential task. Its exit or fault halts the system. |
+| `completion` | The exit or fault record, kept after exit until collected |
+| `preemptions` | Count of exhausted CPU turns, readable by the task itself |
+| `label` | Up to 32 bytes used in diagnostics |
+| `events` | Published readiness levels and the state of a pending WAIT_ANY |
+
+## 5.2 Task states
+
+```mermaid
+stateDiagram-v2
+    [*] --> Free
+    Free --> Building: CREATE
+    Building --> Free: ABORT / close control
+    Building --> Ready: START
+    Ready --> Calling: CALL
+    Calling --> Ready: reply, peer lost, call revoked
+    Ready --> Receiving: RECEIVE (nothing pending)
+    Receiving --> Ready: a client calls
+    Ready --> Watching: WAIT_ANY (nothing ready, timeout ≠ 0)
+    Watching --> Ready: readiness, release, closure, expiry
+    Ready --> Sleeping: SLEEP_TICK
+    Sleeping --> Ready: next 10 ms boundary
+    Ready --> Waiting: WAIT (child still running)
+    Waiting --> Ready: child exits or faults
+    Ready --> Exited: EXIT or fault
+    Exited --> Free: status collected or abandoned
+```
+
+| State | Meaning |
+|---|---|
+| Free | Unused record. |
+| Building | Created by init, being populated with pages and grants. Never runs. |
+| Ready | Runnable. The task currently on the CPU is also Ready. |
+| Calling | Blocked in CALL until the server replies, the server dies or the queued call is revoked. |
+| Receiving | Blocked in RECEIVE until a client calls. |
+| Watching | Blocked in WAIT_ANY. |
+| Sleeping | Blocked until the next global 10 ms boundary. |
+| Waiting | Blocked in WAIT for a child. |
+| Exited | Dead. Its memory and capabilities are gone. Only the completion record remains, kept while someone holds a control or wait handle for it. |
+
+## 5.3 Constructing a task
+
+Only a holder of the `FACTORY` capability can create tasks, and only init holds it. Every other program asks init to launch a program for it (see [Init](09-init-and-supervision.md#95-the-launch-protocol)).
+
+```mermaid
+sequenceDiagram
+    participant I as init
+    participant K as Kernel
+    I->>K: CREATE(factory) → control handle (child Building)
+    loop each image page
+        I->>I: stage page at abi.BUFFER
+        I->>K: MAP(control, address, flags)
+    end
+    I->>K: GRANT / GRANT_COPY / ATTACH (fill child slots)
+    I->>I: write abi.Startup at abi.BUFFER
+    I->>K: START(control, entry, essential, private_pages)
+    Note over K: child Ready
+    I->>K: MAKE_WAIT(control) → one-use wait handle
+```
+
+| Step | Kernel checks |
+|---|---|
+| CREATE | Caller holds Factory, has a free handle slot, a free task record exists and four frames are available. |
+| MAP | Target is Building. Address is page aligned inside the image window and not yet mapped. Flags are R, RW or RX. A frame is available. |
+| GRANT, GRANT_COPY | Target slot is above 1 and empty. The source is acceptable (see [6.5](06-capabilities-and-ipc.md#65-creating-endpoints)). |
+| ATTACH | Caller is init and the target is Building. |
+| START | Entry point lies inside the image window on a present, executable page. Startup version matches. Label and data lengths fit. There is space for the stack, buffer, startup and any authorized private pages and tables. |
+| ABORT | Target is Building. The partial address space is destroyed and the control handle consumed. |
+
+When START succeeds, the kernel prepares the child in this order.
+
+1. Copy the startup record into the child’s read-only page. Set the approved private page count and supply display geometry only to the display owner.
+2. Map the private region if granted.
+3. Record the original grant slots (`startup_slots`) so a name cannot resolve to a later occupant of the slot.
+4. Install the child’s own receive capability in slot 1.
+5. Set `RIP` to the entry point, `RSP` to `0x401fdff8`, `CS` to `0x23`, `SS` to `0x1b` and `RFLAGS` to `0x202` (interrupts enabled). Clear the other general registers and initialize the x87 control word (`0x037f`) and MXCSR (`0x1f80`).
+6. Mark the task Ready and apply the caller’s essential flag.
+
+A program's entry point is `user_main :: proc "c" () -> !`. It must never return. It ends with EXIT.
+
+## 5.4 Scheduling
+
+The scheduler uses equal-priority round robin over 32 task slots with [bounded synchronous handoffs](#synchronous-handoffs) on Q35.
+
+- `dispatch(rotate)` scans the slots in a circle starting from the current task (or the next one when `rotate` is true) and resumes the first Ready task.
+- Before selecting a task the scheduler [checks all watches and sleepers](#58-readiness-and-timeouts). It records the earliest remaining deadline.
+- A task has a 375 µs allowance on Q35 and 10 ms on PC. Exhaustion rotates the queue. A newly expired absolute wait can also trigger one early rotation per quantum.
+- System calls charge the caller until completion or parking. Blocking preserves any unused balance.
+- If no task is Ready, `idle` enables interrupts and halts until one arrives. The interrupt's vector is handled and the scan repeats.
+
+There are no priorities, no priority donation through IPC and no scheduling classes. A server that never replies stalls its callers. Scheduling is best effort and single-CPU. Kernel handlers run with interrupts masked on one shared 64 KiB ring 0 stack. Multicore support needs per-CPU stacks, locking and TLB shootdown first (see [Roadmap](18-roadmap-and-limits.md)).
+
+**Server queue order.** A task blocked in RECEIVE accepts a call immediately. Otherwise the [oldest eligible request](../design/decisions.md#057--accept-the-oldest-eligible-call-first) across the server’s methods wins. Readiness checks and Q35 handoff decisions use the same order and leave the request queued.
+
+### Synchronous handoffs
+
+[ADR 053](../design/decisions.md#053--bound-direct-handoffs-during-synchronous-calls) selects shorter turns by hardware profile. A blocking CALL may let the eligible service run next. Its REPLY may return execution directly to the waiting caller. Each task keeps its own CPU balance and early-rotation flag. The scheduler saves the ordinary scan position and bounds the whole exchange, including nested calls, with one elapsed-time limit. A deadline waking a waiter ends the preference. The Q35 implementation caps the full chain at 1 ms. PC uses ordinary rotation. Programs continue to use ordinary service handles and must allow for a peer that never replies.
+
+## 5.5 Switching tasks
+
+[`resume`](../../arch/x86_64/cpu.asm) restores a task:
+
+1. Load the task's CR3 if it differs from the current one.
+2. `fxrstor64` the floating-point and SSE state.
+3. Pop the general registers from the saved frame.
+4. `iretq`, which restores RIP, CS, RFLAGS, RSP and SS and returns to ring 3.
+
+Floating-point state is saved and restored eagerly on every entry and exit. AVX and other extended state are not supported yet (the [processor requirements](../design/hardware-profiles.md#processor-and-platform-requirements) specify XSAVE).
+
+## 5.6 Traps and interrupts
+
+Every vector stub pushes a normalized error code and the vector number, then jumps to `trap_entry`:
+
+1. **Idle interrupts.** If the vector is a device interrupt (32, 36, 48–52) and the saved privilege level is ring 0, the CPU was halted in `idle`. The stub [clears IF in the saved idle flags](../../arch/x86_64/cpu.asm) before returning the vector in RAX. This keeps a second interrupt from overwriting it. User flags are unchanged.
+2. **Everything else.** Push the general registers, align the stack, `fxsave64` and call [`trap`](../../kernel/task.odin) with pointers to both.
+
+`trap` then:
+
+| Condition | Action |
+|---|---|
+| Exception in ring 0 | Print `kernel exception vector=… rip=… error=… cr2=…` and halt. A kernel bug is fatal. |
+| Vector 32, 36 or 48–52 from ring 3 | Save the task's state, service the interrupt and dispatch. Device interrupts rotate. Timer interrupts recheck budgets and deadlines. |
+| Vector 128 (`int 0x80`) | Save the state, run the system call, put the result in RAX and dispatch. |
+| Any other vector from ring 3 | A **fault**: finish the task with a fault completion. |
+
+Servicing an interrupt:
+
+- **Device (48–52):** mark the device's interrupt pending and acknowledge the local APIC. The owning driver observes it with WAIT_ANY.
+- **Timer (32)** advances the PIT clock on PC or acknowledges the fired one-shot alarm on Q35. The scheduler checks the elapsed clock before waking any task.
+- **COM1 (36):** mark the serial interrupt pending. IRQ4 is masked at the PIC from boot until the console first calls REARM_SERIAL. The console clears the pending flag with the same call and controls further interrupts through the UART's own interrupt-enable register while it drains the device.
+- PIC interrupts are acknowledged with an end-of-interrupt to the master PIC.
+
+## 5.7 System call entry
+
+The user stub [`invoke`](../../arch/x86_64/syscall.asm) moves the call number to RAX and up to four arguments to RDI, RSI, RDX and RCX, then executes `int 0x80`. The kernel reads those registers from the saved frame, runs the call and writes the signed result back to RAX. All other registers are restored as they were. See [System call reference](07-system-call-reference.md).
+
+## 5.8 Readiness and timeouts
+
+WAIT_ANY stores the watch set and one due time for a parked task. Relative waits count global 10 ms boundaries. SLEEP_TICK wakes on the next boundary. Zero milliseconds polls and −1 waits indefinitely. An absolute wait compares a nonnegative deadline against MONOTONIC_NS, even when the deadline is zero.
+
+On Q35 the timestamp counter measures elapsed time while the APIC timer is stopped. Dispatch rechecks the earliest pending deadline and the selected task’s remaining CPU time. An early alarm alone cannot advance a sleeper. The PC fallback uses PIT ticks for both timekeeping and preemption.
+
+### Accepted timing changes for M2
+
+[ADR 045](../design/decisions.md#045--wait-for-events-until-an-absolute-deadline) adds absolute monotonic deadlines with independent readiness and expiry reporting. [ADR 046](../design/decisions.md#046--arm-the-timer-for-the-earliest-required-wakeup) selects a one-shot timer for the earliest required wakeup. An early interrupt must preserve the running task’s unused quantum and leave unrelated tick sleepers alone.
+
+[ADR 047](../design/decisions.md#047--allow-one-early-rotation-per-quantum) allows one early rotation per running task’s quantum when a deadline wakes another task. A worker interrupted after 3 ms keeps 7 ms and resumes with its opportunity already used. Further expirations still wake waiters. Normal round-robin order determines who runs next.
+
+[ADR 048](../design/decisions.md#048--preserve-the-cpu-allowance-across-blocking) keeps both the balance and the flag across sleep, input waits and service calls. On PC an editor that has used 9 ms and its early rotation resumes with 1 ms and the flag still set, however long the reply took. The service uses its own allowance. After exhaustion the editor gets 10 ms and a fresh opportunity on its next ordinary turn.
+
+[ADR 049](../design/decisions.md#049--charge-system-calls-to-the-calling-task) charges the task for user execution and its direct system calls, including rejected requests and the work of blocking. Time in hardware interrupt handlers, scheduler scans and idle is excluded. A call that exhausts the allowance finishes safely before ordinary rotation. For example, 6 ms of user code plus 2 ms of system calls leave 2 ms even if a device handler takes another millisecond.
+
+The [ABI 16 checks](../../kernel/events_test.odin) cover the clock, deadlines and [per-endpoint closure](06-capabilities-and-ipc.md#69-readiness-and-waiting). The [two-worker trace](../../tools/test_contention.py) distinguishes a deadline becoming due, the scheduler observing it and the task getting CPU time. An editor can then compare those times with the delay before its ordinary read returns. Rendering can take longer still when each display call blocks.
+
+## 5.9 Faults
+
+A CPU exception in ring 3 ends the task. The kernel records a fault completion:
+
+| Field | Value |
+|---|---|
+| `kind` | `Faulted` |
+| `fault.vector` | The exception vector, for example 14 for a page fault or 3 for a breakpoint |
+| `fault.error_code` | The CPU error code, zero if the vector has none |
+| `fault.instruction_pointer` | The faulting RIP |
+| `fault.address` | CR2, **only** for page faults. Other vectors leave zero, because CR2 could still describe another task's fault. |
+
+For an essential task the kernel also prints `user exception vector=… rip=… error=…` (and `cr2=` for page faults) before halting.
+
+## 5.10 Exit and reclamation
+
+EXIT and faults go through `finish`. [TERMINATE](../code/abi.md#managed-commands) checks a separate grant and refuses essential tasks and self-termination. It joins the same `retire_task` path with the caller’s page tables still active.
+
+1. If the task is essential, print `essential service failed: LABEL` and halt.
+2. On local exit switch to the kernel page tables. In both cases detach any device the task owned. disable bus mastering and memory decoding, disable its interrupt and clear ownership.
+3. Destroy the address space (see [Memory](04-memory.md#48-building-and-tearing-down-an-address-space)).
+4. Close every capability the task held. Closing control or wait handles of children follows the normal [close rules](06-capabilities-and-ipc.md#68-closing-handles).
+5. Mark the task Exited with its completion and notify peers:
+   - A task blocked in **WAIT** on it receives the completion record and wakes with 0.
+   - A task blocked in **CALL** to it wakes with CLOSED.
+   - A server that accepted a call from it must still reply once. REPLY returns ABANDONED and leaves the transfer with the server.
+   - Every endpoint and task access grant targeting it becomes **Closed**.
+6. If any task still holds a control or wait handle for it, keep the record for later collection. Otherwise free the slot immediately.
+
+### Completion records
+
+An admitted WAIT consumes a one-use wait handle and returns a status separately from the child’s result.
+
+| Outcome | WAIT returns | Record at `BUFFER + 4048` |
+|---|---|---|
+| The child called EXIT(code) | 0 | `Exited` with the exact signed 64-bit code |
+| The child faulted | 0 | `Faulted` with vector, error code, RIP and page-fault address |
+| A holder of TERMINATE stopped the child | 0 | `Terminated` with remaining fields zero |
+| [Circular wait](../design/decisions.md#058--reject-the-operation-that-would-close-a-circular-wait) | DEADLOCK, handle retained | Zeroed record of kind `None` |
+| Wrong, closed or already consumed handle | DENIED | Zeroed record of kind `None` |
+
+If the child has already exited, WAIT returns immediately and frees its record. Otherwise, once admitted, the caller blocks in Waiting. Closing a wait handle abandons the result and leaves a running child running. If the holder of a wait or control handle exits, the child continues independently. There is no separate reaper process.
+
+### Essential tasks
+
+Init is always essential. On a serial boot init also starts the console as essential. The graphical boot has no console, so only init is essential there. MAKE_WAIT refuses essential targets because their completion can never be observed.
+
+Only a holder of the [termination right](../design/decisions.md#063--limit-process-control-to-authorized-commands) can stop an ordinary task. A wait handle alone allows collection only.
+
+## 5.11 Limits
+
+| Resource | Limit |
+|---|---|
+| Tasks, including init | 32 |
+| Threads per task | 1 |
+| Capability slots per task | 32, of which slot 0 is unused and slot 1 is the task's own receive capability |
+| CPUs | 1 |
+| Quantum | PC 10 ms, Q35 375 µs |
+| Stack | 64 KiB |

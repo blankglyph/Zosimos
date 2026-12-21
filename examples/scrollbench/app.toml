@@ -1,0 +1,4 @@
+id = "6dcf3171-dd07-4dd2-a5f0-97c3332065fc"
+command = "scrollbench"
+abi = 22
+capabilities = ["os.output"]

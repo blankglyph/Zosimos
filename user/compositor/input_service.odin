@@ -1,0 +1,288 @@
+package compositor
+
+import "os:abi"
+import "os:protocol"
+
+// One keyboard stream, with a separate queue and status for each reader.
+// While unfocused, keep using the last keymap to recognize shortcuts.
+Input_Group :: struct {
+	targets: []Input_Service,
+	selected: int,
+	desktop, scene: int,
+}
+
+// Only the scene can select a route. Leave the old target inactive even
+// if the device fails to establish a new generation.
+select_input :: proc "contextless" (g: ^Input_Group, target: int, generation: u64, retry := false) -> bool {
+	if target < 0 || target > len(g.targets) || retry && target == 0 { return false }
+	old := &g.targets[g.selected]
+	cancel_input(old)
+	old.focused, old.action, old.retry = false, .None, .None
+	if generation <= old.generation { return false }
+	if target > 0 && target-1 != g.selected {
+		old.reactivate = false
+		g.selected = target-1
+		g.targets[g.selected].keys.caps = old.keys.caps
+	}
+	next := &g.targets[g.selected]
+	if !bind_input(next, generation, target != 0) { return false }
+	if retry {
+		next.active = false
+		next.retry = .Retry_First if target == 1 else .Retry_Second
+		return true
+	}
+	// A replacement reader in a background terminal has not received a
+	// deliberate reactivation. Signal its interruption on first selection.
+	if target != 0 && next.lost && !next.paused { next.action = .Input_Lost }
+	return true
+}
+
+// Match the complete kernel-checked method before decoding the payload.
+input_method :: proc "contextless" (g: ^Input_Group, op: u64) -> (^Input_Service, u64) {
+	for &s, i in g.targets {
+		route := protocol.input_route(i)
+		switch op {
+		case route.read:   return &s, protocol.INPUT_READ
+		case route.status: return &s, protocol.INPUT_STATUS
+		case route.target: return &s, protocol.INPUT_TARGET
+		}
+	}
+	return nil, 0
+}
+
+REPEAT_DELAY_NS :: 450_000_000
+REPEAT_PERIOD_NS :: 40_000_000
+
+// This gesture belongs to the desktop, never to either reader's keymap.
+// A fresh ] press while switching can supersede a slow presentation.
+Focus_Cycle :: struct {
+	left, right, bracket, alt, alt_gr: bool,
+	pending: int,
+}
+
+cycle_key :: proc "contextless" (c: ^Focus_Cycle, key: protocol.Key) {
+	if !(c.left || c.right) || key.value > 1 { return }
+	down := key.value == 1
+	switch key.code {
+	case 29: c.left = down
+	case 97: c.right = down
+	case 56: c.alt = down
+	case 100: c.alt_gr = down
+	case 27:
+		if down && !c.bracket && !c.alt && !c.alt_gr && c.pending < protocol.KEY_RING {
+			c.pending += 1
+		}
+		c.bracket = down
+	}
+}
+
+Input_Service :: struct {
+	keys: Keymap,
+	cycle: Focus_Cycle,
+	generation: u64,
+	focused, paused, active, lost, changed, reactivate, cancel: bool,
+	action, retry: protocol.Shortcut,
+	fresh: u8,
+	bytes: [64]u8,
+	head, count: int,
+	repeating: u16,
+	due: int,
+}
+
+// Only an uninterrupted scene can continue a Ctrl+] gesture. Reconcile
+// releases and further taps at the exact reset boundary. Never translate
+// the old batch as text or apply a shortcut to the incoming application.
+finish_focus_reset :: proc "contextless" (g: ^Input_Group, target: int, generation: u64,
+                                         retry: bool, m: ^abi.Message) -> bool {
+	old := &g.targets[g.selected]
+	cycle := old.cycle
+	if m.length != 0 {
+		batch: protocol.Key_Batch
+		n := protocol.decode_keys(m, true, &batch)
+		if n == 0 || batch.generation != old.generation { return false }
+		for key in batch.keys[:n] { cycle_key(&cycle, key) }
+	}
+	if !select_input(g, target, generation, retry) { return false }
+	next := &g.targets[g.selected]
+	if next.action != .Input_Lost {
+		next.cycle = cycle
+		if cycle.pending > 0 { next.active = false }
+	}
+	return true
+}
+
+next_shortcut :: proc "contextless" (s: ^Input_Service) -> protocol.Shortcut {
+	if s.action != .None {
+		action := s.action
+		s.action = .None
+		return action
+	}
+	if s.cycle.pending == 0 { return .None }
+	s.cycle.pending -= 1
+	return .Toggle_Focus
+}
+
+// The single service loop observes and acknowledges the same snapshot.
+// No later acknowledgement from the client can erase a newer change.
+observe_input :: proc "contextless" (s: ^Input_Service) -> protocol.Input_Status {
+	status := protocol.Input_Status{s.generation, u32(s.active), u32(s.lost), u32(s.cancel)}
+	s.changed, s.cancel = false, false
+	return status
+}
+
+drop_text :: proc "contextless" (s: ^Input_Service) {
+	s.keys.held = {}
+	s.cycle = {}
+	s.head, s.count, s.repeating, s.due = 0, 0, 0, 0
+}
+
+// The same reader is continuing. Preserve cancellation, pending desktop
+// actions, focus and loss state. Only typing belongs to the old interval.
+refresh_target :: proc "contextless" (s: ^Input_Service, generation: u64) -> bool {
+	if !s.active || generation <= s.generation { return false }
+	drop_text(s)
+	s.generation, s.changed = generation, true
+	return true
+}
+
+cancel_input :: proc "contextless" (s: ^Input_Service) {
+	drop_text(s)
+	s.active, s.changed, s.cancel = false, true, false
+}
+
+bind_input :: proc "contextless" (s: ^Input_Service, generation: u64, active: bool) -> bool {
+	cancel_input(s)
+	if generation <= s.generation { return false }
+	s.generation = generation
+	s.focused = active
+	s.action = .None
+	if active && s.reactivate && !s.paused { s.lost = false }
+	s.reactivate = false
+	s.active = s.focused && !s.paused && !s.lost
+	return true
+}
+
+// Only the scene can change focus. A foreground handoff invalidates the
+// old stream independently, even when focus and the next reader coincide.
+pause_target :: proc "contextless" (s: ^Input_Service) {
+	cancel_input(s)
+	s.paused, s.reactivate = true, false
+	s.action = .None
+}
+
+start_target :: proc "contextless" (s: ^Input_Service, generation: u64, recover: bool) -> bool {
+	pause_target(s)
+	if generation <= s.generation { return false }
+	s.generation = generation
+	s.paused = false
+	s.lost = s.lost || recover
+	if s.lost { s.action = .Input_Lost }
+	s.active = s.focused && !s.lost
+	return true
+}
+
+queue_input :: proc "contextless" (s: ^Input_Service, key: u8, repeat: bool) {
+	// Leave headroom for physical taps. A lost intentional action cancels
+	// pending Enter as well as repeats and requires deliberate refocus.
+	if repeat && s.count >= len(s.bytes)/2 { return }
+	if s.count == len(s.bytes) {
+		cancel_input(s)
+		s.lost = true
+		s.action = .Input_Lost
+		return
+	}
+	s.bytes[(s.head+s.count)%len(s.bytes)] = key
+	s.count += 1
+}
+
+read_input :: proc "contextless" (s: ^Input_Service, generation: u64) -> int {
+	if !s.active || generation != s.generation { return abi.DENIED }
+	if s.count == 0 { return abi.WOULD_BLOCK }
+	key := s.bytes[s.head]
+	s.head = (s.head+1)%len(s.bytes)
+	s.count -= 1
+	return int(key)
+}
+
+// Validate the complete reply before applying even its first key. The
+// generation belongs to the driver snapshot, including any prefetched key.
+input_reports :: proc "contextless" (s: ^Input_Service, m: ^abi.Message, expired: bool, now: int) -> bool {
+	batch: protocol.Key_Batch
+	n := protocol.decode_keys(m, expired, &batch)
+	if n == 0 { return false }
+	for key in batch.keys[:n] { input_key(s, {batch.generation, key}, now) }
+	return true
+}
+
+input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report, now: int) {
+	event := report.key
+	if report.generation != s.generation || event.value > 1 { return }
+	if s.cycle.left || s.cycle.right {
+		cycle_key(&s.cycle, event)
+		if s.cycle.pending > 0 && s.active {
+			s.active, s.changed = false, true
+		}
+		return
+	}
+	if s.cycle.pending > 0 { return }
+	key := translate(&s.keys, event)
+	if event.value == 0 && s.repeating == event.code { s.due, s.repeating = 0, 0 }
+	if key == 0 || s.action != .None { return }
+	// The desktop arms a numbered shortcut only after its loss panel
+	// is visible. Never deliver these private codes as application bytes.
+	if key == 0xf1 || key == 0xf2 {
+		if s.fresh & (1<<uint(key-0xf1)) == 0 { return }
+		cancel_input(s)
+		s.action = .Fresh_First if key == 0xf1 else .Fresh_Second
+		return
+	}
+	// Keep navigation available even after a shell exhausts its retries.
+	if key == 0x1d || key == 0x14 || key == 0x0e || key == 0x17 {
+		left, right := s.keys.held[29], s.keys.held[97]
+		cancel_input(s)
+		s.reactivate = s.lost && key == 0x1d
+		switch key {
+		case 0x1d:
+			s.action = .Toggle_Focus
+			s.cycle = {left=left, right=right, bracket=true}
+		case 0x14: s.action = .Replace_View
+		case 0x0e: s.action = .Open_Terminal
+		case 0x17: s.action = .Close_Window
+		}
+		return
+	}
+	// A stopped shell has no reader. The scene installed this one-shot
+	// action after drawing its own header and resetting the device.
+	if s.retry != .None {
+		if s.focused && key == protocol.KEY_CTRL_R {
+			s.action, s.retry = s.retry, .None
+			cancel_input(s)
+		}
+		return
+	}
+	// The foreground command may never read. Keep Ctrl+C available
+	// even when the terminal and keyboard byte queues are full.
+	if key == 0x03 {
+		if !s.focused || s.lost { return }
+		s.cancel, s.changed = true, true
+		s.repeating, s.due = 0, 0
+		return
+	}
+	if s.paused || !s.active { return }
+	queue_input(s, key, false)
+	// Only the latest repeatable press owns the timer. Control chords,
+	// Enter and Tab act once per press.
+	s.repeating, s.due = 0, 0
+	if s.active && !s.keys.held[29] && !s.keys.held[97] && key != 13 && key != protocol.KEY_TAB && now <= max(int)-REPEAT_DELAY_NS {
+		s.repeating, s.due = event.code, now+REPEAT_DELAY_NS
+	}
+}
+
+repeat_input :: proc "contextless" (s: ^Input_Service, now: int) {
+	if !s.active || s.due == 0 || now < s.due { return }
+	// Keep the original cadence, skipping missed intervals after a stall.
+	delta := REPEAT_PERIOD_NS - (now-s.due)%REPEAT_PERIOD_NS
+	s.due = now+delta if now <= max(int)-delta else 0
+	key := translate(&s.keys, {s.repeating, 2})
+	if key != 0 { queue_input(s, key, true) }
+}

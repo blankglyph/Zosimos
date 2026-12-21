@@ -1,0 +1,81 @@
+# 18 · Sandboxing and app isolation
+
+[Design by topic](../README.md) › [D · Security and isolation](README.md) · Previous: [17 · Access control](17-access-control.md) · Next: [19 · Exploit mitigations](19-exploit-mitigations.md)
+
+**Status: Partial.** Ordinary applications have private address spaces and explicit grants. Per-application profiles and a user-facing permission model are design only.
+
+## Overview
+
+A sandbox limits what a program can do even if it is malicious or compromised. In Zosimos, plain `rt.launch` passes no external endpoints. The launcher chooses which resources to share for a particular job.
+
+## How it works
+
+**Memory.** [Page tables](../a-kernel-core/06-memory-management.md) isolate ordinary applications from one another's private memory and the kernel. The prototype still [trusts drivers with DMA access](../../../manual/15-security-model.md#155-known-gaps).
+
+**Grants.** The shell chooses which [startup grants](../../../guides/capabilities.md) to pass. A program can acquire more endpoints later through accepted offers and replies. For example, a granted directory can let it open a document within that directory.
+
+| Program | Examples of grants |
+|---|---|
+| `echo` | One command-scoped output grant |
+| File tool | Output and grants for the operation, such as a listing cursor or a source and destination |
+| Editor | Output, input, a document or a single-name creation grant for a normal edit, and a way to request [Save As](../../decisions.md#071--let-the-shell-authorize-save-as) |
+| `open PATH with app` | One read-only document and output |
+| Installed command | Command output only |
+
+```mermaid
+flowchart TB
+    sh["Shell<br/>holds collections, launcher and output"]
+    sh -->|"output only"| echo["echo"]
+    sh -->|"one document,<br/>keyboard, line"| ed["Editor"]
+    sh -->|"one read-only<br/>document, output"| app["open PATH with app"]
+    sh -->|"output only"| inst["Installed command"]
+    sh -.-x|"unavailable to these commands"| rest["Unselected folders,<br/>the launcher, the other terminal"]
+```
+
+**Isolating risky parsing.** Installing a package means parsing untrusted bytes, so that work runs in separate workers with minimal grants, away from the shell and init ([ADR 027](../../decisions.md#027--manage-installations-in-user-space)):
+
+- [`appcheck`](../../../../user/appcheck/main.odin) gets one read-only document and output. It has no directory, input, launch or installation grant.
+- [`appstage`](../../../../user/appstage/main.odin) gets the selected document, one private stage and output.
+- [`appload`](../../../../user/appload/main.odin) selects a build and streams verified pages to init. It gets neither the caller's grants nor the right to start a child.
+
+```mermaid
+flowchart LR
+    doc["Imported package<br/>untrusted bytes"] --> chk["appcheck<br/>read-only document, output"]
+    doc --> stg["appstage<br/>document, one private stage, output"]
+    stg --> seal[("Private seal<br/>on the home volume")]
+    seal --> ld["appload<br/>leases the build, streams pages"]
+    ld --> init["Init<br/>hashes and maps the pages"]
+    init --> cmd["Installed command<br/>output only"]
+```
+
+Each box is a separate process. A parsing bug in any worker is confined to that worker's few grants.
+
+**Faults stay local.** A fault ends only the offending task. Its peers see CLOSED or a structured completion ([ADR 006](../../decisions.md#006--keep-recovery-observable)).
+
+## Design decisions
+
+| Record | Choice |
+|---|---|
+| [ADR 004](../../decisions.md#004--allocate-at-launch-and-take-turns) | Each task has a private address space. |
+| [ADR 016](../../decisions.md#016--delegate-output-at-launch) | A plain launch grants nothing. |
+| [ADR 027 · Package intake](../../decisions.md#local-package-intake) | A package checker runs with one read-only document and output. Checking grants nothing to the packaged application. |
+| [ADR 027 · Execution](../../decisions.md#installed-command-execution) | An installed command receives only command output. Its loader cannot start a child. |
+| [ADR 027 · Private profiles](../../decisions.md#5--private-profiles) | Bind a restricted resolver to each installation for `@settings`, `@data`, `@cache` and `@temporary`. |
+| [ADR 067](../../decisions.md#067--bind-declared-actions-to-caller-selected-resources) | Match a declared action to the selected build before launch. Never silently expand a grant. |
+| [Project policy](../../decisions.md#project-policy) | Keep any future foreign-OS support in optional, isolated environments. |
+
+## Missing and open
+
+- **Profiles.** Per-application private data folders are design only.
+- **Requested capabilities.** Package format v1 can request only command output.
+- **Permission interface.** No way for a user to review or change what an application may access.
+- **Quotas.** A program can consume ordinary task slots and frames ([25 · Resource limits](../e-programs/25-resource-limits-and-accounting.md)).
+
+## Related topics
+
+[17 · Access control](17-access-control.md) · [24 · Application platform](../e-programs/24-application-platform.md) · [34 · Software installation and updates](../g-lifecycle/34-software-installation-and-updates.md) · [37 · Virtualization and compatibility](../g-lifecycle/37-virtualization-and-compatibility.md)
+
+## Where to look
+
+- **Source.** [`user/appcheck/`](../../../../user/appcheck/), [`user/appstage/`](../../../../user/appstage/), [`user/appload/`](../../../../user/appload/), [`user/shell/namespace.odin`](../../../../user/shell/namespace.odin).
+- **Manual.** [How authority flows](../../../manual/15-security-model.md#154-how-authority-flows), [Local applications guide](../../../guides/local-applications.md).

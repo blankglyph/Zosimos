@@ -1,0 +1,33 @@
+# Cross-cutting qualities
+
+[Design by topic](README.md) · Previous: [38 · Portability](g-lifecycle/38-portability.md)
+
+These qualities are not features. They are the criteria every topic is judged by. The [design priorities](../decisions.md#design-priorities) set their order: end-user experience first, within the required guarantees of correctness, isolation, security and data integrity.
+
+The priorities work like a funnel applied to each design choice:
+
+```mermaid
+flowchart TD
+    a["Candidate designs"] --> g{"Does it break a required guarantee:<br/>correctness, isolation,<br/>security or data integrity?"}
+    g -->|yes| x["Reject it"]
+    g -->|no| u["Compare end-user experience:<br/>can people finish the task,<br/>stay in control, recover their work?"]
+    u --> p["Weigh performance and resource use<br/>early, with measurements<br/>where they could change the choice"]
+    p --> c["Check who bears the cost:<br/>users, administrators,<br/>app developers, maintainers"]
+    c --> s{"Outcomes and lasting<br/>costs comparable?"}
+    s -->|yes| simple["Prefer the simpler design"]
+    s -->|no| best["Choose the better outcome"]
+```
+
+| Quality | Rule | Evidence today | Gaps |
+|---|---|---|---|
+| **End-user experience** | The primary objective. Can people complete the task, stay in control and recover their work? ([design priorities](../decisions.md#design-priorities)) | The graphical workflow reaches two terminals, durable editing and local installation in QEMU ([manual 18.2](../../manual/18-roadmap-and-limits.md#182-system-behavior)). | The 16-step [acceptance test](../../manual/18-roadmap-and-limits.md#185-acceptance-test) has not passed end to end. Reboot and shutdown from the guest are missing. |
+| **Correctness and isolation** | Never simplify away an isolation check ([project policy](../decisions.md#project-policy)). Derive required guarantees from intended behavior and supported failures. | Kernel and service [isolation tests](../../manual/15-security-model.md#156-isolation-tests) and the [guest harness](../../manual/16-testing.md#163-the-guest-test-harness). | No IOMMU, so DMA-capable drivers are trusted ([topic 11](b-hardware/11-dma-and-iommu.md)). |
+| **Security** | No ambient authority. Least authority at launch. Revocable delegation ([security goals](../../manual/15-security-model.md#151-goals)). | Capability enforcement ([topic 17](d-security/17-access-control.md)). | No users, authenticated boot, SMEP or SMAP ([known gaps](../../manual/15-security-model.md#155-known-gaps)). |
+| **Data integrity** | Acknowledged durable work survives the supported failure model. Uncertain outcomes stay distinct from failures ([ADR 025](../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings), [ADR 074](../decisions.md#074--recover-the-latest-committed-metadata)). | [Storage scenarios](../../manual/16-testing.md#164-storage-scenarios) cover interrupted saves, lost replies and damaged metadata. | No backup or restore. Guest shutdown flushing is untested. |
+| **Responsiveness** | A stalled peer must not stall unrelated work ([ADR 037](../decisions.md#037--keep-init-minimal-and-responsive), [ADR 052](../decisions.md#052--combine-synchronous-calls-with-waitable-operations)). | Stalled readers, stalled renderers and slow saves are tested on the Q35 grid ([ADR 041](../decisions.md#041--keep-controls-responsive-when-input-queues-fill), [ADR 065](../decisions.md#065--keep-window-control-independent-of-renderer-progress), [ADR 072](../decisions.md#072--keep-the-editor-responsive-during-publication)). | Synchronous calls have no timeout. Init's boot probes can still block. |
+| **Performance** | Look for avoidable work on common paths, under load and at idle. Measure where performance could change a choice and keep predictions separate from observations ([design priorities](../decisions.md#design-priorities)). | The [contention test](../../../tools/test_contention.py) measures focus changes and timer activity under load. `make bench` times verified Q35 commands with [`tools/bench.py`](../../../tools/bench.py). Selective redraw is checked against full redraw ([ADR 036](../decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions)). | No measurements on multiple CPUs or physical hardware. |
+| **Resource use** | Bound every table and queue. Reserve capacity for recovery. Avoid waking an idle CPU ([ADR 004](../decisions.md#004--allocate-at-launch-and-take-turns), [ADR 046](../decisions.md#046--arm-the-timer-for-the-earliest-required-wakeup), [ADR 056](../decisions.md#056--reserve-recovery-capacity-for-each-supervised-role)). | [Fixed limits](../../manual/18-roadmap-and-limits.md#184-fixed-limits) and role reservations. | The idle and installation size goals in the [hardware profiles](../hardware-profiles.md#implications-for-implementation) are proposals awaiting a documented workload. |
+| **Application developer experience** | Compare what a developer must write, understand, test and debug for the same task ([application developer experience](../decisions.md#application-developer-experience)). Most decision records include an application impact paragraph. | An independent package builds and installs without rebuilding the boot image ([local applications](../../guides/local-applications.md)). | No heap, graphical toolkit or stable ABI ([topic 23](e-programs/23-system-libraries-and-abi.md), [topic 24](e-programs/24-application-platform.md)). |
+| **Who bears the cost** | A simpler design can shift work to users, administrators, application developers, maintainers or driver authors ([design priorities](../decisions.md#design-priorities)). | Recorded per decision. | No administrator tooling exists yet ([topic 33](g-lifecycle/33-configuration-and-settings.md)). |
+| **Maintainability** | Weigh how a design affects debugging, testing future changes and recovery over its lifetime ([design priorities](../decisions.md#design-priorities)). | Host tests for pure logic and QEMU transcripts for whole-system behavior ([Testing](../../manual/16-testing.md)). | No system log or on-device debugger ([topic 35](g-lifecycle/35-logging-tracing-and-debugging.md)). |
+| **Compatibility** | No backward compatibility commitment during experimentation. Version contracts and reject incompatible participants ([project policy](../decisions.md#project-policy)). | The native ABI and service protocols carry version numbers. Changed contracts are rebuilt together ([ABI migration](../../guides/abi-migration.md)). | Foreign-application support is undecided ([topic 37](g-lifecycle/37-virtualization-and-compatibility.md)). |

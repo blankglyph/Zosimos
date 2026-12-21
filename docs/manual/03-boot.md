@@ -1,0 +1,192 @@
+# 3 · Boot
+
+This chapter follows the machine from the firmware to the first instruction of `init`. Two components run before any user program: the UEFI loader, which still has firmware services, and the kernel, which owns the machine after `ExitBootServices`.
+
+```mermaid
+sequenceDiagram
+    participant FW as OVMF firmware
+    participant L as Loader (BOOTX64.EFI)
+    participant K as Kernel
+    participant I as init (ring 3)
+    FW->>L: efi_main(image handle, system table)
+    L->>FW: open boot volume, allocate memory
+    L->>FW: read KERNEL.ELF, BOOT.TAR, BOOT.CRC
+    L->>L: validate kernel and init ELF, check CRC32
+    L->>L: copy kernel segments to 64 MiB
+    L->>FW: query GOP mode, final memory map
+    L->>L: read ACPI tables (MCFG, FADT, MADT)
+    L->>FW: ExitBootServices(map key)
+    L->>K: jump to kernel entry, RDI = Boot record
+    K->>K: CPU tables, memory, init address space, timers
+    K->>I: iretq into user_main
+```
+
+## 3.1 Responsibilities
+
+| Stage | Parses | Trusts | Hands over |
+|---|---|---|---|
+| Firmware | The FAT volume | Itself | The loader image, boot services, configuration tables |
+| [Loader](../../loader/main.odin) | ELF headers of the kernel and `init`, the ustar index, ACPI tables, the GOP mode | Firmware and boot media | A versioned [`Boot`](../../shared/abi/abi.odin) record with page recipes, never firmware pointers |
+| [Kernel](../../kernel/main.odin) | Only the `Boot` record and the UEFI memory map | The loader | A running `init` task with read-only access to the bundle |
+| [Init](../../user/init/main.odin) | The `apps` index and every later ELF image | The bundle contents | Everything else |
+
+The kernel never parses ELF or tar. The loader turns `init` into a list of validated segment descriptions. Init loads all later programs itself and hands the kernel one page at a time.
+
+## 3.2 The UEFI loader
+
+[`efi_main`](../../loader/main.odin) runs with firmware boot services available. Every failure prints `loader: REASON` on COM1 and returns an error to the firmware.
+
+1. **Print `Zosimos loader`** by writing bytes directly to port `0x3f8`.
+2. **Require NX.** CPUID leaf `0x80000001` must report the execute-disable bit. Otherwise: `NX required`.
+3. **Open the boot volume.** The Loaded Image protocol identifies the device the loader came from. Its Simple File System protocol opens the root directory. Otherwise: `cannot open boot volume`.
+4. **Reserve memory.**
+   - 8 MiB at exactly `0x04000000` for the kernel (AllocateAddress, EfiLoaderData). Otherwise: `kernel address unavailable`.
+   - Below 256 MiB (AllocateMaxAddress): 4 MiB to read the kernel file, 4 MiB for the bundle, one page for the `Boot` record and 128 KiB for the memory map. Otherwise: `out of memory`.
+5. **Read and validate the kernel.** `KERNEL.ELF` must fit in 4 MiB. [`read_file`](../../loader/uefi.odin) reads up to the capacity and then tries one more byte to prove it reached the end of the file. The ELF must pass the [acceptance rules](#33-elf-acceptance-rules) with every segment between 64 MiB and 72 MiB. Otherwise: `missing or unreadable kernel` or `invalid kernel ELF`.
+6. **Read and check the bundle.** `BOOT.TAR` (at most 4 MiB) and the 4-byte `BOOT.CRC`. The firmware's CRC32 service must reproduce the stored value. Otherwise: `damaged boot bundle`.
+7. **Validate init.** The [tar reader](#34-boot-bundle-reader) finds the member named `init`. It must pass the ELF rules within the user image window (`0x40000000` up to `0x401ed000`). The resulting segment list is stored in the `Boot` record. Otherwise: `invalid init ELF`.
+8. **Install the kernel.** Copy each kernel segment's file bytes to its address and zero the rest of the segment, which covers BSS.
+9. **Capture the display.** Look up the first Graphics Output Protocol instance and copy its current mode (see [3.6](#36-display-discovery)). The loader never changes the mode.
+10. **Exit the firmware**, up to three attempts. Each attempt fetches the memory map into the reserved buffer, reads ACPI metadata (see [3.7](#37-platform-discovery)) and calls `ExitBootServices` with the map key. A stale key (EFI_INVALID_PARAMETER) triggers another attempt. Any other failure, or three stale keys, prints `firmware handoff failed`.
+11. **Enter the kernel.** The assembly [`enter_kernel`](../../loader/entry.asm) disables interrupts, clears the direction flag, moves the `Boot` pointer from the Win64 argument register RDX to the System V register RDI and jumps to the kernel entry point.
+
+All loader allocations are EfiLoaderData. The kernel treats them as reserved for the whole boot, so the kernel image, the bundle, the memory map and the handoff stay valid.
+
+## 3.3 ELF acceptance rules
+
+The loader and init share one [ELF reader](../../shared/image/image.odin). It accepts only what Zosimos produces:
+
+- 64-bit, little-endian, ELF version 1, type `ET_EXEC`, machine x86-64.
+- Header and program header sizes match the 64-bit layouts. The program header table is 8-byte aligned and lies inside the file.
+- No `PT_DYNAMIC` or `PT_INTERP` segment. There is no dynamic linking.
+- At most **eight** nonempty `PT_LOAD` segments. Empty ones are ignored.
+- Each loaded segment's file range lies inside the file, its memory size is at least its file size, it starts on a 4 KiB page boundary inside the permitted window, and its permissions are exactly **R**, **RW** or **RX**. Writable-and-executable is rejected.
+- Segments do not overlap. Because every segment starts on a fresh page, no page is shared by two segments with different permissions.
+- The entry point lies inside the file-backed bytes of an executable segment.
+
+The result is an `abi.Image`: the entry point and up to eight `{address, source, file_size, memory_size, flags}` recipes.
+
+## 3.4 Boot bundle reader
+
+[`image.find`](../../shared/image/image.odin) reads only the flat archives built by [`bundle.py`](../../tools/bundle.py):
+
+- A key is 1–99 bytes with no NUL and no `/`. The stored name must be NUL-terminated right after the key.
+- Every member must be a regular file (type `0`) with no ustar name prefix and an 11-digit octal size that fits in the archive.
+- Reading stops at the first zero header block.
+- A key that matches **two** members is ambiguous and returns nothing.
+
+## 3.5 The boot handoff
+
+The loader fills one page with an [`abi.Boot`](../../shared/abi/abi.odin) record. The kernel checks `magic` and `version` before reading anything else.
+
+| Field | Meaning |
+|---|---|
+| `magic` | `0x4f44494e4f533031`. Read as ASCII from the high byte, the hex digits spell `ODINOS01`, a remnant of the project's former name. |
+| `version` | `abi.VERSION`, currently **17**. |
+| `memory_map`, `map_size`, `stride` | Physical address, byte length and descriptor stride of the final UEFI memory map. |
+| `bundle`, `bundle_size` | Physical address and length of `BOOT.TAR` in memory. |
+| `kernel`, `init` | Two `Image` records: entry point, segment count and up to eight segment recipes each. `source` addresses point into loader memory. |
+| `local_apic` | The local APIC address from the MADT, or zero. |
+| `ecam` | The PCIe ECAM base for segment 0, bus 0 from MCFG, or zero. Zero means a legacy PC without MCFG. |
+| `pm_timer` | The ACPI PM timer I/O port from the FADT, or zero. |
+| `cpus` | Number of enabled processor-local APIC entries in the MADT. Recorded but not yet used by the kernel. |
+| `display` | An [`abi.Framebuffer`](../../shared/abi/framebuffer.odin): base, byte size, width, height, stride in pixels and format (RGBX = 1, BGRX = 2). All zero when there is no usable linear display. |
+
+## 3.6 Display discovery
+
+[`boot_display`](../../loader/graphics.odin) inspects the current GOP mode without switching it. It accepts only 32-bit linear modes with pixel format 0 (red first, reported as RGBX) or 1 (blue first, BGRX). Bit-mask formats and blit-only modes produce an empty descriptor. The shared [`valid_framebuffer`](../../shared/abi/framebuffer.odin) check requires a nonzero 4-byte-aligned base, no address overflow, nonzero width and height, a stride at least the width, and enough bytes for every pitched row. It avoids multiplying untrusted dimensions.
+
+The kernel rejects a handoff whose descriptor is nonempty but invalid. A valid descriptor is only metadata: the kernel never maps those pixels for anyone until init requests the diagnostic display grant for a specific PCI device (see [Devices](10-devices-and-drivers.md#103-the-boot-display-grant)).
+
+## 3.7 Platform discovery
+
+[`platform`](../../loader/acpi.odin) reads ACPI tables while the firmware mappings are still valid. Every table must lie inside a memory-map region of type ACPI reclaim, ACPI NVS or boot services data, be at most 64 KiB and have a correct checksum.
+
+1. Find the ACPI 2.0 configuration table. Check the `RSD PTR ` signature, both RSDP checksums and the 36-byte length.
+2. Walk the XSDT's 64-bit entries.
+3. **MCFG**: if the first allocation covers segment 0 starting at bus 0, record its ECAM base.
+4. **FACP**: record the PM timer port if it lies between 1 and 65535.
+5. **APIC (MADT)**: record the local APIC address and count enabled processor-local APIC entries. A malformed entry list clears `local_apic`.
+
+## 3.8 Kernel entry
+
+The kernel is linked at 64 MiB. [`_start`](../../arch/x86_64/cpu.asm) disables interrupts, loads a 64 KiB static stack and calls [`kernel_main`](../../kernel/main.odin):
+
+1. Log `Zosimos kernel: firmware exited`.
+2. `setup_cpu` (see [3.9](#39-cpu-setup)).
+3. Validate the handoff: magic, version, and either an empty or a valid display descriptor. Otherwise `PANIC: bad handoff`.
+4. [`memory_init`](../../kernel/memory.odin): build the free-frame stack and the kernel page tables, then switch to them (see [Memory](04-memory.md)).
+5. Record and log the display descriptor.
+6. [`bootstrap`](../../kernel/task.odin): build `init`.
+7. `init_timer`: program the legacy interrupt controllers and the PIT.
+8. `local_timer`: on Q35, replace the PIT with a calibrated local APIC timer.
+9. Log `Zosimos kernel: starting init` and enter the scheduler.
+
+## 3.9 CPU setup
+
+`setup_cpu` prepares a single processor for ring 3 programs.
+
+**Segments.** A static GDT holds:
+
+| Selector | Descriptor |
+|---|---|
+| `0x08` | 64-bit kernel code |
+| `0x10` | Kernel data |
+| `0x18` (used as `0x1b`) | User data, privilege 3 |
+| `0x20` (used as `0x23`) | 64-bit user code, privilege 3 |
+| `0x28` | 64-bit task state segment |
+
+**Task state segment.** RSP0 points at the top of the 64 KiB kernel stack, so every entry from ring 3 lands there. IST1 points at a separate 16 KiB emergency stack. The I/O permission bitmap offset lies beyond the segment limit, so user code has no direct port access.
+
+**Interrupt table.** All 256 vectors are interrupt gates with privilege 0, so interrupts are masked on entry. Vector 128 (`int 0x80`) is callable from ring 3. The double fault (vector 8) switches to IST1. Each vector has a small stub that pushes a zero error code when the CPU does not supply one, pushes the vector number and jumps to the common [`trap_entry`](05-tasks-scheduling-interrupts.md#56-traps-and-interrupts).
+
+**Control registers.** EFER.NXE enables no-execute pages. CR0.WP makes the kernel honour read-only pages. CR0.MP is set and CR0.EM and CR0.TS are cleared. CR4.OSFXSR and CR4.OSXMMEXCPT enable `fxsave`/`fxrstor` and SSE exceptions. `fninit` resets the x87 unit. SMEP, SMAP, PCID and XSAVE are not enabled yet. The [hardware profiles](../design/hardware-profiles.md#processor-and-platform-requirements) require them for development and production qualification.
+
+## 3.10 Interrupt controllers and timers
+
+The kernel calibrates the clock before preparing init. PC uses 10 ms turns. Q35 uses 375 µs turns and a separate 1 ms limit for a synchronous chain. The legacy tick remains 10 ms.
+
+**PC (PIT).** `init_timer` remaps the two 8259 PICs to vectors 32–39 and 40–47, masks every line except IRQ0, and programs PIT channel 0 with divisor 11,932 (about 100 Hz). Each tick arrives as vector 32.
+
+**Q35 (local APIC).** `local_timer` takes over only when the handoff reports an ECAM base, a PM timer port and the local APIC at `0xfee00000`, and the APIC base MSR shows an enabled xAPIC at that address. It then:
+
+1. Maps the APIC registers uncached at `0x30000000` (supervisor only).
+2. Enables the APIC with spurious vector `0xff`, sets LINT0 to ExtINT so the PIC can still deliver COM1, and selects divide-by-16.
+3. Measures changes in local timer counts and timestamp counter cycles across at least 35,795 PM timer ticks (about 10 ms). Each pair of counter reads sits between two PM readings. Use their midpoint and retry the sample if the gap exceeds 50 µs. This bounds the effect of a pause during calibration. Failed calibration keeps the PIT.
+4. Masks all PIC lines, including IRQ0, and configures the APIC timer in one-shot mode on vector 32.
+
+The scheduler arms the timer for the earliest required wakeup or remaining quantum. It can reuse a suitable alarm. During indefinite idle it disarms the local timer while the timestamp counter keeps advancing. The PIT on PC keeps ticking.
+
+| Vector | Source |
+|---|---|
+| 0–31 | CPU exceptions |
+| 32 | Scheduler tick: PIT IRQ0 or local APIC timer |
+| 36 | COM1 (IRQ4) through the PIC, unmasked once the console first calls REARM_SERIAL |
+| 48–52 | MSI or MSI-X from storage, keyboard and paired GPU slots (Q35 only) |
+| 128 | System call (`int 0x80`) |
+
+## 3.11 The first task
+
+[`bootstrap`](../../kernel/task.odin) builds task slot 0:
+
+1. Create an address space with the extra page tables that map the bundle read-only at `0x50000000`.
+2. Map each `init` segment from the loader's recipes into fresh zeroed frames, copying file bytes.
+3. Install three bootstrap capabilities: `FACTORY` (slot 2) to create tasks, `PORT` (slot 3) to delegate COM1 access and its interrupt, and `FRAME_STATS` (slot 4) to read the free-frame count. Slot 1 is every task's own receive capability.
+4. Prepare a startup record with the bundle size and the label `init`. A nonzero `bundle_size` is how the runtime recognizes init, which has no launch message.
+5. Mark init **essential**: if it exits or faults, the kernel prints `essential service failed: init` and halts.
+
+The scheduler then resumes init in ring 3 with interrupts enabled. Init's view of the world is described in [Init and supervision](09-init-and-supervision.md).
+
+## 3.12 Boot failures at a glance
+
+| Symptom on COM1 | Cause |
+|---|---|
+| `loader: NX required` | CPU without execute-disable. The PC profile adds `+nx` to `qemu64`. |
+| `loader: missing or unreadable kernel` | `KERNEL.ELF` absent, unreadable or larger than 4 MiB. |
+| `loader: damaged boot bundle` | `BOOT.TAR` missing, larger than 4 MiB, or CRC mismatch. |
+| `loader: invalid init ELF` | No `init` member, or it violates the ELF rules. |
+| `loader: firmware handoff failed` | The memory map changed three times or `ExitBootServices` failed. |
+| `PANIC: bad handoff` | Loader and kernel built from different ABI versions. Rebuild with `make -B image`. |
+| `PANIC: invalid memory map or bundle size` | Malformed memory map or bundle over 4 MiB. |
+| `PANIC: insufficient boot memory` | Too few free frames below 256 MiB to build kernel tables. |
+| `essential service failed: init` | Init exited, for example because the `apps` index is missing or invalid. |

@@ -1,0 +1,131 @@
+# Get started with the Zosimos graphical terminal
+
+Zosimos runs in a QEMU window on Linux. Use a scratch workspace and a new folder for the walkthrough. A reset can lose unsaved work and the experimental disk format can change. Choose either starting method below.
+
+## Choose an execution profile
+
+| Profile | From the extracted kit | From source |
+|---|---|---|
+| KVM with the host CPU model (default) | `python3 run.py` | `make run-mvp` |
+| TCG with the max CPU model | `python3 run.py --accel tcg` | `make run-mvp ACCEL=tcg` |
+
+KVM needs an x86-64 Linux host with hardware virtualization, QEMU KVM support and access to `/dev/kvm`. If KVM is unavailable the launcher stops. Choose TCG explicitly for software emulation. The same guest image and data disk work in both profiles. Shut down the guest before switching. Look for the profile in the launch terminal and QEMU window title.
+
+KVM is the target for 60 Hz qualification. TCG is for functional use and regression testing. The default kit uses Bochs and may visibly redraw in stages. The optional paired display candidate uses Virtio-GPU 2D. Neither display has passed the physical 60 Hz check.
+
+## Try the paired display candidate
+
+Use `make run-mvp-paired` from source or extract `zosimos-mvp-paired.zip` into a new directory and run `python3 run.py`. Use the same TCG option as above if needed. You need QEMU with GTK and room for an unscaled 1920 × 1080 window. The launcher sets host GL off. The guest builds each image off screen before switching to it.
+
+The candidate uses `.zosimos-mvp-paired/` from source. Set `MVP_PAIRED_FOLDER` for another empty workspace. To build a fresh candidate archive, run `make mvp-paired-image`. The result is `build/zosimos-mvp-paired.zip`. Keep each profile in its own directory and leave the display entry in `mounts.json` intact. To return to Bochs, use `make run-mvp` or reopen your original kit. The two workspaces have independent files.
+
+## Start from the image kit
+
+Use a Linux desktop with Python 3.11 or later, `qemu-system-x86_64` with a graphical display backend and combined x64 OVMF firmware. A split CODE/VARS pair alone will not work with this launcher. From the directory containing the ZIP, extract into a new folder you can write to.
+
+```sh
+kit=$(mktemp -d "$HOME/zosimos-kit.XXXXXX") &&
+python3 -m zipfile -e zosimos-mvp.zip "$kit" &&
+cd "$kit" && python3 run.py
+```
+
+If firmware detection fails, point `OVMF` at the combined file, for example `OVMF=/usr/share/edk2/x64/OVMF.4m.fd python3 run.py`. The same override works with Make. Keep `boot.img`, `volume-0.img` and `mounts.json` together. The read-only boot image identifies its writable data disk. Run `python3 run.py` in the same directory again to keep your work. Extract the ZIP into a different empty directory for a fresh start. Never extract over a workspace you want to keep.
+
+## Start from source
+
+In addition to the VM tools above, install GNU Make, Odin, NASM, LLVM LLD (`ld.lld` and `lld-link`) and mtools (`mformat`, `mmd`, `mcopy`). Odin also needs a working host C toolchain with Clang, `ld` and development libraries to link the package checker. The reference environment uses Odin `dev-2026-12:709b1cf51` and QEMU 11.1.3. From the repository root run
+
+```sh
+make run-mvp
+```
+
+The first launch builds the OS and example separately and creates `.zosimos-mvp/`. Subsequent launches preserve the volume and its Downloads folder. This workspace survives `make clean`. For a **fresh workspace** without changing your usual one, run
+
+```sh
+work=$(mktemp -d "$HOME/zosimos-work.XXXXXX") &&
+printf 'Workspace saved in %s\n' "$work" &&
+make run-mvp MVP_FOLDER="$work"
+```
+
+Use the printed path as `MVP_FOLDER` to return. Only run one VM per workspace. To build a fresh kit, run `make mvp-image`. The archive in `build/zosimos-mvp.zip` includes a new volume with the example package. Your workspace stays private.
+
+## Edit and save
+
+Type in the **QEMU window**. Wait for `zosimos>` and the **Focused** label, then run these commands one at a time. Use a new project name if `demo` already exists and substitute it throughout the walkthrough.
+
+```text
+echo hello
+ls @
+mkdir @projects/demo
+cd @projects/demo
+write note first
+edit note
+```
+
+The `ls @` command lists the collections and aliases in this shell. Use `ls @projects` to see what’s inside that collection.
+
+Press **End**, type ` second` including the leading space, then press **Ctrl+S**. Wait for `saved revision 2 (durable)` and the prompt. A save returns you to the shell if you make no further edits. If you keep typing during a save, the editor stays open. Save again to keep those later edits.
+
+Press **Ctrl+Enter** to open the second terminal. Run `read @projects/demo/note` there and check for `first second`. Each shell has its own working directory. Hold **Ctrl** and tap **]** repeatedly to switch between them. Close a window with **Ctrl+W**. The remaining window takes focus. Reopen the closed window with **Ctrl+Enter**. Press **Ctrl+]** to focus after reopening. The original shell and its work are still there.
+
+## Install and stop an application
+
+In a main terminal, run the following commands one at a time. The example in Downloads starts uninstalled. Only install software you trust.
+
+```text
+install @downloads/greet.pkg
+greet
+greet --wait
+```
+
+The first invocation prints `Hello from a local application!`. The second deliberately waits indefinitely. Press **Ctrl+C** to stop it and run `echo ready`. Alternatively, while the application waits, use **Ctrl+]** to reach the other main terminal, run `ps`, then use `stop ID` with the displayed number.
+
+Run `reboot` and wait for the new prompt. Run `read @projects/demo/note` and `greet` again. Both should work without recreating or reinstalling anything. Use `apps --remove greet` to uninstall the command, then read the document again. The original downloaded package remains available.
+
+Finish with `shutdown` and wait for QEMU to exit. Finish active jobs in both terminals first. If a draft blocks shutdown, return to its owning shell and run `edit` to recover the text under a fresh name. Use `edit discard draft` only if you intend to lose that draft.
+
+## Keyboard reference
+
+The editor writes `^` for Ctrl. Use the US keyboard layout. **Ctrl+]** means hold Ctrl and tap the right square bracket key. Wait for **Focused** before typing. Try `help`, `help keys` and `help edit` at the prompt.
+
+| Context | Keys | Effect |
+|---|---|---|
+| Desktop | Ctrl+Enter, Ctrl+W | Open or reopen a terminal, close the focused view. Closing keeps its job alive and focuses the remaining window. |
+| Desktop | Ctrl+] | Switch terminals, toggle focus with one window or resume after recovery. |
+| Foreground job | Ctrl+C | Stop the focused command, including an editor. Check for changes before retrying a write. |
+| Shell | Enter, Tab | Run the line, complete a command, help topic or path. |
+| Shell | Up, Down | Recall older or newer commands. Down past the newest returns to your draft. |
+| Shell and editor | Left, Right, Home, End | Move the caret or jump to a line boundary. |
+| Shell and editor | Backspace, Delete | Erase to the left or right. At a line boundary the editor can join lines. |
+| Editor | Up, Down, Enter | Move between lines or split a line. |
+| Editor | Ctrl+S | Save the current text. Wait for durable confirmation. |
+| Editor | Ctrl+K or Ctrl+Shift+S | Save As. Type to replace the suggestion, Enter to save, Esc to return. |
+| Editor | Ctrl+R, Ctrl+Q | Reload the saved revision or quit. Repeat the same shortcut if asked to confirm losing changes. |
+| Application replacement | Space, Esc, `yes` then Enter | Page a long name when prompted, cancel, or approve the reviewed replacement. |
+
+## Recovery
+
+| What you see | What to do |
+|---|---|
+| `Input lost - Ctrl+]` or `Waiting - Ctrl+]` | Press **Ctrl+]** to resume or switch. Check the line before submitting it. |
+| `Draft kept` after interruption | Run `edit` in that shell. Save the recovery copy under a new name. |
+| `Terminal view unavailable` | Press **Ctrl+T** to retry the view. With healthy views this replaces the selected view. |
+| `Stopped - Ctrl+]`, then `Retry with Ctrl+R` | Select the window with **Ctrl+]** and press **Ctrl+R** for one shell restart within its session. |
+| `Terminal session ended` | Use the displayed **Ctrl+1** or **Ctrl+2** to start a fresh session. Unsaved text there may be lost. |
+| Full-screen desktop retry | Press and release **F12** once. Wait for the desktop to redraw. |
+
+Use **Ctrl+]** to restore focus after a restart. If a session ended during a save, inspect the destination before repeating the command.
+
+The paired display can reset once after a graphics failure. If it fails again, the last image can stay on screen with **Focused** still visible and input disabled. Only press F12 when the recovery prompt appears. If the VM remains unresponsive, a forced restart can lose unsaved work. Reopen the same workspace and check the destination of any interrupted save.
+
+## Supported VM and limits
+
+The launcher uses x86-64 Q35 with one virtual CPU, 2 GiB RAM and combined x64 OVMF. The 1920 × 1080 display is Bochs at PCI slot 4 by default or Virtio-GPU 2D at slot 8 in the paired candidate. Both use a 16 MiB Virtio block disk at slot 5, a Virtio keyboard at slot 9 and a read-only UEFI boot drive. Serial, networking, legacy keyboard, PIT and HPET are disabled. Trust the host, firmware, emulated devices and drivers. The VM has no enforced IOMMU isolation. Physical machines are unsupported.
+
+The two-window terminal uses an ASCII grid. There is no mouse interface. Files under `@temporary` disappear on reboot. Local applications currently receive output access only. The prototype displays `v0.1` and uses native ABI 22.
+
+## Check a source build
+
+Run `make test-mvp` for TCG or `make test-mvp ACCEL=kvm` for KVM. The headless test boots two fresh copies of the kit, checks the active accelerator, types through the virtual keyboard, compares guest pixels and verifies each saved disk after guest shutdown. It leaves existing workspaces alone.
+
+Use `make test-mvp-paired` for the same checks on the paired candidate plus delayed output, focus, recovery and saved data checks on disposable disks. Add `ACCEL=kvm MVP_WINDOW=1` to run the two acceptance passes with GTK windows. Keep the keyboard idle during those automated runs. They check guest pixels and cannot verify monitor timing.

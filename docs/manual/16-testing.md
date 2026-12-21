@@ -1,0 +1,417 @@
+# 16 · Testing
+
+Zosimos is tested at two levels: **host tests** that run pure Odin logic with `odin test`, and **guest scenarios** that boot real images in QEMU and check the serial transcript or captured screen pixels. Test-only builds of init, the shell and services inject faults or replace roles. Nothing test-specific ships in the normal image.
+
+## 16.1 Suites
+
+Run the suites one after another from the repository root. They share `build/` and its log files.
+
+| Command | Runs | Machine |
+|---|---|---|
+| `make test-mvp` | Seven [profile checks](../../tools/test_profiles.py) and two complete [acceptance runs](18-roadmap-and-limits.md#185-acceptance-test) from fresh extractions of the boot kit | QEMU Q35 |
+| `make test-mvp-paired` | [Persistent paired display](#persistent-paired-display) with the same profile checks and acceptance workflow, then delayed output and lost completions | QEMU Q35 |
+| `make test-store-v2` | The v2 record codec host tests | Host |
+| `make test` | All **301** host tests in 18 packages (starting with `test-store-v2`), then **15** guest scenarios | Host, then QEMU PC |
+| `make test-q35` | The same suite with `-machine q35,pit=off,hpet=off` | QEMU Q35 |
+| `make test-storage` | **15** guest scenarios and offline checks for provisioning, placement, integrity, legacy upgrade, migration and export | QEMU PC and Q35 |
+| `make test-memory-objects` | [Protected CPU mappings](04-memory.md#protected-cpu-objects), exclusive writes, revocation, capacity, [waitable release after the last reader](../../user/init/frame_probe.odin) and cleanup | QEMU Q35, one CPU |
+| `make test-frame-schedule` | [Estimated 60 Hz redraw deadlines](../../tools/test_frame_schedule.py), burst edits, scrolls, two windows, replacement and explicit refocus | QEMU Q35, one CPU, headless |
+| `make test-display` | **16** display scenarios with QMP screen capture | QEMU Q35 |
+| `make test-mvp-cadence` | [Installed application workload](#installed-application-workload) with a disposable volume and unchanged paired boot image | Host and QEMU Q35 |
+| `make measure-mvp-cadence` | The same workload with KVM, GTK and optional window sampling | Linux desktop, QEMU Q35 |
+| `make measure-mvp-host` | [Trace the installed workload](#tracing-the-installed-workload) through QEMU and GTK, with optional window sampling | Linux desktop, GTK 3, QEMU Q35 |
+| `make measure-mvp-present` | [Separate host presenter](#testing-a-separate-host-presenter) on the paired guest | Linux X11, QEMU D-Bus display, Q35 |
+| `make measure-mvp-vulkan` | [Host Vulkan timing](#testing-host-vulkan) on the same guest | Linux X11, Vulkan, QEMU D-Bus display, Q35 |
+| `make test-cadence` | Timing analysis, a numbered two-window stream with immediate and paced output, delayed focus and device loss | Host and Q35, one CPU |
+| `make measure-cadence` | [Guest and window measurements](#measuring-presentation) with GTK and SDL | X11 desktop, Q35, one CPU |
+| `make measure-host` | [Correlate QEMU commands, GTK redraws, Cairo paints and X11 samples](#tracing-host-delivery) | Linux X11, GTK 3, Q35, one CPU |
+| `make measure-host-gl` | [Compare GTK and SDL with host OpenGL](#comparing-host-opengl) | Linux X11, GTK 3, SDL2, host GL, Q35, one CPU |
+| `make test-virtio-grid` | Kernel loan tests and **9** [paired grid scenarios](../../tools/virtio_grid.py) with delayed staging and commit, device timeouts, reset, detach, desktop retry, focus, concurrent scrolling and typing, renderer stalls, editing and session recovery | QEMU Q35, one CPU |
+| `make test-terminal-session` | Detachable session and view | QEMU Q35 |
+| `make test-grid` | **71** graphical scenarios without a serial port, driven by QMP key events | QEMU Q35 |
+| `make test-lifecycle` | **24** [guest scenarios](../../tools/test_lifecycle.py) covering stalled peers, partial allocation, service and input recovery, exhausted resources and installed application faults | QEMU Q35 |
+| `make test-local-app` | [Package checks](../../tools/test_application.py) and 53 guest scenarios including [metadata recovery](../../tools/test_storage.py) | Host, then QEMU Q35 |
+| `make test-terminal-shaping` | Optional HarfBuzz view | QEMU Q35 |
+
+A failing scenario raises an error with the tail of the transcript and makes the target exit nonzero. Scenarios with a serial port write their full transcript to `build/NAME.log`. Display and grid tests also save screen captures as `build/display-*.ppm`.
+
+The [acceptance harness](../../tools/test_mvp.py) checks the kit inventory, guide and launcher, scans both images for debug data and local paths, and compares every sector of the initial volume with a freshly provisioned copy containing only the example. It types through the Virtio keyboard and compares the rendered terminal cells and focus indicators. Each run keeps the same QEMU process and disk through guest reboot. QMP reports the reasons for reset and shutdown. After exit the harness checks the unchanged boot image, verifies the data volume and compares the saved bytes and installed build digest.
+
+The [release checks](18-roadmap-and-limits.md#185-acceptance-test) require `make -B test`, `make test-q35`, `make test-storage`, `make test-display`, `make test-terminal-session` and `make test-grid` to pass in sequence. The targets cover 301 host tests, offline storage checks and 133 guest scenarios. Run `make test-local-app` separately for the M6 package checks and `make test-lifecycle` for the M7 failures. Run `make test-terminal-shaping` for the optional HarfBuzz case.
+
+## 16.2 Host tests
+
+Host tests live next to the code in `*_test.odin` files and are marked `@(test)`. They exercise the same contextless procedures the guest runs.
+
+| Package | Tests | Covers |
+|---|---:|---|
+| `kernel` | 62 | [Memory object rights and costs](../../kernel/memory_object_test.odin), watched controls, local offer authentication, waitable requests and protected replies, Task rights, interrupted IPC, handoff limits, private page limits and overlap, role admission, wait snapshots, deadlines, one-shot alarms, CPU accounting, IPC delivery, ticket lifetime and circular waits, capability transfer and cleanup, lifetime and revocation, readiness, completion records, boot display page bounds, Virtio-GPU range packing |
+| `loader` | 3 | GOP mode validation: padding, colour orders, addresses above 4 GiB, invalid modes |
+| `shared/image` | 3 | ELF load-region rules, tar names and lengths |
+| `shared/catalog` | 3 | Index validation, exact lookup and action matching |
+| `shared/application` | 4 | Whole-package hashing, split headers, invalid load plans and read-only revision checks |
+| `shared/protocol` | 15 | [Frame leases and stale releases](../../shared/protocol/frame_lease_test.odin), Save As requests, input routes, exit acknowledgements, launch encoding limits, grant labels, document roles and offers |
+| `shared/storage` | 5 | Wire format, name rules, replacement sequencing, acknowledgement loss and listing page validation |
+| `shared/store` | 39 | [Lost save receipts](../../shared/store/save_test.odin), [Verified reads and damage containment](../../shared/store/integrity_test.odin), one-time update approval, competing replacements, protected metadata, refusal of ambiguous roots, uninstall authority, reference tracking and interrupted removal, installed selection, live build retention, installation recovery, operation tokens, live references, interrupted cleanup, private seals, storage readback, interrupted sealing, filtered directory pages, revision changes, atomic moves, stale selections, interrupted move recovery, confined parent traversal, consistent ancestry, single-name grants, competing creators, parent replacement, staging cleanup and 26 cut points under three failure models for first saves and replacements |
+| `shared/store_v2` | 10 | Record encoders and decoders, canonical forms, overflow, promotion |
+| `shared/terminal` | 36 | Fresh input, text model, wrapping, line editing, clearing the grid, sessions, [content revisions and snapshot recovery](../../shared/terminal/revision_test.odin), flow layout, renderer, queues |
+| `shared/shape` | 3 | Shaping interface with a test backend |
+| `user/shell` | 14 | Escaped update names, Save As suggestions, relative and explicit path parsing, command ID parsing, history, draft restoration, quoting, parse and launch diagnostics, help scope, grid width, completion context, ambiguity, suffix preservation and line limits |
+| `user/init` | 13 | Session start offers, installed image plans, packet offsets and zero-fill, ticket and image size checks, independent deadlines, active waits, exact service instances, exhausted retry budgets and explicit shell and desktop recovery |
+| `user/keyboard` | 3 | Bounded ring reads, wraparound, discard, invalid completions and a fresh F12 gesture |
+| `user/files` | 6 | Continued editing during saves, line navigation, splitting, joining, clipping, byte preservation and input limits |
+| `user/compositor` | 66 | [Retained fronts and row moves](../../user/compositor/bulk_test.odin), [Output ownership and redraw deadlines](../../user/compositor/frame_schedule_test.odin), [selection and display acknowledgement](../../user/compositor/frame_test.odin), armed session shortcuts, Picker handoff, input refresh, stale view acknowledgements, header clipping, caret validation, cancellation while text is paused, Ctrl+C at capacity, command tracking, [Nested job contexts, capacity and recovery](../../tools/test_grid.py#L1100), single-press Tab delivery, [Full and selective pixel comparison](../../user/compositor/damage_test.odin), staging repair, surface retirement, slot reuse, layout validation, frame separation, expiry snapshots, scoped input methods, focus handoffs and cancellation, US keymap, repeat, overflow, layout recovery |
+| `user/display` | 14 | Fixed paired mode, two-window batches, partial repair, bulk body bounds, PRESENT validation, paired backing ranges, alternating damage, Virtio-GPU command validation, recovery packets and stop transitions |
+| `user/exercise` | 2 | Object session bindings |
+
+## 16.3 The guest test harness
+
+[`tools/test.py`](../../tools/test.py) boots an image with the Makefile's `QEMU_FLAGS` and talks to COM1 through a pipe:
+
+- `boot(name, image, devices)` starts QEMU, records the transcript to `build/NAME.log` and terminates the VM afterwards.
+- `Serial.expect(text)` waits up to 15 seconds for an exact byte sequence.
+- `Serial.command(line, expected)` sends a line and compares **everything** printed up to the next prompt, including the shell's own echo of the typed line, against the expected transcript.
+- `Serial.quiet()` asserts that nothing more is printed, for example after the shell restart budget is exhausted.
+- [`make_image`](../../tools/bundle.py) builds a variant image with any selection of programs, so a scenario can add probes, rename programs or substitute a test build for a boot role.
+
+The 15 guest scenarios in `make test` cover the following cases.
+
+| Scenario | Image | Checks |
+|---|---|---|
+| `normal` | `zosimos.img` | `help`, `echo` variants, backspace, empty and whitespace lines, unknown commands, a maximum-length line, quoting, guidance for oversized lines and unsupported input, serial response to `clear` |
+| `isolation` | Variant with `probe`, `fault`, `spin` and two 255-byte selectors | 127-word commands, the `probe` access checks, exact selector matching, private keys not launchable, argument preservation, signed exit codes from −2⁶³ to 2⁶³ − 1, four fault probes each followed by a working command |
+| `scheduler` | Test init, `exercise` as the shell | [Private launch memory](../../kernel/private_test.odin), reserved frame rollback, a full diagnostic log, silent child collection and two pending exits acknowledged exactly once, 255-argument launch, preemption of two busy workers, [oldest-first delivery with three callers](../../user/exercise/order.odin), a reply at handle capacity, 64 child cycles reclaiming frames and handles, structured completion, capability transfer, named grants and partial I/O with a 700-byte write, branch revocation, explicit and silent output, [refused callbacks and output capture](../../kernel/deadlock_test.odin), object session isolation |
+| `events` | `events` as the shell | Wait snapshots, slot reuse, deadline and idle clock checks, WAIT_ANY on input and child exit, delayed writers, a blocking read consuming exactly one byte |
+| `recovery` | Recovery shell and init | Clean exit, fault and error exit each restart the shell. A surviving worker loses shell output and launches `echo` through an independent grant, including after retry exhaustion. |
+| `recovery-capacity-live`, `recovery-capacity-exits` | Recovery shell, init and pressure worker | The worker cannot take the shell slot while holding live or exited children. A new prompt accepts input. |
+| `unread-reports` | Console ignoring INIT_LOG | Three shell replacements and independent echo launches succeed while diagnostics remain unread. |
+| `crash-loop` | `fault` as the shell | Exactly four `init: shell faulted` lines, then `restarts disabled` and silence |
+| `missing-shell` | No shell | Four `shell start failed` lines, then silence |
+| `shell-reclaim` | Stress init | Twenty shell lifetimes return the free-frame count to its baseline |
+| `fatal-console`, `fatal-init` | `fault` as the role | `essential service failed: console` or `: init` |
+| `missing`, `corrupt` | No kernel, flipped bundle bit | `loader: missing or unreadable kernel`, `loader: damaged boot bundle` |
+
+## 16.4 Storage scenarios
+
+[`tools/test_storage.py`](../../tools/test_storage.py) provisions disposable data images under `build/` and checks the guest's replies and the images from the host.
+
+| Scenario | Checks |
+|---|---|
+| `directory-restart` | Lost RAM grants stay closed after a provider restart and path reuse. Explicit reselection restores access. |
+| `ram-fs` | Navigation, aliases, read-only parents, workspaces with different `@project` grants, traversal rejection, editor save, copy, rename, cleanup |
+| `virtio-write`, `virtio-reopen` | Real reads, writes and flushes. An 8,449-byte binary pattern copied in the guest survives termination and reboot. |
+| `sata-write`, `sata-reopen`, `ssd-write`, `ssd-reopen` | The same on AHCI HDD and SSD |
+| `mixed-write`, `mixed-reopen` | Three drives, a 2 MiB binary and a source tree copied from NVMe to HDD and compared on the host, preference reversal and device reordering |
+| `fsprobe` | A delegated read-only document cannot reach siblings or devices. 24 sessions are filled, released and reopened. Scoped withdrawal closes ancestor grants and path cursors. A forged move destination with a matching method and reply kind fails. Temporary provider fault recovery. |
+| `lost-reply` | A provider faults after durable publication. A fresh client reopens by ID and checks revision, token and contents. The test driver drops a completion and resets the device. |
+| `missing-volume` | Unrelated collections stay available |
+| `damaged` | Corrupted document bytes deny reads and all writes on that volume while a healthy sibling stays readable |
+| `migrated` | Boot after an interrupted and resumed offline migration |
+
+## 16.5 Display and graphical scenarios
+
+[`tools/test_display.py`](../../tools/test_display.py) uses the QEMU monitor (QMP) to capture the screen and compare pixels.
+
+| Scenario | Checks |
+|---|---|
+| `display-1920x1080`, `display-3440x1440` | Console mirroring matches the expected glyph pixels. Ordinary programs get no layout and cannot attach or write the display. |
+| `display-serial` | The normal image without a keyboard falls back to the mirrored serial shell. |
+| `gpu-1080`, `gpu-isolation`, `gpu-absent`, `gpu-oversize` | The Virtio-GPU path matches the boot framebuffer pixel for pixel, denies access, and fails safely without a device or with a mode too large for the backing. |
+| `display-missing`, `display-fault`, `display-recover` | Serial keeps working without a display service, after a fault, and through replacement during command entry with a full repaint and an exhausted budget. |
+| `display-scene` | The two-window compositor recovery experiment. |
+| `display-terminal` | The grid and flow terminal diagnostic. |
+| `display-wrong-slot`, `display-headless`, `display-ramfb`, `display-virtio` | No grant for unsupported devices or slots. The shell works regardless. |
+
+[`tools/test_grid.py`](../../tools/test_grid.py) boots the normal image with `-serial none` and drives it with QMP key events. The `grid` scenario covers startup focus, `echo`, a volatile save, view replacement in the middle of a command, rejection of private role names, Home, Delete, End and Backspace editing, the editor, a nested workspace and an insertion across a soft wrap. The `grid-recovery` scenario uses a faulting view and the recovery shell to check view replacement, shell replacement and an output-only command's denials. Both scenarios include [M2 checks](../../tools/test_grid.py#L291). The normal boot exercises held keys and the recovery boot tests focus changes and overflow with the reader paused.
+
+The [paged completion test](../../tools/test_grid.py#L703) checks ambiguity across multiple pages, repeated misses, suffix preservation and listing through the last entry.
+
+The [document action test](../../tools/test_grid.py#L2573) runs an independent reader. The [persistent grid tests](../../tools/test_grid.py#L1523) exercise saving and reopening through two terminals, missing drives and retry after a full disk. [`grid-directory`](../../tools/test_grid.py#L1721) covers rename and reuse across terminals, completion, transfers and recovery from deletion. [`grid-move`](../../tools/test_grid.py#L2428) moves an open document on a full volume. Two move fault cases and their cold boots cover interrupted publication. `grid-document-edits` checks byte preservation, unsupported files, discard, concurrent saves and reload. [Two QEMU block fault types](../../tools/test_grid.py#L2512) exercise failed publication and cold restart for both replacements and [first saves](../../tools/test_grid.py#L2343). [`grid-save-as` and `grid-workspace-save-as`](../../tools/test_grid.py#L1791) cover lost access, keyboard handoff, cancellation and workspace authority. [`grid-live-save`, `grid-live-copy`, `grid-save-stop` and `grid-live-save-fault`](../../tools/test_grid.py#L1891) exercise typing during delayed publication, stopping before and after commit acceptance and recovering a newer draft after an uncertain result. The serial harness also checks [editor limits](../../tools/test_storage.py) and Save As.
+
+[Lost replies](../../tools/test_grid.py#L2299) exercise continued typing during automatic recovery and a scoped editor with no fresh root. [Guest power](../../tools/test_grid.py#L2213) covers a busy editor in a second window, a reboot in one VM, durable and volatile data, guest shutdown, failed flush and a late reply while an independent command completes.
+
+The [command output test](../../tools/test_grid.py#L1172) verifies that a surviving helper can no longer finish the parent’s line. The [history test](../../tools/test_grid.py#L819) compares recalled commands and draft carets against expected pixels.
+
+The [completion test](../../tools/test_grid.py#L734) uses Tab on the normal image. It checks command and help visibility, names with spaces, aliases, common prefixes, the caret and a restricted workspace.
+
+The [foreground tests](../../tools/test_grid.py) send a complete command in the same batch as the Enter that changes readers. They check the editor, its line limit, nested workspaces, a held key across exit, and type-ahead for output-only commands. The recovery boot checks failed launch, revoked grants and deliberate reactivation after a shell or interactive application fault.
+
+[`grid-clear`](../../tools/test_grid.py#L871) checks the top-left prompt, earlier history, queued commands, workspace state and an unaffected sibling. [`grid-errors`](../../tools/test_grid.py#L854) corrects an unfinished command and checks guidance for lookup errors. The recovery and capacity images exercise revoked clear handles, failed launches and refocus instructions.
+
+The [nested job scenario](../../tools/test_grid.py#L1100) checks a live editor through view replacement, three shells’ histories and directories, and queued commands during output-only launches. The recovery and output tests check abandoned branches, revoked handles after reuse and a surviving helper.
+
+The [process control tests](../../tools/test_grid.py#L1026) stop a CPU-bound program and a blocked one, reject stale and unauthorized stops, and interrupt editors independently with two live drafts. The [draft checks](../../tools/test_grid.py#L1985) exercise editor and parent faults, a closed window, workspace replacement, a full document, interrupted publication and power refusal. They verify the recovered text and caret on screen and compare saved copies with the original on disk.
+
+The [two-shell scenarios](../../tools/test_grid.py#L494) run on the normal image (`grid-sessions`), fault each shell (`grid-shells`), and stall one reader before exhausting one shell’s retries (`grid-independent`). [Manual shell recovery](../../tools/test_lifecycle.py#L351) checks stopped and selected headers, stale input, draft isolation, both power guards, repeated failure, Save As and shutdown. A second case forces desktop takeover under task pressure, aborts a launch after output delegation and retries only on a fresh gesture. A third stops both shells, replaces the input service and retries each shell independently. [Desktop recovery](../../tools/test_grid.py#L630) runs a command during supervisor loss (`grid-desktop`) and replaces the supervisor three times with ordinary task slots full (`grid-capacity`).
+
+[`grid-view-budget` and `grid-background-failure`](../../tools/test_grid.py#L1219) exhaust retries, check every recovery-panel pixel, submit preserved commands and verify that failed startup, desktop loss and compositor replacement preserve independent budgets.
+
+[`grid-focus`](../../tools/test_grid.py#L1395) holds a switch open while the selected view publishes an unrelated frame. It sends early Enter and repeats the switch with a view exit, a compositor fault and an input service fault. It checks both drafts and fresh input after recovery.
+
+[`grid-stalled-view`](../../tools/test_grid.py#L1339) sleeps in the right renderer after activation and during a tagged presentation. It checks both switches, early input, a late reply, close and queued reopen, including a change of selection while the previous renderer still owns its task slot.
+
+[`grid-services`](../../tools/test_grid.py#L1446) interrupts a paint, faults the input service and traps the desktop before and after acknowledgement. The `grid-rollback` variant in `make test-lifecycle` also holds all unreserved frames and interrupts construction inside the second private page table. The diagnostic kernel verifies the released tables and frames. Each replacement checks its private pages before painting. A paused reader rejects delayed input. The desktop also closes and reopens the editor mid-edit. The editor saves the interrupted draft for the other terminal to read. [`grid-service-capacity`](../../tools/test_grid.py#L2658) replaces the input service three times and the compositor once with ordinary task slots full. [`grid-wrapped`](../../tools/test_grid.py#L2833) compares complete frames after replacing views and compositors with 256-byte commands in both windows.
+
+[`grid-command-capacity` and `grid-refused-creation`](../../tools/test_grid.py#L2593) fill the ordinary task pool. Run two editors, restart input and composition, stop one command and reuse its slot. Check that refusing a larger file utility leaves new names absent.
+
+The [lifecycle harness](../../tools/test_lifecycle.py) also covers the following graphical failures.
+
+- [Six restart-limit runs](../../tools/test_lifecycle.py#L91) exhaust input, compositor and desktop recovery. Compare the full warning, ignore a held key and blind input, then retry with a fresh F12 press and release. Test revoked grants, aborted reconstruction and independent automatic allowances. Driver loss has no retry.
+- [`grid-desktop-rescue`](../../tools/test_lifecycle.py#L648) preserves a live editor and a second terminal’s retained draft. Verify the refocused image, save both documents, check shutdown refusal until recovery and inspect both files offline.
+- [`grid-session-loss` and `grid-session-jobs`](../../tools/test_lifecycle.py#L752) stop a session during a clear or editor cancellation. Check the panel pixels, reject blind input, run the sibling command, replace shared services, save the surviving draft and recover one slot after losing both.
+- `grid-wait-pressure` retains ordinary workers and then uncollected exits in another process across two shell faults. Require workspace refusal, deliberate focus, a fresh protected command and collection of every original wait exactly once. Refill the same number of slots and verify ordinary launches resume.
+- `grid-app-crash` installs an external package, removes the source and faults the command three times beside a live draft. Check saved bytes, draft publication, a clean job list, launch before and after a guest reboot, uninstall, shutdown and offline reclamation.
+- `grid-provider-limit` exhausts the temporary provider, checks that an unresolved draft blocks reboot, then discards it and reboots the guest. Verify a saved document and a fresh temporary provider. `grid-provider-limit-flush` injects a real flush error after retirement, checks refusal and retries shutdown. `grid-provider-limit-disk` exhausts the persistent provider and requires refusal of both power commands.
+
+[Window lifetime checks](../../tools/test_grid.py#L2729) compare both drafts through third-window refusal, close, empty desktop and reopening (`grid-close`). They verify automatic focus on either survivor, repeated ] taps with one Ctrl press, and a literal ] after release. `grid-close-capacity` checks stale grants, unfinished staging, input cancellation and repeated reuse with no ordinary task slots left. `grid-desktop` also kills the supervisor during a close.
+
+The [`grid-status` diagnostic](../../tools/test_grid.py#L457) uses the normal shell. With Enter queued in the terminal it stages a newer interruption during a status read, two focus changes, and status closure with ready text and expiry. An independent reader checks readiness, access denials and shortcuts under load before offering fresh grants. The harness checks that each draft survives and each completed command runs once.
+
+The [`grid-release` scenario](../../tools/test_grid.py#L390) delays the input service after a Backspace press. It releases Shift and Backspace in both orders before the service handles expiry. The draft and submitted command must reflect one deletion.
+
+The [`grid-repeat` scenario](../../tools/test_grid.py#L415) uses the normal input service and terminal. The diagnostic shell runs `test-grid-repeat` and times deliveries of `a` and Backspace through its existing grant. The first pair of holds receives ordinary presses and releases. The second pair also receives simulated device repeats. The harness reads the timing rows from the screen, checks that a held shortcut fires once and verifies that Backspace stops editing after focus changes. The host tests check the exact scheduling boundaries independently of QEMU delivery jitter.
+
+The [verified read scenarios](../../tools/test_grid.py#L2902) inject faults in the provider's copy of a data block after mount. `grid-read-retry` checks the corrected number on screen, rejects a partial copy and checks a healthy sibling. `grid-read-retry-reboot` verifies the saved value with the normal provider. `grid-read-draft` detects corruption in a second terminal and uses Save As to rescue the first terminal's draft after a failed reload.
+
+The [`grid-routing` scenario](../../tools/test_grid.py#L2890) checks both full-size windows after edits and Ctrl+] switches. On each switch the desktop tries to open a third window and requires `NO_SPACE`. It holds each key in the service until the other process has tried to read it with the current generation. The host checks the text and event count in both windows, including the unchanged draft.
+
+The [contention scenario](../../tools/test_contention.py) runs last. Use `make test-contention` to run it alone. With COM1 removed, QMP supplies the key events, checks the screen and reads the fixed test buffer from the diagnostic kernel while the VM is stopped. `nm -S` locates the buffer. The test keeps `build/schedule-*.bin` and prints timing summaries. It compares the same focus changes when idle and with two busy workers. The 60-second limit for each loaded pixel comparison is a test timeout.
+
+### Persistent paired display
+
+Run `make test-mvp-paired` for the [persistent candidate](../guides/getting-started.md#try-the-paired-display-candidate). The default is headless TCG. Use `make test-mvp-paired ACCEL=kvm MVP_WINDOW=1` for two graphical GTK acceptance runs with host GL off. The [harness](../../tools/test_mvp.py) checks interrupted provisioning, workspace reuse, refusal of a missing disk and rejection of a different display profile without changing either image. Each acceptance run uses a fresh extraction and checks all 16 steps, including guest reboot at 1920 × 1080.
+
+The [fault checks](../../tools/test_paired_mvp.py) run headlessly on the requested accelerator. They substitute test programs on disposable boot images. The archive excludes those programs. The lost completion test requires the QEMU trace event `virtio_gpu_cmd_get_display_info` and uses COM1 to observe driver attachment and loss. All input goes through the Virtio keyboard.
+
+- Delay staging, switching and focus acknowledgement during typing and layout changes. Compare old pixels, restored drafts, a durable cross-terminal read and the offline disk.
+- During dense scrolling, hide a flush completion after the device receives the command. Observe disk writes and a disk flush during the stall, then verify a single reset, the durable save and both terminal images.
+- Hide the next focus flush completion. Attempt a write before acknowledgement and after detach. Check that neither takes effect, inspect the disk and boot the original image on that disk to verify the save and repeat the write with live input.
+
+These tests cover functional behavior. A QEMU screenshot can show an unacknowledged focus cue. It cannot establish physical presentation or [visible cadence](../design/decisions.md#089--verify-presentation-by-displayed-content).
+
+### Installed application workload
+
+Use [scrollbench](../../examples/scrollbench/main.odin) to exercise the [persistent candidate](#persistent-paired-display) with an ordinary [local application](../guides/local-applications.md). Both targets reuse `build/zosimos-mvp-paired.zip` and build it only if missing. To select a new candidate explicitly run `make mvp-paired-image` first. The [harness](../../tools/mvp_cadence.py) creates a fresh extraction for each run. It checks the paired profile and launcher, imports the package into Downloads and types the install command. The application gets only `os.output`. Neither the program nor any timing hooks enter the boot image.
+
+| Command | Exercise |
+|---|---|
+| `make test-mvp-cadence` | Test deadline arithmetic and analysis, then drive two four-second cycles with a 59.970 Hz producer on headless TCG. Add `ACCEL=kvm` for KVM. |
+| `make measure-mvp-cadence` | Run four seconds at 60 Hz with the unscaled GTK window, host GL off and X11 sampling. Leave the window visible and the keyboard idle. |
+| `make measure-mvp-cadence MVP_SAMPLE=0` | Run the same graphical workload without the X11 probe. Use this for external capture or a comparison of observation costs. |
+
+For longer graphical runs add `MVP_CADENCE_FLAGS="--seconds 600 --millihertz 60000"`. Choose 4 through 600 seconds in multiples of four. Use the measured target rate in millihertz, for example `59970` for 59.970 Hz. The producer accepts 50000 through 144000. These settings control the offered load. They leave the monitor and QEMU clocks alone. Sampling needs the [X11 setup](#measuring-presentation) with GTK only. A window that becomes unavailable can interrupt capture. Exclude incomplete runs.
+
+The right terminal fills seven numbered lines and waits two seconds. It uses absolute deadlines measured from one epoch and skips expired slots. Each completed line gets a consecutive ID. An `x` after the number means the application began at least 1 ms after the scheduled start for that slot. The left terminal alternates typing and erasing a character twelve times per cycle and saves a new revision of `note`. The harness compares both final grids, shuts down, verifies the volume, installed digest, final revision and file bytes, and checks that the boot image stayed unchanged.
+
+Inspect `build/installed-*.json` and the matching `.window` file for sampled runs. Repeating the same configuration replaces its output. The report includes the boot image and package hashes.
+
+- `producer` counts scheduled slots, successful writes, skipped slots, late starts and writes that crossed the next slot boundary. The maximum wake delay includes skipped slots. Write time includes line construction and output backpressure. It ends when the terminal accepts the text.
+- `window` counts the newest ID on each consistent seven-row strip. An ID that appears later in an older row can recover its start flag. It cannot establish that the update was seen as the newest row. Compare `unobserved_write_ids`, `unobserved_late_ids` and `unknown_timing_ids`. The harness rejects contradictory flags. A missed sample alone cannot identify a dropped frame.
+- Key timing runs from host injection to the first matching sampled cell. Idle CPU uses one second before launching the command. Active CPU covers the host's expected stream with 100 ms on either side. Percentages refer to one core per named process and exclude the desktop compositor and X server.
+
+Use the [instrumented diagnostic](#measuring-presentation) to investigate the guest stages separately. [MVP software qualification](../design/decisions.md#089--verify-presentation-by-displayed-content) matches each numbered update to the interactive window and checks key latency, recovery and progress under load. A successful workload run leaves `physical_verified` false.
+
+### Measuring presentation
+
+Use `make test-cadence` to exercise the [measurement harness](../../tools/cadence.py) headlessly. Use `make measure-cadence` for two visible QEMU runs, GTK followed by SDL. The graphical measurement needs a Linux X11 desktop with room for a 1920 × 1080 window at native scale, a C compiler, libxcb and libxcb-present development files, both QEMU frontends and `nm`. Leave the test window unobscured and avoid typing into it. The harness requests floating placement for SDL to avoid a tiled size that can exceed the test GPU allocation. It changes no monitor settings. Select a single frontend with `CADENCE_FRONTENDS=gtk` or `CADENCE_FRONTENDS=sdl`. Use `CADENCE_FLAGS=--long` for ten minutes per frontend.
+
+The [performance profile](../design/decisions.md#091--qualify-graphical-performance-on-kvm) uses KVM with the host CPU model. This is the default for `make measure-cadence`. Use `make measure-cadence ACCEL=tcg` for a software comparison. The functional targets `test-mvp`, `test-mvp-paired`, `test-virtio-grid` and `test-cadence` default to TCG with the max CPU model. Add `ACCEL=kvm` to run those checks on KVM. The harness checks the active accelerator through QMP and rejects a mismatch. KVM reports use the prefix `cadence-kvm-`. The JSON records the requested CPU model and QMP's KVM status.
+
+Use `make measure-cadence CADENCE_FRONTENDS=gtk CADENCE_FLAGS=--compare` for four fresh boots in order of immediate, paced, paced and immediate submission. Use `CADENCE_FLAGS=--paced` for just the [output pacing experiment](11-graphics-and-display.md#scheduling). The paced image adds `OUTPUT_PACE_HZ=60` only to the scene. Both images use the same kernel, display service, view and shell. All interactive launchers retain immediate submission.
+
+The measurement image has volatile storage. After a one-second idle sample the [test shell](../../user/shell/recovery.odin) fills seven numbered rows and offers 60 new lines per second for four seconds by default. The host types and erases a character in the other window. It checks both final grids independently. The measurement kernel holds up to 120,000 records. The host stops the VM once the stream ends and reads the log with QMP. This trace and its private operation are absent from the normal kernel.
+
+The scene and renderer record the same right-hand sequence. The renderer associates it with a line number. The report separates snapshot acquisition and decoding, raster work, queue delay, copying into the retained front, staging, time before commit and commit. The analyzer joins the records independently of which task runs first. It measures snapshot start through renderer return (`through_release`) and through device acknowledgement (`through_ack`) independently. Only the latter counts toward the guest budget and includes any hold. The stages include scheduling delays. The commit spans the guest's fenced device operations. A skipped line number means a newer snapshot superseded an update. A repeated number can be a fresh caret or prompt.
+
+Paced filenames include `-paced` before the frontend. For the first occurrence of each measured ID, `holds` counts requested waits and `interrupted` counts early wakeups. Compare `requested_ms` against elapsed time from staging to the marker immediately before submission (`held_ms`) for these waits. The `submit_error_ms` and `ack_error_ms` distributions give the absolute deviation of successive intervals from one nominal 60 Hz period. A missing update can lengthen these intervals. The trace stores the ID, snapshot start, draw start, ready, received, retained, staged, pre-submit, acknowledgement, renderer return, requested deadline (zero for immediate) and early wake flag.
+
+The [X11 observer](../../tools/observe_window.c) checks the test VM's process ID and the seven warm-up lines, then samples only the number column and one typing cell. It reports inconsistent rows, unrecognized glyphs, sampling gaps and any X Present completion events. Measurement can perturb the workload. An ID absent from the samples may have been displayed between reads. Injection to a matching window sample excludes the physical keyboard and monitor. The two clocks are joined by content, never by subtracting guest time from host time.
+
+Inspect `build/cadence-<frontend>-<trial>.json` for timings in milliseconds, guest timestamps and key injections in nanoseconds, and `.window` for raw host observations. Percentiles use nearest rank. PASS means the guest finished the workload with the expected final pixels. Read the counters separately. Both reports measure the time between distinct updates as `change_interval_ms`. The guest uses the first matching acknowledgement for each ID. The window uses the first matching sample. A gap above 25 ms is a diagnostic outlier. A fast update can follow a long gap. Neither that threshold nor a successful run certifies [visible 60 Hz](../design/decisions.md#089--verify-presentation-by-displayed-content).
+
+### Tracing host delivery
+
+Use `make measure-host` to trace one four-second GTK workload. Use the unscaled X11 setup above with a dynamically linked GTK 3 and Cairo QEMU build, the three Virtio trace events in the [analyzer](../../tools/host_delivery.py), GTK 3 development files and `pkg-config`. The harness uses KVM by default and immediate submission. The [probe](../../tools/observe_gtk.c) runs inside the test QEMU process through a per-process `LD_PRELOAD`. It reads only the number strip and typed cell of matching 1920 × 1080 images. It records decoded values and timing, never screenshots. The release kit and ordinary launchers do not load it.
+
+| Command | Observations |
+|---|---|
+| `make measure-host` | QEMU and GTK trace plus X11 samples |
+| `make measure-host HOST_MODE=trace` | QEMU and GTK trace without X11 polling |
+| `make measure-host HOST_MODE=compare` | Window only, both, trace only, neither, then the reverse order in fresh VMs |
+
+All modes keep guest markers and verify final pixels. The comparison records QEMU and, where enabled, sampler CPU as percentages of one core over the active interval with 100 ms on either side. The desktop compositor and X server are outside those process totals. Match the `.json`, `.log` and optional `.window` files under `build/cadence-kvm-host-<mode>-gtk-<trial>`. The harness enables command events only around the stream and rejects more than 2,048 probe markers, logs above 1 MiB and malformed command sequences.
+
+Each transfer must target the alternate resource. A matching scanout switch and flush must surround one new image marker (`Z S`). Large redraw requests (`Z Q`) report the GTK frame counter and estimated interval in microseconds. Paint markers (`Z P`) describe a Cairo source and whether the clip covers the sampled content. More than one switch can carry the same number during editing. A paint may happen before the flush. The analyzer matches content independently of command counts.
+
+Read `replaced_before_paint` for IDs superseded before a matching paint, `replaced_after_request` for the subset with a redraw request, and `replaced_in_same_gtk_frame` for cases where the next distinct ID was also requested under the same frame counter. `painted_without_sample` means a matching draw lacked an X11 sample. It is unavailable without the sampler. Ambiguous or contradictory evidence goes to `unknown_ids`. These observations establish neither complete scanout nor physical input latency. See [ADR 093](../design/decisions.md#093--trace-host-delivery-by-content).
+
+### Tracing the installed workload
+
+Run `make measure-mvp-host` to combine the [installed workload](#installed-application-workload) with [host tracing](#tracing-host-delivery). This uses the same disposable paired kit and application. The guest has no diagnostic markers. Keep the window uncovered at native scale. A mapped window can still be obscured.
+
+| Setting | Observers |
+|---|---|
+| `HOST_MODE=both` (default) | QEMU and GTK trace plus X11 samples |
+| `HOST_MODE=trace` | QEMU and GTK trace alone |
+| `HOST_MODE=window` | X11 samples alone |
+| `HOST_MODE=neither` | Producer receipt, final grids, disk checks and process CPU only |
+| `HOST_MODE=compare` | Window, both, trace, neither and the reverse order, each on a fresh disk |
+
+The default is four seconds. For a minute at 60 Hz use `make measure-mvp-host MVP_CADENCE_FLAGS="--seconds 60"`. Each trial is limited to 60 seconds and 3,600 scheduled updates. Use `make measure-mvp-cadence MVP_SAMPLE=0` with the longer duration for independent capture.
+
+Inspect `build/installed-<accel>-gtk-<seconds>s-<millihertz>-host-<mode>-<trial>.json` alongside its `.log` and optional `.window`. The harness turns on the QEMU events after warm-up. Only the first `trace_end_bytes` bytes through the final hold are analyzed. The limits are 4 MiB and 24,576 GTK markers. A `Z V` record reports changes in window availability and the drawing area's size at that time. A missing ready state or known loss of availability during tracing invalidates the run. Check for an `E` record in the raw window file after an X11 read failure.
+
+Read `delivery.without_switch` for completed writes that never appeared as the newest line of a distinct switched image. Check `replaced_before_paint`, `painted_without_sample` and `unknown_ids` separately. The seven flags on each `Z S` image identify late starts on retained rows. Compare `late_without_switch` and `late_replaced` against the receipt. Neither a late start nor a long interval establishes the cause of a gap. Input timing ends at the first matching paint or window sample. [Physical delivery](../design/decisions.md#089--verify-presentation-by-displayed-content) remains unverified.
+
+### Testing a separate host presenter
+
+Use `make measure-mvp-present` for the [installed workload](#installed-application-workload) with an experimental host window. Compare with `make measure-mvp-host` at the same rate and duration. Add `MVP_CADENCE_FLAGS="--seconds 60 --millihertz 60000"` for a minute at 60 Hz or substitute the measured rate. These commands leave monitor settings alone. Set `MVP_SAMPLE=0` to omit window polling. The presenter still needs X11. The window is for observation only. The harness drives both terminals through QMP.
+
+Use a local 24-bit X11 desktop with room for an unobscured 1920 × 1080 window, Present and MIT-SHM 1.2. Install a C compiler, `pkg-config` and development files for GIO Unix, Pixman, XCB, XCB Present, XCB SHM and XCB ICCCM. QEMU needs a [D-Bus display](https://www.qemu.org/docs/master/interop/dbus-display.html) supporting peer connections and Unix mapped scanouts. The [harness](../../tools/presenter.py) passes a socket to QEMU over a private monitor in the disposable workspace and gives the presenter the display peer. No session bus or guest graphics API is required.
+
+The [receiver](../../tools/presenter.c) expects the paired guest to switch to a complete 32-bit image on every update. It copies the image before replying to QEMU and treats the full flush as belonging to the same image. The [worker](../../tools/present_x11.h) uses three fixed shared image slots and three X pixmaps. It can prepare an upload while one presentation is pending. It waits for completion before submitting again and for the matching idle event before reusing a submitted pixmap.
+
+Inspect `build/installed-<accel>-present-<seconds>s-<millihertz>[-sample].json` and the matching `.present` log. Follow a snapshot serial from receipt (`F`) through submission (`S`), completion (`C`) and release (`R`). Release may arrive before completion. Replay the prefix ending at `presenter_end_bytes`. The limits are 131,072 snapshots and 32 MiB of analyzed log.
+
+- Compare `present.missing_at_receiver`, `replaced`, `without_completion` and `skipped_serials`. Only successful completions count toward distinct completed IDs. Sibling updates can repeat the same ID.
+- The optional sampler checks window pixels and cross-checks X Present events. Timing uses receipt of the completion event on the host. A zero server timestamp supplies no timing evidence. Refresh counter gaps can be expected when the desktop refreshes faster than the producer.
+- Use `make test-mvp-cadence` for [replay tests](../../tools/test_presenter.py) without X11. A passing workload confirms the final grids and disk checks. [Independent visible qualification](../design/decisions.md#089--verify-presentation-by-displayed-content) is still required.
+
+### Testing host Vulkan
+
+Run `make measure-mvp-vulkan` with the [same setup](#testing-a-separate-host-presenter), demand and duration. For example, on a desktop already measured at 59.973 Hz, use the following two commands. Repeat the Vulkan test with `MVP_SAMPLE=0` to check the cost of polling.
+
+```sh
+make measure-mvp-host HOST_MODE=window MVP_CADENCE_FLAGS="--seconds 60 --millihertz 59973"
+make measure-mvp-vulkan MVP_CADENCE_FLAGS="--seconds 60 --millihertz 59973"
+```
+
+The [Vulkan worker](../../tools/present_vulkan.h) needs Vulkan headers and a loader with a driver supporting an XCB surface, BGRA8 transfer, FIFO presentation, coherent upload memory, `VK_KHR_present_id2`, `VK_KHR_present_wait2`, `VK_KHR_calibrated_timestamps` and `VK_EXT_present_timing`. The presenter itself uses GIO Unix, Pixman, XCB and XCB ICCCM. It requests Vulkan 1.3. Unsupported configurations fail the trial. QEMU still uses GL off. Ordinary builds and both kits have no Vulkan dependency.
+
+Inspect `build/installed-<accel>-vulkan-<seconds>s-<millihertz>[-sample].json` and the matching `.present` log. The header (`V`) identifies the requested stage, clock, domain ID, nominal period in nanoseconds and swapchain image count. Match each complete snapshot (`F`) and submission (`S`) with upload release (`R`), host wait return (`W`) and driver feedback (`T`). The worker uses two upload regions, one outstanding presentation and a semaphore per swapchain image. It reuses an upload region only after the transfer fence signals.
+
+- Compare `received`, `submitted` and `timed_ids` under `present`. A replaced snapshot, a missing numbered update and an unavailable timestamp have different meanings. `input_to_wait_ms` is measured on the host clock. Compare `window.input_to_sample_ms` across frontends.
+- Check the [reported stage](https://docs.vulkan.org/refpages/latest/refpages/source/VkPresentStageFlagBitsEXT.html). Stage 2 means dequeued, 4 means first pixel out and 8 means first pixel visible. `stage_interval_ms` uses differences within the driver clock for distinct timed IDs. `long_intervals` counts differences over 1.5 nominal periods. This diagnostic also counts intentional gaps at lower demand.
+- A [presentation wait](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_present_wait2.html) or driver timestamp cannot certify complete, tear-free physical output. Use the [visible qualification criteria](../design/decisions.md#089--verify-presentation-by-displayed-content) before choosing a frontend.
+
+### Testing bounded latest-ready presentation
+
+This [host-only comparison](../design/decisions.md#102--bound-latest-ready-presentation-on-the-host) uses the unchanged paired archive and QMP input for all three windows. Use the [Vulkan setup](#testing-host-vulkan) plus `VK_KHR_surface_maintenance1`, `VK_KHR_present_mode_fifo_latest_ready`, the corresponding device feature, a surface supporting this mode with at least four images and first-pixel timing. The separate binary rejects unsupported combinations. The commands leave the desktop mode unchanged. Match the requested millihertz to the measured desktop rate.
+
+```sh
+make measure-mvp-latest MVP_CADENCE_FLAGS="--seconds 60 --millihertz 59973"
+make measure-mvp-vulkan MVP_CADENCE_FLAGS="--seconds 60 --millihertz 59973"
+make measure-mvp-cadence MVP_CADENCE_FLAGS="--seconds 60 --millihertz 59973"
+```
+
+Save each run before repeating in reverse order. Repeat latest-ready with `MVP_SAMPLE=0` to remove X11 polling. Use `python3 tools/test_presenter.py` for [replay tests](../../tools/test_presenter.py) without a GPU.
+
+The latest-ready log adds `-latest` to the file name and uses an `L` header. The [receiver](../../tools/present_latest.h) keeps one complete image available during a new copy. Three upload regions separate that image, the incoming copy and a transfer awaiting its fence. The [queue owner](../../tools/present_vulkan.h) can start a second presentation while the first wait is pending. A separate thread waits on serials in order. Each `S` row appends the host time before acquisition and each `R` appends the return time from queueing the presentation. All host times are monotonic nanoseconds. The driver clock in `T` is separate.
+
+Check `peak_outstanding`, `queued_before_prior_wait`, `replaced` and `untimed_ids`. A successful wait can include a request superseded before display. For latest-ready, the [analyzer](../../tools/presenter.py) excludes serials with zero stage time from key and interval measurements. Time reports and wait returns can arrive in either order. Compare `active_stage_reports` and `intervals_below_half_period` with distinct timed IDs. Multiple reports can refer to the same scroll ID with different edits. Window sampling can observe multiple different images in one physical refresh. Require [independent verification](../design/decisions.md#089--verify-presentation-by-displayed-content) before claiming tear-free output.
+
+### Testing the interactive Vulkan window
+
+Run `make run-mvp-vulkan` from the source tree on a Linux X11 desktop. Use the [latest-ready setup](#testing-bounded-latest-ready-presentation) plus the development packages for `xcb-xkb`, `xkbcommon` and `xkbcommon-x11`. Keep room for an unscaled 1920 × 1080 client area. The [launcher](../../tools/interactive.py) uses KVM by default and keeps its persistent data in `.zosimos-mvp-vulkan`. Set `MVP_VULKAN_FOLDER` for another isolated workspace. The two original launchers and kit archives are unchanged.
+
+- Click the window to focus it. Use the guest's US key positions, including **Ctrl+Enter** for another terminal, **Ctrl+]** to switch and **Ctrl+C** to stop a command. The [input thread](../../tools/present_input.h) uses physical XKB names and [QEMU keyboard edges](https://www.qemu.org/docs/master/interop/dbus-display.html#org-qemu-display1-keyboard-interface). Host shortcuts remain available. Guest repeat stops on loss of focus. Release keys held across focus changes before pressing them again.
+- Type `shutdown` in the guest to exit safely. A window close request displays that instruction in the title. Guest reboot keeps the presenter. An unmap parks input and a remap redraws the retained image. The guest still owns its recovery prompts. Press F12 only when the guest requests it.
+- If the presenter exits while the VM is running, the launcher pauses QEMU and reconnects once. A further failure leaves the VM paused for an explicit retry in the launching terminal. Keep that terminal open. A forced stop can lose unsaved work. This recovery covers a failed host window while QEMU and its monitor still work. It cannot recover a crashed VM.
+
+Run `make test-mvp-vulkan` for the [disposable interactive workflow](../../tools/test_interactive.py). The tests require libX11 and visible windows. They direct synthetic X11 events solely to a test presenter. The regular presenter ignores these events. The test moves focus to a temporary child, hides and restores the window, kills the presenter while Shift is held, reconnects to the same guest and checks typing, editing, two terminals, cancellation, reboots, shutdown and the saved disk. Guest screenshots check the guest grids. Also review the actual window and physical keyboard by hand before release.
+
+For the [MVP software check](../design/decisions.md#089--verify-presentation-by-displayed-content), choose the guest first. The [measurement targets](../../tools/mvp.mk) reuse an existing `build/zosimos-mvp-paired.zip` even after guest source changes. To qualify current source, run `make mvp-paired-image` in a clean checkout first. To repeat a frozen comparison, keep the selected ZIP unchanged. Record its SHA-256 and the presenter hash with the report. Check the report's `boot_sha256` against the extracted `boot.img`.
+
+Leave the test window focused, visible and unscaled. The commands below assume an output already running at 59.973 Hz. They do not change desktop settings.
+
+```sh
+make measure-mvp-interactive MVP_CADENCE_FLAGS="--seconds 600 --millihertz 59973 --refresh"
+sha256sum build/zosimos-mvp-paired.zip build/presenter-interactive
+unzip -p build/zosimos-mvp-paired.zip boot.img | sha256sum
+python3 tools/refresh.py build/installed-kvm-vulkan-600s-59973-sample-latest-interactive-refresh.json
+```
+
+The workload uses the same presenter binary with recording and targeted test events enabled. It calls the same X11 key translation, focus and QEMU keyboard paths for setup, edits, saves and shutdown. QMP still observes guest pixels outside the timed stream. In the JSON report, `test_keyboard` is `x11` and `key_flush_ns` records when the test client flushed each tap. It cannot acknowledge guest delivery.
+
+A completed command can still report missing updates. Reject interrupted runs. For the ten-minute check, compare the JSON report with the [counter replay](#comparing-window-updates-with-the-x11-refresh-counter).
+
+- Require zero skipped slots and equal counts for `producer.due`, `producer.sent`, `present.received`, `present.submitted` and `window.observed`. At 59,973 mHz each should be 35,984. Compare `present.timed_ids` with this count.
+- Require all 1,800 edits in `window.keys_observed` and 150 revisions in `saves`. The harness checks the final file and revision after shutdown.
+- Report key-to-window p95 and p99, long intervals, ambiguous samples, missing notifications and CPU separately. A software result leaves physical output and tearing unverified.
+
+### Comparing window updates with the X11 refresh counter
+
+On a **single-output X11 desktop**, add `--refresh` with sampling enabled to the installed GTK, Vulkan FIFO or latest-ready workload. Use the measured rate of that output. These commands assume 59.973 Hz and KVM. They leave the monitor mode unchanged.
+
+```sh
+make measure-mvp-latest MVP_CADENCE_FLAGS="--refresh --seconds 600 --millihertz 59973"
+make measure-mvp-cadence MVP_CADENCE_FLAGS="--refresh --seconds 600 --millihertz 59973"
+python3 tools/refresh.py build/installed-kvm-vulkan-600s-59973-sample-latest-refresh.json \
+    build/installed-kvm-gtk-600s-59973-sample-refresh.json
+```
+
+Keep each JSON report with its `.window`, `.refresh` and, for Vulkan, `.present` files. The [counter observer](../../tools/observe_refresh.c) requests X Present media stream counter (MSC) notifications on a separate connection. It reads no pixels and sends no feedback to the presenter. Each row records the request serial, local monotonic receipt time in nanoseconds, MSC and server timestamp (UST). The server may return zero for UST. The ordinary window sampler still reads only the test window. The active CPU figures include the counter observer separately. They exclude the X server and desktop compositor. A zero or stalled counter invalidates the run.
+
+The [replay](../../tools/refresh.py) checks the saved window results and counter coverage. It compares local receipt times with reads completed before and started after each notification. It never compares the server or Vulkan clock to the sampling clock.
+
+- Compare the application's `due`, `sent` and `skipped` with Vulkan's `received`, `submitted` and `timed_ids`, then with `window.observed` across all polls. Compare `counter_hz` with demand. A gap in notifications leaves an interval unobserved. For consecutive counters, the replay counts receipts less than half or more than 1.5 times the measured mean period apart.
+- `distinct_after` counts IDs seen in the first read after a receipt. `distinct_matching_both_sides` counts IDs that agree immediately before and after a receipt. Check `changed_across_receipt` and `unreadable_brackets` for uncertainty. A read crossing receipt cannot serve as either endpoint.
+- `adjacent_repeats` excludes the warm-up and final hold. `adjacent_jumps` counts transitions across more than one ID. Both require readable post-receipt samples and consecutive MSC values. `repeats_matching_both_sides` also requires agreement across both receipts.
+
+A notification carries no image ID. Delivery of the notification and each read can be delayed. These observations can reveal uneven window updates but cannot establish missed physical refreshes, tearing or physical key latency. The report keeps `physical_verified` false. Use `python3 tools/test_mvp_cadence.py` for synthetic replay checks.
+
+### Testing display timing feedback
+
+Use `make test-mvp-timing` for compositor, display and replay tests and a headless run of each build with the timing device absent. The following [experimental comparison](../design/decisions.md#100--qualify-per-output-timing-before-pacing) needs the [Vulkan setup](#testing-host-vulkan), QEMU with `ivshmem-plain` and a desktop already running at the measured target rate. The commands leave the desktop mode unchanged.
+
+```sh
+make measure-mvp-timing MVP_CADENCE_FLAGS="--seconds 60 --millihertz 59973"
+make measure-mvp-timing MVP_CADENCE_FLAGS="--seconds 60 --millihertz 59973 --display-keys"
+make measure-mvp-scheduled MVP_CADENCE_FLAGS="--seconds 60 --millihertz 59973 --display-keys"
+```
+
+Repeat with `MVP_SAMPLE=0` to remove X11 polling. Compare the last two commands with identical input, observation mode and demand. The immediate build in `build/mvp-timing` records the plan without waiting. The [scheduled build](../design/decisions.md#101--select-ready-windows-before-staging) in `build/mvp-scheduled` can wait before staging a background update. Both rebuild just the disposable guest. The original archive and saved workspaces are untouched. A private 8 KiB file exists only during the run. The [display service](../../user/display/timing.odin) brackets the existing flush. The host echoes its sequence and records the time on both sides of the snapshot. Neither build arms a timer on an idle output.
+
+- In the `-timing` or `-timing-keys` log, `H` identifies a calibrated driver observation by presentation ID, `B` an exchange by request and snapshot, and `G` the guest result returned on the following request. Times are nanoseconds. Only first pixel out or visible reports are eligible. Device clocks require a 1 ns tick and calibration to host monotonic time. A timing property or domain change disables prediction for this fixed-mode run.
+- In either build, `J` gives the target in host time. `D` records the request, first pending paint, planned cutoff, actual selection, number of contributing windows and preparation budget. The three scene timestamps use guest monotonic time. A zero cutoff means immediate submission. An all-zero payload means no asynchronous batch.
+- Compare `combined_batches` with `batches`. For batches with a planned cutoff, `arrival_to_selection_ms` measures time from the first plan until the scene freezes. A sibling may end the wait early. `selection_to_flush_ms` spans all traced batches and stops at guest flush completion. Always inspect producer skips, missing IDs at the receiver, replacements, long intervals and sampled IDs separately.
+- In the JSON `timing` section, compare active images, matched exchanges, rejected estimates and checked predictions. The [replay](../../tools/display_timing.py) reports the raw half-width, filtered uncertainty and error against the first subsequent calibrated report. Check `outside_half_period` even when the smaller errors look good. `forecast_error_ms` compares the target to the predicted report number after smoothing four consecutive reports. Check `forecast_count` for coverage. The host reports presentations, so the next observation may skip a refresh. `offset_conflicts` counts estimates inconsistent with the next exchange under the allowed clock drift. These comparisons cannot independently validate the clock offset or certify physical output.
+- Only measured X and Backspace taps use the optional [display keyboard](https://www.qemu.org/docs/master/interop/dbus-display.html#org-qemu-display1-keyboard-interface). Setup, saves and shutdown still use QMP. Both paths exercise the ordinary guest input stack. Compare `key_round_trip_ms`, `key_to_image_ms`, `present.input_to_wait_ms` and `window.input_to_sample_ms`. A command reply can lag the edit. The receiver can also see an edit in a snapshot that the worker later replaces. Neither path measures a person's physical keystroke.
+
+### Comparing host OpenGL
+
+Run `make measure-host-gl` with the [GTK tracing setup](#tracing-host-delivery), a dynamically linked SDL2 QEMU frontend with GL support, SDL2 development headers and a working host GL driver. Use `make measure-cadence CADENCE_FRONTENDS=sdl-gl` for a single window run without the in-process probe. The existing `sdl` setting keeps GL off.
+
+The comparison boots 16 fresh VMs. For each observation mode it runs GTK with GL off and SDL with GL on, then repeats the entire sequence in reverse. Both use the same immediate `cadence.img`, one CPU and `virtio-gpu-pci`. Only QEMU uses OpenGL. There is no guest 3D device, API or driver change. The [kit launcher](../../tools/mvp_vm.py) is independent of these choices.
+
+Compare `window.observed`, change intervals, key latency, guest time through acknowledgement and CPU use in the JSON files. Check for missing IDs, invalid samples, inconsistent rows and missing edits. Use the runs with both observers off to check timing overhead. Trace modes also request QEMU's `console_refresh` event from startup. `console_intervals_ms` lists reported timer changes in order. An empty list means the interval is unknown.
+
+For SDL, the [host probe](../../tools/observe_sdl_gl.c) records the GL renderer and up to 2,048 swap calls at 1920 × 1080. In `build/cadence-kvm-host-<mode>-sdl-gl-<trial>.json`, `swaps.interval_ms` measures time between call starts inside the active CPU interval. `swaps.duration_ms` measures time inside the calls. The probe leaves the swap interval alone and avoids GPU readback. A swap can repeat content or include an edit. Only the independent X11 samples identify the numbered updates. Neither probe establishes what reached the monitor. See [ADR 094](../design/decisions.md#094--keep-opengl-on-the-qemu-host).
+
+## 16.6 Fault injection
+
+Test builds use compile-time definitions (listed in [Building and running](02-build-and-run.md#27-compile-time-variants)):
+
+| Build | Injects |
+|---|---|
+| `desktop-grid`, `desktop-init`, `desktop-shell` | Exit on a repeated Ctrl+Enter and verify a launch and collection while the supervisor is absent. Exit during a close and verify the survivor. The capacity scenario uses normal init. |
+| `budget-grid` | With `fault-view`, fault a background renderer. Fail registration by withholding the expected snapshot name. Ctrl+Enter with both slots occupied interrupts a supervisor or compositor. Ctrl+W beside a failed panel faults the remaining renderer. |
+| `focus-grid` | Pause after an unrelated redraw on the proposed target. Resume normally or interrupt the view, compositor or input service. |
+| `release-grid` | Delay input processing to queue both releases before checking repeat |
+| `routing-grid`, `routing-init` | Two isolated line editors and a barrier before each read to test denied access while input is pending |
+| `status-grid`, `status-init` | Controlled status and data races plus an authorized issuer for the reconnection test |
+| `recovery-init` | Grants an independent diagnostic output route for the serial survivor and pressure checks |
+| `recovery-shell` | `test-writer` in the diagnostic workspace, `test-exit`, `test-fault`, `test-error`, `test-final`, `test-grid-fault`, `test-grid-stall`, `test-grid-grants`, `test-grid-reader`, `test-grid-repeat`, `test-grid-load`, `test-grid-full`, `test-grid-hold`, `test-grid-exits`, `test-grid-free` |
+| `trace-kernel` | Scheduler counters, accounting checks and a bounded record of expiry and dispatch in kernel memory |
+| `repeat-keyboard` | F1 switches device repeats on or off. F2 supplies a repeat during a hold and F3 supplies a bracket repeat. The driver also supplies a repeat on each otherwise empty expiry poll while a test key is held. |
+| `test-display`, `edit-fault-display` | A display fault after the first fill, or during command entry |
+| `fault-view` | Corrupt the first snapshot’s revision to force a full reread. On Ctrl+T, fault between frame acquisition and presentation. |
+| `test-filesystem` | `#slow` (50-tick delay) and `#fault` names in the temporary provider, and a lost acknowledgement after durable commit with token 991 |
+| `test-block` | Drops the first read completion to exercise device reset |
+| `fault` | Ring 3 faults in named regions |
+
+## 16.7 Adding tests
+
+- **Logic.** Add an `@(test)` procedure in a `*_test.odin` file beside the code. Add the package to the `test` target in the Makefile if it is new.
+- **Behaviour.** Add a scenario to the relevant harness. Build a variant image with `make_image`, expect exact transcripts with `Serial.command`, and keep any test-only program out of the normal `PROGRAMS` list.
+- **Evidence.** Record the build, VM configuration, commands and expected behavior so another developer can reproduce the test.

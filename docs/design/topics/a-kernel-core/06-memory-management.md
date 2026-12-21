@@ -1,0 +1,102 @@
+# 6 · Memory management
+
+[Design by topic](../README.md) › [A · Kernel core](README.md) · Previous: [5 · CPU scheduling](05-cpu-scheduling.md) · Next: [7 · Inter-process communication](07-inter-process-communication.md)
+
+**Status: Partial.** Private address spaces with eager allocation and strong page permissions. The normal image has no demand paging, swap or general shared memory and uses only RAM below 256 MiB. The paired grid uses [protected CPU objects](../../../manual/04-memory.md#protected-cpu-objects) for synchronous handoff.
+
+## Overview
+
+Memory management gives each program its own view of memory. Programs use *virtual* addresses, and the CPU translates them to physical RAM through *page tables* that the kernel controls. Each page carries permissions such as read, write and execute. A full OS also decides what to do when RAM runs short. It may load pages only when touched (*demand paging*), write unused pages to disk (*swap*), or let processes share pages (*shared memory*, *copy-on-write*).
+
+## How it works
+
+**Physical frames.** At boot, [`memory_init`](../../../../kernel/memory.odin) takes conventional RAM between 1 MiB and 256 MiB from the UEFI memory map. It puts every free 4 KiB frame on a stack. Allocation pops a frame and zeroes it, so no task ever sees another's old data. Running out returns NO_SPACE to the operation that asked ([manual 4.1](../../../manual/04-memory.md#41-physical-memory)).
+
+**The kernel's view.** The kernel identity-maps the first 256 MiB, so virtual address equals physical address. These mappings are supervisor-only and non-executable, and page zero is left unmapped so null pointers fault. Every address space shares this kernel portion. When a user page is read-only, the kernel's alias of the same frame is made read-only too. With CR0.WP set, the kernel cannot be tricked into writing it ([manual 4.2](../../../manual/04-memory.md#42-the-kernels-view)).
+
+**A task's address space.** User memory lives in the second gigabyte ([manual 4.3](../../../manual/04-memory.md#43-a-tasks-address-space)). Low addresses are at the top of this map:
+
+```mermaid
+flowchart TB
+    n0["0x00000000 · null page<br/>unmapped, so null pointers fault"]:::off
+    k["0x00001000 – 0x3fffffff · kernel identity map<br/>shared by every task, supervisor only"]:::kern
+    img["0x40000000 · program image, up to 2,019,328 bytes<br/>read-only, read-execute or read-write"]:::user
+    g["0x401ed000 · stack guard page<br/>never mapped"]:::off
+    st["0x401ee000 · 64 KiB stack<br/>read-write, no execute"]:::user
+    buf["0x401fe000 · private buffer page<br/>IPC messages and result records"]:::user
+    su["0x401ff000 · startup page<br/>read-only arguments and grant names"]:::user
+    pr["0x40400000 · private launch memory<br/>authorized roles only"]:::opt
+    dev["0x48000000 · device window<br/>drivers and filesystem providers only"]:::opt
+    bun["0x50000000 · boot bundle<br/>init only, read-only"]:::opt
+    dis["0x60000000 · display window<br/>display service only"]:::opt
+    n0 ~~~ k ~~~ img ~~~ g ~~~ st ~~~ buf ~~~ su ~~~ pr ~~~ dev ~~~ bun ~~~ dis
+    classDef off fill:#eeeeee,color:#000000,stroke:#757575,stroke-dasharray:4 3
+    classDef kern fill:#b39ddb,color:#000000,stroke:#5e35b1
+    classDef user fill:#90caf9,color:#000000,stroke:#1565c0
+    classDef opt fill:#ffe082,color:#000000,stroke:#c79100
+```
+
+Gray regions are never mapped, purple is kernel-only, blue exists in every task and yellow exists only for the roles named.
+
+**Same addresses, different memory.** Every program runs at the same virtual addresses, each in its own address space. The page tables send the same virtual address to different physical frames, while the kernel portion is shared:
+
+```mermaid
+flowchart LR
+    subgraph SH["Shell's address space"]
+        s1["0x40000000<br/>shell code"]
+        sk["kernel map"]
+    end
+    subgraph EC["echo's address space"]
+        e1["0x40000000<br/>echo code"]
+        ek["kernel map"]
+    end
+    subgraph RAM["Physical RAM"]
+        f1["frame A"]
+        f2["frame B"]
+        kf["kernel frames"]
+    end
+    s1 --> f1
+    e1 --> f2
+    sk --> kf
+    ek --> kf
+```
+
+**Building it.** Init maps each image page through the kernel with validated permissions: read-only, read-execute or read-write, never writable and executable. All memory is allocated when the task is built. Nothing is loaded later on a fault. An address space needs four page-table frames, plus more for private memory or device mappings. On exit or abort every frame is released.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Free: boot adds conventional RAM between 1 and 256 MiB
+    Free --> InUse: alloc pops a frame and zeroes it
+    InUse --> Free: task exits or construction aborts
+    InUse --> Quarantined: DMA frame of an exited driver
+    Quarantined --> [*]: held until reboot
+```
+
+**Moving data between tasks.** Ordinary programs share no memory. Data moves only through messages the kernel copies between private buffer pages. The one exception is the fixed 4 KiB exchange page between a storage driver and its filesystem provider.
+
+## Design decisions
+
+| Record | Choice |
+|---|---|
+| [ADR 002](../../decisions.md#002--one-reproducible-machine-shape) | Supervisor-only identity mapping, page zero unmapped, usable RAM between 1 and 256 MiB. |
+| [ADR 004](../../decisions.md#004--allocate-at-launch-and-take-turns) | Eager zeroed 4 KiB frames. W^X page permissions, enforced on aliases. A guarded 64 KiB stack. |
+| [ADR 039](../../decisions.md#039--allocate-private-memory-separately-at-launch) | An authorized process can receive a bounded private region at launch, separate from its image. |
+| [HW-07, HW-08](../../hardware-profiles.md#capacity-targets) | Support unified, discrete and hybrid memory. Use checked 64-bit physical addresses and discontiguous memory. Target an 8 GiB desktop without mandatory swap. |
+| [Shared buffers](../../hardware-profiles.md#implications-for-implementation) | Grant CPU and device mappings independently, charge physical bytes once and require completion before reuse. |
+
+## Missing and open
+
+- **Paging.** No demand paging, swap or copy-on-write process memory.
+- **Sharing.** No memory-mapped files or general shared memory between processes.
+- **Growth.** Private memory cannot grow after launch, and applications have no heap ([manual 8.12](../../../manual/08-native-runtime-and-apps.md#812-what-the-platform-does-for-you-and-what-it-does-not-yet)).
+- **Capacity.** RAM above 256 MiB is ignored. No NUMA awareness.
+
+## Related topics
+
+[4 · Processes and threads](04-processes-and-threads.md) · [11 · DMA and IOMMU](../b-hardware/11-dma-and-iommu.md) · [19 · Exploit mitigations](../d-security/19-exploit-mitigations.md) · [25 · Resource limits and accounting](../e-programs/25-resource-limits-and-accounting.md)
+
+## Where to look
+
+- **Source.** [`kernel/memory.odin`](../../../../kernel/memory.odin), address constants in [`shared/abi/abi.odin`](../../../../shared/abi/abi.odin).
+- **Tests.** [`kernel/private_test.odin`](../../../../kernel/private_test.odin).
+- **Manual.** [Memory](../../../manual/04-memory.md), [Boot and memory guide](../../../guides/boot-and-memory.md).

@@ -1,0 +1,101 @@
+# 34 · Software installation and updates
+
+[Design by topic](../README.md) › [G · Lifecycle and operations](README.md) · Previous: [33 · Configuration and settings](33-configuration-and-settings.md) · Next: [35 · Logging, tracing and debugging](35-logging-tracing-and-debugging.md)
+
+**Status: Partial.** A user can check, install, replace, run and remove a personal application. System updates, repositories, rollback and side-by-side versions are design only or missing.
+
+## Overview
+
+A package manager installs, updates and removes software. It tracks:
+
+- What is installed and which version.
+- Where it came from, and who published it.
+- What it needs and what it may access.
+
+Updates must be *atomic*: an interrupted update leaves the old version or the new one, never a mix. Ideally they are reversible through *rollback*. OS updates face the same problem with higher stakes.
+
+## How it works
+
+**The personal installation pipeline** ([local applications guide](../../../guides/local-applications.md)):
+
+```mermaid
+flowchart LR
+    subgraph HOST["On the host"]
+        m["app.toml and<br/>a static ELF"] --> b["tools/application.py"] --> pkg["Package file"]
+    end
+    subgraph GUEST["In Zosimos"]
+        imp["Imported document"] --> chk["Check:<br/>open with appcheck"]
+        chk --> stg["Stage:<br/>private sealed copy"]
+        stg --> ins["Install:<br/>one registration commit"]
+        ins --> run["Run by name"]
+        ins --> rem["Remove:<br/>apps --remove"]
+    end
+    pkg --> imp
+```
+
+1. **Build on the host.** [`tools/application.py`](../../../../tools/application.py) turns an [`app.toml`](../../../../examples/greet/app.toml) manifest and a static ELF into one package file.
+2. **Import.** Copy the package into the guest as an ordinary document. Importing grants it nothing.
+3. **Check.** `open PATH with appcheck` validates the manifest and executable in an isolated worker without running it.
+4. **Stage.** `stage PATH` copies the verified bytes into a private, immutable *seal* on the home volume, outside every folder. The copy is checked against the package's SHA-256 before it is committed.
+5. **Install.** `install PATH` publishes one complete registration in a single storage commit. The record holds the application and installation UUIDs, command, ABI, requested rights, the active build's digest and the previous build's digest.
+6. **Replace.** If the package would replace a different build, the shell shows both fingerprints and the requested access, then requires a fresh `yes` bound to that exact build ([ADR 075](../../decisions.md#075--bind-update-approval-to-the-exact-build)).
+7. **Run.** Typing the command starts a private loader that leases the current build and streams verified pages to init. A running process keeps its exact build even if the user updates the command meanwhile.
+8. **Remove.** `apps --remove COMMAND` removes the registration and only its unreferenced builds. User documents, including the imported package, stay. `apps --prune` reclaims unreachable seals.
+
+**Installing over an existing copy.** `install PATH` decides what to do like this:
+
+```mermaid
+flowchart TD
+    a["install PATH"] --> v{"Package valid, and its command<br/>not taken by the shell, the boot<br/>index or another application?"}
+    v -->|no| rej["Refuse with a reason"]
+    v -->|yes| b{"This application<br/>already installed?"}
+    b -->|no| new["First install:<br/>publish a new registration"]
+    b -->|yes| c{"Exactly the same build?"}
+    c -->|yes| same["Verified retry:<br/>nothing changes"]
+    c -->|no| d["Show the installed revision,<br/>both fingerprints, both commands<br/>and the requested access"]
+    d --> e{"User types yes,<br/>then Enter?"}
+    e -->|yes| rep["Replace in one commit,<br/>keep the previous build for rollback"]
+    e -->|no| cancel["Cancel: nothing changes"]
+```
+
+**Failure handling.** Every step reconciles a lost reply by reading state back, never by blind retry. Cleanup refuses to run when it cannot be sure which builds are still in use ([ADR 027](../../decisions.md#027--manage-installations-in-user-space)).
+
+**Identity.** Four identifiers stay distinct ([ADR 027](../../decisions.md#1--identity)):
+
+| Identifier | Stable across |
+|---|---|
+| Developer-generated application UUID | Releases, names and locations |
+| Zosimos-generated installation UUID | Updates and moves of one installed copy |
+| Content digest | One exact build |
+| Volume and object IDs | One storage object within its volume |
+
+## Design decisions
+
+| Record | Choice |
+|---|---|
+| [ADR 027](../../decisions.md#027--manage-installations-in-user-space) | Registration, discovery and launch are separate user-space responsibilities. |
+| [ADR 027 · Staging](../../decisions.md#private-staging-and-sealing), [registration](../../decisions.md#durable-personal-registration) | Seal a verified private copy, then publish one complete registration in a single commit. |
+| [ADR 027 · Execution](../../decisions.md#installed-command-execution) | Look up personal commands only after shell commands and the boot index miss. Keep the running build. |
+| [ADR 027 · Uninstall](../../decisions.md#personal-uninstall) | Remove the registration and only its unreferenced builds. User documents survive. |
+| [ADR 075](../../decisions.md#075--bind-update-approval-to-the-exact-build) | Replacing a different build needs a fresh `yes`, bound to the exact package fingerprint, revision and installation. `--replace` grants no authority. |
+| [ADR 027 · Bundles and versions](../../decisions.md#3--bundles-and-versions), [placement](../../decisions.md#4--placement-and-relocation) | Immutable self-contained bundles, pins, channels, a retained rollback build, side-by-side installations and relocation. |
+| [ADR 027 · Transactions](../../decisions.md#11a--installation-transactions) | Recovery must expose a complete old or new installation, even across volumes. |
+| [Update implications](../../hardware-profiles.md#implications-for-implementation) | Budget space for system and application rollback. Keep the working installation intact on failure. |
+
+## Missing and open
+
+- **System updates.** No way to update the OS itself.
+- **Sources.** No repositories or automatic updates.
+- **Versions.** No rollback command, side-by-side versions, relocation or machine-wide installations.
+- **Publishers.** No publisher verification ([20 · Trusted boot and integrity](../d-security/20-trusted-boot-and-integrity.md)).
+- **Profiles.** Private profiles are design only.
+
+## Related topics
+
+[18 · Sandboxing and app isolation](../d-security/18-sandboxing-and-app-isolation.md) · [20 · Trusted boot and integrity](../d-security/20-trusted-boot-and-integrity.md) · [22 · Program loading](../e-programs/22-program-loading.md) · [24 · Application platform](../e-programs/24-application-platform.md)
+
+## Where to look
+
+- **Source.** [`user/appcheck/`](../../../../user/appcheck/), [`user/appstage/`](../../../../user/appstage/), [`user/appload/`](../../../../user/appload/), [`shared/application/`](../../../../shared/application/), [`shared/store/registration.odin`](../../../../shared/store/registration.odin), [`user/shell/install.odin`](../../../../user/shell/install.odin).
+- **Tests.** [`tools/test_application.py`](../../../../tools/test_application.py).
+- **Manual.** [Local applications](../../../manual/18-roadmap-and-limits.md#m6--local-applications), [Installation records](../../../code/storage.md#installation-records).

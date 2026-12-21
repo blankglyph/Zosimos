@@ -1,0 +1,138 @@
+package init
+
+import "os:abi"
+import "os:image"
+import "os:protocol"
+import rt "os:native"
+import fs "os:storage"
+
+mounts: fs.Mounts
+drivers: [3]int
+
+#assert(protocol.TEMPORARY_SLOT == len(mounts.volumes))
+
+// Before exit, watch is the provider lifetime endpoint. Once control
+// has been consumed, watch is the wait for that exact instance.
+Provider :: struct {
+	control, watch, restarts: int,
+	role: Role,
+	final_exit: bool,
+}
+providers: [protocol.POWER_SLOTS]Provider
+disk_index: int
+persistent, storage_enabled: bool
+
+provider_access :: proc "contextless" (p: Provider) -> int {
+	if p.control > 0 { return p.control }
+	if p.watch == 0 && p.restarts+1 >= fs.PROVIDER_ATTEMPTS { return fs.RESTART_LIMIT }
+	return fs.OFFLINE
+}
+
+root_provider :: proc "contextless" (i: int) -> int {
+	if i == len(mounts.collections) { return provider_access(providers[protocol.TEMPORARY_SLOT]) }
+	if !persistent { return provider_access(providers[0]) }
+	for id, j in mounts.volumes {
+		if id != 0 && id == mounts.collections[i] { return provider_access(providers[j]) }
+	}
+	return fs.OFFLINE
+}
+
+launch_role :: proc "contextless" (key, label: string, role: Role, reserve := 0, input_slot := 0) -> int {
+	launch: abi.Payload
+	n, _ := protocol.encode_launch(launch[:], label, nil)
+	return spawn({key = key, label = label}, launch[:n], role, input_slot, reserve=reserve)
+}
+
+launch_provider :: proc "contextless" (i: int) {
+	disk_index = i
+	p := &providers[i]
+	p.final_exit = false
+	label := "temporary" if i == protocol.TEMPORARY_SLOT else "persistent" if persistent else "filesystem"
+	p.role = .Disk if persistent && i != protocol.TEMPORARY_SLOT else .Storage
+	child := launch_role("filesystem", label, p.role, PROVIDER_KEY+i)
+	if child <= 0 { retire(PROVIDER_KEY+i); return }
+	// Keep control in its reserved slot for issuing collection grants.
+	// A private endpoint closes on exit. If the provider has already
+	// exited, convert directly to a wait for the retained completion.
+	lifetime := rt.invoke(abi.SYS_CONTROL_ENDPOINT, child, 0)
+	if lifetime > 0 {
+		p.control, p.watch = child, lifetime
+	} else {
+		p.watch = provider_wait(child)
+	}
+}
+
+start_storage :: proc "contextless" () {
+	bundle := rt.startup().bundle_size
+	if _, size := image.find(abi.BUNDLE, bundle, transmute([]u8)string("filesystem")); size == 0 { return }
+	storage_enabled = true
+	config, size := image.find(abi.BUNDLE, bundle, transmute([]u8)string("mounts"))
+	persistent = config != 0
+	if !persistent {
+		launch_provider(0)
+	} else if size == size_of(fs.Mounts) {
+		mounts = (cast(^fs.Mounts)uintptr(config))^
+		for id, i in mounts.volumes {
+			if id == 0 { continue }
+			disk_index = i
+			drivers[i] = launch_role("block", "block", .Driver)
+			if drivers[i] > 0 { launch_provider(i) }
+		}
+	}
+	launch_provider(protocol.TEMPORARY_SLOT)
+}
+
+configure_disk :: proc "contextless" (start: ^abi.Startup, child: int) -> int {
+	driver := drivers[disk_index]
+	rc := rt.invoke(abi.SYS_ATTACH, child, 5+disk_index, driver)
+	if rc != 0 { return rc }
+	slot := protocol.add_grant(start, "disk")
+	if slot < 0 { return slot }
+	id := mounts.volumes[disk_index]
+	start.data[fs.PROVIDER_ATTEMPT] = u8(providers[disk_index].restarts)
+	copy(start.data[fs.VOLUME_OFFSET:], (cast(^[8]u8)&id)[:])
+	if rc := rt.grant_endpoint(child, slot, driver, fs.BLOCK); rc != 0 { return rc }
+	if id != mounts.collections[0] { return 0 }
+	slot = protocol.add_grant(start, "live")
+	if slot < 0 { return slot }
+	return rt.grant_endpoint(child, slot, abi.SELF, fs.LIVE_BUILDS)
+}
+
+provider_wait :: proc "contextless" (control: int) -> int {
+	watch := rt.invoke(abi.SYS_MAKE_WAIT, control)
+	if watch <= 0 { rt.exit(1) }
+	return watch
+}
+
+// Only a collected completion can establish permanent exit. Spending the
+// last retry on an unsuccessful construction does not supply this proof.
+provider_exited :: proc "contextless" (p: ^Provider) -> (retry: bool) {
+	p.watch = 0
+	if p.restarts+1 >= fs.PROVIDER_ATTEMPTS {
+		p.final_exit = true
+		return false
+	}
+	p.restarts += 1
+	return true
+}
+
+recover_storage :: proc "contextless" (events: ^rt.Events) {
+	for &p, i in providers {
+		if !rt.is_ready(events, p.watch) && !rt.is_closed(events, p.watch) { continue }
+		if p.control > 0 {
+			// Closure or unexpected readiness alone cannot authorize a
+			// restart. Only collect after the kernel reports actual exit.
+			rt.close(p.watch)
+			p.watch = provider_wait(p.control)
+			p.control = 0
+			continue
+		}
+		completion, rc := rt.wait(p.watch)
+		if rc != 0 || completion.kind == .None { rt.exit(1) }
+		when #config(BOOT_PROGRESS_TEST, false) {
+			if i != protocol.TEMPORARY_SLOT || completion.kind != .Exited || completion.exit_code != 73 { rt.exit(1) }
+		}
+		if provider_exited(&p) { launch_provider(i) }
+		else { retire(PROVIDER_KEY+i) }
+	}
+}

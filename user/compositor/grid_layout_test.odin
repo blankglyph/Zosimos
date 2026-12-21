@@ -1,0 +1,72 @@
+#+build !freestanding
+package compositor
+
+import "core:testing"
+import "os:abi"
+import "os:protocol"
+
+@(test)
+exhaustion_is_local_and_survives_reopening :: proc(t: ^testing.T) {
+	views := [2]View_Record{{state=.Open}, {state=.Open}}
+	for &view, i in views {
+		testing.expect(t, view.restarts == 0 && view.state == .Open)
+		for n in 1..=VIEW_RESTARTS {
+			testing.expect(t, view_failed(&view) == .Open && view.restarts == n)
+		}
+		testing.expect(t, view_failed(&view) == .Failed && placed(view.state))
+		testing.expect(t, view_failed(&view) == .Failed && view.restarts == VIEW_RESTARTS)
+		view.state = .Closed
+		testing.expect(t, view_failed(&view) == .Closed && !placed(view.state))
+		view.state = .Open
+		testing.expect(t, view_failed(&view) == .Failed)
+		testing.expect(t, views[1-i].restarts == (0 if i == 0 else VIEW_RESTARTS))
+	}
+	areas, ok := grid_areas({placed(views[0].state),placed(views[1].state)}, {1920,1080})
+	stack := [2]Surface{{area=areas[0]}, {area=areas[1]}}
+	testing.expect(t, ok && areas[0] != {} && areas[1] != {})
+	testing.expect(t, hit_test(stack[:], 400, 500) == 0 && hit_test(stack[:], 1200, 500) == 0)
+}
+
+@(test)
+closing_left_preserves_right_identity :: proc(t: ^testing.T) {
+	extent := protocol.Extent{1920,1080}
+	layout := Layout{generation=1}
+	both, ok := grid_areas({true,true}, extent)
+	testing.expect(t, ok && commit_grid(&layout, both, extent))
+	right, alone := grid_areas({false,true}, extent)
+	testing.expect(t, alone && right[0] == {} && right[1] == {630,368,660,344})
+	testing.expect(t, commit_grid(&layout, right, extent) && layout.count == 1 && layout.windows[0].key == 2)
+	stack := [2]Surface{{}, {right[1],nil,true}}
+	testing.expect(t, hit_test(stack[:], 960, 540) == 2)
+	empty, none := grid_areas({}, extent)
+	testing.expect(t, none && empty == {} && commit_grid(&layout, empty, extent) && layout.count == 0)
+	_, narrow := grid_areas({true,true}, {1319,1080})
+	testing.expect(t, !narrow)
+}
+
+@(test)
+validate_entire_grid_before_replacement :: proc(t: ^testing.T) {
+	extent := protocol.Extent{1920,1080}
+	areas, _ := grid_areas({true,true}, extent)
+	m := abi.Message{length=2+size_of(Grid_Areas)}
+	m.bytes[0], m.bytes[1] = 'l', GRID_LAYOUT_VERSION
+	copy(m.bytes[2:], (cast(^[size_of(areas)]u8)&areas)[:])
+	got, rc := decode_grid(&m, extent)
+	testing.expect(t, rc == 0 && got == areas)
+	m.bytes[1] += 1
+	_, version := decode_grid(&m, extent)
+	m.bytes[1] -= 1
+	m.length += size_of(protocol.Rect)
+	_, full := decode_grid(&m, extent)
+	m.length -= size_of(protocol.Rect)+1
+	_, short := decode_grid(&m, extent)
+	testing.expect(t, version == abi.INVALID && full == abi.NO_SPACE && short == abi.INVALID)
+	m.length += 1
+	m.bytes[0] = 't'
+	for bad in ([]protocol.Rect{areas[0], {990,368,659,344}, {max(u32),368,660,344}, {990,0,0,0}}) {
+		areas[1] = bad
+		copy(m.bytes[2:], (cast(^[size_of(areas)]u8)&areas)[:])
+		decoded, result := decode_grid(&m, extent)
+		testing.expect(t, result == abi.INVALID && decoded == {})
+	}
+}

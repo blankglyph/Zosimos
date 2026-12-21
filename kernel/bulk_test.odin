@@ -1,0 +1,122 @@
+#+build !freestanding
+package kernel
+
+import "core:testing"
+import "os:abi"
+
+when abi.BULK {
+	loan_peers: [2]Task
+
+	@(test)
+	request_buffer_withdrawal_and_abandonment :: proc(t: ^testing.T) {
+		End :: enum { Withdraw, Pressure, Reply, Reader_Loss, Cancel, Owner_Loss }
+		for mode in End {
+			a, b: Peer
+			owner, reader := request_pair(loan_peers[:], &a, &b)
+			owner_pd, reader_pd, leaves: Table
+			reservation: Reservation
+			owner.space.reservation = &reservation
+			owner.space.user_pd, reader.space.user_pd = u64(uintptr(&owner_pd)), u64(uintptr(&reader_pd))
+			o := &bulk_store.objects[0]
+			o^ = {owner=&owner.space, id=1, pages=1, first_pd=OBJECT_PD, leaves={u64(uintptr(&leaves)),0,0,0}}
+			bulk_store.last_id = 1
+			old_free, old_held, old_entry := free_count, held_frames, free_list[2]
+			defer {
+				free_count, held_frames, free_list[2] = old_free, old_held, old_entry
+				loan_peers, bulk_store, suspended, loans = {}, {}, {}, {}
+			}
+			free_count, held_frames = 2, 0
+			testing.expect_value(t, map_object(&bulk_store, o.owner, 1, o.owner, abi.R|abi.W), 2)
+			before := owner_pd
+			testing.expect_value(t, submit_buffer(owner, 0), abi.DENIED)
+			testing.expect(t, owner_pd == before)
+			h := submit_buffer(owner, 4)
+			testing.expect(t, h > 0 && owner.state == .Ready && owner_pd == {})
+			testing.expect_value(t, submit_buffer(owner, 4), abi.BUSY)
+			testing.expect_value(t, read_buffer(reader, 1), abi.DENIED)
+			if mode != .Withdraw {
+				testing.expect_value(t, deliver(reader, owner), 0)
+				if mode == .Pressure {
+					free_count = 1
+					testing.expect_value(t, read_buffer(reader, 1), abi.NO_SPACE)
+				} else {
+					testing.expect_value(t, read_buffer(reader, 1), OBJECT_BASE)
+					testing.expect(t, owner_pd == {} && reader_pd[OBJECT_PD]&WRITABLE == 0 && held_frames == 2)
+					testing.expect_value(t, read_buffer(reader, 1), abi.BUSY)
+				}
+			}
+			switch mode {
+			case .Withdraw:
+				testing.expect_value(t, collect_request(owner, u64(h), 1), 0)
+				testing.expect(t, request_result(owner).kind == .Rejected)
+			case .Reply, .Pressure:
+				testing.expect_value(t, reply(reader, 0, 0), 0)
+				testing.expect_value(t, collect_request(owner, u64(h), 0), 0)
+			case .Reader_Loss:
+				detach_loans(reader)
+				notify_exit(reader, {kind=.Exited}, loan_peers[:])
+				testing.expect_value(t, collect_request(owner, u64(h), 0), 0)
+				testing.expect(t, request_result(owner).kind == .Unknown)
+			case .Cancel:
+				testing.expect_value(t, collect_request(owner, u64(h), 1), 0)
+				testing.expect(t, owner_pd == {} && reader_pd != {} && held_frames == 2)
+				testing.expect_value(t, submit_buffer(owner, 4), abi.BUSY)
+				testing.expect_value(t, reply(reader, 0, 0), abi.ABANDONED)
+			case .Owner_Loss:
+				detach_loans(owner)
+				testing.expect(t, owned_buffer(&owner.space) == nil && held_frames == 0 && reader_pd != {})
+				drop_request(owner, abi.slot_of(u64(h)))
+				testing.expect_value(t, reply(reader, 0, 0), abi.ABANDONED)
+				// The synthetic leaf table is empty. Only its frame returns.
+				testing.expect(t, reader_pd == {} && o.owner == nil && free_count == 3)
+				continue
+			}
+			testing.expect(t, owner_pd == before && reader_pd == {} && held_frames == 0)
+		}
+	}
+
+	@(test)
+	buffer_loan_ends_on_reply_or_reader_loss :: proc(t: ^testing.T) {
+		// Supply synthetic directories. The test only installs and
+		// withdraws their entries, it never accesses the leaf frames.
+		defer { bulk_store, suspended = {}, {} }
+		owner_pd, reader_pd: Table
+		owner, reader := &loan_peers[0], &loan_peers[1]
+		defer { loan_peers = {} }
+		owner.space.user_pd = u64(uintptr(&owner_pd))
+		reader.space.user_pd = u64(uintptr(&reader_pd))
+		o := &bulk_store.objects[0]
+		o^ = {owner=&owner.space, id=1, pages=513, first_pd=OBJECT_PD, leaves={0x1000,0x2000,0,0}}
+		bulk_store.last_id = 1
+		testing.expect_value(t, map_object(&bulk_store, o.owner, 1, o.owner, abi.R|abi.W), 2)
+		before := owner_pd
+		owner.state, owner.peer = .Calling, reader
+		stop := Cap{kind=.Task_Access,target=owner,op=abi.TERMINATE}
+		testing.expect_value(t, read_buffer(reader, 513), abi.DENIED)
+		reader.caller = owner
+		testing.expect_value(t, read_buffer(reader, 513), abi.DENIED)
+		owner.frame.rcx = abi.CALL_BUFFER
+		testing.expect_value(t, read_buffer(reader, 512), abi.DENIED)
+		testing.expect(t, owner_pd == before && reader_pd == {})
+		for lost in ([2]bool{false,true}) {
+			owner.state, owner.peer = .Calling, reader
+			testing.expect_value(t, read_buffer(reader, 513), OBJECT_BASE)
+			testing.expect_value(t, read_buffer(reader, 513), abi.BUSY)
+			testing.expect_value(t, can_terminate(reader, stop), abi.BUSY)
+			testing.expect(t, owner_pd == {})
+			for i in 0..<2 {
+				testing.expect(t, reader_pd[OBJECT_PD+i] == (o.leaves[i]|PRESENT|USER|NX))
+			}
+			// Reader teardown withdraws this mapping before waking the caller.
+			if lost { remove_mapping(o, &o.mappings[0]) }
+			wake(owner, abi.CLOSED if lost else 0)
+			testing.expect(t, owner_pd == before && reader_pd == {} && o.mappings[0].id == 2)
+			testing.expect_value(t, can_terminate(reader, stop), 0)
+			testing.expect_value(t, read_buffer(reader, 513), abi.DENIED)
+		}
+		owner.state, owner.peer = .Calling, reader
+		bulk_store.last_id = max(int)
+		testing.expect_value(t, read_buffer(reader, 513), abi.NO_SPACE)
+		testing.expect(t, owner_pd == before && reader_pd == {} && suspended[0].space == nil)
+	}
+}

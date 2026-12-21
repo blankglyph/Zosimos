@@ -1,0 +1,181 @@
+# 4 · Memory
+
+Zosimos gives every task a private address space built eagerly at launch. There is no demand paging, no swap and no shared memory between ordinary programs. Data moves between tasks only by kernel-copied messages, plus a few explicit device mappings.
+
+Source: [`kernel/memory.odin`](../../kernel/memory.odin), [`shared/abi/abi.odin`](../../shared/abi/abi.odin).
+
+## 4.1 Physical memory
+
+[`memory_init`](../../kernel/memory.odin) builds the frame allocator from the UEFI memory map:
+
+- Only descriptors of type **EfiConventionalMemory** (7) contribute frames.
+- Only frames between **1 MiB and 256 MiB** (`abi.RAM_LIMIT`) are used. RAM above 256 MiB is ignored in this prototype.
+- Any page that overlaps the boot framebuffer is excluded, even partially.
+- Loader allocations (EfiLoaderData) are never freed: the kernel image, bundle, memory map and handoff stay reserved for the whole boot.
+
+Free 4 KiB frames sit on a stack of 32-bit physical addresses (`free_list`, sized for 65,536 frames). `alloc` pops a frame and **zeroes it** before returning it. `release` pushes a frame back without clearing it, because the next `alloc` clears it. Running out of frames makes the requesting operation fail with NO_SPACE. Only init can read the free-frame count, through its `FRAME_STATS` capability.
+
+> **Terminology.** A *frame* is physical RAM. A *page* is a virtual range seen by a program. Page tables connect them. In `kernel/task.odin` the type `Frame` instead means the saved CPU registers.
+
+## 4.2 The kernel's view
+
+The kernel builds one set of tables during boot:
+
+- An **identity map** of the first 256 MiB using 4 KiB pages, supervisor-only and non-executable. Virtual address equals physical address, so the kernel reaches any frame through its physical address. Page zero is left unmapped so null pointer accesses fault.
+- The kernel's own segments get their ELF permissions: code is read-only and executable, read-only data is read-only and non-executable, data and BSS are writable and non-executable.
+- The bundle's frames are re-mapped read-only and non-executable in the identity map.
+
+The 1 GiB page directory that covers `0x00000000–0x3fffffff` (`kernel_pd`) is **shared by every address space**. Kernel-only mappings added later appear in all tasks but remain supervisor-only:
+
+| Address | Mapping |
+|---|---|
+| `0x00001000–0x0fffffff` | Identity map of RAM below 256 MiB, including the kernel at `0x04000000` |
+| `0x30000000` | Local APIC registers, uncached (Q35 only) |
+| `0x30200000 + 2 MiB × n` | One MSI-X table page per device slot `n`, uncached, created when a driver requests its interrupt |
+
+**Read-only aliases.** A user page mapped read-only is also reachable through the kernel's identity map. With CR0.WP set the kernel honours read-only pages, so `map_page` clears the write bit on the identity-map alias of every read-only user frame and flushes that TLB entry. `destroy_space` restores the bit before releasing the frame. The kernel therefore cannot be tricked into writing a user's read-only code or startup page through its alias.
+
+## 4.3 A task's address space
+
+Every task has its own top-level table (CR3). User memory lives in the second gigabyte.
+
+| Virtual range | Contents | Access |
+|---|---|---|
+| `0x00000000–0x00000fff` | Unmapped null page | none |
+| `0x00001000–0x3fffffff` | Shared kernel identity map and kernel-only mappings | supervisor only |
+| `0x40000000–0x401ecfff` | **Image window**: the program's ELF segments (`USER_BASE` up to `IMAGE_LIMIT`, 2,019,328 bytes) | R, RX or RW |
+| `0x401ed000–0x401edfff` | Stack guard page (never mapped) | none |
+| `0x401ee000–0x401fdfff` | 16 stack pages (64 KiB), growing down from `0x401fe000` | RW, NX |
+| `0x401fe000–0x401fefff` | **Private buffer page** (`abi.BUFFER`): IPC message, handle list, completion record | RW, NX |
+| `0x401ff000–0x401fffff` | **Startup page** (`abi.STARTUP`): launch data and grant names | R, NX |
+| `0x40400000–0x407fffff` | Private launch memory, only the approved prefix | RW, NX |
+| `0x48000000–0x48021fff` | Device window, only for a driver or filesystem with an [attached device](10-devices-and-drivers.md#102-device-grants) | see below |
+| `0x50000000–0x503fffff` | The boot bundle, **init only** | R, NX |
+| `0x60000000–0x63ffffff` | Display window, only for the display service | RW, NX, uncached |
+
+The image, stack and startup window `0x40000000–0x401fffff` is 2 MiB and is mapped by one leaf page table per task. Programs therefore share virtual addresses: `echo` and `shell` both run at `0x40000000`, in different address spaces.
+
+```mermaid
+flowchart TB
+    PML4["PML4 (root)<br/>entry 0"] --> PDPT["PDPT (directory)"]
+    PDPT -->|"entry 0: 0–1 GiB"| KPD["kernel_pd<br/>shared, supervisor"]
+    PDPT -->|"entry 1: 1–2 GiB"| UPD["user_pd<br/>private"]
+    UPD -->|"entry 0: 0x40000000"| LEAF["leaves<br/>image, guard, stack,<br/>buffer, startup"]
+    UPD -.->|"entries 2–3: 0x40400000"| PRIV["private launch memory<br/>(authorized roles only)"]
+    UPD -.->|"entry 64: 0x48000000"| DEV["device table<br/>(drivers only)"]
+    UPD -.->|"entries 128–129: 0x50000000"| BUN["bundle tables<br/>(init only)"]
+    UPD -.->|"entries 256–287: 0x60000000"| DISP["display tables<br/>(display only)"]
+```
+
+`new_space` needs four frames: the root, the directory, the private page directory and the leaf table. Private launch memory, device grants and display grants add their own page tables.
+
+## 4.4 Page permissions
+
+| ELF flags | Page table bits |
+|---|---|
+| R | present, user, NX |
+| RW | present, user, writable, NX |
+| RX | present, user, executable |
+
+No page is ever writable and executable at the same time (W^X). The ELF reader rejects other permission combinations before any page is mapped, and `map_page` rejects them again.
+
+## 4.5 The private buffer page
+
+The page at `abi.BUFFER` (`0x401fe000`) is private to each task. The kernel reads and writes it on the task's behalf. Its regions are fixed:
+
+| Bytes | Contents | Used by |
+|---|---|---|
+| 0–527 | `abi.Message`: 64-bit `op`, 64-bit `length`, 512 payload bytes | CALL, RECEIVE and REPLY copy this record between tasks. |
+| 528–3751 | Staging space | MAP and START may reuse this space. |
+| 3752–3767 | `abi.Request_Result` at `REQUEST_RESULT_OFFSET` | COLLECT writes the disposition and signed result. |
+| 3768–3791 | `abi.Wait_Result` at `WAIT_RESULT_OFFSET` | WAIT_ANY writes ready slots, closed slots and flags. |
+| 3792–4047 | `abi.Handle_List`: 32 full 64-bit handles (`HANDLES_OFFSET`) | CALL reads its offered handles and WAIT_ANY reads its watch list from here. |
+| 4048–4095 | `abi.Completion`: six 64-bit words (`COMPLETION_OFFSET`) | WAIT writes a child's exit or fault record here. |
+
+Rules that follow from this layout:
+
+- **Every IPC overwrites the message.** Copy anything you need to keep before the next call. For example `request := rt.receive()^` copies the value instead of keeping the pointer.
+- **The kernel copies the whole 528-byte record**, regardless of `length`. Receivers must ignore bytes past `length`.
+- **MAP reads a full 4 KiB page** from the buffer and **START reads a startup record** from it. Init therefore saves an incoming launch request on its own stack before loading the child.
+- **WAIT_ANY writes the [wait result](../code/abi.md#waitable-events)** without changing the IPC message, handle list or child completion. The runtime copies it before the page is reused.
+- **WAIT writes the completion record** and leaves the message intact. The runtime copies the record immediately because another WAIT or a staged MAP would overwrite it.
+
+## 4.6 The startup page
+
+START copies an [`abi.Startup`](../../shared/abi/abi.odin) record (1,624 bytes) into a fresh read-only page at `abi.STARTUP`. Fields:
+
+| Field | Meaning |
+|---|---|
+| `version` | Must equal `abi.VERSION` or START fails. |
+| `bundle_size` | Nonzero only for init. |
+| `label_len`, `label` | A 1–32 byte diagnostic label. The kernel keeps a copy for fault messages. |
+| `data_len`, `data` | Up to 512 opaque bytes. For launched programs this is the counted selector and argument vector (see [9.5](09-init-and-supervision.md#95-the-launch-protocol)). |
+| `grants` | 32 names, one per handle slot, each a length byte and up to 31 bytes. The launcher writes them. The kernel never interprets them. |
+| `display` | Width, height, stride and format of the boot display. The kernel fills it **only** for the task that owns the display grant and clears it for every other task. |
+| `private_pages` | Kernel-supplied 64-bit count of 4 KiB pages at `abi.PRIVATE_BASE`, zero for ordinary launches. |
+
+Because the page is read-only and survives every IPC, the runtime can hand out string slices of the selector and arguments without copying (see [Native runtime](08-native-runtime-and-apps.md#83-startup-data)). A write to it faults, which the test suite uses as a deliberate fault probe.
+
+## 4.7 Special windows
+
+**Bundle (init only).** Two leaf tables covering 4 MiB at `0x50000000` map the bundle's frames read-only and non-executable. `bootstrap` installs them only in init's space. Init reads `apps`, `mounts` and ELF images directly from there.
+
+**Device window (`abi.DEVICE_BASE = 0x48000000`).** For a driver, one page table maps:
+
+| Address | Contents |
+|---|---|
+| `0x48000000` | Up to 64 KiB of the device's register BAR, uncached |
+| `0x48010000` | Eight pinned DMA frames (`abi.DEVICE_DMA`), physical addresses listed in the info page |
+| `0x48020000` | Read-only `abi.Device_Info` page (`abi.DEVICE_INFO`): 256 bytes of PCI configuration, the DMA frame addresses, BAR index and mapped size |
+| `0x48021000` | Shared 4 KiB exchange page (`abi.EXCHANGE`), storage devices only |
+
+A filesystem provider attached to a storage driver receives **only** the exchange page at `0x48021000`, mapped to the same frame as the driver's. That single page is the bulk data path between them.
+
+**Display window (`abi.DISPLAY_BASE = 0x60000000`).** The display service gets either the pitched scanout of the boot framebuffer or, with the Virtio-GPU grant, one or two 8 MiB pinned backings. Up to 64 MiB (`abi.DISPLAY_LIMIT`) can be mapped.
+
+### Protected CPU objects
+
+[ADR 084](../design/decisions.md#084--use-protected-memory-objects-and-bounded-copies) adds a separate [Q35 test image](../../tools/test_memory_objects.py). Only its factory can arrange CPU grants. The [kernel](../../kernel/memory_object.odin) reserves 12 virtual slots at 0x41000000, spaced 8 MiB apart. An object occupies one slot and charges only the requested zeroed pages and their leaf tables to its owner. Mapping a second reader reuses the same tables. The opt-in paired grid uses the same store and slot limits.
+
+The kernel keeps the identity alias read-only. Per-recipient directory entries enforce read-only or exclusive writable access and prohibit execution. Withdrawal removes those entries before permitting conflicting access. The kernel invalidates translations for the running recipient. Other address spaces reload CR3 on the next switch. This relies on one active CPU without PCIDs. Recipient teardown removes its grants. Owner teardown removes every mapping before returning the object's frames and reservation. The test grants no device access and adds no system call to the normal image.
+
+The [paired grid](11-graphics-and-display.md#bulk-composition) has a private [call extension](../../kernel/bulk.odin). Init provisions one CPU object while constructing each authorized sender. Only the accepted recipient of an explicit offer can borrow it. For CALL_BUFFER the kernel removes the parked caller’s writer mapping before granting read access. For BUFFER_SUBMIT it removes the mapping before submission, allowing the owner to run independently. A nested service can offer only its own object. No device pages take part.
+
+A reply or reader exit withdraws read access and restores the original writer. Remote termination of the owner returns BUSY during a loan. Cancelling before mapping restores the writer immediately. Cancelling an active read detaches the reply but preserves protection through the reader’s eventual reply or exit. BUFFER_SELF reports BUSY while the mapping is suspended.
+
+For an asynchronous read from a reserved owner the kernel holds enough free capacity for a replacement allocation, including its leaf tables. It refuses the read if this capacity is unavailable. If the owner exits, the kernel detaches the object from the old task slot and returns the full restart budget. The old pages remain allocated until the reader finishes. The [loan tests](../../kernel/bulk_test.odin) exercise cancellation, insufficient capacity, reader loss and owner loss.
+
+The [frame handoff exercise](../../user/init/frame_probe.odin) uses two terminal-sized objects. A writer submits a complete image. The owner removes write access and registers both readers before they run. The producer waits for release while the owner copies pixels to a separate output. After the second reader faults and its mapping disappears, the source can be reused while the output remains protected. See [ADR 085](../design/decisions.md#085--release-each-buffer-after-its-last-use).
+
+## 4.8 Building and tearing down an address space
+
+**Construction** happens while the child is in the Building state ([Tasks](05-tasks-scheduling-interrupts.md#53-constructing-a-task)):
+
+1. CREATE allocates the four table frames.
+2. For each image page, init clears its staging area at `abi.BUFFER`, copies the file bytes and calls MAP with the target address and flags. MAP requires a page-aligned address in the image window and a still-unmapped slot, allocates a zeroed frame and copies the whole staging page into it. Zero-filled BSS pages are mapped the same way, so **every image page costs a frame at launch**, including large zero-initialized arrays.
+3. START checks authority, bounds, overlap and the complete frame budget. It maps the 16 stack pages, buffer and startup page, then the optional private region and its leaf tables.
+
+If any step fails, ABORT (or closing the control handle) destroys the partial space and frees every frame.
+
+**Teardown** (`destroy_space`) runs when a task exits or faults, or when an unstarted child is aborted:
+
+- Every leaf page is released. Read-only frames get their identity-map write bit restored first.
+- The device and display **page tables** are released, but the frames they point to are not. Device registers are not RAM. DMA frames, device info, the exchange page and Virtio-GPU backing stay **quarantined until reboot**, because a bus-mastering device might still write to them.
+- Any private launch pages and their leaf tables return to the allocator along with the four structural table frames.
+
+The scheduler test init verifies that 20 rounds of CREATE, MAP and CLOSE return the free-frame count exactly to its baseline, and the shell stress test checks the same across 20 shell lifetimes.
+
+## 4.9 Limits and planned changes
+
+| Limit | Value | Source |
+|---|---|---|
+| Usable RAM | Conventional memory between 1 and 256 MiB | `abi.RAM_LIMIT` |
+| Image per program | 2,019,328 bytes including code, data and BSS | `abi.IMAGE_LIMIT - abi.USER_BASE` |
+| Private launch memory | Up to 1,024 pages (4 MiB), with at most two additional leaf tables | `abi.PRIVATE_MAX_PAGES` |
+| Stack per program | 64 KiB with one guard page | `abi.STACK_PAGES` |
+| Boot bundle | 4 MiB | `abi.MAX_BUNDLE` |
+| Load segments | 8 per image | `abi.Image` |
+
+**[ADR 039](../design/decisions.md#039--allocate-private-memory-separately-at-launch).** Init selects the private page count by authorized role. The [Bochs grid compositor](11-graphics-and-display.md#116-memory-budget) gets 666 zeroed data pages and two tables for two windows. MAP remains limited to image pages. Private regions remain fixed at launch. The separate [protected object diagnostic](#protected-cpu-objects) exercises CPU sharing.
+
+**Hardware direction.** [HW-08](../design/hardware-profiles.md#accepted-choices) replaces the 256 MiB ceiling with checked 64-bit physical addressing and discontiguous memory discovery, sized for an 8 GiB desktop without mandatory swap.

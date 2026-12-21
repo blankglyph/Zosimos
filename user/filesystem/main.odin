@@ -1,0 +1,311 @@
+package filesystem
+
+import "os:abi"
+import rt "os:native"
+import fs "os:storage"
+import "os:store"
+
+volume: store.Volume
+// The provider chooses one backend at startup. Disk mounts can use
+// the RAM disk's otherwise idle address range for private checksums.
+backing: struct #raw_union {
+	ram: [224]store.Page,
+	disk_checks: [store.MAX_BLOCKS]u64,
+}
+ram_checks: [len(backing.ram)]u64
+Binding :: struct {
+	root: int,
+	method: u64,
+	session: store.Session,
+	group: u64,
+	role: enum { Access, Controller, Revoker },
+}
+bindings: [24]Binding
+serial: u64 = 0x100000000
+temporary: bool
+
+ram_io :: proc "contextless" (_: rawptr, op: store.Operation, block: u64, p: ^store.Page) -> bool {
+	switch op {
+	case .Write: backing.ram[block] = p^
+	case .Read: p^=backing.ram[block]
+	case .Flush:
+	}
+	return true
+}
+
+when #config(OPERATION_TEST, false) {
+	selected_command :: proc "contextless" (s: ^store.Session) -> string {
+		if s.kind == .Document && s.boundary != 0 {
+			for &r in volume.registrations {
+				if r.id == s.boundary { return string(r.build.command[:r.build.length]) }
+			}
+		}
+		return ""
+	}
+
+	// Pause individual requests before and after the publication boundary.
+	lookup_delayed, delay_stat, stat_delayed, delay_list: bool
+	delay_operation :: proc "contextless" (action: fs.Action, data: string) {
+		if action == .Open && data == "startup" && !stat_delayed { delay_stat = true }
+		if action == .Open && data == "complete" { delay_list = true }
+		if action == .Open && data == "slow" && !lookup_delayed { lookup_delayed = true }
+		else if action == .Stat && delay_stat { delay_stat, stat_delayed = false, true }
+		else if action == .List && delay_list { delay_list = false }
+		else if !(action == .Write && data == "staging" || action == .Commit && data == "uncertain") { return }
+		end := rt.monotonic_ns() + 8_000_000_000
+		for rt.monotonic_ns() < end { rt.invoke(abi.SYS_SLEEP_TICK) }
+	}
+}
+
+serve :: proc "contextless" (source: ^Binding, m: ^abi.Message) -> (int, int) {
+	session := &source.session
+	if volume.offline { return fs.OFFLINE, 0 }
+	h, data, ok := fs.decode(m)
+	when #config(FAULT_TEST, false) {
+		if h.action == .Recover_Save {
+			// Make the reconciliation interval long enough for a real edit.
+			end := rt.monotonic_ns()+1_600_000_000
+			for rt.monotonic_ns() < end { rt.invoke(abi.SYS_SLEEP_TICK) }
+		}
+		if temporary && data == "#slow" {
+			for _ in 0..<50 { rt.invoke(abi.SYS_SLEEP_TICK) }
+		}
+		if temporary && data == "#fault" ||
+		   volume.device.durable && h.action == .Open && data == "#diskfault" {
+			rt.startup().version = 0 // Fault the selected diagnostic provider.
+		}
+	}
+	if !ok { return abi.INVALID, 0 }
+	when #config(OPERATION_TEST, false) {
+		// Hold a later packet of a selected test document. Another
+		// terminal can queue a real replacement or cancel the checker.
+		if h.action == .Write && h.offset == fs.CHUNK && session.kind == .Stage {
+			end := rt.monotonic_ns()+3_000_000_000
+			for rt.monotonic_ns() < end { rt.invoke(abi.SYS_SLEEP_TICK) }
+		}
+		// Lose an accepted read with an inert child already under construction.
+		if h.action == .Read && h.offset == 8192 && volume.attempt == 0 && selected_command(session) == "lost" {
+			rt.exit(1)
+		}
+		if h.action == .Read && h.offset == 4096 && selected_command(session) == "paused" {
+			end := rt.monotonic_ns()+6_000_000_000
+			for rt.monotonic_ns() < end { rt.invoke(abi.SYS_SLEEP_TICK) }
+		}
+		if h.action == .Read && h.offset == fs.CHUNK && session.kind == .Document {
+			i := store.by_id(&volume.files, session.id)
+			if i >= 0 && store.name(&volume.files[i]) == "paused.pkg" {
+				end := rt.monotonic_ns()+3_000_000_000
+				for rt.monotonic_ns() < end { rt.invoke(abi.SYS_SLEEP_TICK) }
+			}
+		}
+		delay_operation(h.action, store.name(&session.staged) if session.kind == .Pending_Create else data)
+	}
+	if source.role == .Revoker {
+		if h != (fs.Header{version=fs.VERSION, action=.Withdraw}) || len(data) != 0 { return abi.DENIED, 0 }
+		withdraw(source.group)
+		return 0, 0
+	}
+	if source.role == .Controller && h.action != .View && h.action != .Revoker { return abi.DENIED, 0 }
+	if h.action == .Scope && source.group != 0 ||
+	   h.action == .Revoker && source.role != .Controller || h.action == .Withdraw { return abi.DENIED, 0 }
+	if session.kind == .Stage_Root && h.action != .Prepare_Stage { return abi.DENIED, 0 }
+	registry := session.kind == .Install_Root || session.kind == .Registry_Root || session.kind == .Uninstall_Root
+	if registry && h.action != .Prepare_Install && h.action != .Prepare_Uninstall && h.action != .Inventory && h.action != .Prune_Access { return abi.DENIED, 0 }
+	if session.kind == .Load_Root && h.action != .Select_Command { return abi.DENIED, 0 }
+	if session.kind != .Collection && session.kind != .Stage_Root && session.kind != .Load_Root && !registry {
+		live: fs.Live_Builds
+		if session.kind == .Pruner && h.action == .Prune || session.kind == .Ready_Uninstall && h.action == .Uninstall {
+			// Keep selection, snapshot and removal serialized. Init only
+			// inspects its own command records and never calls us back.
+			req := rt.message()
+			req^ = {op=fs.LIVE_BUILDS, length=1}
+			req.bytes[0] = fs.VERSION
+			if rt.invoke(abi.SYS_CALL, rt.handle("live"), 0, abi.REPLY_VALUE) != 0 ||
+			   req.length != size_of(live) { return fs.OFFLINE, 0 }
+			copy((cast(^[size_of(live)]u8)&live)[:], req.bytes[:size_of(live)])
+		}
+		out, rc := store.request(&volume, session, &h, data, &live)
+		if rc != 0 { return rc, 0 }
+		when #config(FAULT_TEST, false) {
+			// Exercise a lost acknowledgement after both barriers.
+			if volume.device.durable && (h.action == .Commit && (h.token == 991 || h.token & fs.SAVE_TOKEN != 0 && volume.attempt == 0) || h.action == .Register || h.action == .Uninstall) {
+				rt.startup().version = 0
+			}
+		}
+		if !fs.encode(m, h, out) { return abi.INVALID, 0 }
+		when #config(OPERATION_TEST, false) {
+			// Alter only the bytes in transit after a valid mount and plan.
+			if h.action == .Read && h.offset == 4096 && selected_command(session) == "tamper" && len(out) > 0 {
+				m.bytes[m.length-1] ~= 1
+			}
+		}
+		return 0, 0
+	}
+	if serial == max(u64) { return abi.NO_SPACE, 0 }
+	for &b in bindings {
+		if b.root != 0 { continue }
+		serial += 1
+		// Mint distinct methods even for two groups on the same object.
+		// The controller never goes to a recipient. A view inherits rights
+		// through the same validation as an ordinary directory view.
+		next := Binding{method=serial, group=source.group}
+		if h.action == .Scope {
+			next.role, next.group = .Controller, serial
+			h.action = .View
+		} else if h.action == .Revoker {
+			next.role = .Revoker
+		}
+		collection := h.action == .Directory || h.action == .Make || h.action == .View || h.action == .Ascend
+		root := rt.mint_endpoint(serial, collection)
+		if root < 0 { return root, 0 }
+		// Reserve both handles before committing any change.
+		offer := rt.duplicate(root)
+		if offer < 0 {
+			rt.close(root)
+			return offer, 0
+		}
+		rc := 0
+		if session.kind == .Stage_Root {
+			next.session, rc = store.prepare_stage(&volume, session, h, data)
+		} else if session.kind == .Load_Root {
+			next.session, rc = store.select_command(&volume, session, h, data)
+		} else if registry {
+			next.session, rc = store.prepare_registry(&volume, session, h, data)
+		} else if next.role == .Revoker {
+			if h != (fs.Header{version=fs.VERSION, action=.Revoker}) || data != "" { rc = abi.INVALID }
+		} else {
+			next.session, rc = store.child(&volume, session, h, data)
+		}
+		if rc != 0 {
+			rt.close(offer)
+			rt.close(root)
+			return rc, 0
+		}
+		next.root = root
+		b = next
+		m^={}
+		if h.action == .Recover_Save {
+			reply := fs.Header{action=.Recover_Save, volume=volume.device.id, durable=1, writable=1}
+			if b.session.kind == .Document {
+				store.describe(&volume, &volume.files[store.by_id(&volume.files, b.session.id)], &reply)
+			}
+			fs.encode(m, reply)
+		}
+		return 0, offer
+	}
+	return abi.NO_SPACE, 0
+}
+
+release_binding :: proc "contextless" (b: ^Binding) {
+	store.release(&volume, &b.session)
+	if rt.close(b.root) != 0 { rt.exit(2) }
+	b^ = {}
+}
+
+// The server accepts one request at a time, including nested disk calls.
+// All earlier opens have published their membership before we get here.
+// Revoke queued calls and copies before replying on the accepted request.
+withdraw :: proc "contextless" (group: u64) {
+	if group == 0 { rt.exit(2) }
+	for &b in bindings {
+		if b.group != group { continue }
+		if rt.revoke(b.method) != 0 { rt.exit(2) }
+		release_binding(&b)
+	}
+}
+
+binding_for :: proc "contextless" (method: u64) -> ^Binding {
+	for &b in bindings {
+		if b.root != 0 && b.method == method { return &b }
+	}
+	return nil
+}
+
+// Only Move accepts an offer. It must come back to this provider. No
+// caller-supplied volume, method or object number can stand in for it.
+move :: proc "contextless" (m: ^abi.Message) -> int {
+	h, data, ok := fs.decode(m)
+	if !ok || h != (fs.Header{version=fs.VERSION, action=.Move}) || data != "" { return abi.INVALID }
+	source := binding_for(m.op)
+	if source == nil || source.role != .Access || source.session.kind != .Move_Source { return abi.DENIED }
+	method, rc := rt.accept_local(abi.REPLY_VALUE)
+	if rc != 0 { return abi.DENIED }
+	target := binding_for(method)
+	if target == nil || target.role != .Access { return abi.DENIED }
+	return store.move(&volume, &source.session, &target.session)
+}
+
+dispatch :: proc "contextless" (m: ^abi.Message, count: int) -> (int, int) {
+	if barrier > 0 { return abi.BUSY, 0 }
+	if m.op == fs.QUIESCE && count == 0 { return quiesce(m) }
+	if count == 1 { return move(m), 0 }
+	if count != 0 { return abi.INVALID, 0 }
+	// Each binding contains a full page. Share one root scratch binding
+	// across the mutually exclusive routes on the 16-page task stack.
+	root: Binding
+	if m.op >= fs.ROOT && m.op <= fs.TEMP && (m.op == fs.TEMP) == temporary {
+		root.session.kind, root.session.write = .Collection, true
+		root.session.id = 1 if temporary else m.op-fs.ROOT+1
+	} else if !temporary && m.op == fs.STAGE_ROOT {
+		root.session.kind = .Stage_Root
+	} else if !temporary && m.op == fs.INSTALL_ROOT {
+		root.session.kind = .Install_Root
+	} else if !temporary && m.op == fs.LOAD_ROOT {
+		root.session.kind = .Load_Root
+	} else if !temporary && m.op == fs.UNINSTALL_ROOT {
+		root.session.kind = .Uninstall_Root
+	} else if !temporary && m.op == fs.REGISTRY_ROOT {
+		root.session.kind = .Registry_Root
+	} else if b := binding_for(m.op); b != nil { return serve(b, m) }
+	else { return abi.DENIED, 0 }
+	return serve(&root, m)
+}
+
+@(export)
+user_main :: proc "c" () -> ! {
+	temporary = rt.program() == "temporary"
+	d := store.Device{io = ram_io, blocks = len(backing.ram), id = 2 if temporary else 1, checkpoints = ram_checks[:]}
+	if rt.program() == "persistent" {
+		if !mount_disk() { volume.offline = true }
+	} else if store.format(&volume, d) != 0 { rt.exit(1) }
+	when #config(POWER_STALL, 0) != 0 {
+		if temporary {
+			when #config(POWER_STALL, 0) == 2 {
+				if rt.receive().op != fs.QUIESCE { rt.exit(1) }
+			}
+			for { rt.invoke(abi.SYS_SLEEP_TICK) }
+		}
+	}
+	for {
+		roots: [len(bindings)+1]int
+		n := 0
+		if barrier > 0 { roots[0] = barrier; n = 1 }
+		for &b in bindings {
+			if b.root > 0 {
+				roots[n] = b.root
+				n += 1
+			}
+		}
+		events := rt.wait_any([]int{abi.SELF}, abi.FOREVER, roots[:n])
+		if events < 0 { rt.exit(2) }
+		if barrier > 0 && rt.ready(events, barrier) {
+			if rt.set_ready(fs.QUIESCE, false) != 0 || rt.close(barrier) != 0 { rt.exit(2) }
+			barrier = 0
+		}
+		for &b in bindings {
+			if b.root > 0 && rt.ready(events, b.root) {
+				release_binding(&b)
+			}
+		}
+		if !rt.ready(events, abi.SELF) { continue }
+		m, count := rt.receive_offers(poll = true)
+		if m == nil { continue }
+		// Nested block RPCs overwrite the IPC page. Keep a private copy.
+		req := m^
+		rc, offer := dispatch(&req, count)
+		if rc == 0 { m^=req } else { m^={} }
+		rt.reply(rc, offer)
+		// Once publication is uncertain only a fresh mount may allocate.
+		if rc == fs.UNCERTAIN { rt.exit(3) }
+	}
+}

@@ -1,0 +1,79 @@
+# Kernel entry and diagnostics
+
+The firmware loader lands in `_start` in `arch/x86_64/cpu.asm`. Once the kernel stack is ready, `kernel_main` takes over. This code can print to the serial port before there is a scheduler or a console process.
+
+## [kernel/main.odin](../../kernel/main.odin)
+
+### [`kernel_main`](../../kernel/main.odin#L60)
+
+After setting up the CPU, the kernel [checks](../../kernel/main.odin#L54) the magic and ABI version before inspecting the rest of the handoff. The optional display must be entirely zero or pass the same range and layout checks used by the loader. Invalid records halt startup.
+
+[`memory_init`](memory.md#memory_init) reserves any RAM occupied by the framebuffer and switches to kernel mappings. [`log_display`](../../kernel/main.odin#L35) reports the copied dimensions, stride and format or the absence of a direct display. It never dereferences the framebuffer. The kernel then prepares `init`, initializes timers and dispatches the first task.
+
+### [Diagnostic display grant](../../kernel/display.odin)
+
+When init requests slot 4 for a building child, the kernel checks the Q35 device identity, PCI class, memory decoding and dedicated pixel BAR against the saved handoff. Only the attached child gets the display layout. See [display tests](../manual/16-testing.md#165-display-and-graphical-scenarios).
+
+### [Diagnostic Virtio-GPU grant](../../kernel/virtio_gpu.odin)
+
+Only init can request the slot 8 grant for a building child. The [versioned descriptor](../../shared/abi/virtio_gpu.odin) at `DEVICE_INFO` supplies PCI configuration, queue page addresses and coalesced backing ranges. The kernel maps BAR4 at `DEVICE_BASE`, queue pages at `DEVICE_DMA` and one or two 8 MiB allocations of pinned guest RAM at `DISPLAY_BASE`. It disables PCI memory decoding and bus mastering on exit. The diagnostic keeps DMA targets quarantined until reboot. See [the Virtio-GPU grant](../manual/10-devices-and-drivers.md#104-the-virtio-gpu-grant).
+
+### [`log`](../../kernel/main.odin#L11)
+
+Direct COM1 I/O lets boot and exception handlers report problems before the console task runs. Each byte gets up to 65,536 polls of bit `0x20` in the status register at `0x3fd`. If the UART stays busy the kernel abandons the rest of that message. Otherwise it writes the byte to `0x3f8`. Callers provide their own line endings.
+
+### [`panic_kernel`](../../kernel/main.odin#L47)
+
+Prints `PANIC: `, the supplied reason and a carriage return plus newline. Then `halt` stops execution. Boot code uses this when it cannot safely continue, for example if `boot_frame` cannot allocate a required page table.
+
+```odin
+panic_kernel :: proc "contextless" (s: string) -> ! {
+	log("PANIC: ")
+	log(s)
+	log("\r\n")
+	halt()
+}
+```
+
+### [`port_in`](../../kernel/main.odin#L6)
+
+Reads one byte from an x86 I/O port. In `arch/x86_64/cpu.asm` [lines 17–21](../../arch/x86_64/cpu.asm#L17-L21), `mov dx, di` moves the System V argument into the port register. `xor eax, eax` clears the old result before `in al, dx` fills its low byte. The kernel uses this for UART status and input.
+
+```nasm
+port_in:
+    mov dx, di
+    xor eax, eax
+    in al, dx
+    ret
+```
+
+[Assembly implementation](../../arch/x86_64/cpu.asm#L17)
+
+### [`port_out`](../../kernel/main.odin#L7)
+
+Writes one byte to an x86 I/O port. In `arch/x86_64/cpu.asm` [lines 22–26](../../arch/x86_64/cpu.asm#L22-L26), `DX` receives the port number from `DI` and `AL` receives the byte from `SIL`. `out dx, al` performs the write. Kernel callers use it for timer setup, interrupt acknowledgement and serial output. User requests first pass through `syscall`.
+
+```nasm
+port_out:
+    mov dx, di
+    mov al, sil
+    out dx, al
+    ret
+```
+
+[Assembly implementation](../../arch/x86_64/cpu.asm#L22)
+
+### [`halt`](../../kernel/main.odin#L8)
+
+Stops the processor after an unrecoverable failure. In `arch/x86_64/cpu.asm` [lines 12–15](../../arch/x86_64/cpu.asm#L12-L15), `cli` masks ordinary interrupts, `hlt` waits and `jmp halt` repeats the sequence if execution resumes. The scheduler's `idle` routine deliberately enables interrupts so a timer can wake it.
+
+```nasm
+halt:
+    cli
+    hlt
+    jmp halt
+```
+
+[Assembly implementation](../../arch/x86_64/cpu.asm#L12)
+
+[Back to the function index](README.md)

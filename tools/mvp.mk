@@ -1,0 +1,138 @@
+# Use a separate persistent workspace for the guided release exercise.
+MVP_FOLDER ?= .zosimos-mvp
+MVP_PAIRED_FOLDER ?= .zosimos-mvp-paired
+MVP_VULKAN_FOLDER ?= .zosimos-mvp-vulkan
+
+.PHONY: run-mvp-vulkan test-mvp-vulkan
+run-mvp-vulkan: mvp-paired-programs build/presenter-interactive
+	python3 tools/interactive.py "$(MVP_VULKAN_FOLDER)" $(ACCEL_OPTION)
+
+test-mvp-vulkan: build/zosimos-mvp-paired.zip build/presenter-interactive
+	python3 tools/test_interactive.py $(ACCEL_OPTION)
+
+.PHONY: mvp-programs mvp-image run-mvp test-mvp
+.PHONY: mvp-paired-programs mvp-paired-image run-mvp-paired test-mvp-paired
+mvp-programs: private PROFILE := 1
+mvp-paired-programs: private PROFILE := paired
+mvp-programs mvp-paired-programs:
+	$(MAKE) MVP_BUILD=$(PROFILE) mvp-binaries
+	$(MAKE) local-app APP=examples/greet PACKAGE=build/$(if $(filter paired,$(PROFILE)),mvp-paired/)greet.pkg
+
+.PHONY: mvp-binaries
+mvp-binaries: $(GUEST)/BOOTX64.EFI $(GUEST)/kernel.elf \
+              $(addprefix $(GUEST)/,$(addsuffix .elf,$(PROGRAMS) block workspace))
+
+mvp-image: mvp-programs
+	python3 tools/mvp.py image
+
+run-mvp: mvp-programs
+	python3 tools/mvp.py run "$(MVP_FOLDER)" $(ACCEL_OPTION)
+
+test-mvp: mvp-image
+	python3 tools/test_profiles.py
+	python3 tools/test_mvp.py $(ACCEL_OPTION)
+
+mvp-paired-image: mvp-paired-programs
+	python3 tools/mvp.py image --paired
+
+run-mvp-paired: mvp-paired-programs
+	python3 tools/mvp.py run "$(MVP_PAIRED_FOLDER)" --paired $(ACCEL_OPTION)
+
+.PHONY: mvp-paired-probes
+mvp-paired-probes: mvp-paired-programs
+	$(MAKE) MVP_BUILD=paired $(addprefix build/mvp-paired/,delay-display.elf flush-display.elf scroll-shell.elf)
+
+ifeq ($(MVP_BUILD),paired)
+$(GUEST)/delay-display.elf: private INJECT := -define:GPU_DELAY_TEST=true
+$(GUEST)/flush-display.elf: private INJECT := -define:GPU_FLUSH_TEST=true
+$(GUEST)/delay-display.elf $(GUEST)/flush-display.elf: $(wildcard user/display/*.odin) $(TERMINAL) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
+	$(ODIN) build user/display $(ELF) $(INJECT) -out:$(@:.elf=.o)
+	$(LINK_USER)
+
+$(GUEST)/scroll-shell.elf: $(wildcard user/shell/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
+	$(ODIN) build user/shell $(ELF) -define:RECOVERY_TEST=true -out:$(@:.elf=.o)
+	$(LINK_USER)
+endif
+
+test-mvp-paired: mvp-paired-image mvp-paired-probes
+	python3 tools/test_profiles.py
+	python3 tools/test_mvp.py --paired $(if $(filter 1,$(MVP_WINDOW)),--window) $(ACCEL_OPTION)
+	python3 tools/test_paired_mvp.py $(ACCEL_OPTION)
+
+# Reuse the selected archive unchanged across measurements. Build it on
+# first use only. An explicit mvp-paired-image refreshes the candidate.
+build/zosimos-mvp-paired.zip:
+	$(MAKE) mvp-paired-image
+
+build/observe-refresh: tools/observe_refresh.c | build
+	$(CC) -O2 -Wall -Wextra -o $@ $< -lxcb -lxcb-present
+
+ifneq (,$(filter --refresh,$(MVP_CADENCE_FLAGS)))
+measure-mvp-cadence measure-mvp-latest measure-mvp-vulkan measure-mvp-interactive: build/observe-refresh
+endif
+
+.PHONY: mvp-cadence-app test-mvp-cadence measure-mvp-cadence
+mvp-cadence-app: build/zosimos-mvp-paired.zip
+	$(MAKE) local-app APP=examples/scrollbench PACKAGE=build/scrollbench.pkg
+
+test-mvp-cadence: mvp-cadence-app
+	$(ODIN) test examples/scrollbench -collection:os=shared -out:build/scrollbench-tests
+	python3 tools/test_mvp_cadence.py
+	python3 tools/test_presenter.py
+	python3 tools/mvp_cadence.py --seconds 8 --millihertz 59970 $(ACCEL_OPTION)
+
+measure-mvp-cadence: mvp-cadence-app $(if $(filter 0,$(MVP_SAMPLE)),,build/observe-window)
+	python3 tools/mvp_cadence.py --window $(if $(filter 0,$(MVP_SAMPLE)),,--sample) $(MVP_CADENCE_FLAGS) $(ACCEL_OPTION)
+
+.PHONY: measure-mvp-host
+measure-mvp-host: mvp-cadence-app $(if $(filter both trace compare,$(HOST_MODE)),build/observe-gtk.so)
+measure-mvp-host: $(if $(filter both window compare,$(HOST_MODE)),build/observe-window)
+	python3 tools/mvp_cadence.py --window --host $(HOST_MODE) $(MVP_CADENCE_FLAGS) $(ACCEL_OPTION)
+
+.PHONY: measure-mvp-present
+build/presenter build/presenter-vulkan build/presenter-latest build/presenter-interactive: tools/presenter.c tools/present_window.h tools/cadence_digits.h | build
+build/presenter: tools/present_x11.h
+	$(CC) -O2 -Wall -Wextra -Wno-unused-parameter -o $@ tools/presenter.c $$(pkg-config --cflags --libs gio-unix-2.0 pixman-1 xcb-present xcb-shm xcb-icccm xcb)
+
+build/presenter-latest: private LATEST := -DHOST_LATEST
+build/presenter-latest build/presenter-interactive: tools/present_latest.h
+build/presenter-interactive: private LATEST := -DHOST_LATEST -DHOST_INTERACTIVE
+build/presenter-interactive: private INPUT_LIBS := xkbcommon-x11 xkbcommon xcb-xkb
+build/presenter-interactive: tools/present_input.h
+build/presenter-vulkan build/presenter-latest build/presenter-interactive: tools/present_vulkan.h tools/present_clock.h
+	$(CC) -O2 -Wall -Wextra -Wno-unused-parameter -DHOST_VULKAN $(LATEST) -o $@ tools/presenter.c $$(pkg-config --cflags --libs gio-unix-2.0 pixman-1 vulkan xcb-icccm xcb $(INPUT_LIBS))
+
+.PHONY: measure-mvp-latest measure-mvp-vulkan measure-mvp-interactive
+measure-mvp-interactive: mvp-cadence-app build/presenter-interactive $(if $(filter 0,$(MVP_SAMPLE)),,build/observe-window)
+	python3 tools/mvp_cadence.py --window --latest-ready --interactive $(if $(filter 0,$(MVP_SAMPLE)),,--sample) $(MVP_CADENCE_FLAGS) $(ACCEL_OPTION)
+
+measure-mvp-latest: mvp-cadence-app build/presenter-latest $(if $(filter 0,$(MVP_SAMPLE)),,build/observe-window)
+	python3 tools/mvp_cadence.py --window --latest-ready $(if $(filter 0,$(MVP_SAMPLE)),,--sample) $(MVP_CADENCE_FLAGS) $(ACCEL_OPTION)
+
+measure-mvp-vulkan: mvp-cadence-app build/presenter-vulkan $(if $(filter 0,$(MVP_SAMPLE)),,build/observe-window)
+	python3 tools/mvp_cadence.py --window --vulkan $(if $(filter 0,$(MVP_SAMPLE)),,--sample) $(MVP_CADENCE_FLAGS) $(ACCEL_OPTION)
+
+measure-mvp-present: mvp-cadence-app build/presenter $(if $(filter 0,$(MVP_SAMPLE)),,build/observe-window)
+	python3 tools/mvp_cadence.py --window --present $(if $(filter 0,$(MVP_SAMPLE)),,--sample) $(MVP_CADENCE_FLAGS) $(ACCEL_OPTION)
+
+.PHONY: mvp-timing-programs measure-mvp-timing test-mvp-timing mvp-scheduled-programs measure-mvp-scheduled
+
+mvp-scheduled-programs:
+	$(MAKE) MVP_BUILD=scheduled mvp-binaries
+
+measure-mvp-scheduled: mvp-scheduled-programs mvp-cadence-app build/presenter-vulkan $(if $(filter 0,$(MVP_SAMPLE)),,build/observe-window)
+	python3 tools/mvp_cadence.py --window --vulkan --feedback --scheduled $(if $(filter 0,$(MVP_SAMPLE)),,--sample) $(MVP_CADENCE_FLAGS) $(ACCEL_OPTION)
+
+test-mvp-timing: mvp-timing-programs mvp-scheduled-programs mvp-cadence-app
+	$(ODIN) test user/compositor -collection:os=shared -out:build/schedule-tests
+	$(ODIN) test user/display -collection:os=shared -out:build/timing-tests
+	python3 tools/test_display_timing.py
+	python3 tools/test_presenter.py
+	python3 tools/mvp_cadence.py --timing-guest $(ACCEL_OPTION)
+	python3 tools/mvp_cadence.py --timing-guest --scheduled $(ACCEL_OPTION)
+
+mvp-timing-programs:
+	$(MAKE) MVP_BUILD=timing mvp-binaries
+
+measure-mvp-timing: mvp-timing-programs mvp-cadence-app build/presenter-vulkan $(if $(filter 0,$(MVP_SAMPLE)),,build/observe-window)
+	python3 tools/mvp_cadence.py --window --vulkan --feedback $(if $(filter 0,$(MVP_SAMPLE)),,--sample) $(MVP_CADENCE_FLAGS) $(ACCEL_OPTION)

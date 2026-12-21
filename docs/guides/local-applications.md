@@ -1,0 +1,117 @@
+# Build and install a local application
+
+The first M6 example is [greet](../../examples/greet/main.odin), an Odin command that writes `Hello from a local application!` and exits. It requests only `os.output`. **Import makes the package visible as a file.** Use `install` to register a verified personal copy and `apps` to check the result across cold boots. Run `greet` directly in either main terminal on the persistent grid. Use [the app manager](#uninstall-a-personal-app) to remove it.
+
+For the [graphical walkthrough](getting-started.md), `make run-mvp` puts the package in Downloads on first launch. After installation, `greet --wait` deliberately waits after printing a message. Press **Ctrl+C** to stop it.
+
+## Try the example
+
+Use the [Linux build tools](../../README.md#try-the-prototype) with Python 3.11 or later for TOML. Run these commands from the repository root.
+
+```sh
+make local-app
+build/appcheck build/greet.pkg
+make test-local-app
+```
+
+The first command builds `build/greet.pkg` independently of the boot image. The second checks the packaged bytes without executing them. The [Q35 tests](../../tools/test_application.py) use disposable volumes. They cover transfer, validation, staging, installation, recovery, execution from persistent storage and uninstall. Your graphical workspace stays untouched.
+
+## Bring a package to the graphical terminal
+
+If this is a new workspace, run `make run-display` once, wait for the prompt and close QEMU. With the VM stopped, import into a new name on its existing volume.
+
+```sh
+python3 tools/storage.py --folder .zosimos-grid import build/greet.pkg @downloads/greet.pkg
+make run-display
+```
+
+In the guest, run `ls @downloads` and `info @downloads/greet.pkg`. You can copy the file or move it. The command stays unavailable until installation. The importer holds the workspace lock and refuses an occupied name. For a second build use a new destination such as `@downloads/greet2.pkg`.
+
+## Check a package in the guest
+
+From the graphical terminal, run
+
+```text
+open @downloads/greet.pkg with appcheck
+```
+
+The checker reads only the selected document. For the example, look for `Package valid. No installation made.`, `Command "greet"` and `Requests os.output only.` Compare the two lines under `Package SHA-256` in order with the 64 digits printed by `make local-app`. A mismatch means the bytes differ. Check which build you imported before going further. A match alone cannot establish who made the program or whether it is safe to run.
+
+Use **Ctrl+C** to stop a check. If the package changes during the read, inspect the file and run the command again. A valid result applies only to the version just read. The checker never executes or installs it. Type `help open` for a reminder of the syntax.
+
+## Stage a private copy
+
+Use the main shell in `make run-display`. If you are in a workspace, type `exit` to return to the main shell. Use a disposable workspace for experiments. Staging separately is optional. Each distinct build occupies space until it is [reclaimed](#install-and-check-a-build). Use the current guest and image tools with a volume that contains seals.
+
+```text
+stage @downloads/greet.pkg
+```
+
+The command checks the selected document again, copies that revision into private storage and verifies the stored bytes. Expect `Package sealed privately. No install.` and the same SHA-256 fingerprint as the host build. You can edit, move or remove the imported file without changing the sealed copy. It has no user path. Staging alone leaves `greet` unavailable.
+
+- **Retrying** the same build checks the existing copy and prints `Already sealed. Verified again.` This works across cold boots and needs no second copy.
+- **Ctrl+C** can stop the command. If publication had already started, the seal might have completed. After an interruption or uncertain result, retry the exact same package and compare the fingerprint.
+- **If the source changed**, inspect it again before retrying. A full volume needs a free entry and enough contiguous space for the complete new package. Use `storage` to check the volume.
+
+## Install and check a build
+
+From a main shell on the persistent graphical guest, run
+
+```text
+install @downloads/greet.pkg
+apps
+```
+
+Expect `Installed. Use apps to check the build.` followed by `Command "greet"`, `Revision 1` and the SHA-256 when you run `apps`. Compare the two digest lines with the host package. You can remove the imported file once installation succeeds.
+
+The installer checks the selected file itself. You can skip both `appcheck` and `stage`. Reinstalling identical bytes verifies the stored copy and keeps the same revision. A first install needs space for the package and one record page, plus a free index slot for each new object. A replacement also needs a fresh record page while the old one remains live.
+
+- **To update**, run `install PATH` in a main terminal. Compare the old and new commands, the installed revision and both full SHA-256 fingerprints. Check the new fingerprint against one you trust. Anyone can copy an application UUID. Both builds currently request only terminal output (`os.output`). Use Space to advance through long, escaped names.
+- **To approve**, type `yes` and press Enter at the prompt. Enter alone or Esc cancels. Ctrl+C stops the command. The optional `--replace` spelling still requires confirmation. If another terminal changes the file or installation, check `apps` and the file before starting again.
+- **After an interruption**, use `apps` before retrying. If the provider restarted, use `cd @home` or an explicit collection path to get a fresh directory grant. If the installer cannot confirm what happened, compare the listed build with the expected digest. An update keeps the previous build for rollback. A rollback command is still pending.
+- **To free space**, use `apps --prune`. This removes all unused private seals on the home volume, including standalone stages that no longer have a live grant. It keeps the active build, one previous build per installation and every build still loading or running. It never removes imported documents or uninstalls an app. Keep source files for any other builds you want to retain.
+
+Use current guest and host tools together. [Upgrade an older workspace offline](storage.md#upgrade-an-existing-workspace) before importing or installing packages.
+
+## Run an installed command
+
+In either main terminal, type `gre` and press Tab to complete the name, or enter the command directly.
+
+```text
+zosimos> greet
+Hello from a local application!
+zosimos>
+```
+
+Restart the VM with the same persistent volume and run `greet` again. You need neither the source package nor another installation. Shell commands and bundled tools take priority. Restricted workspaces cannot use personal commands. The launched program receives its arguments and output only.
+
+Use Ctrl+C to cancel loading or stop the running command. In the other terminal, `ps` shows the same ID through both phases. Use `stop ID` to stop it there. Updating the app changes future launches. A running process keeps the exact build it started with.
+
+If the build changes during loading, check `apps` before retrying. If verification fails, compare the listed digest with the trusted source and check `storage` for volume problems. A failed attempt never falls back to a previous build.
+
+## Uninstall a personal app
+
+From either main shell, check the command and build with `apps`. To remove the example, enter
+
+```text
+zosimos> apps --remove greet
+App removed. Documents kept.
+```
+
+Use the command name shown by `apps`. Tab completes installed names after `apps --remove `. If the listing hides a long or special name, use the displayed number with `apps --remove-id ID`. The number identifies that installation on this home volume. Reinstallation assigns a new number.
+
+The personal command disappears from `apps`, Tab completion and new launches, including after restart. The original package and all user documents stay in place, even a document named `greet`. **Keep `remove PATH` for deleting a document or empty directory.** It cannot uninstall an app.
+
+Running copies can finish. Use `ps` to check them. Uninstall frees any unused active and rollback builds immediately. After remaining copies exit, `apps --prune` can reclaim their builds. That command also removes unused standalone stages.
+
+If removal is interrupted or the app changes, check `apps` before retrying. An update or a fresh installation may now own the command. If storage is unavailable, check `storage` and wait for the home volume to recover. To reinstall the example, run `install @downloads/greet.pkg` again.
+
+## Build from a separate source directory
+
+Copy [the example directory](../../examples/greet) to a working directory of your choice. Keep its [app.toml](../../examples/greet/app.toml) beside the Odin source. From the OS repository, choose the source and package paths explicitly.
+
+```sh
+make local-app APP=/path/to/mytool PACKAGE=build/mytool.pkg
+```
+
+For a new product, generate its own UUID once, for example with `python3 -c 'import uuid; print(uuid.uuid4())'`. Keep that ID for subsequent builds. Choose a `command` distinct from shell commands, boot roles and bundled tools. A short printable name is easiest to verify on screen. The checker hides names that could inject terminal output or be mistaken for a truncated name. Use the matching native ABI and request only the output capability supported by this first example. The [package checker](../../shared/application/package.odin) checks the layout and executable against the current OS. A diagnostic SHA-256 identifies the host build. It does not authenticate a publisher or authorize an installation.

@@ -1,0 +1,326 @@
+# 8 · Native runtime and applications
+
+This chapter is the application developer's guide. It explains what a Zosimos program looks like, what the native runtime library does for it, and how to launch children, exchange data, write a service and test the result.
+
+Source: [`shared/native/`](../../shared/native/) (imported as `rt "os:native"`), [`shared/protocol/`](../../shared/protocol/), [`shared/storage/client.odin`](../../shared/storage/client.odin). Examples: [`user/echo`](../../user/echo/main.odin), [`user/files`](../../user/files/main.odin), [`user/console`](../../user/console/main.odin).
+
+## 8.1 Anatomy of a program
+
+```odin
+package hello
+
+import "os:protocol"
+import rt "os:native"
+
+@(export)
+user_main :: proc "c" () -> ! {
+	output := rt.handle(protocol.OUTPUT)
+	if output < 0 { rt.exit(1) }
+	if _, status := rt.write_all(output, "hello from "); status != 0 { rt.exit(1) }
+	if _, status := rt.write_all(output, rt.program()); status != 0 { rt.exit(1) }
+	rt.write_all(output, "\r\n")
+	rt.exit(0)
+}
+```
+
+- **Entry.** Export `user_main` with the C calling convention. It takes no arguments and must never return. End with `rt.exit(code)`. The code is a signed 64-bit word that the waiting parent receives exactly.
+- **No hosted runtime.** There is no heap, no `context` allocator, no file handles and no environment. Write `proc "contextless"` helpers. Use fixed arrays, stack values and package-level variables.
+- **Stack.** 64 KiB with a guard page. Put large buffers in package-level variables. For example, the terminal session keeps its text buffer in a global (`session_state`) rather than on the stack.
+- **Image size.** Code plus data plus BSS must fit in the 2,019,328-byte image window, and every page, including zero-initialized ones, is allocated at launch.
+- **Line endings.** Terminals treat `\n` as a line break. Programs in the tree write `\r\n` so the same output works on the serial console.
+
+## 8.2 Building and running your program
+
+You can [build and check a local package](../guides/local-applications.md) independently. For a bundled command, follow these steps.
+
+1. Create `user/NAME/main.odin` (package `NAME`).
+2. Append `NAME` to `PROGRAMS` in the [Makefile](../../Makefile).
+3. Run `make run` (or `make run-display`) and type `NAME` at the prompt.
+
+The generic rule compiles and links `build/NAME.elf`. The image builder stores it under a private key and adds the selector `NAME` to the application index. Init resolves the exact selector. The shell launches it with **only** its own output delegated as `os.output`. See the [lab guide](../guides/lab.md#3-add-a-native-command) for a worked example.
+
+You can also [install an independent package](../guides/local-applications.md#install-and-check-a-build) under [ADR 027](../design/decisions.md#durable-personal-registration). The guest preserves its registration across a cold restart. [Run the installed command](../guides/local-applications.md#run-an-installed-command) in either main terminal. An update affects future launches. Existing processes keep their original builds.
+
+## 8.3 Startup data
+
+The launcher's request ends up on the program's read-only [startup page](04-memory.md#46-the-startup-page). The runtime reads it without copying:
+
+| Call | Returns |
+|---|---|
+| `rt.program()` | The exact selector the program was launched with, for example `"echo"`. Init itself sees `"init"`. |
+| `rt.args(&storage)` | A slice of argument strings. `storage` is an `rt.Args` (`[255]string`) you provide. The strings point into the startup page and stay valid for the life of the program. |
+| `rt.startup()` | A pointer to the raw `abi.Startup` record, including the grant names and, for the display owner, the display layout. |
+
+Arguments are arbitrary byte strings: up to 255 of them, each 0–255 bytes, including empty strings and embedded NUL bytes. The selector, arguments and grant labels together must fit in 512 bytes. If the launch data is malformed, `rt.program` and `rt.args` exit with code 1. The same program can behave differently depending on its selector: `workspace` is the shell binary launched under another name.
+
+## 8.4 Grants
+
+The launcher chooses which external endpoints your program receives at startup. Use `rt.handle(name)` to look up a named grant. The [capabilities tutorial](../guides/capabilities.md#use-a-grant-in-odin) walks through a write and a complete document reader.
+
+For a valid label, `NOT_FOUND` means the grant was absent and `CLOSED` means the original grant has left its slot. A positive handle can still refer to a revoked endpoint. Check the result of each operation and [release the slot](06-capabilities-and-ipc.md#611-startup-grants-and-names) when finished.
+
+| Label | Granted by | Permits |
+|---|---|---|
+| `os.output` | The launcher, by delegation | WRITE text to a terminal or another sink |
+| `os.document.read.v1` | Caller, for a declared read action | Read the selected document |
+| `os.input` | Init, to the serial shell | READ bytes from the console |
+| `os.launcher` | Init, to the shell | LAUNCH programs from the application index |
+| `os.collections` | Init, to the shell when storage exists | RESOLVE a standard collection name to a root collection |
+| `os.shell.start` | Init, to the supervised graphical shell | Exchange for a private [foreground controller](../code/abi.md#graphical-terminal-io) |
+| `os.terminal.edit` | Diagnostic terminal only | TERMINAL_EDIT (erase the previous grapheme) |
+| Private labels outside `os.` | The launching program | The endpoint it offered under a name such as `object`, `destination`, `keyboard`, `line`, `launch` or `project` |
+
+Plain `rt.launch` passes no external endpoints. Every task still has its own receive capability (`abi.SELF`). The [diagnostic document reader](../../user/checknote/main.odin) checks the startup labels and refuses unexpected grants.
+
+### Opening a selected document
+
+To support `open note with NAME`, put `read-document-v1` in `user/NAME/actions` and rebuild the boot image. Use `rt.read_document()` to get the read-only grant. The action supplies no arguments. A normal `NAME note` still supplies text and no document. [The independent reader](../../user/checknote/main.odin) checks the revision, reads the contents and tests write denial in a diagnostic image. [The launch contract](../code/abi.md#opening-a-document) describes the caller side.
+
+## 8.5 Runtime reference
+
+### Process and IPC
+
+| Procedure | Purpose |
+|---|---|
+| `rt.exit(code) -> !` | End the program. |
+| `rt.invoke(number, a, b, c, d)` | Raw system call. |
+| `rt.message()` | Pointer to your `abi.Message` at `abi.BUFFER`. Overwritten by every IPC. |
+| `rt.handle_list()` | Pointer to the 32-entry handle list used for offers and waits. |
+| `rt.request(handle, op, text, offer = 0) -> int` | One CALL with `text` as the payload and at most one offered endpoint. Accepts either reply contract. Returns the reply status or the new handle. |
+| `rt.receive() / rt.receive_offers(poll = false)` | RECEIVE on yourself. With `poll`, returns `(nil, 0)` when nothing is pending. Exits on an unexpected error. |
+| `rt.submit(endpoint, contract, guard = 0)` | Get a [waitable request](../code/abi.md#waitable-requests) and reuse the message page. |
+| `rt.collect(request, cancel = false)` | Return the disposition and status. Check status before using a reply. |
+| `rt.guarded_call(endpoint, contract, guard)` | Submit, wait and collect under an explicit revocable grant. |
+| `rt.begin_command(launcher, name)` | Register preparation and return a launch ticket and operation ID. |
+| `rt.reply(status, transfer = 0)` | REPLY. On ABANDONED closes any unsent transfer and continues. Other reply errors exit. `rt.try_reply` returns the error instead. |
+
+### Capabilities and readiness
+
+| Procedure | Purpose |
+|---|---|
+| `rt.start_foreground(start)` | Exchange the shell binding and lifetime endpoint for a controller |
+| `rt.foreground_grant(control, kind)` | A shell requests a distinct child controller with `.Workspace` or `.Editor`. The terminal suspends the parent and retires its interactive grants. |
+| `rt.foreground_pair(control, action = .Begin)` | Acquire read and line grants for a new job. Use `.Resume` on the suspended parent after return or failed launch, and `.Recover` after an unexpected exit. |
+| `rt.clear_foreground(control)` | Request, use and close the active shell’s separate clear grant. |
+| `rt.close(h)` | Release one local handle. Copies of an endpoint survive. |
+| `rt.duplicate(h)` | Create a local descendant of a live endpoint with the same target, method and reply contract. |
+| `rt.mint_endpoint(op, reply_cap = false)` | MINT_ENDPOINT on yourself |
+| `rt.accept_endpoint(op = 0, expected = 0)` | ACCEPT_ENDPOINT, optionally typed |
+| `rt.accept_local(expected)` | [Check an offer to this service](06-capabilities-and-ipc.md#66-passing-capabilities) and return its method and status without allocating a handle. |
+| `rt.revoke(op)`, `rt.revoke_descendants(h)` | Method-wide or per-branch revocation |
+| `rt.wait_any(handles, timeout_ms = FOREVER, released = nil)` | Returns a ready mask or CLOSED for any revoked endpoint. `released` lists release watches. |
+| `rt.ready(events, h)` | Tests a slot in the mask from `rt.wait_any` |
+| `rt.monotonic_ns()` | Current time on the kernel deadline clock |
+| `rt.wait_events(handles, timeout_ms = FOREVER, released = nil)` | Copied observations and a separate status |
+| `rt.wait_until(handles, due_ns, released = nil)` | Same result with a fixed absolute deadline across retries |
+| `rt.is_closed(&events, h)`, `rt.is_ready(&events, h)`, `events.expired` | Check the full handles and expiry independently after status 0 |
+| `rt.set_ready(op, level)` | Publish readiness for one of your methods |
+| `rt.grant_endpoint`, `rt.grant_copy` | GRANT and GRANT_COPY into a building child (init only in practice) |
+
+### Launch and wait
+
+| Procedure | Purpose |
+|---|---|
+| `rt.launch(name, args…)` | Launch through `os.launcher` with no grants. |
+| `rt.launch_with_output(output, name, args…)` | Launch and delegate `output` as the child's `os.output`. |
+| `rt.launch_on(launcher, grants, name, args…)` | Call a LAUNCH endpoint with up to eight named grants. |
+| `rt.launch_command(launcher, grants, name, args…)` | Launch with one [scoped output grant](../code/abi.md#choosing-output). A negative `command.child` reports a launch error. |
+| `rt.read_document_command(launcher, output, doc, app)` | Launch a declared reader with command output and an already selected read-only document. Pair success with `rt.wait_command`. |
+| `rt.read_document()` | Look up `os.document.read.v1` in the reader. Returns a handle or a negative lookup error. |
+| `rt.wait_command(command)` | Collect once and withdraw the command’s output copies, including those held by helpers. Returns a completion and status. Unlike raw `rt.wait`, this helper closes the child handle even if the wait fails. |
+| `rt.wait(h) -> (abi.Completion, int)` | WAIT and copy the completion record. DEADLOCK retains the handle. Check the status before the record. |
+| `rt.capture_output(child, dst) -> (n, completion, status)` | [Service writes and collect the child](../code/abi.md#choosing-output) on a dedicated receiver. On NO_SPACE, keep the prefix and inspect the completion. |
+
+A parent hosting a child's output must answer writes while the child runs. Use the capture helper when the only inbound work is that stream. If the parent handles other clients, watch SELF together with the child and dispatch requests explicitly. When a nested call returns [DEADLOCK](../code/abi.md#circular-waits), finish the original request before making another attempt.
+
+### Text I/O
+
+| Procedure | Purpose |
+|---|---|
+| `rt.try_write(output, text) -> (n, status)` | One WRITE of up to 256 bytes. Returns the accepted prefix length or WOULD_BLOCK. |
+| `rt.write_all(output, text) -> (n, status)` | Write everything, waiting on backpressure and retrying only the unacknowledged suffix. On a later error it returns the count already accepted. |
+| `rt.write(text)` | `write_all` to `os.output`. |
+| `rt.try_read(input, dst) -> (n, status)` | One READ of up to 256 bytes, or WOULD_BLOCK. |
+| `rt.fresh_input(input)` | Clear queued input before ordinary Save. The grid requires the active editor and renews its input generation. The serial console clears its byte queue. |
+| `rt.read(input, dst)` | Wait for at least one byte, return what is available. |
+| `rt.read_byte(input) -> (byte, status)` | Read one byte. |
+
+### Terminal operations
+
+| Procedure | Purpose |
+|---|---|
+| `rt.edit_line(editor, buf, &size, &cursor, key)` | Apply one editing key (printable ASCII, Home 1, End 5, Left 2, Right 6, Backspace 8/127, Delete 4) to a local line buffer and send the whole line and caret with LINE_EDIT. |
+| `rt.replace_line(editor, text, cursor)` | Submit an entire line with its caret. The [shell](13-shell-and-commands.md#132-typing-a-command) uses this for Tab, Up and Down. Ordinary `edit_line` leaves those keys inert. |
+| `rt.choose_document(picker, &input, &line)` | Request [Save As](../design/decisions.md#071--let-the-shell-authorize-save-as) with an explicit `save-as` grant. Keep the returned reader and line handles even on cancellation. Activate with READ before drawing. On success publish through the returned creation grant at revision zero. It becomes a document grant on success. Keep it if the editor stays open. |
+| `rt.terminal_edit(editor, .Erase_Previous)` | Diagnostic grapheme erase. |
+| `rt.terminal_layout(info)` | Query whether a session is grid or flow (TERMINAL_INFO). |
+
+### Storage client (`fs "os:storage"`)
+
+| Procedure | Purpose |
+|---|---|
+| `fs.open(parent, action, name = "", write = false)` | Open a child session (document, directory, cursor, manager, metadata) on a collection. Returns a handle. |
+| `fs.list(parent, prefix, suffix, directories, guard)` | Open a [paged directory cursor](../code/storage.md#protocol) with optional literal filters. Close it after use. |
+| `fs.next_entry(&entries, guard)` | Start with `entries := fs.Listing{cursor=cursor}`. Returns name, directory flag and status. NOT_FOUND marks the end. |
+| `fs.stat(h)` | Name, type, identity, revision and size. |
+| `fs.rpc(h, header, data = "", handle = false)` | One raw storage request. Checks the endpoint's contract first. Returned bytes borrow the IPC page until the next call. |
+| `fs.replace(doc, revision, data, token = 0)` | Begin, write in 456-byte chunks and commit a complete replacement. |
+| `fs.start_replace(doc, revision, data, token = 0)` | Start the same transaction with a waitable request. Keep the document open and the bytes immutable until completion. |
+| `fs.advance_replace(&tx)` | After readiness, collect one reply and submit the next part. Wait on the new `tx.request` while positive. At zero read `tx.status` and, on success, `tx.info`. |
+| `fs.reopen(parent, volume, id, write = false)` | Reopen a durable document by identity under a granted parent. |
+| `fs.capabilities(collection)` | Transport, volume ID, free and total blocks, feature bits. |
+| `fs.valid_name(name)`, `fs.error_text(rc)` | Name rules and human-readable errors. |
+
+## 8.6 Writing and reading text
+
+`rt.write_all` hides most of the output protocol:
+
+- **Short writes.** A sink may accept only a prefix (the console queues at most 512 bytes). `write_all` waits for WRITE readiness and resends only the rest.
+- **Packet boundaries.** Each request carries at most 256 bytes. `protocol.write_size` moves the split back to the start of a UTF-8 scalar, so a terminal session, which validates UTF-8 per request, never sees a torn character. If you call `try_write` with your own chunks, keep any incomplete scalar for the next chunk.
+- **Value replies only.** Writes require a value-contract endpoint, so a byte count can never be confused with a capability.
+- **Errors keep progress.** On an error the returned count tells you how much was accepted, so a recoverable program can avoid repeating text.
+
+Reading is the mirror image: `rt.read` sends one READ with your buffer's capacity (encoded as capacity − 1 in one byte), and waits for READ readiness on WOULD_BLOCK. It returns whatever arrived, never waiting for the whole buffer.
+
+Escape sequences are just text. A terminal session stores them as inert characters. Programs that need editing operations receive separate typed grants (see [Terminal](12-terminal-and-input.md#124-the-terminal-protocol)).
+
+## 8.7 Launching children
+
+```odin
+output := rt.handle(protocol.OUTPUT)
+child := rt.launch_with_output(output, "echo", "hello", "world")
+if child < 0 {
+	// abi.NOT_FOUND: no such selector. abi.INVALID: malformed request. Other: resources.
+} else {
+	result, status := rt.wait(child)
+	if status != 0 {
+		// The wait failed. No record.
+	} else if result.kind == .Exited {
+		code := result.exit_code
+	} else if result.kind == .Terminated {
+		// Authorized stop. Check stored state before retrying.
+	} else if result.kind == .Faulted {
+		fault := result.fault // vector, error_code, instruction_pointer, address (page faults)
+	}
+}
+```
+
+- A launch returns a **one-use wait handle** for the new child. Closing it abandons the result. The child keeps running.
+- Normal applications use the same input and output calls. The graphical shell uses [managed launch](../code/abi.md#managed-commands) to track cancellation. A stop can interrupt an application at any point. Keep edits private until explicit save and check revisions before repeating an interrupted update.
+- Pass up to eight `{label, handle}` pairs with `rt.launch_on(launcher, grants, name, args…)`. Labels must be unique. Private labels cannot start with `os.`. Use the [reserved tags](09-init-and-supervision.md#95-the-launch-protocol) for output and the declared read action.
+- The child receives **copies**. You keep your originals. To withdraw access from one child while others keep working, [retain a separate branch](06-capabilities-and-ipc.md#67-ancestry-and-revocation) for that child. Calling `rt.revoke_descendants` on a shared ancestor revokes all of its descendants.
+- You can pass your own authority under a new name. The shell passes its input as `keyboard`, its launcher as `launch` and its line editor as `line` to commands that need them.
+- The selector, arguments and grant labels share one 512-byte message. Large argument vectors leave no room for grants.
+
+## 8.8 Waiting for several things
+
+```odin
+input := rt.handle(protocol.INPUT)
+for {
+	events := rt.wait_any([]int{input, child}, 1000)
+	if events < 0 { rt.exit(1) }
+	if events == 0 { continue } // one second passed
+	if rt.ready(events, child) {
+		result, rc := rt.wait(child)
+		// The wait handle is now consumed. Remove it from later waits.
+		break
+	}
+	if rt.ready(events, input) {
+		buf: [64]u8
+		n, status := rt.try_read(input, buf[:])
+		// Retry later on WOULD_BLOCK. Someone else may have taken the data.
+	}
+}
+```
+
+## 8.9 Writing a service
+
+A service is a program that RECEIVEs calls on itself. A typical loop, as in the [console](../../user/console/main.odin) and the [keyboard driver](../../user/keyboard/main.odin):
+
+```odin
+for {
+	rt.set_ready(protocol.READ, have_data)          // publish levels first
+	events := rt.wait_any([]int{abi.SELF, irq})
+	if events < 0 { rt.exit(1) }
+	// ... handle device events ...
+	if !rt.ready(events, abi.SELF) { continue }
+	m, offers := rt.receive_offers(poll = true)   // a queued call may have been revoked
+	if m == nil { continue }
+	request := m^                                 // copy before any nested call
+	status := handle(&request, offers)            // validate everything first
+	m^ = request                                  // reply payload, never another client's bytes
+	rt.reply(status)
+}
+```
+
+Rules that keep services safe and responsive:
+
+1. **Never block for one client.** Return WOULD_BLOCK and publish readiness. A synchronous server that waits on a client stalls every other client.
+2. **Validate the whole request before changing state.** Check `op`, `length`, offers and every field. Stage changes and commit them together.
+3. **Reply exactly once.** A handle-contract reply must transfer a handle on success.
+4. **Copy the message before nested calls.** Any CALL you make overwrites your buffer page.
+5. **Do not leak data.** The kernel copies the whole message record. Clear or rebuild the payload before replying.
+6. **Accept offers by type.** `rt.accept_endpoint(op, abi.REPLY_VALUE)` checks the offered method and contract.
+7. **Bind rights on the server.** A server sees only the method, not which client copy was used. To give different clients different rights, mint a fresh method per session and keep the object and rights in your own table ([ADR 018](../design/decisions.md#018--bind-an-object-and-its-rights-to-each-test-session)). The filesystem works this way.
+8. **Reclaim with release watches.** Keep the original of each session endpoint and watch it. When it becomes ready, every client copy is gone.
+
+### Connecting a launched service: the registration pattern
+
+A launch returns only a wait handle, which cannot be used to call the child. To get an endpoint to a service you launched, give the child a way to hand one back. The [compositor experiment](../../user/compositor/experiment.odin) does this:
+
+```odin
+// Parent
+ready := rt.mint_endpoint(REGISTER)
+wait := rt.launch_on(rt.handle(protocol.LAUNCHER), []rt.Grant{{"ready", ready}}, "myservice")
+m, offers := rt.receive_offers()                        // the child's registration call
+route := rt.accept_endpoint(CONTROL, abi.REPLY_VALUE)  // typed acceptance
+rt.reply(0)
+rt.revoke(REGISTER)                                     // no second registration
+rt.close(ready)
+
+// Child
+control := rt.mint_endpoint(CONTROL)
+rt.request(rt.handle("ready"), REGISTER, "", control)  // offer it to the parent
+rt.close(control)                                      // the parent holds a copy
+```
+
+Before the blocking RECEIVE, the real code waits on both `abi.SELF` and the child's wait handle, so a child that dies before registering cannot hang the parent. Revoking `REGISTER` afterwards closes the registration channel for good.
+
+## 8.10 Using storage
+
+A command that receives a document as `object` can read and replace it without any other storage authority:
+
+```odin
+doc := rt.handle("object")
+h, rc := fs.stat(doc)
+if rc != 0 { rt.exit(rc) }
+_, bytes, status := fs.rpc(doc, {action = .Read, offset = 0, revision = h.revision})
+// bytes borrow the IPC page: copy them before the next call.
+saved, result := fs.replace(doc, h.revision, "new contents")
+switch result {
+case 0:            // saved.revision is the new revision; saved.durable says whether it survives power loss
+case fs.CONFLICT:  // someone saved first: reload and merge
+case fs.UNCERTAIN: // reply lost after commit started: reopen by identity and check before retrying
+}
+```
+
+See [Storage](14-storage.md) for sessions, revisions, tokens and recovery.
+
+## 8.11 Testing and debugging your program
+
+- **Pure logic** written as contextless procedures can be tested on the host with `odin test` and the same `-collection:os=shared`. Many packages do this, for example [`shared/terminal`](../../shared/terminal/) and [`user/compositor`](../../user/compositor/).
+- **Whole-system behaviour** is tested by booting an image in QEMU and comparing the serial transcript, as in [`tools/test.py`](../../tools/test.py). The helper `make_image` builds an image with any program set, so a test can replace a role or add a probe.
+- **Faults** produce a completion with the vector, RIP and, for page faults, the address. The shell prints `Command faulted. Check for changes.` Map the RIP with `addr2line -f -e build/NAME.elf`.
+
+## 8.12 What the platform does for you, and what it does not yet
+
+| The runtime and services already | Applications still have to |
+|---|---|
+| Parse the launch vector into string views without copying | Live without a heap and keep large buffers static |
+| Resolve grants by name and protect names against slot reuse | Copy IPC results before the next call |
+| Split output at UTF-8 boundaries and retry partial writes | Check every handle and report missing grants |
+| Require value replies for byte counts | Reacquire grants after a service restart (old ones return CLOSED) |
+| Report child exit codes and faults separately from wait errors | Resolve an uncertain save before retrying |
+| Keep the draft safe when a view or compositor restarts | Request only output for the first personal command format |
+
+The shell passes an explicitly selected document through the [declared read action](../code/abi.md#opening-a-document). The [package checker](../../user/appcheck/main.odin) uses that action to validate an imported build without access to its parent directory. An [installed command](../design/decisions.md#installed-command-execution) gets no document grant.

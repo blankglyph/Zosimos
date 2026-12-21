@@ -1,0 +1,145 @@
+# 1 · Introduction
+
+Zosimos is an experimental operating system for 64-bit x86 PCs. It is built around a small capability-based microkernel and aims to become a daily-use terminal and desktop system. Everything above the kernel, including the process launcher, device drivers, filesystems, the terminal and the compositor, runs as ordinary isolated user programs.
+
+The project owns its whole stack: a UEFI loader, the kernel, a native runtime library, system services and applications, all written in [Odin](https://odin-lang.org/) with small NASM assembly files for privileged instructions. Its symbol is ☿ (Mercury). The prompt is `zosimos>`.
+
+> **Experimental.** Zosimos makes design decisions without backward compatibility. Internal contracts are versioned, and incompatible participants are rejected and rebuilt together. The next release is **v0.1.0**, a standalone graphical terminal OS for one x86-64 QEMU configuration. It is not finished. See [Roadmap and limits](18-roadmap-and-limits.md).
+
+## 1.1 What you can do today
+
+| Activity | Where it works | Status |
+|---|---|---|
+| Boot from the custom UEFI loader to a shell | QEMU PC and Q35 | Implemented |
+| Type commands, edit the line, run `echo` as a separate process | Serial terminal (PC) and graphical grid terminal (Q35) | Implemented |
+| Recover from a crashing shell (three automatic replacements per terminal, manual retry on the grid) | Both | Implemented |
+| [Close, reopen or replace a view](12-terminal-and-input.md#keymap-and-shortcuts) without losing the unfinished command | Q35 grid | Implemented |
+| Navigate collections, create directories, read, write, copy, move and edit documents | Both, volatile RAM storage | Implemented |
+| Save documents durably to virtio, SATA or NVMe disk images and recover after interrupted writes | Serial storage image (`make storage-run`) | Implemented |
+| Work in a workspace shell restricted to one project directory | Both | Implemented |
+| [Two supervised grid shells](12-terminal-and-input.md#122-wiring-on-the-normal-graphical-boot) with Ctrl+Enter and Ctrl+] | Normal Q35 image | Implemented |
+| Two terminal sessions (grid and flowing text), view detachment, UTF-8 output | Q35 terminal diagnostic image | Diagnostic |
+| [Recover both terminals after compositor or input failure](12-terminal-and-input.md#128-recovery) | Q35 grid with faults injected in a test image | Implemented |
+| Virtio-GPU 2D display | Q35 serial and graphical test images | Diagnostic |
+| HarfBuzz text shaping in the terminal view | Optional shaped-terminal image | Diagnostic |
+| [Exclusive keyboard delivery](../../tools/test_grid.py#L2890) with two line editors | Q35 routing diagnostic | Diagnostic |
+| [Personal installation, execution and uninstall](../guides/local-applications.md#uninstall-a-personal-app) | Persistent Q35 grid | Implemented |
+| Shutdown and reboot | — | Design only |
+
+## 1.2 Goals
+
+The [project policy](../design/decisions.md#project-policy) sets the direction:
+
+- **Design for the intended operating system from the outset.** Each decision is compared against the long-term system, a multicore desktop on modern hardware, not just the current prototype.
+- **Limit implementation to the current milestone.** A prototype limit, such as 32 tasks or one CPU, is recorded as a limit, not mistaken for a permanent rule.
+- **Correct isolation first**, then understandable implementation, then speed, portability and compatibility. An isolation check is never simplified away.
+- **Kernel mechanisms only where privilege is required.** The kernel enforces memory protection, scheduling, authority and device ownership. Everything else is policy in user space.
+- **Small dependencies.** A convention earns its place through compiler support, interoperability or a concrete use case. Native resources are defined by operations and explicit grants. A file interface or a networked display model is never a prerequisite for an unrelated service.
+- **Foreign compatibility stays optional and isolated.** Any future Linux, POSIX or Windows support must run in a separate environment and must not shape native boot, storage or desktop design.
+
+### Application developer experience
+
+Every design decision is also reviewed from the perspective of an independent [native application developer](../design/decisions.md#application-developer-experience):
+
+1. Can a developer build, run, test, debug and update the application without changing OS source or rebuilding the boot image?
+2. What must application code know about IPC, buffer lifetimes, grant delivery and service restarts? Work that every application would repeat belongs in a shared library, the runtime or a service, while keeping authority explicit.
+3. Can the application stay responsive, explain denied access and preserve the user's work when a service stalls or disappears?
+
+Today a developer can [build, install, run, update and remove a personal application](../guides/local-applications.md) without changing the boot image. The persistent grid runs installed commands directly from the home volume.
+
+## 1.3 Design in one page
+
+Zosimos separates **mechanism** (in the kernel) from **policy** (in user space).
+
+| The kernel provides | User space decides |
+|---|---|
+| Page tables, eager frame allocation and NX/W^X enforcement | Which program images to load, at what addresses, with which grants |
+| Saved register state and round-robin preemptive scheduling | Which child to wait for and what to do when it ends |
+| Task-local capability tables, endpoint checks and message copies | What each method number means and how a service answers |
+| Device grants, port access, DMA pages and interrupt routing | How to drive each device |
+| Task lifetime, fault capture and completion records | Restart and recovery policy |
+| A minimal diagnostic serial writer for boot and fatal errors | All ordinary terminal traffic |
+
+Key properties of the design:
+
+- **No ambient authority.** A [capability](../guides/capabilities.md) gives a program permission to use a particular resource in specific ways. For example, `echo` can print without being able to read keys. Each task has a 32-slot capability table. Its launcher names startup grants on a read-only page. A file path alone grants no access.
+- **Synchronous IPC with bounded messages.** A client CALLs an endpoint. The kernel copies a 528-byte message into the server's private page. The server RECEIVEs, then REPLYs with a status and either data or one transferred capability.
+- **Readiness instead of blocking servers.** A service never waits on behalf of one client. An empty read returns WOULD_BLOCK, and clients wait for published readiness with WAIT_ANY.
+- **Delegation with ancestry.** Every copied endpoint remembers its source. A grantor can revoke one branch or watch for the last copy to disappear.
+- **Generations on handles.** A handle includes a generation, so a recycled slot never gives an old handle new authority.
+- **Recovery is observable.** A faulting program ends alone. Its waiter receives a structured completion with the fault vector and address. Init restarts the shell. Lost peers turn pending calls into CLOSED.
+- **Init is the root of process creation.** Only init can create tasks. It launches programs by exact selector from a validated index, distributes grants and supervises essential services.
+
+## 1.4 The running system
+
+The diagram shows the processes in the normal image on the two supported machine shapes. Each box is a separate address space. Arrows are capabilities, labelled with the method they permit.
+
+```mermaid
+flowchart TB
+    subgraph K["Kernel (ring 0)"]
+        direction LR
+        KM["memory and tasks"]
+        KC["capabilities and IPC"]
+        KD["devices and interrupts"]
+    end
+    subgraph Serial["Serial boot (QEMU PC, make run)"]
+        I1["init<br/>launcher and supervisor"]
+        C1["console<br/>COM1 driver"]
+        S1["shell"]
+        F1["filesystem ×2<br/>RAM providers"]
+        E1["echo, files, workspace<br/>one process per command"]
+        S1 -- "READ / WRITE" --> C1
+        S1 -- "LAUNCH, RESOLVE" --> I1
+        S1 -- "collection sessions" --> F1
+        E1 -- "WRITE (delegated)" --> C1
+    end
+    subgraph Grid["Graphical boot (QEMU Q35, make run-display)"]
+        I2["init"]
+        D2["display<br/>boot framebuffer"]
+        KB["keyboard<br/>virtio-input driver"]
+        DS["desktop supervisor"]
+        CO["compositor (scene)"]
+        TS["terminal session"]
+        TV["terminal view (reader)"]
+        S2["shell"]
+        F2["filesystem ×2"]
+        INPUT["input service"] -- "KEY_EVENT, KEY_RESET" --> KB
+        DS -- "focus point" --> CO
+        CO -- "INPUT_FOCUS" --> INPUT
+        DS -- "INPUT_ACTION" --> INPUT
+        TS -- "INPUT_READ, INPUT_STATUS" --> INPUT
+        TV -- "PAINT" --> CO
+        CO -- "PRESENT" --> D2
+        TV -- "SCREEN_READ" --> TS
+        S2 -- "READ / WRITE / LINE_EDIT" --> TS
+        S2 -- "LAUNCH, RESOLVE" --> I2
+        S2 --> F2
+    end
+```
+
+On a **serial boot** the console service owns COM1, and the shell talks to it. On the **graphical boot** COM1 is not used by user space. A terminal session holds the shell's text, a view renders snapshots of it into a window, the compositor publishes the window to the display service, and the session reads translated keys from the input service. The compositor selects the target and the desktop receives named actions. Init picks the path at boot by probing for a usable display and keyboard. See [Init and supervision](09-init-and-supervision.md#94-boot-sequence).
+
+## 1.5 Repository map
+
+| Path | Contents |
+|---|---|
+| [`loader/`](../../loader/) | UEFI application: reads the kernel and boot bundle, validates ELF images, collects ACPI and display metadata, exits boot services. |
+| [`kernel/`](../../kernel/) | The microkernel: [memory](../../kernel/memory.odin), [tasks and traps](../../kernel/task.odin), [syscalls](../../kernel/syscall.odin), [capabilities](../../kernel/capability.odin), [readiness](../../kernel/events.odin), [timers](../../kernel/clock.odin), [devices](../../kernel/device.odin), [display](../../kernel/display.odin) and [Virtio-GPU](../../kernel/virtio_gpu.odin) grants. Host tests sit beside the sources. |
+| [`arch/x86_64/`](../../arch/x86_64/) | NASM: kernel entry, GDT/IDT/TSS setup, trap entry and resume, port and PCI access, the user syscall stub, and the kernel and user linker scripts. |
+| [`shared/abi/`](../../shared/abi/) | The binary contract between loader, kernel and programs: addresses, records, syscall numbers, status codes. |
+| [`shared/image/`](../../shared/image/) | The restricted ELF and ustar readers used by the loader and init. |
+| [`shared/native/`](../../shared/native/) | The native runtime library (`rt`) used by every program. |
+| [`shared/protocol/`](../../shared/protocol/) | User-space protocols: grant labels, method numbers, the launch encoding, terminal, display and keyboard messages. |
+| [`shared/catalog/`](../../shared/catalog/) | The boot application index. |
+| [`shared/storage/`](../../shared/storage/), [`shared/store/`](../../shared/store/), [`shared/store_v2/`](../../shared/store_v2/) | Storage wire protocol and client helpers, the v1 volume engine, and the v2 record codec. |
+| [`shared/terminal/`](../../shared/terminal/) | Terminal text model, session logic, snapshot transfer, CPU renderer and flowing layout. |
+| [`shared/shape/`](../../shared/shape/), [`shared/virtio/`](../../shared/virtio/) | The replaceable text-shaping interface, and common modern virtio PCI setup. |
+| [`user/`](../../user/) | Programs: `init`, `console`, `display`, `keyboard`, `block`, `filesystem`, `shell` (also built as `workspace`), `echo`, `files`, the `compositor` package (built as `grid` and `grid-view`), and test programs. |
+| [`tools/`](../../tools/) | Host tools: the image builder, storage provisioning and volume tools, test harnesses, font and shaping helpers. |
+| [`docs/`](../README.md) | This manual, design decisions, code walkthroughs and guides. |
+
+## 1.6 Language and conventions in the code
+
+All Odin code is compiled freestanding: there is no hosted runtime, no heap (the default allocator is nil), no thread-local storage and no reflection. Procedures are `contextless` or use an explicit C calling convention. Bounds checks stay enabled. State lives in fixed arrays, explicit frames or static variables. The loader targets the Win64 freestanding ABI that UEFI requires, while the kernel and programs target System V. See [Building and running](02-build-and-run.md#22-compiler-and-linker-configuration) for the exact flags.
+
+The source favours short procedures that validate a whole request before changing anything. A recurring pattern in services is: copy the incoming message, check every field, stage the change, then commit it in one step and reply.

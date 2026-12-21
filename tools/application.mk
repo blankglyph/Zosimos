@@ -1,0 +1,16 @@
+# A local application never enters PROGRAMS or the boot archive.
+APP ?= examples/greet
+PACKAGE ?= build/$(notdir $(APP)).pkg
+
+build/appcheck: $(wildcard tools/appcheck/*.odin shared/sha256/*.odin shared/application/*.odin shared/protocol/*.odin shared/catalog/*.odin shared/storage/*.odin) $(CORE) | build
+	$(ODIN) build tools/appcheck -collection:os=shared -out:$@
+
+.PHONY: local-app test-local-app
+local-app: export APP_COMPILER := $(ODIN) build
+local-app: export APP_FLAGS := $(filter-out -debug,$(ELF)) -source-code-locations:filename
+local-app: export APP_LINK := $(LINK_ELF) -s -T arch/x86_64/user.ld $(USER_OBJECTS)
+local-app: build/appcheck $(USER_OBJECTS)
+	python3 tools/application.py "$(APP)" "$(PACKAGE)"
+
+test-local-app: image build/block.elf build/appcheck build/operation-filesystem.elf build/test-filesystem.elf $(USER_OBJECTS)
+	python3 tools/test_application.py

@@ -1,0 +1,93 @@
+# 5 · CPU scheduling
+
+[Design by topic](../README.md) › [A · Kernel core](README.md) · Previous: [4 · Processes and threads](04-processes-and-threads.md) · Next: [6 · Memory management](06-memory-management.md)
+
+**Status: Partial.** Equal-priority round robin on one CPU, with careful accounting and deadline handling. There are no priorities and no multicore support.
+
+## Overview
+
+The scheduler decides which ready task runs next and for how long. Every policy trades throughput, fairness and latency. A desktop also needs interactive work, such as echoing a keystroke, to happen quickly even while other programs compute. The usual tools are time slices (*quanta*), preemption by a timer interrupt, priorities and, on multicore machines, load balancing across CPUs.
+
+## How it works
+
+**Round robin.** The [scheduler](../../../../kernel/task.odin) scans the 32 task slots in a circle and resumes the first Ready task. Every task has the same priority. Before choosing, it checks all waits and sleepers, wakes any whose deadline or event has arrived and records the earliest remaining deadline ([manual 5.4](../../../manual/05-tasks-scheduling-interrupts.md#54-scheduling)).
+
+```mermaid
+flowchart TD
+    A["Timer interrupt, device interrupt<br/>or blocking system call"] --> B["Charge the running task<br/>for its own work only"]
+    B --> C["Check every wait and sleeper,<br/>wake those that are due"]
+    C --> D{"Synchronous handoff active<br/>and partner eligible?"}
+    D -->|yes| E["Run the call partner"]
+    D -->|no| F["Scan the slots in a circle,<br/>take the first Ready task"]
+    F --> G{"Found one?"}
+    G -->|no| H["Halt the CPU until<br/>the next interrupt"]
+    G -->|yes| I["Arm the timer for the earliest of:<br/>next deadline, allowance end,<br/>handoff limit"]
+    E --> I
+    I --> J["Resume the task"]
+```
+
+**CPU allowance.** Each task gets a quantum: 375 µs on Q35 and 10 ms on PC. Three accounting rules decide how it is spent:
+
+- **Charged.** User code and the kernel work done directly by its system calls, including denied calls ([ADR 049](../../decisions.md#049--charge-system-calls-to-the-calling-task)).
+- **Not charged.** Device and timer interrupt handling, the scheduler's own search and idle time.
+- **Kept across blocking.** A task that blocks keeps its unused balance. Only exhausting the balance and then getting a new ordinary turn renews it, so a stream of short calls cannot keep resetting a full turn ([ADR 048](../../decisions.md#048--preserve-the-cpu-allowance-across-blocking)).
+
+**Timer.** On Q35 the local APIC timer runs in one-shot mode. The kernel arms it for the earliest of the next wait deadline, the end of the running task's allowance and the end of a synchronous handoff chain. During indefinite idle it is disarmed entirely ([ADR 046](../../decisions.md#046--arm-the-timer-for-the-earliest-required-wakeup)). PC keeps a periodic 10 ms PIT tick.
+
+**Waking on a deadline.** When a deadline makes a waiting task runnable, the running task can be rotated out early, but at most once per quantum. This helps the first wakeup, such as the input service generating a key repeat, without letting a stream of staggered timers keep interrupting one worker ([ADR 047](../../decisions.md#047--allow-one-early-rotation-per-quantum)).
+
+**Synchronous handoffs.** When a task calls a service and blocks, the scheduler may run that service next instead of continuing the scan. When the service replies, it may run the caller next. One elapsed-time limit, 1 ms on Q35, bounds the whole chain, including nested calls. Ordinary round robin then resumes from the saved position ([ADR 053](../../decisions.md#053--bound-direct-handoffs-during-synchronous-calls)).
+
+**Idle.** With nothing Ready, the kernel enables interrupts and halts the CPU until the next interrupt.
+
+**Example.** Take an editor that has used 9 ms of a 10 ms allowance and its one early rotation. It resumes with 1 ms and the flag still set, whether it waited microseconds for a reply or five seconds for a key. With another worker ready, a 2 ms edit then spans two turns ([ADR 048](../../decisions.md#048--preserve-the-cpu-allowance-across-blocking)).
+
+**A timeline.** The chart below is illustrative, with 10 ms allowances and a simplified slot order. Two CPU-bound workers share the CPU with an editor and the input service. The editor handles a key in 3 ms and blocks, keeping its other 7 ms. At 36 ms a key-repeat deadline wakes the input service while Worker B is running. B is rotated out early, keeping the rest of its turn and using up its one early rotation. The input service produces the repeat, and the editor resumes on its saved balance. The chart leaves out the terminal session, which passes the key along.
+
+```mermaid
+gantt
+    title Illustrative CPU timeline with 10 ms allowances
+    dateFormat x
+    axisFormat %L ms
+    section Worker A
+    full turn :a1, 0, 10
+    full turn :a2, 23, 33
+    new turn :a3, 39, 49
+    section Worker B
+    full turn :b1, 10, 20
+    rotated early at the deadline :crit, b2, 33, 36
+    section Editor
+    key, then blocks with 7 ms left :e1, 20, 23
+    repeat on the saved balance :e2, 37, 39
+    section Input service
+    deadline fires, makes the repeat :i1, 36, 37
+```
+
+## Design decisions
+
+| Record | Choice |
+|---|---|
+| [ADR 004](../../decisions.md#004--allocate-at-launch-and-take-turns) | Preempt user code in equal-priority round robin. Scheduling is best effort. |
+| [ADR 046](../../decisions.md#046--arm-the-timer-for-the-earliest-required-wakeup) | Arm a one-shot timer for the earliest deadline, quantum end or handoff limit. |
+| [ADR 047](../../decisions.md#047--allow-one-early-rotation-per-quantum) | A deadline can force at most one early rotation in a running task's quantum. |
+| [ADR 048](../../decisions.md#048--preserve-the-cpu-allowance-across-blocking) | Keep a task's remaining CPU allowance across blocking. |
+| [ADR 049](../../decisions.md#049--charge-system-calls-to-the-calling-task) | Charge system call work to the caller and exclude interrupt handling. |
+| [ADR 053](../../decisions.md#053--bound-direct-handoffs-during-synchronous-calls) | Tune turn length by hardware profile and bound direct handoffs across a whole synchronous call chain. |
+| [ADR 057](../../decisions.md#057--accept-the-oldest-eligible-call-first) | Handoff eligibility follows the same oldest-call-first order a server uses to accept calls. |
+| [HW-01](../../hardware-profiles.md#accepted-choices) | Design for multicore systems. |
+
+## Missing and open
+
+- **Multicore.** Running on several CPUs needs per-CPU kernel stacks, locking and TLB invalidation first ([ADR 004](../../decisions.md#004--allocate-at-launch-and-take-turns)).
+- **Not decided.** Priority classes, priority donation through IPC, CPU affinity and real-time guarantees. [ADR 047](../../decisions.md#047--allow-one-early-rotation-per-quantum) leaves priority classes and scheduler replacement out of scope.
+- **Tuning.** Shorter Q35 turns cost more timer interrupts under load ([ADR 053](../../decisions.md#053--bound-direct-handoffs-during-synchronous-calls)).
+
+## Related topics
+
+[3 · Interrupts, exceptions and system calls](03-interrupts-exceptions-and-system-calls.md) · [7 · Inter-process communication](07-inter-process-communication.md) · [9 · Time](09-time.md) · [28 · Input](../f-user-facing/28-input.md)
+
+## Where to look
+
+- **Source.** [`kernel/task.odin`](../../../../kernel/task.odin), [`kernel/clock.odin`](../../../../kernel/clock.odin), [`kernel/schedule_trace.odin`](../../../../kernel/schedule_trace.odin).
+- **Tests.** [`kernel/contention_test.odin`](../../../../kernel/contention_test.odin), [`tools/test_contention.py`](../../../../tools/test_contention.py).
+- **Manual.** [Scheduling](../../../manual/05-tasks-scheduling-interrupts.md#54-scheduling), [Accepted timing changes](../../../manual/05-tasks-scheduling-interrupts.md#accepted-timing-changes-for-m2).

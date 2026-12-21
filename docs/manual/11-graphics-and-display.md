@@ -1,0 +1,222 @@
+# 11 · Graphics and display
+
+Zosimos keeps display ownership, composition and rendering in separate processes. All drawing happens on the CPU. The Bochs kit sends pixels in IPC messages. The paired Virtio grid also lends protected window images for bulk reads. This chapter covers the display protocol and service, the serial console mirror, the compositor, layout and recovery, the memory budget, and the accepted direction for accelerated graphics.
+
+Source: [`shared/protocol/display.odin`](../../shared/protocol/display.odin), [`user/display/`](../../user/display/), [`shared/terminal/display.odin`](../../shared/terminal/display.odin), [`user/compositor/`](../../user/compositor/). See the [display tests](16-testing.md#165-display-and-graphical-scenarios). Decisions: [ADR 024](../design/decisions.md#024--qualify-hardware-by-profile), [HW-10 to HW-14](../design/hardware-profiles.md#graphics-and-display), [ADR 036](../design/decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions), [ADR 039](../design/decisions.md#039--allocate-private-memory-separately-at-launch).
+
+```mermaid
+flowchart LR
+    subgraph Serial["Serial boot with a display"]
+        CON["console<br/>text grid"] -- "PRESENT" --> DSP1["display service"]
+    end
+    subgraph Grid["Graphical boot"]
+        VIEW["terminal view<br/>renders a snapshot"] -- "PAINT" --> SCENE["compositor<br/>retained fronts"]
+        SCENE -- "PRESENT" --> DSP2["display service"]
+    end
+    DSP1 --> FB1[("scanout")]
+    DSP2 --> FB2[("scanout")]
+```
+
+## 11.1 The display protocol
+
+The display service receives **PRESENT (5)** with a value reply and no endpoint offers. The paired grid can offer a CPU image through an explicit [call or submission](../../shared/abi/bulk.odin). A client never supplies an address.
+
+| Request payload | Meaning | Reply |
+|---|---|---|
+| Empty on the original services, bytes `03 00` on the paired grid | Query the visible size | 0 with 8 bytes: width and height as two little-endian `u32` |
+| `Rect` (16 bytes: x, y, width, height as `u32`) + one RGB triple | Fill the rectangle with one colour | 0, empty |
+| `Rect` + exactly width × height RGB triples, row by row | Copy a tile | 0, empty |
+| [Bulk_Output](../../shared/protocol/bulk.odin) with a read-only offer on the paired grid | Stage the changed body regions | 0, empty |
+| [Output_Batch](../../shared/protocol/bulk.odin) with a read-only offer | Stage up to two windows and trusted cues | 0, empty after releasing the image |
+| Bytes `03 01` on the paired grid only | Commit the pending output | 0, empty after the final fence |
+
+At most **165** RGB triples fit after the rectangle ((512 − 16) / 3), so the Bochs kit sends large areas as fills or as many small tiles. The service rejects the whole request with INVALID, before changing any pixel, if the rectangle is empty or extends beyond the screen, the pixel count is neither 1 nor width × height, or any endpoint offer is attached. Both display backends accept this rectangle format. The Bochs grid adds a frame trailer ([11.4](#114-the-compositor)).
+
+Two related methods exist for set-up:
+
+| Method | Holder | Purpose |
+|---|---|---|
+| DISPLAY_READY (6) | A replacement display service, on `os.display_setup` | Offer a fresh PRESENT endpoint to the console. |
+| CONSOLE_READY (4) | The console, on `os.console_setup` | Signal completion of setup with no offers. |
+
+## 11.2 The display service
+
+The [display service](../../user/display/main.odin) is the **only** task with the scanout mapping. It reads the layout from its startup record or the Virtio device. It validates one PRESENT request at a time, converts RGB triples to RGBX or BGRX and leaves pitch padding untouched. The serial Virtio-GPU backend additionally uploads and flushes each changed rectangle (see [Devices](10-devices-and-drivers.md#1011-display-service)).
+
+Ordinary programs cannot reach the display: they receive no display endpoint and no layout, and a direct store to `0x60000000` faults. The display tests check this with the `probe` and `fault display` programs.
+
+### Paired scanout
+
+[`make run-mvp-paired`](../guides/getting-started.md#try-the-paired-display-candidate) with persistent storage and [`make run-virtio-grid`](../../tools/virtio_grid.py) with volatile storage both select [ADR 087](../design/decisions.md#087--present-complete-images-through-virtio-gpu-2d) on the trusted Q35 fixture. The scene submits a full background first. It groups ready window changes with trusted header and caret updates in one batch. The paired service and its callers check the two-byte versioned query before drawing. An incompatible query fails. The desktop can request dimensions. Only the scene submits window content.
+
+On boot and reset the [paired driver](../../user/display/virtio.odin) checks that output zero is enabled and reports a usable preference. It creates 1920 × 1080 resources even if the host window changes size and checks the layout against each 8 MiB backing. The single-resource diagnostic still validates the reported dimensions directly.
+
+The [driver](../../user/display/scanout_pair.odin) keeps two guest backings and two corresponding host resources. A body or tile reply confirms staging only. The first partial write repairs only the preceding change outside the replacement rectangle. Within each overlapping scanline it copies the exposed left and right spans from the previous front. The transfer covers the bounding rectangle of that repair and the new changes. Only the latter carry forward. This can include untouched pixels when changes lie far apart. A full fill replaces abandoned work. An invalid tile requires a new full fill.
+
+Commit sends one transfer to the hidden resource, one scanout change and a full flush, each with its own fence. The scene serves focus controls while awaiting the reply. Only then can it acknowledge the windows and check selection. The driver can sleep on MSI-X while the device works. It checks the used index and exact response after waking. Device completion gives no timestamp for physical refresh.
+
+A command has a 500 ms fault deadline. The service can try one reset per boot during presentation. After confirmed reset, it clears the queue, retains increasing fence IDs, verifies the mode and rebuilds the host images with full transfers on successive switches. A reset can temporarily blank the display. If recovery fails, it exits without acknowledging the caller. Init parks input. Both backings stay pinned until reboot. A switch can reach the host before the flush acknowledgement is lost. The last image can still say **Focused** even though input has stopped. A surviving driver can present the full [F12 recovery notice](09-init-and-supervision.md#911-display-recovery) independently of the scene.
+
+## 11.3 Console mirroring and display recovery
+
+On a **serial boot with a display** (`make run-serial-display`), the console is the only display client. It keeps its own text grid in a [`terminal.Terminal`](../../shared/terminal/display.odin) and redraws only what changes:
+
+- At connection it queries the screen size and lays out a grid of 13 × 28-pixel cells with margins (at 1920 × 1080: 141 columns × 34 rows), a header with the ☿ mark, the title `Zosimos  /  Terminal` and the status `Serial input`.
+- After each accepted WRITE it draws exactly the accepted bytes. Carriage return, line feed and backspace move the cursor. Other bytes outside printable ASCII appear as `?`. Wrapping is delayed so CR LF at the right margin advances only one line. Scrolling clears and redraws the grid. The cursor is a 3-pixel underline.
+- Glyphs come from precomputed DejaVu Sans Mono ASCII masks ([`ascii.bin`](../../user/console/ascii.bin), 95 glyphs) blended over a dark background with a 256-level ink ramp. The [font notice](../../user/console/font-license.txt) ships in the bundle.
+- If a display call fails, the console stops mirroring. Serial I/O is unaffected.
+
+**Recovery.** Init keeps a wait handle for the Bochs display service. When it exits, init starts a replacement (at most three per boot) with `os.display_setup`. The replacement mints a PRESENT endpoint and offers it to the console with DISPLAY_READY. The console:
+
+1. Rejects the offer with BUSY unless its previous display endpoint is already Closed.
+2. Accepts the typed offer (PRESENT, value reply) and replies **before** using it. The replacement is blocked in its call, so querying it first would deadlock both.
+3. Queries the size. If the mode is unchanged, it repaints the entire grid from its retained text.
+
+The display tests fault the service during command entry and check the full repaint and the exhausted budget. The serial Virtio-GPU driver has no restart path. Both GPU configurations quarantine DMA pages on exit.
+
+## 11.4 The compositor
+
+On the graphical boot a separate **compositor** process (`grid` launched as `scene`) owns the screen's PRESENT endpoint. Views draw into private compositor surfaces and the compositor publishes complete frames.
+
+Source: [`experiment.odin`](../../user/compositor/experiment.odin) (`composite`), [`surface.odin`](../../user/compositor/surface.odin), [`frame.odin`](../../user/compositor/frame.odin), [`copy_ipc.odin`](../../user/compositor/copy_ipc.odin).
+
+### Registration and control
+
+On the grid the desktop requests a scene from init. Init supplies `screen` and `focus_source`, derives CONTROL with a handle reply, retains a copy for future supervisors and returns the other to the desktop. The compositor clears the display before taking requests. The serial diagnostics still register CONTROL over a `ready` endpoint.
+
+| CONTROL payload | Reply |
+|---|---|
+| A 16-byte rectangle (diagnostic only) | Create a fixed-size surface and return a PAINT endpoint with method `12 + n`. |
+| `l` (layout) or `t` (takeover), version byte 1 and two 16-byte rectangles (grid) | [Validate the proposal](../../user/compositor/grid_layout.odin) and return a fresh SOURCE endpoint. An all-zero rectangle detaches that slot. Malformed geometry returns INVALID, an extra slot returns NO_SPACE and an ordinary change with active focus returns BUSY. |
+| `"source"` (diagnostic only) | Input-source endpoint (method 14) for focus testing and synthetic keys. |
+| One byte *n* (diagnostic only) | A key-reader endpoint for surface *n* (method `16 + n`) |
+| `r` and one slot byte (grid) | A focused slot returns BUSY. For another attached slot, cancel pending activation, revoke previous paint endpoints, cancel unfinished staging and return a fresh PAINT endpoint. Detached slots return INVALID. |
+
+The [grid scene](../../user/compositor/grid_scene.odin) keeps slot zero and slot one tied to the same sessions even when only the right terminal remains. On close it clears the old rectangles, revokes the dropped PAINT method, scrubs the images it owns and drops their references. The centered survivor keeps its original buffers and PAINT method and takes focus after presentation. With neither slot open, the scene draws a Ctrl+Enter hint. A takeover retires both old surfaces. A rejected proposal leaves the old grants and scene intact.
+
+Each endpoint is minted with its own method, so the kernel guarantees that a PAINT call can only affect the surface it was created for. A client chooses rectangles **within** its surface, never a window ID or screen position.
+
+### The frame lifecycle
+
+On the Bochs path each surface has a private **front** image (the last published client content) and a **staging** image. A view updates it with PAINT calls whose payload is a 16-byte `Frame_Command {action, sequence}` trailer. A Paint carries a rectangle before the trailer. Acquire_Focus carries a request ID. Present_Grid carries the caret.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Free
+    Free --> Writing: Acquire → new sequence number
+    Writing --> Writing: Paint(sequence, rect, pixels)
+    Writing --> Free: Cancel(sequence)
+    Writing --> Presenting: Present(sequence)
+    Presenting --> Free: display accepted all changed regions
+```
+
+- **Acquire** returns a fresh 64-bit sequence or BUSY while a frame is outstanding. Pass zero for a full rebuild. For a partial update, name the last sequence acknowledged by the display under this grant. An unknown or stale base returns INVALID.
+- **Acquire_Focus** adds one 64-bit request ID to Acquire. The compositor checks the selected paint binding and consumes the ID only on success. A cancelled write needs a fresh selection.
+- **Paint** copies the tile into private staging before replying. The sender can then reuse its source bytes. A full rebuild begins with a surface-sized paint. A partial frame begins with staging repaired from the front. Each successful paint contributes its validated local rectangle. Out-of-bounds writes fail.
+- **Present_Grid** on the [normal grid](12-terminal-and-input.md#127-the-view) prefixes the trailer with three bytes for version 1, column 0–43 and row 0–7. A valid sequence requires a fully initialized image or a validated partial base. The latter permits a caret or selection change without pixel writes. The compositor clips every content update below the 64-pixel header, draws the status and caret and acknowledges the sequence after display acceptance.
+- **Present** in the diagnostics requires a current sequence and at least one successful paint. The compositor swaps the completed staging image into the front, recomposes the affected regions and acknowledges the sequence after the display accepts them.
+- **Cancel** leaves the front untouched. The next partial acquisition copies the changed regions back from the front, undoing the abandoned edits. After a successful swap the same operation brings the older image up to date. If the staging base is unknown the compositor copies the whole front.
+
+Free in this diagram means the view can start another update. The compositor retains the front image for exposure and staging repair until it swaps or retires the surface.
+
+The [damage list](../../user/compositor/damage.odin) holds up to 16 rectangles per surface. Contained paints are covered by their enclosing region. Adjacent spans can merge. Excess fragmentation falls back to the whole surface. The compositor translates local coordinates using the current window placement. Overlapping surfaces require composition in stacking order. A packed tile holds at most 165 RGB pixels. A single color can fill any validated rectangle.
+
+The [grid layout](../../user/compositor/grid_layout.odin) rejects overlap, so the opaque published front gives the final body pixels. The Bochs compositor clips out the header and packs the body in horizontal bands from top to bottom. It sends uniform runs as fills and mixed areas as packed tiles. A moved view without a published image gets the background. [Pixel tests](../../user/compositor/damage_test.odin) compare this path with full composition. [Decision 065](../design/decisions.md#065--keep-window-control-independent-of-renderer-progress) changed how the compositor submits the header and caret.
+
+### Bulk composition
+
+The [paired grid](#paired-scanout) uses [bounded protected handoffs](../design/decisions.md#088--transfer-window-damage-in-bulk) at each boundary. Terminal applications still send ordinary text. The [view](../../user/compositor/bulk_grid.odin) renders locally into one working image. Against an exact acknowledged bitmap grid it can [move matching rows](../../user/compositor/bulk.odin) in overlap-safe order. It copies only the affected columns, records every moved destination and repaints remaining cells. The working image contains no selection cue.
+
+The view calls its PAINT endpoint with a versioned `Bulk_Frame`, including the base sequence, selection, caret and up to 16 local rectangles. Base zero requires the whole image. The scene validates everything before borrowing read access and copying the changes to its retained front. A stale base triggers a complete resend. A superseded selection cannot activate input. An unchanged body can carry a new caret or selection.
+
+The scene copies only pixels below the 64-pixel header. It returns a positive sequence after this copy, releasing the working image. An ordinary redraw can now start while the display is busy. The scene accepts this sequence as a partial base only after the corresponding switch succeeds. For a full replacement or selection the view also waits for readiness and confirms that sequence on its paint grant before replying to the desktop. Scene loss closes that grant and requires a new full image.
+
+The scene draws trusted headers into the reserved rows of its retained images. It sends the placement, body damage, header changes and caret overlays together in `Output_Batch`. The display validates both slots before [borrowing the retained images](04-memory.md#protected-cpu-objects) and converting pixels into the hidden backing. It draws the caret there, so the retained body remains suitable for erasure. Layout moves still use `Bulk_Output` and separate trusted tiles.
+
+### Scheduling
+
+The Bochs scene uses a synchronous [output slot](../../user/compositor/frame_schedule.odin). The [paired scene](../../user/compositor/async_grid.odin) samples the receiver once for an already waiting sibling before submitting. One waitable request covers staging and another covers commit. Together they occupy one output slot. The scene collects each exact request alongside incoming calls. It can withdraw focus while either phase is pending. A later success cannot activate a superseded selection. Layout changes, shell status changes and failure panels drain earlier work before synchronous drawing.
+
+A busy scene replies WOULD_BLOCK before reading a new image. The view waits for a paint grant signal or a control change. On resumption it reads the latest snapshot, retaining all unsent damage. The session keeps ordered edits even when the view skips an intermediate redraw.
+
+Each [session](../../user/compositor/terminal_session.odin) keeps its latest text and a readiness indication. The view can process many edits in one redraw without losing their effects. A write after a snapshot starts raises readiness again. The next view update compares the newest complete snapshot with the last acknowledged grid.
+
+A separate [scheduling experiment](../design/decisions.md#101--select-ready-windows-before-staging) gives a focused paint time to join a background update before staging. The [scene](../../user/compositor/async_grid.odin) can take calls during the wait. A focused paint ends it. The cutoff stays fixed even if more calls arrive. The view has already recovered its source image and the display has no outstanding loan. Late work follows the same retry and acknowledgement rules as the immediate scene. See [testing display timing feedback](16-testing.md#testing-display-timing-feedback).
+
+The [paced test view](../../tools/test_frame_schedule.py) limits ordinary reads using absolute deadlines shared by both views. During a delay the session retains its latest text. Binding and control requests and closure of the paint endpoint can wake the view immediately. An idle view has no timer. This fixture tests scheduling separately from the normal event-driven grid. See [ADR 086](../design/decisions.md#086--bound-each-output-to-one-pending-presentation).
+
+The [paired output experiment](../design/decisions.md#092--test-pacing-at-the-final-output-switch) leaves the view unchanged. The scene collects the staging reply and returns the CPU loan before considering a delay. Only background body changes qualify. A focused caret or a header in either window bypasses the delay for both. An incoming request ends a wait immediately. The scene submits the switch asynchronously before returning to its receiver. Synchronous drains skip pacing.
+
+The [test clock](../../user/compositor/frame_schedule.odin) starts with an immediate switch. Later deadlines use that first staging time plus whole periods and a one-time margin of 1/16 period for variation in preparation time. A late frame goes straight through. An arrival more than 1/8 period early or half a period late starts a fresh sequence immediately. At 60 Hz this limits the requested wait to 2.083 ms. Actual dispatch can be later. Only a staged update can arm the timer. See [measuring presentation](16-testing.md#measuring-presentation).
+
+### Input routing
+
+The compositor hit-tests a point to prepare [one focus presentation](../design/decisions.md#060--activate-input-after-the-selected-frame). The trusted view supplies the request through Acquire_Focus or Bulk_Frame. Bochs submits the top accent last. The paired grid switches the entire image together. After display acceptance, including the final switch and flush on the paired grid, the compositor checks the claimed selection against the current keyboard revision before calling INPUT_FOCUS through its private grant. An unrelated redraw or buffer release cannot activate input. Synthetic diagnostics use a revision and per-surface queue. See [Terminal and input](12-terminal-and-input.md#126-the-keyboard-path).
+
+## 11.5 Layout and compositor recovery
+
+**[Compositor recovery D](../design/hardware-profiles.md#compositor-failure-recovery)** keeps application work in the clients and window arrangement in a supervisor outside the compositor. The compositor is the only owner of the live scene, so it can fail without losing either.
+
+The supervisor's layout record ([`layout.odin`](../../user/compositor/layout.odin)):
+
+| Field | Meaning |
+|---|---|
+| `generation` | Advanced once per compositor instance, only after the old one is isolated |
+| `revision` | Advanced per committed change within a generation |
+| `windows` | Up to 16 placements in back-to-front order: supervisor-assigned key, workspace, group and screen rectangle |
+
+`commit_layout` validates the whole update first: the generation must be current, the revision must increase, every key must be nonzero and unique, every workspace nonzero, every rectangle on screen. Keys associate a placement with a live client capability held by the supervisor. They never authorize anyone. `restore_placement` clamps a saved rectangle to a smaller output without changing the saved record.
+
+On the [Q35 grid](12-terminal-and-input.md#128-recovery), the input service observes compositor exit directly. Init collects the completion and publishes it for the desktop. The desktop requests a monitored replacement, validates the layout and gives fresh paint grants to the surviving views. Each view retrieves a complete snapshot from its session. On takeover the desktop queries both session records and recomputes the fixed layout. A [failed slot](../design/decisions.md#061--contain-repeated-view-failures) keeps its rectangle. The desktop sends `f` and the slot byte on the current SOURCE grant. The compositor revokes PAINT, scrubs both images and draws the recovery message directly. The panel has no hittable surface. A retry obtains a fresh PAINT binding and must rebuild the full frame. This also honors a [close interrupted before the old pixels were cleared](12-terminal-and-input.md#keymap-and-shortcuts).
+
+**Recovery procedure in the serial diagnostics**:
+
+1. Stop input: unfocus, tell the session to suspend input.
+2. Collect the failed compositor's completion and close every endpoint that targeted it (they are already Closed).
+3. `REVOKE_DESCENDANTS(screen)` so no copy of the screen endpoint held by the failed compositor's tree survives, then clear the screen. The failed compositor cannot be trusted to clean up its own output.
+4. Advance the layout generation. A commit against the old generation is now rejected.
+5. Start a new compositor, recreate surfaces from the saved layout, give each live client a **fresh** paint and key endpoint, and let each client redraw from its own state. No pixels are retained by the supervisor.
+6. Require explicit refocus before any input flows.
+
+| Where | What is recovered | Status |
+|---|---|---|
+| Compositor experiment (`make test-display`, `compositor.elf`) | Two overlapping software surfaces with unsaved values, synthetic keys, repaint order respecting saved stacking | Diagnostic |
+| Terminal diagnostic (`make run-terminal`, Ctrl+R) | One terminal window. The unfinished command survives and the window returns inactive. | Diagnostic |
+| Normal grid boot | [Both live terminals](12-terminal-and-input.md#128-recovery) regain a complete inactive frame and wait for Ctrl+]. | Implemented for either, both or neither slot |
+
+## 11.6 Memory budget
+
+The [Bochs grid compositor](../../user/compositor/experiment.odin) stores two front images and two staging images in [private launch memory](04-memory.md#49-limits-and-planned-changes). Each image holds 660 × 344 pixels at three bytes per pixel. Together they require **2,724,480 bytes**, or 666 data pages plus two page tables. This exceeds the 2,019,328-byte image limit.
+
+Init reserves this capacity for the compositor alone, even when both windows are closed. The input service, both sessions and desktop share the same executable without the old static array. The [current budget](09-init-and-supervision.md#914-recovery-capacity) includes both running shells and views. A third surface returns `NO_SPACE`.
+
+The [paired grid](#bulk-composition) splits the same four images between three owners. The scene reserves 333 data pages and one leaf table for both fronts. Each view reserves 167 pages and one table for its working image. The total is 670 pages, two more than on Bochs because of separate allocation and table rounding. Read access reuses these tables. While the display borrows the scene object, the kernel also holds 334 free pages for [restart capacity](04-memory.md#protected-cpu-objects). The device backings are separate.
+
+## 11.7 Accepted graphics direction
+
+The [protected memory object diagnostic](04-memory.md#protected-cpu-objects) exercises CPU mappings under [ADR 084](../design/decisions.md#084--use-protected-memory-objects-and-bounded-copies). Under [ADR 085](../design/decisions.md#085--release-each-buffer-after-its-last-use), [each allocation](../../shared/protocol/frame_lease.odin) has a separate lifetime. A source can return to the writer once all reads finish, even if a copied output is still in use. A device scanning directly from the source would have to finish first.
+
+The Bochs kit can expose intermediate tiles. The paired grid uses [protected image reads](#bulk-composition) and builds the next frame on a second resource. The [cadence harness](16-testing.md#measuring-presentation) distinguishes guest completion from a matching window image. Sustained visible 60 Hz remains unverified.
+
+| Decision | Rule |
+|---|---|
+| [HW-10](../design/hardware-profiles.md#graphics-and-display) Graphics profiles | Diagnostics and recovery may use software rendering and any usable framebuffer. Production desktops require accelerated composition at 1920 × 1080 class, 60 Hz, sRGB, synchronized presentation, per-display scaling and dynamic graphics memory budgets without a fixed VRAM minimum. |
+| [HW-11](../design/hardware-profiles.md#graphics-api-and-vulkan-baseline) API and transport | Native presentation services define windows, surfaces, buffer access, presentation and completion. The first accelerated path uses Vulkan 1.3 (1.4 preferred). Vulkan objects never appear in kernel calls, grants or the window protocol, so a future Zosimos rendering API can share the same contract. **Surface transport C**: one lifecycle for service-allocated shared buffers and bounded copies, with explicit completion and release. |
+| [HW-12](../design/hardware-profiles.md#gpu-driver-strategy) Drivers | Native user-space GPU services, reusing components such as Mesa where suitable, always replaceable by fully custom drivers. The kernel enforces ownership, DMA and interrupt isolation. |
+| [HW-13](../design/hardware-profiles.md#gpu-hardware-sequence) Hardware order | Virtio-GPU 2D (serial and paired graphical configurations), then Venus for virtual Vulkan, then an AMD Radeon 780M (shared memory) and an NVIDIA RTX 5060 Ti (dedicated memory) as physical references. |
+| [HW-14](../design/hardware-profiles.md#display-server-and-compositor) Compositor | One system compositor per graphical session with replaceable desktop shells. Zosimos supplies essential desktop services, including window and display capture with consent, indicators and revocation, through common interfaces. Explicit focus by default. Keyboard input through a dedicated input service. |
+| [HW-15](../design/hardware-profiles.md#hardware-acceleration) Acceleration | Start general-purpose GPU compute with Vulkan. Qualify media engines separately. Measure responsiveness during background computation and require a demonstrated end-to-end benefit for each optimization. |
+| [ADR 036](../design/decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions) Redraw | Compare against the last presented state and repaint only changed regions, through the view, the compositor and the display. Publish a complete first frame on every new surface. |
+
+## 11.8 Images that exercise graphics
+
+| Command | Configuration | Exercises |
+|---|---|---|
+| `make run-serial-display` | Q35, Bochs, serial | Console mirroring |
+| `make run-virtio-display` | Q35, Virtio-GPU, serial | Virtio-GPU 2D backend |
+| `make run-mvp-paired` | Q35, KVM by default, Virtio-GPU and keyboard, persistent disk | [Persistent candidate](16-testing.md#persistent-paired-display) |
+| `make run-virtio-grid` | Q35, KVM by default, Virtio-GPU and keyboard, RAM storage | [Paired scanout](#paired-scanout) |
+| `make run-display` | Q35, Bochs, virtio keyboard, no serial | Normal graphical grid |
+| `make run-terminal` | Q35, Bochs, serial | Terminal diagnostic with compositor fault (Ctrl+R) |
+| `make test-display` | Several Q35 setups | 16 scenarios, including a pixel comparison between Virtio-GPU and the boot framebuffer, denied access, display recovery and the two-window compositor experiment |
+| `make test-virtio-grid` | Q35, one CPU | Concurrent scrolling and typing, delayed views, focus, editing, recovery and device loss |

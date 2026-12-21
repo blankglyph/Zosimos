@@ -1,0 +1,147 @@
+#+build freestanding
+package compositor
+
+import "os:abi"
+import rt "os:native"
+import "os:protocol"
+import term "os:terminal"
+
+// Only the desktop has the layout method. Each successful commit returns
+// a new hit-test grant. A rejected proposal leaves the old grant usable.
+send_layout :: proc "contextless" (scene: int, areas: []protocol.Rect, takeover := false) -> int {
+	m := rt.message()
+	if len(areas) > (len(m.bytes)-2)/size_of(protocol.Rect) { return abi.INVALID }
+	m^ = abi.Message{op=CONTROL, length=u64(2+len(areas)*size_of(protocol.Rect))}
+	m.bytes[0] = 't' if takeover else 'l'
+	m.bytes[1] = GRID_LAYOUT_VERSION
+	for area, i in areas {
+		packet := transmute([size_of(area)]u8)area
+		copy(m.bytes[2+i*len(packet):], packet[:])
+	}
+	return rt.invoke(abi.SYS_CALL, scene, 0, abi.REPLY_HANDLE)
+}
+
+paint_grant :: proc "contextless" (scene, slot: int) -> int {
+	request := [2]u8{'r',u8(slot)}
+	return rt.request(scene, CONTROL, string(request[:]))
+}
+
+hint_tile :: proc "contextless" (screen: int, m: ^abi.Message) -> int {
+	rt.message()^ = m^
+	rt.message().op = protocol.PRESENT
+	return stage_tile(screen)
+}
+
+hint_line :: proc "contextless" (screen: int, area: protocol.Rect, offset: int,
+                                text: string, background, ink: protocol.RGB) {
+	t := term.Terminal{endpoint=screen, submit=hint_tile}
+	for &color, i in t.ink {
+		for &channel, c in color {
+			base := int(background[c])
+			channel = u8(base+(int(ink[c])-base)*i/255)
+		}
+	}
+	x := int(area.x)+(int(area.width)-len(text)*term.CELL_W)/2
+	y := int(area.y)+(int(area.height)-term.CELL_H)/2+offset
+	for i in 0..<len(text) { term.glyph(&t, x+i*term.CELL_W, y, text[i]) }
+	require(t.submit != nil)
+}
+
+// Keep the shortcut discoverable even with both view processes gone.
+empty_desktop :: proc "contextless" (screen: int, extent: protocol.Extent) {
+	hint_line(screen, {0,0,extent[0],extent[1]}, 0, "Ctrl+Enter to reopen a terminal", BACKGROUND, {234,234,234})
+}
+
+// SOURCE belongs to the desktop for this layout. Retire only this
+// renderer. A trusted panel has no client pixels or hit-test target.
+failed_panel :: proc "contextless" (screen, i: int, keyboard: ^Keyboard, surfaces: []Surface, frames: []Copy_Frame, lost: bool) -> int {
+	if i < 0 || i >= len(surfaces) || surfaces[i].area == {} { return abi.INVALID }
+	if keyboard.target == i+1 { return abi.BUSY }
+	require(rt.revoke(PAINT+u64(i)) == 0)
+	when abi.BULK { forget_paint(i) }
+	area := surfaces[i].area
+	require(retire_surface(&surfaces[i], &frames[i]))
+	surfaces[i].area = area
+	bg := protocol.RGB{14,21,32}
+	accent := protocol.RGB{255,180,72}
+	require(submit(screen, protocol.PRESENT, area, bg) == 0)
+	require(submit(screen, protocol.PRESENT, {area.x,area.y,area.width,2}, accent) == 0)
+	if lost {
+		hint_line(screen, area, -52, "Terminal session ended", bg, accent)
+		hint_line(screen, area, -8, "Unsaved changes may have been lost.", bg, {224,234,245})
+		hint_line(screen, area, 52, "Ctrl+1 to start fresh" if i == 0 else "Ctrl+2 to start fresh", bg, {224,234,245})
+		return 0
+	}
+	hint_line(screen, area, -52, "Terminal view unavailable", bg, accent)
+	hint_line(screen, area, -8, "Your session is still running.", bg, {224,234,245})
+	hint_line(screen, area, 52, "Ctrl+T to retry", bg, {224,234,245})
+	return 0
+}
+
+grid_control :: proc "contextless" (m: ^abi.Message, keyboard: ^Keyboard, screen: int, extent: protocol.Extent,
+                                    storage: []protocol.RGB, surfaces: []Surface, frames: []Copy_Frame) -> int {
+	if m.length == 2 && m.bytes[0] == 'r' {
+		i := int(m.bytes[1])
+		if i >= len(surfaces) || surfaces[i].area == {} { return abi.INVALID }
+		if keyboard.target == i+1 { return abi.BUSY }
+		cancel_selection(frames[i:i+1])
+		require(rt.revoke(PAINT+u64(i)) == 0)
+		when abi.BULK { forget_paint(i) }
+		if frames[i].phase == .Writing { require(cancel_frame(&frames[i], frames[i].sequence)) }
+		frames[i].published = 0 // A fresh grant must supply its own complete first frame.
+		if surfaces[i].pixels == nil {
+			front, staging := grid_images(storage, i)
+			require(front != nil && (abi.BULK || staging != nil))
+			surfaces[i].pixels = front
+			frames[i].pending = Surface{surfaces[i].area, staging, false}
+		}
+		return rt.mint_endpoint(PAINT+u64(i))
+	}
+	areas, rc := decode_grid(m, extent)
+	if rc != 0 { return rc }
+	takeover := m.bytes[0] == 't'
+	if !takeover && keyboard.target != 0 { return abi.BUSY }
+	cancel_selection(frames)
+	require(change_focus(keyboard, surfaces, 0))
+	require(rt.revoke(SOURCE) == 0)
+	source := rt.mint_endpoint(SOURCE)
+	require(source > 0)
+
+	// No Present can interleave with this operation. Retire old grants
+	// before recycling either backing image. A moving sibling retains
+	// its PAINT grant, front buffer and any in-progress write.
+	empty := true
+	for &front, i in surfaces {
+		if front.area == {} { continue }
+		empty = false
+		if !takeover && front.area == areas[i] { continue }
+		require(submit(screen, protocol.PRESENT, front.area, BACKGROUND) == 0)
+		if takeover || areas[i] == {} {
+			require(rt.revoke(PAINT+u64(i)) == 0)
+			when abi.BULK { forget_paint(i) }
+			require(retire_surface(&front, &frames[i]))
+		}
+	}
+	if empty && !takeover { require(submit(screen, protocol.PRESENT, {0,0,extent[0],extent[1]}, BACKGROUND) == 0) }
+	for area, i in areas {
+		if area == {} || surfaces[i].area == area { continue }
+		if surfaces[i].area == {} {
+			front, staging := grid_images(storage, i)
+			require(front != nil && (abi.BULK || staging != nil))
+			surfaces[i] = Surface{area, front, false}
+			frames[i].pending = Surface{area, staging, false}
+		} else {
+			surfaces[i].area, frames[i].pending.area = area, area
+			when ROUTING_TEST {
+				compose_region(screen, surfaces, area, BACKGROUND, display_tile)
+			} else {
+				full := Damage{count=1}
+				full.rects[0] = {0,0,area.width,area.height}
+				submit_body(screen, i, &surfaces[i], &full)
+				draw_indicator(screen, i, &surfaces[i], frames[i].caret, indicators[i], true)
+			}
+		}
+	}
+	if areas == {} { empty_desktop(screen, extent) }
+	return source
+}

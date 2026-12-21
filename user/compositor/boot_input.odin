@@ -1,0 +1,232 @@
+#+build freestanding
+package compositor
+
+import "base:intrinsics"
+import "os:abi"
+import rt "os:native"
+import "os:protocol"
+
+reset_focus :: proc "contextless" (g: ^Input_Group, reset, target: int, retry := false) -> int {
+	if target < 0 || target > len(g.targets) { return abi.INVALID }
+	s := &g.targets[g.selected]
+	if g.scene == 0 || g.desktop == 0 { s.cycle = {} }
+	snapshot := s.cycle.left || s.cycle.right
+	next := rt.request(reset, protocol.KEY_RESET, protocol.KEY_SNAPSHOT if snapshot else "")
+	defer rt.message()^ = {}
+	if next <= 0 || !finish_focus_reset(g, target, u64(next), retry, rt.message()) {
+		cancel_input(s)
+		return abi.CLOSED
+	}
+	return 0
+}
+
+input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Message, offers: int) -> int {
+	if m.op == protocol.INPUT_ACTION && offers == 1 && m.length == 0 {
+		if g.desktop > 0 { return abi.BUSY }
+		h := rt.accept_endpoint(protocol.DESKTOP_LIFETIME, abi.REPLY_VALUE)
+		if h <= 0 { return h }
+		g.desktop = h
+		return reset_focus(g, reset, 0)
+	}
+	if m.op == protocol.INPUT_FOCUS {
+		if g.desktop == 0 { return abi.CLOSED }
+		f: protocol.Focus
+		if m.length != size_of(f) { return abi.INVALID }
+		copy((cast(^[size_of(f)]u8)&f)[:], m.bytes[:m.length])
+		if !protocol.valid_focus(f) { return abi.INVALID }
+		if offers == 1 {
+			if f.target != 0 { return abi.DENIED }
+			if g.scene > 0 { return abi.BUSY }
+			h := rt.accept_endpoint(protocol.SCENE_LIFETIME, abi.REPLY_VALUE)
+			if h <= 0 { return h }
+			g.scene = h
+			return reset_focus(g, reset, 0)
+		}
+		if offers != 0 { return abi.INVALID }
+		if g.scene == 0 { return abi.CLOSED }
+		return reset_focus(g, reset, int(f.target), f.retry == 1)
+	}
+	if offers != 0 { return abi.INVALID }
+	length := m.length
+	m.length = 0
+	current := &g.targets[g.selected]
+	switch m.op {
+	case protocol.INPUT_ACTION:
+		when SERVICE_TEST {
+			if length == 4 && string(m.bytes[:4]) == "fail" { intrinsics.trap() }
+		}
+		if length == 2 && m.bytes[0] == protocol.SESSION_VERSION && m.bytes[1] < 1<<protocol.GRID_WINDOWS {
+			// Every newly armed slot has lost its old owner. Withdraw
+			// even copies before the factory can bind a fresh session.
+			mask := m.bytes[1]
+			for &s, i in g.targets {
+				if (mask &~ s.fresh) & (1<<uint(i)) != 0 {
+					route := protocol.input_route(i)
+					for op in ([3]u64{route.read, route.status, route.target}) {
+						require(rt.revoke(op) == 0)
+					}
+					s = Input_Service{generation=s.generation, paused=true, changed=true}
+				}
+				s.fresh = mask
+			}
+			// An inactive desktop must also forget blind shortcuts.
+			if !current.focused { return reset_focus(g, reset, 0) }
+			return 0
+		}
+		if length != 0 { return abi.INVALID }
+		action := next_shortcut(current)
+		if action == .None { return abi.WOULD_BLOCK }
+		return int(action)
+	}
+	s, method := input_method(g, m.op)
+	switch method {
+	case protocol.INPUT_STATUS:
+		if length != 0 { return abi.INVALID }
+		status := observe_input(s)
+		m.length = size_of(status)
+		copy(m.bytes[:], (cast(^[size_of(status)]u8)&status)[:])
+		when INPUT_STATUS_TEST { race_status_reply(s) }
+		return 0
+	case protocol.INPUT_READ:
+		if length != size_of(u64) { return abi.INVALID }
+		generation: u64
+		copy((cast(^[8]u8)&generation)[:], m.bytes[:8])
+		return read_input(s, generation)
+	case protocol.INPUT_TARGET:
+		when INPUT_STATUS_TEST {
+			if length == 1 { return stage_input(g, reset, m.bytes[0]) }
+		}
+		if length != 2 || m.bytes[0] != protocol.INPUT_TARGET_VERSION ||
+		   m.bytes[1] > u8(protocol.Input_Target.Refresh) { return abi.INVALID }
+		action := protocol.Input_Target(m.bytes[1])
+		if action == .Refresh {
+			// Inactive routes already dropped text and need a fresh
+			// generation before the scene can restore focus.
+			if s != current || !s.active { return 0 }
+			next := rt.request(reset, protocol.KEY_RESET, "")
+			m^ = {}
+			if next <= 0 || !refresh_target(s, u64(next)) { return abi.CLOSED }
+			return 0
+		}
+		pause_target(s)
+		if action == .Pause { return 0 }
+		// A background reader can arm its next focus interval. It must
+		// never reset the driver's stream underneath the current reader.
+		if s != current {
+			s.paused = false
+			s.lost = s.lost || action == .Recover
+			return 0
+		}
+		// The reader has made its first READ. Drop even device input
+		// that arrived while it was loading or drawing its prompt.
+		next := rt.request(reset, protocol.KEY_RESET, "")
+		m^ = {}
+		if next <= 0 || !start_target(s, u64(next), action == .Recover) { return abi.CLOSED }
+		return 0
+	}
+	return abi.INVALID
+}
+
+// Publish the new levels before waking a caller. A status read clears only
+// the observed change and a last data read clears data readiness immediately.
+publish_input :: proc "contextless" (g: ^Input_Group) {
+	for &s, i in g.targets {
+		route := protocol.input_route(i)
+		require(rt.set_ready(route.status, s.changed) == 0)
+		require(rt.set_ready(route.read, s.count > 0) == 0)
+	}
+	current := &g.targets[g.selected]
+	require(rt.set_ready(protocol.INPUT_ACTION, current.action != .None || current.cycle.pending > 0) == 0)
+}
+
+// Only a replacement gets these per-session bind grants. Issue all three
+// endpoints from this address space and one route. No key or status grant
+// travels through the desktop. Both readers start without focus.
+reconnect_reader :: proc "contextless" (bind, slot: int, s: ^Input_Service) {
+	defer rt.close(bind)
+	ready := rt.wait_any([]int{bind})
+	if ready == abi.CLOSED { return }
+	require(ready > 0)
+	when BIND_TEST { probe_binding(bind, slot) }
+	rc := rt.issue_input(abi.SELF, slot, bind)
+	if rc == abi.CLOSED { return }
+	require(rc == 0 || rc == 1)
+	s.paused = rc == 0
+}
+
+boot_input :: proc "contextless" () -> ! {
+	device, reset := rt.handle(protocol.KEYBOARD), rt.handle("reset")
+	require(device > 0 && reset > 0 && rt.handle(protocol.LAUNCHER) == abi.NOT_FOUND)
+	targets: [WINDOWS]Input_Service
+	for &s in targets { s = Input_Service{generation=1, changed=true, paused=true} }
+	group := Input_Group{targets=targets[:]}
+	when BOOT_GRID {
+		for label, i in ([2]string{"bind", "bind2"}) {
+			if bind := rt.handle(label); bind > 0 { reconnect_reader(bind, i, &targets[i]) }
+		}
+	}
+	watches := [4]int{abi.SELF, device, 0, 0}
+	publish_input(&group)
+	for {
+		s := &targets[group.selected]
+		n := 2
+		if group.desktop > 0 { watches[n] = group.desktop; n += 1 }
+		if group.scene > 0 { watches[n] = group.scene; n += 1 }
+		events: rt.Events
+		rc: int
+		if s.due != 0 {
+			events, rc = rt.wait_until(watches[:n], s.due)
+		} else {
+			events, rc = rt.wait_events(watches[:n])
+		}
+		if rc != 0 || rt.is_closed(&events, device) { rt.exit(1) }
+		if rt.is_closed(&events, group.desktop) || rt.is_closed(&events, group.scene) {
+			// Close the old interval before a simultaneous key, read or repeat.
+			if rt.is_closed(&events, group.desktop) {
+				rt.close(group.desktop)
+				group.desktop = 0
+				for &target in group.targets { target.fresh = 0 }
+			}
+			// A surviving scene must reconnect unfocused after desktop
+			// takeover. Reject a late focus commit from the old desktop.
+			if group.scene > 0 { rt.close(group.scene); group.scene = 0 }
+			require(reset_focus(&group, reset, 0) == 0)
+			publish_input(&group)
+			continue
+		}
+
+		// At expiry include releases behind the prefetched event. Ordinary
+		// reads still transfer one key and give the reader a turn between keys.
+		if rt.is_ready(&events, device) || events.expired {
+			rc = rt.request(device, protocol.KEY_EVENT, protocol.KEY_SNAPSHOT if events.expired else "")
+			if rc == 0 {
+				if group.desktop > 0 && group.scene > 0 {
+					require(input_reports(s, rt.message(), events.expired, rt.monotonic_ns()))
+				}
+				when #config(INPUT_RELEASE_TEST, false) {
+					// Delay only the original press. Both physical releases
+					// can reach Virtio before we handle the first expiry.
+					if !events.expired && s.repeating == 14 {
+						for _ in 0..<60 { rt.invoke(abi.SYS_SLEEP_TICK) }
+					}
+				}
+				// Publish cancellation before a racing read or action.
+				if s.changed { require(rt.set_ready(protocol.input_route(group.selected).status, true) == 0) }
+			} else { require(rc == abi.WOULD_BLOCK) }
+		}
+		reply := false
+		if rt.is_ready(&events, abi.SELF) {
+			m, offers := rt.receive_offers(poll=true)
+			if m != nil {
+				rc = input_request(&group, reset, m, offers)
+				if rc < 0 { m^ = {} }
+				reply = true
+			}
+		}
+		// An ignored device repeat cannot veto an expired service timer.
+		// Recheck the current hold, authorization and due time inside.
+		if events.expired { repeat_input(&targets[group.selected], rt.monotonic_ns()) }
+		publish_input(&group)
+		if reply { rt.reply(rc) }
+	}
+}

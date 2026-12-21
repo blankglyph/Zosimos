@@ -1,0 +1,167 @@
+# 7 · System call reference
+
+Native ABI **22** has 42 system calls, numbered 0–41. They are deliberately flat: each does one checked operation on capabilities, memory or a device. User-space protocols are built on top of them in Odin (see [Native runtime](08-native-runtime-and-apps.md)).
+
+Source: [`shared/abi/abi.odin`](../../shared/abi/abi.odin) (numbers and records), [`kernel/syscall.odin`](../../kernel/syscall.odin) (dispatch), [`kernel/capability.odin`](../../kernel/capability.odin), [`kernel/events.odin`](../../kernel/events.odin), [`kernel/device.odin`](../../kernel/device.odin).
+
+## 7.1 Calling convention
+
+```odin
+foreign { invoke :: proc "c" (number: int, a: int = 0, b: int = 0, c: int = 0, d: int = 0) -> int --- }
+```
+
+[`invoke`](../../arch/x86_64/syscall.asm) places the number in RAX and the arguments in RDI, RSI, RDX and RCX, then executes `int 0x80`. The kernel returns one signed 64-bit word in RAX and restores every other register. Arguments are signed words. Pass 64-bit method numbers with `int(op)` to keep the bit pattern.
+
+Some calls also read or write the caller's [private buffer page](04-memory.md#45-the-private-buffer-page):
+
+| Region | Read by | Written by |
+|---|---|---|
+| Message (bytes 0–527) | CALL, SUBMIT, REPLY, START (as a startup record), MAP (whole page) | RECEIVE (on delivery), the reply to CALL, COLLECT on reply, ENDPOINT_INFO (`op`) |
+| Request result (3752–3767) | — | COLLECT |
+| Wait result (3768–3791) | — | WAIT_ANY |
+| Handle list (3792–4047) | CALL (offers), WAIT_ANY (watch list) | — |
+| Completion (4048–4095) | — | WAIT |
+
+## 7.2 Status codes
+
+| Value | Name | Typical meaning |
+|---:|---|---|
+| ≥ 0 | success | Zero, a count, a byte value, a bit mask or a new handle, depending on the call |
+| −1 | `INVALID` | Malformed argument, bad range, wrong state, unknown call number |
+| −2 | `DENIED` | Missing or wrong authority, stale handle, method or contract mismatch |
+| −3 | `BUSY` | Resource already in use (an unreplied call, an attached device) |
+| −4 | `NO_SPACE` | No free handle slot, task record or frame, or a full table |
+| −5 | `NOT_FOUND` | No such offer, device or interrupt capability |
+| −6 | — | Retired. It was the fault sentinel before ABI 7. Programs may exit with −6 as an ordinary code. |
+| −7 | `BAD_IMAGE` | START entry point not on an executable page |
+| −8 | `CLOSED` | The endpoint was revoked or its target died |
+| −9 | `WOULD_BLOCK` | Used by services and RECEIVE_POLL: try again after readiness |
+| −10 | `DEADLOCK` | Refused an operation that would [complete a circular wait](../code/abi.md#circular-waits) |
+| −11 | `ABANDONED` | REPLY consumed the obligation after caller death or detachment. The server keeps the offered handle. |
+| −12 | `CANCELLED` | A request or its guard was cancelled. Check the disposition. |
+
+`FOREVER` (−1) is the timeout value for an unbounded WAIT_ANY. Services define further negative codes in their own protocols, for example the [storage codes](14-storage.md#143-the-storage-protocol) −20 to −27.
+
+## 7.3 Calls
+
+### Information and lifetime
+
+| # | Call | Authority | Result | Errors |
+|---:|---|---|---|---|
+| 0 | `VERSION()` | none | 22 | — |
+| 1 | `EXIT(code)` | none | Never returns. The signed `code` becomes the child's completion. An essential task halts the system. | — |
+| 13 | `SLEEP_TICK()` | none | 0 after the next global 10 ms boundary | — |
+| 14 | `STATS(selector)` | Selector 0: none. Otherwise a Frame_Stats handle. | Own exhausted turn count, or the number of free frames | DENIED |
+| 32 | `MONOTONIC_NS()` | none | Elapsed nanoseconds on the wait clock. PC resolution is 10 ms. | — |
+
+### IPC
+
+| # | Call | Authority | Result | Errors |
+|---:|---|---|---|---|
+| 2 | `CALL(endpoint, offer_count = 0, expected = 0)` | A live endpoint whose method equals `message.op` and whose target is another task. Offers must be live endpoints listed in the handle list. | Blocks. Returns the server's REPLY result, or the new local handle for a handle-contract endpoint. | INVALID for more than 8 offers, `expected` > 2 or `length` > 512. DENIED for wrong kind, self-call, method or contract mismatch, or bad offer. CLOSED for a revoked endpoint or offer, server death or queued call revocation. BUSY while a submission to the same server is pending. NO_SPACE without a slot for a handle reply. DEADLOCK if the target already depends on the caller. |
+| 3 | `RECEIVE(self, mode = 0)` | Own receive capability (handle 1) | Number of offers (0–8) of the accepted call | DENIED, BUSY (previous call not replied), INVALID (mode > 1), WOULD_BLOCK (mode 1 and nothing pending) |
+| 38 | [`SUBMIT(endpoint, expected, guard = 0)`](../code/abi.md#waitable-requests) | Matching endpoint and reply contract, optional guard endpoint. No offers. | Local request handle | INVALID, DENIED, CLOSED, CANCELLED, BUSY, NO_SPACE |
+| 39 | `COLLECT(request, cancel = 0)` | Local request, cancel 0 or 1 | 0 and separate disposition. Reply restores the message. | INVALID, DENIED, WOULD_BLOCK |
+| 4 | `REPLY(result, transfer = 0)` | An accepted, unreplied call | 0. The caller wakes with `result`, or with the moved handle. | ABANDONED if the accepted caller died or detached. INVALID: no caller, message length > 512, non-zero result with a transfer, handle contract without a handle on success. DENIED: transfer to a value-contract caller, unsuitable or stale transfer, a wait handle sent to its own child. CLOSED: transferring a tombstone. |
+| 40 | `ACCEPT_LOCAL(expected)` | A synchronous call with a live offer to this receiver and reply kind 1 or 2 | 0 and the offered method in `message.op`. Consumes the offer without allocating a handle. | INVALID, NOT_FOUND, DENIED, CLOSED. On failure the offer stays pending. |
+| 22 | `ACCEPT_ENDPOINT(method = 0, expected = 0)` | An accepted call with pending offers | New handle: a copy of the next offer | INVALID: no caller, bad parameters (`expected` > 2, or a method without `expected`). NOT_FOUND: no offers left. DENIED: typed mismatch or unsuitable offer. CLOSED: offer revoked. NO_SPACE. A failure leaves the offer pending. |
+| 27 | `ENDPOINT_INFO(endpoint)` | An endpoint | 1 (`REPLY_VALUE`) or 2 (`REPLY_HANDLE`). Also writes the endpoint's method into `message.op`. | DENIED, CLOSED |
+
+### Capabilities
+
+See [passing capabilities](06-capabilities-and-ipc.md#66-passing-capabilities) for the difference between accepting an offer and moving a handle. [Startup lookup](06-capabilities-and-ipc.md#611-startup-grants-and-names) explains why a revoked endpoint can still have a positive handle.
+
+| # | Call | Authority | Result | Errors |
+|---:|---|---|---|---|
+| 19 | `CLOSE(handle)` | Any non-empty capability except Receive | 0 | DENIED |
+| 20 | `DUPLICATE(endpoint)` | An endpoint | New handle, a child of the source | DENIED, CLOSED, NO_SPACE |
+| 21 | `MINT_ENDPOINT(self, method, reply)` | Own receive capability. `reply` is 0 (value) or 1 (handle). | New root endpoint to yourself | DENIED, INVALID, NO_SPACE |
+| 24 | `REVOKE(self, method)` | Own receive capability | 0. All endpoints to you with `method` become Closed, queued calls through them wake with CLOSED, readiness for `method` is cleared. | DENIED |
+| 25 | `STARTUP_HANDLE(slot)` | none | The current handle of `slot`, if it still holds its original startup grant or that grant's tombstone | CLOSED otherwise |
+| 26 | `REVOKE_DESCENDANTS(endpoint)` | An endpoint | 0. Every copy derived from it becomes Closed. | DENIED, CLOSED |
+
+### Readiness
+
+| # | Call | Authority | Result | Errors |
+|---:|---|---|---|---|
+| 17 | `WAIT_ANY(count, time, release_count = 0, mode = 0)` | All listed handles. The last `release_count` watch endpoint release. | 0 and a [private result](../code/abi.md#waitable-events). Mode 0 takes relative milliseconds, 0 polls, −1 waits indefinitely. Mode 1 takes absolute monotonic nanoseconds. | INVALID for bad counts, duplicate slots, invalid mode or time. DENIED for stale or unsuitable handles. BUSY for Receive with a reply outstanding. DEADLOCK for a circular indefinite wait on a single child or request. |
+| 18 | `SET_READY(self, method, level)` | Own receive capability. `level` is 0 or 1. | 0 | DENIED, INVALID, NO_SPACE (32 methods already asserted) |
+
+### Child construction (init)
+
+| # | Call | Authority | Result | Errors |
+|---:|---|---|---|---|
+| 33 | `CREATE_RESERVED(factory, key, pages)` | Factory | New control handle backed by one reserved task slot, control or wait slot and private frame allowance. Reuse the same nonzero key and size after collection. | DENIED, INVALID, BUSY, NO_SPACE |
+| 34 | `RETIRE_RESERVATION(factory, key)` | Factory | 0 after releasing the idle role. | DENIED, INVALID, NOT_FOUND, BUSY |
+| 35 | `TASK_ACCESS(control, rights)` | Control of a building task, mask 1 (inspect), 2 (terminate) or 3 (both) | A local task access handle | DENIED, INVALID, NO_SPACE |
+| 36 | `INSPECT(access)` | Inspect right over a started nonessential task | 1 runnable or 2 blocked | DENIED, CLOSED |
+| 37 | `TERMINATE(access)` | Termination right over another started nonessential task | 0 after teardown | DENIED, CLOSED |
+| 5 | `CREATE(factory)` | Factory | New control handle. The child is Building. | DENIED, NO_SPACE (no slot, no task record, fewer than 4 frames) |
+| 6 | `MAP(control, address, flags)` | Control of a Building child | 0. Copies the caller's entire buffer page into a new page at `address`. | DENIED, INVALID (address outside `[USER_BASE, IMAGE_LIMIT)`, unaligned, already mapped, flags not R/RW/RX), NO_SPACE |
+| 7 | `GRANT(control, slot, source, method)` | Control of a Building child. Source: own Receive (endpoint to caller), Control of a started child (endpoint to it), Delegate_Port (method 0: Port, method 4: Interrupt) or Frame_Stats (method 0). | 0. Installs the capability in `slot`. | DENIED, INVALID (slot ≤ 1, ≥ 32 or occupied; source child Building or Exited) |
+| 15 | `GRANT_WITH_REPLY_CAP(control, slot, source, method)` | As GRANT, endpoints only | 0. The endpoint has a handle contract. | As GRANT |
+| 23 | `GRANT_COPY(control, slot, endpoint)` | Control of a Building child and an endpoint | 0. A copy, child of the source. | DENIED, INVALID, CLOSED |
+| 41 | `POWER(factory, action, version, 0)` | Init with the factory, ABI 22 and [Q35 hardware](../design/hardware-profiles.md#processor-and-platform-requirements) | Power off (1) or restart (2). No reply on success. | DENIED, INVALID, NOT_FOUND |
+| 28 | `ATTACH(control, slot, driver = 0)` | **Init only.** Control of a Building child. | 0. See [device grants](10-devices-and-drivers.md#102-device-grants): slot 4 boot display, 5–7 storage devices (with `driver` = the storage driver's control: exchange page only), 8 Virtio-GPU, 9 virtio keyboard. | DENIED, INVALID, BUSY, NOT_FOUND, NO_SPACE |
+| 8 | `START(control, entry, essential, private_pages)` | Control of a Building child. Startup staged at BUFFER. Only init can request private pages. | 0. The child is Ready. | DENIED, INVALID (entry, startup or count over 1,024), BAD_IMAGE (entry absent or non-executable), BUSY (overlap), NO_SPACE |
+| 9 | `ABORT(control)` | Control of a Building child | 0. Frees the child and consumes the handle. | DENIED |
+
+### Children after start
+
+| # | Call | Authority | Result | Errors |
+|---:|---|---|---|---|
+| 16 | `MAKE_WAIT(control)` | Control of a started, non-essential child (also after it exited) | The new wait handle, in the same slot with a new generation. The control handle is consumed. | DENIED, NO_SPACE (slot generation exhausted; control kept) |
+| 10 | `WAIT(wait)` | A wait handle | 0 with a completion record at `BUFFER + 4048`. Blocks until the child exits. Consumes the handle. | DENIED or DEADLOCK. Both clear the record. DEADLOCK preserves the handle. |
+| 29 | `CONTROL_ENDPOINT(control, method, returns_handle)` | Control of a started child. `returns_handle` is 0 or 1. | New local root endpoint to the child | DENIED, NO_SPACE, INVALID (child Building or Exited) |
+
+### Devices
+
+| # | Call | Authority | Result | Errors |
+|---:|---|---|---|---|
+| 11 | `IN(port, offset)` | Port | The byte read from COM1 register `0x3f8 + offset` | DENIED (offset ≥ 8) |
+| 12 | `OUT(port, offset, value)` | Port | 0 after writing the low byte | DENIED |
+| 30 | `REARM_SERIAL(interrupt)` | Interrupt | 0. Clears the pending COM1 event and unmasks IRQ4. | DENIED |
+| 31 | `DEVICE_IRQ(handle = 0)` | With 0: a task that owns an attached device on Q35. With a handle: Device_IRQ. | With 0: a new Device_IRQ handle for the device's MSI or MSI-X vector. With a handle: 0 after clearing the pending flag. | NOT_FOUND (PC profile, no owned device, no MSI capability), BUSY (already acquired), INVALID, NO_SPACE, DENIED |
+
+Any other number returns INVALID.
+
+## 7.4 Records shared with the kernel
+
+| Record | Size | Location | Defined in |
+|---|---|---|---|
+| `Boot` | ≤ 4 KiB | Loader page, pointer in RDI at kernel entry | [`abi.odin`](../../shared/abi/abi.odin) |
+| `Message` | 528 bytes | `BUFFER + 0` | `abi.odin` |
+| `Startup` | 1,624 bytes | `STARTUP` (read-only), staged at `BUFFER + 0` for START | `abi.odin` |
+| `Request_Result` | 16 bytes | `BUFFER + 3752` | `abi.odin` |
+| `Wait_Result` | 24 bytes | `BUFFER + 3768` | `abi.odin` |
+| `Handle_List` | 256 bytes | `BUFFER + 3792` | `abi.odin` |
+| `Completion` | 48 bytes | `BUFFER + 4048` | `abi.odin` |
+| `Device_Info` | 336 bytes | `DEVICE_INFO` = `0x48020000` (read-only) | `abi.odin` |
+| `GPU_Info` | ≤ 4 KiB | `DEVICE_INFO` for the Virtio-GPU owner | [`virtio_gpu.odin`](../../shared/abi/virtio_gpu.odin) |
+| `Framebuffer`, `Display_Layout` | 32 and 16 bytes | In `Boot` and `Startup` | [`framebuffer.odin`](../../shared/abi/framebuffer.odin) |
+
+`Completion` layout: `kind` (0 None, 1 Exited, 2 Faulted, 3 Terminated), `exit_code`, `vector`, `error_code`, `instruction_pointer`, `address`. Unused fields are zero.
+
+## 7.5 ABI versions
+
+The boot handoff, the startup record and the system calls share one version number. There is no compatibility with older versions: rebuild everything after a change.
+
+| Version | Change |
+|---|---|
+| 8 | Handles gained generations. CALL offers and WAIT_ANY inputs moved to the full-handle list. MAKE_WAIT returns the new handle. |
+| 9 | The startup record preserves the complete launch vector. |
+| 10 | The full one-byte argument count (up to 255 arguments). |
+| 11 | Output became opt-in at launch. ACCEPT_ENDPOINT gained typed acceptance. |
+| 12 | RECEIVE gained a polling mode. The console setup exchange. |
+| 13 | Extended boot record (ACPI fields), handle table changes, startup grants and device services (ATTACH, CONTROL_ENDPOINT, REARM_SERIAL, DEVICE_IRQ). |
+| 14 | Optional boot display metadata in the boot record. |
+| 15 | Display geometry in the startup record. ATTACH accepts display, Virtio-GPU and keyboard slots. |
+| 16 | MONOTONIC_NS, absolute deadlines and a separate WAIT_ANY result with readiness, closure and expiry. |
+| 17 | Factory-only role admission and retirement. |
+| 18 | DEADLOCK for CALL, WAIT and indefinite child-only WAIT_ANY. No change to call numbers or layouts. |
+| 19 | START takes a private page count in argument four. Startup appends the approved count. |
+| 20 | Task access, inspection and termination. Completion gains Terminated. REPLY handles abandoned calls. |
+
+See the [migration guide](../guides/abi-migration.md) for earlier ABI changes. The Virtio-GPU grant record has its own version (`GPU_GRANT_VERSION` is 1 for the serial diagnostic and 2 for the paired grid, with version 3 reserved for [optional timing pages](10-devices-and-drivers.md#104-the-virtio-gpu-grant)) so it can change without changing the native ABI.
+
+Service protocols (methods, message layouts) are not part of the kernel ABI. They carry their own version bytes where they need them, for example the storage header, the line-edit message and the snapshot header.

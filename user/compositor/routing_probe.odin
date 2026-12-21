@@ -1,0 +1,184 @@
+#+build freestanding
+package compositor
+
+import "os:abi"
+import rt "os:native"
+import "os:protocol"
+import term "os:terminal"
+
+// Two full-size windows exercise separate front and staging images. Neither
+// client sees the other view, the desktop's actions or the device stream.
+when ROUTING_TEST {
+	routing_desktop :: proc "contextless" () -> ! {
+		clients := [2]int{rt.handle("left"), rt.handle("right")}
+		actions := rt.handle("actions")
+		require(rt.handle(protocol.KEYBOARD) == abi.NOT_FOUND && rt.handle("keys") == abi.NOT_FOUND)
+		attach_actions(actions)
+		scene := replace_service(rt.handle("scene_exit"), true)
+		// Take ownership before attaching clients, just as on the boot grid.
+		areas := Grid_Areas{{270,368,WIDTH,HEIGHT}, {990,368,WIDTH,HEIGHT}}
+		source := send_layout(scene, areas[:], true)
+		require(source > 0)
+		points: [2]Point
+		for client, i in clients {
+			area := areas[i]
+			points[i] = {area.x+1, area.y+1}
+			view := paint_grant(scene, i)
+			require(view > 0 && rt.request(client, CONTROL, "", view) == 0)
+			rt.close(view)
+		}
+		selected := 0
+		for {
+			select_point(source, {})
+			revision := select_point(source, points[selected])
+			// Even the desktop's authorized hit-test route cannot inject.
+			require(inject(source, revision, {.Press,'x'}) == abi.DENIED)
+			require(focus_view(clients[selected], revision) == 0)
+			for {
+				events := rt.wait_any([]int{actions, clients[0], clients[1]})
+				require(events > 0 && !rt.ready(events, clients[1-selected]))
+				if rt.ready(events, actions) {
+					require(rt.request(actions, protocol.INPUT_ACTION, "") == int(protocol.Shortcut.Toggle_Focus))
+					require(rt.request(actions, protocol.INPUT_ACTION, "") == abi.WOULD_BLOCK)
+					// Try to exceed the budget while the editors have live drafts.
+					extra := [3]protocol.Rect{areas[0], areas[1], {0, 0, WIDTH, HEIGHT}}
+					require(send_layout(scene, extra[:]) == abi.NO_SPACE)
+					// Wait for the old focus indicator to disappear before
+					// asking the scene to activate the next window.
+					require(rt.request(clients[selected], CONTROL, "-") == 0)
+					selected = 1-selected
+					break
+				}
+				// Leave the byte queued while the other process tries to
+				// steal it, even giving it the current generation for the test.
+				owner := clients[selected]
+				generation := rt.request(owner, CONTROL, "?")
+				require(generation > 0)
+				token := transmute([8]u8)u64(generation)
+				require(rt.request(clients[1-selected], CONTROL, string(token[:])) == 0)
+				require(rt.request(owner, CONTROL, "+") == 0)
+			}
+		}
+	}
+
+	check_isolation :: proc "contextless" (slot, keys, status, target, view: int, generation: u64) {
+		token := transmute([8]u8)generation
+		own, other := protocol.input_route(slot), protocol.input_route(1-slot)
+		require(rt.wait_any([]int{keys, status}, 0) == 0)
+		require(rt.request(keys, other.read, string(token[:])) == abi.DENIED)
+		require(rt.request(keys, own.read, string(token[:])) == abi.DENIED)
+		require(rt.request(status, other.status, "") == abi.DENIED)
+		require(rt.request(status, other.read, string(token[:])) == abi.DENIED)
+		pause := [2]u8{protocol.INPUT_TARGET_VERSION, u8(protocol.Input_Target.Pause)}
+		require(rt.request(target, other.target, string(pause[:])) == abi.DENIED)
+		focus := [1]u8{u8(slot+1)}
+		require(rt.request(target, protocol.INPUT_FOCUS, string(focus[:])) == abi.DENIED)
+		require(rt.request(target, own.target, "x") == abi.INVALID)
+		require(rt.request(keys, protocol.INPUT_ACTION, "") == abi.DENIED)
+		require(rt.request(keys, protocol.KEY_EVENT, "") == abi.DENIED)
+		require(rt.request(keys, protocol.KEY_RESET, "") == abi.DENIED)
+		require(rt.request(keys, own.read, "x") == abi.INVALID)
+		require(inject(view, generation, {.Press,'x'}) == abi.DENIED)
+		// Rearming this reader must leave the other window's queued
+		// byte and driver generation intact.
+		arm := [2]u8{protocol.INPUT_TARGET_VERSION, u8(protocol.Input_Target.Start)}
+		require(rt.request(target, own.target, string(arm[:])) == 0)
+	}
+
+	routing_client :: proc "contextless" (slot: int) -> ! {
+		keys, status, target := rt.handle("keys"), rt.handle("status"), rt.handle("target")
+		route := startup_route(keys, status, target)
+		require(route == protocol.input_route(slot))
+		for label in ([5]string{protocol.KEYBOARD, protocol.DISPLAY, "reset", "focus", "actions"}) {
+			require(rt.handle(label) == abi.NOT_FOUND)
+		}
+		m, offers := rt.receive_offers()
+		require(m.op == CONTROL && offers == 1 && m.length == 0)
+		method := PAINT+u64(slot)
+		view := rt.accept_endpoint(method, abi.REPLY_VALUE)
+		require(view > 0)
+		t := term.Terminal{row=1}
+		copy(t.lines[0][:], transmute([]u8)string("Window A   00 events"))
+		t.lines[0][7] += u8(slot)
+		require(repaint(&t, view, .Inactive, method) == 0)
+		arm := [2]u8{protocol.INPUT_TARGET_VERSION, u8(protocol.Input_Target.Start)}
+		require(rt.request(target, route.target, string(arm[:])) == 0)
+		m^ = {}
+		rt.reply(0)
+
+		current: protocol.Input_Status
+		last_active: u64
+		pending := false
+		size, count: int
+		for {
+			watches := [3]int{abi.SELF, status, keys}
+			events := rt.wait_any(watches[:2 if pending else 3])
+			require(events > 0)
+			if rt.ready(events, status) {
+				before := current
+				require(rt.request(status, route.status, "") == 0 && rt.message().length == size_of(current))
+				copy((cast(^[size_of(current)]u8)&current)[:], rt.message().bytes[:size_of(current)])
+				require(current.lost == 0 && current.generation > 0)
+				pending = false
+				require(rt.set_ready(CONTROL, false) == 0)
+				if current.active != before.active {
+					if before.active == 1 { last_active = before.generation }
+					if current.active == 1 { require(current.generation > last_active) }
+					if current.active == 0 { require(repaint(&t, view, .Inactive, method) == 0) }
+				}
+				continue
+			}
+			if rt.ready(events, keys) {
+				require(current.active == 1)
+				pending = true
+				require(rt.set_ready(CONTROL, true) == 0)
+				continue
+			}
+			m = rt.receive()
+			require(m.op == CONTROL)
+			result := 0
+			if focus := focus_id(m); focus != 0 {
+				require(current.active == 0 && !pending)
+				require(repaint(&t, view, .Focused, method, focus=focus) == 0)
+			} else if m.length == 1 && m.bytes[0] == '-' {
+				require(current.active == 0 && !pending)
+			} else if m.length == 8 {
+				require(current.active == 0 && !pending)
+				token: [8]u8
+				copy(token[:], m.bytes[:8])
+				check_isolation(slot, keys, status, target, view, transmute(u64)token)
+			} else {
+				ready := rt.wait_any([]int{keys, status}, 0)
+				require(pending && m.length == 1 && rt.ready(ready, keys) && !rt.ready(ready, status))
+				if m.bytes[0] == '?' {
+					result = int(current.generation)
+				} else {
+					require(m.bytes[0] == '+')
+					if last_active != 0 {
+						stale := transmute([8]u8)last_active
+						require(rt.request(keys, route.read, string(stale[:])) == abi.DENIED)
+					}
+					token := transmute([8]u8)current.generation
+					key := rt.request(keys, route.read, string(token[:]))
+					require(key > 0 && key < 128)
+					pending = false
+					require(rt.set_ready(CONTROL, false) == 0)
+					count += 1
+					t.lines[0][11], t.lines[0][12] = '0'+u8(count/10), '0'+u8(count%10)
+					if key == 13 {
+						t.row += 1
+						require(t.row < t.rows)
+						t.column, size = 0, 0
+					} else {
+						line := t.lines[t.row][:]
+						require(protocol.edit_key(line[:t.columns-1], &size, &t.column, u8(key)) == 0)
+						line[size] = 0
+					}
+					require(repaint(&t, view, .Focused, method) == 0)
+				}
+			}
+			m^ = {}
+			rt.reply(result)
+		}
+	}
+}
