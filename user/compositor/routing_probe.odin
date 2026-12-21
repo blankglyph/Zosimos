@@ -54,25 +54,57 @@ when ROUTING_TEST {
 		require(primary_release(&probe_button, route))
 		require(gesture.consume(&r, {.Release,g,2,start,1,1}) == .Click)
 
+		// Hold a simulated reader until both devices have contributed.
+		// The complete drag must survive a return to the starting pixel.
+		order: Event_Order
+		box := Event_Inbox{drag_distance=r.settings.drag_distance}
+		host: Pointer_Boundary
+		binding := Pointer_Binding{route, 1}
+		require(bind_events(&box, .Keys, g) && arm_pointer(&host, &box, binding, false, true))
 		for cancel in ([2]bool{false, true}) {
 			t: u64 = 10 if cancel else 3
-			require(primary_press(&probe_button, hit, route.window, route) == .Deliver)
-			require(gesture.consume(&r, {.Press,g,t,start,1,1}) == .Press)
-			outside, valid := held_point(&probe_button, route, scene, nil, across)
+			require(boundary_press(&host, &box, binding, t, hit, route.window) == .Deliver)
+			outside, valid := boundary_motion(&host, &box, binding, scene, nil, across)
 			require(valid && (outside[0] < 0 || outside[0] >= WIDTH))
-			require(gesture.consume(&r, {.Move,g,t+1,outside,1,0}) == .Drag_Start)
+			for e in ([3]Input_Event{
+				{kind=.Key_Down, code=42, generation=g, time_ns=t, modifiers=1},
+				{kind=.Button_Down, generation=g, time_ns=t+1, modifiers=1, point=start},
+				{kind=.Absolute, generation=g, time_ns=t+2, modifiers=1, point=outside, combine=true},
+			}) { require(admit_event(&order, &box, e) == .Queued) }
+			// Simulate a frontend with verified continuity on both crossings.
+			// The unverified case below must invalidate already copied input.
+			proof := Drag_Continuity{binding, t}
+			require(cross_viewport(&host, &box, false, proof))
+			_, forwarded := boundary_motion(&host, &box, binding, scene, nil, across)
+			require(!forwarded && cross_viewport(&host, &box, true, proof))
+			back, live := boundary_motion(&host, &box, binding, scene, nil, probe_pixel)
+			require(live && back == start)
+			for e in ([2]Input_Event{
+				{kind=.Absolute, generation=g, time_ns=t+3, modifiers=1, point=back, combine=true},
+				{kind=.Key_Up, code=42, generation=g, time_ns=t+4},
+			}) { require(admit_event(&order, &box, e) == .Queued) }
+			batch: [4]Input_Event
+			require(read_events(&box, batch[:]) == 4)
+			require(batch[0].kind == .Key_Down && batch[1].kind == .Button_Down)
+			require(batch[2].kind == .Absolute && batch[3].kind == .Absolute)
+			require(gesture.consume(&r, {.Press,g,batch[1].time_ns,batch[1].point,1,1}) == .Press)
+			require(gesture.consume(&r, {.Move,g,batch[2].time_ns,batch[2].point,1,0}) == .Drag_Start)
 			if cancel {
-				_, still_live := held_point(&probe_button, {}, scene, nil, across)
-				require(!still_live && gesture.reconcile(&r, 0, {}) == .Cancel)
-				require(!primary_release(&probe_button, route))
-				require(gesture.consume(&r, {.Release,g,t+2,start,1,1}) == .None)
+				require(!cross_viewport(&host, &box, false))
+				require(!event_current(&box, batch[3]))
+				require(gesture.reconcile(&r, 0, {}) == .Cancel)
+				require(!boundary_release(&host, &box, binding, t))
+				require(gesture.consume(&r, {.Release,g,t+5,start,1,1}) == .None)
+				require(read_events(&box, batch[:]) == 1 && batch[0].kind == .Key_Up)
 				continue
 			}
-			back, live := held_point(&probe_button, route, scene, nil, probe_pixel)
-			require(live && back == start)
-			require(gesture.consume(&r, {.Move,g,t+2,back,1,1}) == .Drag)
-			require(primary_release(&probe_button, route))
-			require(gesture.consume(&r, {.Release,g,t+3,back,1,1}) == .Drag_End)
+			require(batch[3].modifiers == 1 && event_current(&box, batch[3]))
+			require(gesture.consume(&r, {.Move,g,batch[3].time_ns,batch[3].point,1,1}) == .Drag)
+			require(boundary_release(&host, &box, binding, t))
+			require(admit_event(&order, &box, {kind=.Button_Up,generation=g,time_ns=t+5,point=back}) == .Queued)
+			require(read_events(&box, batch[:]) == 2 && batch[0].kind == .Key_Up)
+			require(batch[1].kind == .Button_Up && batch[1].modifiers == 0)
+			require(gesture.consume(&r, {.Release,g,batch[1].time_ns,batch[1].point,1,1}) == .Drag_End)
 		}
 	}
 

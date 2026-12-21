@@ -2,7 +2,6 @@ package pointer
 
 import "os:abi"
 import "os:protocol"
-import "os:render"
 import rt "os:native"
 import v "os:virtio"
 
@@ -83,13 +82,8 @@ show_aim :: proc "contextless" (port: int, aim: ^Aim, mode: Mode) {
 	word(port, aim.presses)
 	word(port, u64(aim.down))
 	if mode == .Absolute && aim.known[0] && aim.known[1] {
-		m, valid := render.cursor_map({1920,1080}, 100)
-		if !valid { rt.exit(1) }
 		for sample in ([2][2]i64{aim.position, aim.click}) {
-			point, ok := render.absolute_point(m, sample, 32767)
-			if !ok { rt.exit(1) }
-			pixel, mapped := render.cursor_pixel(m, &point)
-			if !mapped { rt.exit(1) }
+			pixel := aim_pixel(mode, sample)
 			for value in pixel { word(port, u64(value)) }
 		}
 	}
@@ -115,6 +109,8 @@ observe_devices :: proc "contextless" () -> ! {
 	pointer, late := rt.handle(protocol.POINTER), rt.handle("late")
 	if port <= 0 || keys <= 0 || rt.invoke(abi.SYS_DEVICE_IRQ) != abi.NOT_FOUND { rt.exit(1) }
 	aim: Aim
+	screen := rt.handle(protocol.DISPLAY)
+	if screen > 0 { start_aim_display(screen) }
 	mode: Mode
 	announced := false
 	if pointer <= 0 { write(port, "pointer absent\r\n") }
@@ -136,6 +132,7 @@ observe_devices :: proc "contextless" () -> ! {
 		}
 		if rt.is_closed(&events, keys) { rt.close(keys); keys = 0; write(port, "keyboard lost\r\n") }
 		if rt.is_closed(&events, pointer) {
+			if screen > 0 { paint_aim(screen, mode, &aim, true) }
 			aim = {}
 			rt.close(pointer)
 			pointer = 0
@@ -159,6 +156,7 @@ observe_devices :: proc "contextless" () -> ! {
 			write(port, "\r\n")
 		} else if pointer_ready {
 			prefer_keys = true
+			previous := aim
 			code := read_device(pointer, protocol.POINTER_READ)
 			if code == abi.WOULD_BLOCK { continue }
 			if !announced && (code == int(Mode.Absolute) || code == int(Mode.Relative)) &&
@@ -166,8 +164,13 @@ observe_devices :: proc "contextless" () -> ! {
 				mode, announced = Mode(code), true
 				write(port, "pointer absolute\r\n" if mode == .Absolute else "pointer relative\r\n")
 			} else if announced && code == int(mode) && consume_pointer(&aim, mode, rt.message()) {
+				if screen > 0 {
+					paint_aim(screen, mode, &previous, true)
+					paint_aim(screen, mode, &aim, false)
+				}
 				show_aim(port, &aim, mode)
 			} else {
+				if screen > 0 { paint_aim(screen, mode, &aim, true) }
 				aim = {}
 				rt.close(pointer)
 				pointer = 0

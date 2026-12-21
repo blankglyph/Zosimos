@@ -81,7 +81,8 @@ next_report :: proc "contextless" (ring: ^v.Input_Ring, mode: Mode, packet: ^Rep
 user_main :: proc "c" () -> ! {
 	if rt.program() == "input" { observe_devices() }
 	irq := rt.invoke(abi.SYS_DEVICE_IRQ)
-	if irq <= 0 || rt.handle(protocol.SERIAL) > 0 || rt.handle(protocol.KEYBOARD) > 0 { rt.exit(1) }
+	if irq <= 0 || rt.handle(protocol.SERIAL) > 0 || rt.handle(protocol.KEYBOARD) > 0 ||
+	   rt.handle(protocol.DISPLAY) > 0 { rt.exit(1) }
 	regs, ring, ok := v.prepare_input()
 	if !ok { rt.exit(1) }
 	mode, found := detect(regs.config)

@@ -37,6 +37,20 @@ when abi.OBJECT_TEST {
 		rt.exit(0)
 	}
 
+	// Independent oracle for a lower window and a covering window moving
+	// one pixel up and left. Include the edges it exposes on the old base.
+	check_output_pixels :: proc "contextless" (frame: []protocol.RGB, moved: bool) {
+		left, top := 3, 2
+		if moved { left, top = 2, 1 }
+		for p, i in frame[:35] {
+			x, y := i%7, i/7
+			expected := 0
+			if x < 4 && y < 3 { expected = 1+y*4+x }
+			if x >= left && x < left+4 && y >= top && y < top+3 { expected = 13+(y-top)*4+x-left }
+			if p != {u8(expected),0,0} { rt.exit(1) }
+		}
+	}
+
 	check_render_recovery :: proc "contextless" (elf: ^abi.Image) {
 		src := rt.invoke(abi.PROBE_CREATE, abi.FACTORY, 1)
 		dst := rt.invoke(abi.PROBE_CREATE, abi.FACTORY, 1)
@@ -52,12 +66,19 @@ when abi.OBJECT_TEST {
 		job := render.Job{version=render.VERSION, extent={7,5}, count=2}
 		job.id = {scene=1, revision=1, source=image}
 		job.layers[0] = {{0,0,4,3}, 0}
-		job.layers[1] = {{2,1,4,3}, 12}
-		// Keep one controller read grant across both workers so the source
+		job.layers[1] = {{3,2,4,3}, 12}
+		a, b: [35]protocol.RGB
+		pair, ready := render.start_output(1, job.extent, a[:], b[:])
+		if !ready { rt.exit(1) }
+		// Keep one controller read grant across all workers so the source
 		// cannot return to a writer between the failed frame and its retry.
 		retained := rt.invoke(abi.PROBE_MAP, abi.FACTORY, src, abi.R)
 		if !protocol.accept_frame(&source, image, []int{retained}) { rt.exit(1) }
-		for mode in ([2]Probe_Mode{.Render_Fault, .Render}) {
+		for mode, step in ([3]Probe_Mode{.Render, .Render_Fault, .Render}) {
+			if step > 0 {
+				job.id.revision = 2
+				job.layers[1].area = {2,1,4,3}
+			}
 			child := rt.invoke(abi.SYS_CREATE, abi.FACTORY)
 			if child <= 0 || load(child, elf) != 0 { rt.exit(1) }
 			read := rt.invoke(abi.PROBE_MAP, child, src, abi.R)
@@ -93,34 +114,40 @@ when abi.OBJECT_TEST {
 				if result.kind != .Unknown || ended.kind != .Faulted || ended.fault.vector != abi.PAGE_FAULT ||
 				   ended.fault.address != abi.PROBE_BASE || ended.fault.error_code != 7 ||
 				   !protocol.discard_frame(&output, id) || !protocol.collect_frame_release(&output, id) { rt.exit(1) }
-				// Inspect the abandoned backing privately. It must contain the
-				// first two rows only and must never become a submitted frame.
+				// Two new rows and the old third row coexist in the abandoned
+				// backing. The confirmed output must still be entirely old.
 				inspect := rt.invoke(abi.PROBE_MAP, abi.FACTORY, dst, abi.R)
 				partial := cast(^Render_Page)uintptr(RENDER_DST)
 				if inspect <= 0 || partial[0] != {1,0,0} || partial[9] != {13,0,0} ||
-				   partial[14] != {} || rt.invoke(abi.PROBE_WITHDRAW, abi.FACTORY, dst, inspect) != 0 { rt.exit(1) }
+				   partial[17] != {13,0,0} || rt.invoke(abi.PROBE_WITHDRAW, abi.FACTORY, dst, inspect) != 0 { rt.exit(1) }
+				check_output_pixels(pair.front, false)
 				continue
 			}
 			if !matched || ended.kind != .Exited || ended.exit_code != 0 || !protocol.submit_frame(&output, id) {
 				rt.exit(1)
 			}
-		}
 
-		// Independent pixel oracle includes background, overlap and row offsets.
-		reader := rt.invoke(abi.PROBE_MAP, abi.FACTORY, dst, abi.R)
-		if reader <= 0 || !protocol.accept_frame(&output, output.id, []int{reader}) { rt.exit(1) }
-		frame := cast(^Render_Page)uintptr(RENDER_DST)
-		for p, i in frame[:35] {
-			x, y := i%7, i/7
-			expected := 0
-			if x < 4 && y < 3 { expected = 1+y*4+x }
-			if x >= 2 && x < 6 && y >= 1 && y < 4 { expected = 13+(y-1)*4+x-2 }
-			if p != {u8(expected),0,0} { rt.exit(1) }
+			reader := rt.invoke(abi.PROBE_MAP, abi.FACTORY, dst, abi.R)
+			if reader <= 0 || !protocol.accept_frame(&output, id, []int{reader}) { rt.exit(1) }
+			frame := cast(^Render_Page)uintptr(RENDER_DST)
+			check_output_pixels(frame[:], step > 0)
+			ticket := render.Output_Ticket{pair.generation, job.id.revision, id}
+			damage: protocol.Regions
+			damage.count, damage.rects[0] = 1, {0,0,7,5}
+			if step > 0 {
+				damage.count = 2
+				damage.rects[0], damage.rects[1] = {3,2,4,3}, {2,1,4,3}
+			}
+			if !render.stage_output(&pair, ticket, pair.confirmed, frame[:], 7, &damage) ||
+			   rt.invoke(abi.PROBE_WITHDRAW, abi.FACTORY, dst, reader) != 0 ||
+			   !protocol.finish_frame_read(&output, id, reader) ||
+			   !protocol.collect_frame_release(&output, id) { rt.exit(1) }
+			// Releasing the renderer's loan must not publish the staged image.
+			if step > 0 { check_output_pixels(pair.front, false) }
+			if !render.finish_output(&pair, ticket, true) { rt.exit(1) }
+			check_output_pixels(pair.front, step > 0)
 		}
-		if rt.invoke(abi.PROBE_WITHDRAW, abi.FACTORY, dst, reader) != 0 ||
-		   !protocol.finish_frame_read(&output, output.id, reader) ||
-		   !protocol.collect_frame_release(&output, output.id) ||
-		   rt.invoke(abi.PROBE_WITHDRAW, abi.FACTORY, src, retained) != 0 ||
+		if rt.invoke(abi.PROBE_WITHDRAW, abi.FACTORY, src, retained) != 0 ||
 		   !protocol.finish_frame_read(&source, image, retained) || !protocol.collect_frame_release(&source, image) ||
 		   rt.invoke(abi.PROBE_DESTROY, abi.FACTORY, src) != 0 ||
 		   rt.invoke(abi.PROBE_DESTROY, abi.FACTORY, dst) != 0 { rt.exit(1) }

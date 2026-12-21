@@ -1,6 +1,7 @@
 package init
 
 import "os:abi"
+import "os:image"
 import rt "os:native"
 import "os:protocol"
 
@@ -14,6 +15,10 @@ when #config(POINTER_TEST, false) {
 		if rc := rt.invoke(abi.SYS_GRANT, child, slot, abi.PORT, 0); rc != 0 { return rc }
 		keys := []Grid_Grant{{protocol.KEYBOARD, grid.keyboard, protocol.KEY_EVENT}}
 		if rc := grant_grid(start, child, keys); rc != 0 { return rc }
+		if grid.display > 0 {
+			screen := []Grid_Grant{{protocol.DISPLAY, grid.display, protocol.PRESENT}}
+			if rc := grant_grid(start, child, screen); rc != 0 { return rc }
+		}
 		if pointer <= 0 { return 0 }
 		rc := grant_grid(start, child, []Grid_Grant{
 			{protocol.POINTER, pointer, protocol.POINTER_READ},
@@ -26,6 +31,10 @@ when #config(POINTER_TEST, false) {
 	}
 
 	exercise_pointer :: proc "contextless" () -> ! {
+		if _, n := image.find(abi.BUNDLE, rt.startup().bundle_size, transmute([]u8)string("display")); n > 0 {
+			grid.display = boot_service(.Display, 0)
+			if grid.display <= 0 { rt.exit(1) }
+		}
 		grid.keyboard = start_keyboard({})
 		if grid.keyboard <= 0 { rt.exit(1) }
 		// Reserve the observer before admitting the optional device.
