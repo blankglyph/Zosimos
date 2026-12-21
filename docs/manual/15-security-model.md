@@ -23,7 +23,7 @@ The prototype trusts more than the long-term design will.
 | Kernel | Runs in ring 0. Single CPU, shared kernel stack. |
 | Init | Holds Factory, port delegation, ATTACH and every child's control handle until it converts it. |
 | Console (serial boots) | Has COM1 port access and sees all serial terminal traffic. Essential. |
-| Block drivers, keyboard driver, Virtio-GPU service | Program DMA-capable devices without an IOMMU, so they could reach any RAM. |
+| Block drivers, keyboard and pointer drivers, Virtio-GPU service | Program DMA-capable devices without an IOMMU, so they could reach any RAM. |
 | Display service | Writes the scanout. Could show anything on screen. |
 | Compositor | Sees window pixels and controls which view can receive focus. |
 | Input service | Reads raw key events, controls the driver generation and translates text and shortcuts. |

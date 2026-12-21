@@ -43,7 +43,9 @@ submission_and_collection_own_their_messages :: proc(t: ^testing.T) {
 
 @(test)
 guard_withdrawal_fences_acceptance_and_late_replies :: proc(t: ^testing.T) {
-	for accepted in ([2]bool{false, true}) {
+	// Revocation may happen on either side of the atomic check and park.
+	for scenario in ([4]struct {accepted, parked: bool}{{false,false}, {false,true}, {true,false}, {true,true}}) {
+		accepted := scenario.accepted
 		a, b: Peer
 		peers: [3]Task
 		c, s := request_pair(peers[:], &a, &b, true)
@@ -53,7 +55,18 @@ guard_withdrawal_fences_acceptance_and_late_replies :: proc(t: ^testing.T) {
 		if accepted { s.state = .Receiving }
 		h := u64(submit(c, 4, abi.REPLY_HANDLE, 6))
 		testing.expect(t, int(h) > 0 && (s.caller == c) == accepted)
+		mask := u64(1)<<uint(abi.slot_of(h))
+		if scenario.parked {
+			testing.expect_value(t, wait_any(c, mask, abi.FOREVER), 0)
+			testing.expect(t, c.state == .Watching)
+		}
 		testing.expect_value(t, revoke_descendants(root, 5, peers[:]), 0)
+		if scenario.parked {
+			check_events(c)
+		} else {
+			testing.expect_value(t, wait_any(c, mask, abi.FOREVER), 0)
+		}
+		testing.expect(t, c.state == .Ready && wait_result(c).ready == mask)
 		testing.expect(t, pending_client(s, peers[:]) == nil && s.caller == nil && s.abandoned == accepted)
 		testing.expect_value(t, collect_request(c, h, 0), 0)
 		kind := abi.Request_Kind.Unknown if accepted else abi.Request_Kind.Rejected

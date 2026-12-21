@@ -26,7 +26,7 @@ load :: proc "contextless" (child: int, elf: ^abi.Image) -> int {
 	return 0
 }
 
-Role :: enum { Display, Virtio_Display, Console, Desktop, Terminal, Keyboard, Input, Scene, Shell, App, Storage, Driver, Disk, Input_Probe, Loader }
+Role :: enum { Display, Virtio_Display, Console, Desktop, Terminal, Keyboard, Pointer, Input, Scene, Shell, App, Storage, Driver, Disk, Input_Probe, Loader }
 
 when #config(COMPOSITOR_TEST, false) { scene_display: int }
 
@@ -59,6 +59,10 @@ configure :: proc "contextless" (start: ^abi.Startup, child, peer: int, role: Ro
 		return rt.grant_endpoint(child, setup, abi.SELF, protocol.CONSOLE_READY)
 	}
 	if role == .Keyboard { return rt.invoke(abi.SYS_ATTACH, child, abi.KEYBOARD_SLOT) }
+	if role == .Pointer { return rt.invoke(abi.SYS_ATTACH, child, abi.POINTER_SLOT) }
+	when #config(POINTER_TEST, false) {
+		if role == .Input_Probe { return configure_pointer_probe(start, child, peer) }
+	}
 	if role == .Driver { return rt.invoke(abi.SYS_ATTACH, child, 5+disk_index) }
 	if role == .Loader { return configure_loader(start, child, peer) }
 	if role == .Disk { return configure_disk(start, child) }
@@ -526,6 +530,7 @@ serve_launch :: proc "contextless" (index: catalog.Index) {
 @(export=ODIN_OS == .Freestanding)
 user_main :: proc "c" () -> ! {
 	if rt.invoke(abi.SYS_VERSION) != abi.VERSION { rt.exit(1) }
+	when #config(POINTER_TEST, false) { exercise_pointer() }
 	when abi.OBJECT_TEST { exercise_memory_objects() }
 	when #config(SCHEDULER_TEST, false) {
 		// Only init can exercise closing an unfinished address space.

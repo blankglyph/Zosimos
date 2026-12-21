@@ -46,6 +46,8 @@ busy :: proc "contextless" (gate: int, mixed: bool) -> ! {
 user_main :: proc "c" () -> ! {
 	gate := rt.handle("gate")
 	if rt.program() == "paused" { stall_provider(gate) }
+	if rt.program() == "layout-probe" { layout_worker() }
+	if rt.program() == "save-probe" { hold_commit(gate) }
 	epoch := rt.request(gate, 1, "")
 	if epoch <= rt.monotonic_ns() { rt.exit(1) }
 	period := 20*MS

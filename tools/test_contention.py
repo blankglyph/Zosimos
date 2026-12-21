@@ -201,14 +201,32 @@ def check_stall(image):
         check_gaps(capture_trace(execute, "released"))
 
 
-def check():
+def check_layout(image):
+    with monitor() as (flags, execute), boot("contention-layout", image, DEVICES + flags):
+        grid = Grid(execute, "contention-layout")
+        grid.type("test-grid-layout\n")
+        grid.lines = [BANNER, PROMPT + "test-grid-layout", "Save pending. Type z to edit.", ""]
+        grid.verify("pending")
+        grid.key("z")
+        grid.lines[-1:] = ["Worker recovered with draftz", "Saved original snapshot in RAM.", PROMPT]
+        grid.verify("recovered")
+        grid.submit("snapshot", "read snapshot", "draft")
+
+
+def contention_image():
     configure_q35(serial="none", cpus=1)
     image = BUILD / "contention.img"
     programs = {p: p for p in ("init", "console", "display", "grid", "grid-view", "keyboard",
                                "filesystem", "files", "echo")}
     programs.update({name: "contention" for name in CLIENTS})
     programs["paused"] = "contention"
-    make_image(image, dict(programs, shell="recovery-shell"), kernel=KERNEL)
+    programs["layout-probe"] = programs["save-probe"] = "contention"
+    make_image(image, dict(programs, shell="contention-shell"), kernel=KERNEL)
+    return image
+
+
+def check():
+    image = contention_image()
     with monitor() as (flags, execute), boot("contention", image, DEVICES + flags):
         grid = Grid(execute, "contention")
         grid.type("test-grid-load\n")
@@ -286,6 +304,7 @@ def check():
         grid.verify("rows")
         grid.submit("after", "echo ok", "ok")
     check_stall(image)
+    check_layout(image)
 
 
 if __name__ == "__main__":

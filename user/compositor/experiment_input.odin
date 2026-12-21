@@ -115,7 +115,12 @@ serve_input :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, surface
 					// A bulk front can become visible to composition before
 					// its first switch has been acknowledged.
 					if frames[target-1].published == 0 { rc = abi.NOT_FOUND }
-					else { rc = prepare_selection(k, frames, target) }
+					else {
+						when ROUTING_TEST {
+							if k.target == 0 { probe_focus_press(m, windows, surfaces, target) }
+						}
+						rc = prepare_selection(k, frames, target)
+					}
 				}
 			} else {
 				if change_focus(k, surfaces, target) { rc = int(k.revision) }

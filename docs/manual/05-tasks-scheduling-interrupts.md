@@ -131,7 +131,7 @@ Floating-point state is saved and restored eagerly on every entry and exit. AVX 
 
 Every vector stub pushes a normalized error code and the vector number, then jumps to `trap_entry`:
 
-1. **Idle interrupts.** If the vector is a device interrupt (32, 36, 48–52) and the saved privilege level is ring 0, the CPU was halted in `idle`. The stub [clears IF in the saved idle flags](../../arch/x86_64/cpu.asm) before returning the vector in RAX. This keeps a second interrupt from overwriting it. User flags are unchanged.
+1. **Idle interrupts.** If the vector is a device interrupt (32, 36, 48–53) and the saved privilege level is ring 0, the CPU was halted in `idle`. The stub [clears IF in the saved idle flags](../../arch/x86_64/cpu.asm) before returning the vector in RAX. This keeps a second interrupt from overwriting it. User flags are unchanged.
 2. **Everything else.** Push the general registers, align the stack, `fxsave64` and call [`trap`](../../kernel/task.odin) with pointers to both.
 
 `trap` then:
@@ -139,13 +139,13 @@ Every vector stub pushes a normalized error code and the vector number, then jum
 | Condition | Action |
 |---|---|
 | Exception in ring 0 | Print `kernel exception vector=… rip=… error=… cr2=…` and halt. A kernel bug is fatal. |
-| Vector 32, 36 or 48–52 from ring 3 | Save the task's state, service the interrupt and dispatch. Device interrupts rotate. Timer interrupts recheck budgets and deadlines. |
+| Vector 32, 36 or 48–53 from ring 3 | Save the task's state, service the interrupt and dispatch. Device interrupts rotate. Timer interrupts recheck budgets and deadlines. |
 | Vector 128 (`int 0x80`) | Save the state, run the system call, put the result in RAX and dispatch. |
 | Any other vector from ring 3 | A **fault**: finish the task with a fault completion. |
 
 Servicing an interrupt:
 
-- **Device (48–52):** mark the device's interrupt pending and acknowledge the local APIC. The owning driver observes it with WAIT_ANY.
+- **Device (48–53):** mark the device's interrupt pending and acknowledge the local APIC. The owning driver observes it with WAIT_ANY.
 - **Timer (32)** advances the PIT clock on PC or acknowledges the fired one-shot alarm on Q35. The scheduler checks the elapsed clock before waking any task.
 - **COM1 (36):** mark the serial interrupt pending. IRQ4 is masked at the PIC from boot until the console first calls REARM_SERIAL. The console clears the pending flag with the same call and controls further interrupts through the UART's own interrupt-enable register while it drains the device.
 - PIC interrupts are acknowledged with an end-of-interrupt to the master PIC.

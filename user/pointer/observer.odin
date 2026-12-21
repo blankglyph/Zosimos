@@ -1,0 +1,178 @@
+package pointer
+
+import "os:abi"
+import "os:protocol"
+import "os:render"
+import rt "os:native"
+import v "os:virtio"
+
+// The probe integrates signed motion without desktop clipping. The click
+// records the aim at the press even when later movement shares a packet.
+Aim :: struct {
+	position, click: [2]i64,
+	known: [2]bool,
+	down: bool,
+	presses: u64,
+}
+
+apply_report :: proc "contextless" (aim: ^Aim, mode: Mode, r: ^Report) -> bool {
+	next := aim^
+	for e in r.events[:r.count] {
+		switch e.kind {
+		case ABS:
+			next.position[e.code] = i64(e.value)
+			next.known[e.code] = true
+		case REL:
+			d := i64(i32(e.value))
+			old := next.position[e.code]
+			if d > 0 && old > max(i64)-d || d < 0 && old < min(i64)-d { return false }
+			next.position[e.code] += d
+		case 1:
+			if next.down == (e.value == 1) { return false }
+			next.down = e.value == 1
+			if next.down {
+				if mode == .Absolute && (!next.known[0] || !next.known[1]) { return false }
+				if next.presses == max(u64) { return false }
+				next.click = next.position
+				next.presses += 1
+			}
+		}
+	}
+	aim^ = next
+	r.count = 0
+	return true
+}
+
+// Serial logging is confined to this functional test. Never time the path.
+write :: proc "contextless" (port: int, text: string) {
+	for i in 0..<len(text) {
+		for rt.invoke(abi.SYS_IN, port, 5)&0x20 == 0 { rt.invoke(abi.SYS_SLEEP_TICK) }
+		if rt.invoke(abi.SYS_OUT, port, 0, int(text[i])) != 0 { rt.exit(1) }
+	}
+}
+
+word :: proc "contextless" (port: int, value: u64) {
+	buf: [17]u8
+	buf[0] = ' '
+	digits := "0123456789abcdef"
+	for i in 0..<16 { buf[16-i] = digits[(value>>uint(i*4))&15] }
+	write(port, string(buf[:]))
+}
+
+// The fixture exercises the existing single outgoing request slot. Use a
+// fixed watchdog for either source. Never retry a timed-out consuming read.
+read_device :: proc "contextless" (endpoint: int, op: u64) -> int {
+	rt.message()^ = {op=op}
+	request := rt.submit(endpoint, abi.REPLY_VALUE)
+	if request <= 0 { return request }
+	events, rc := rt.wait_until([]int{request}, rt.monotonic_ns()+100_000_000)
+	if rc != 0 { rt.close(request); return rc }
+	result, err := rt.collect(request, events.expired)
+	if err != 0 { rt.close(request); return err }
+	if events.expired { return abi.CANCELLED }
+	if result.kind != .Replied { return abi.CLOSED }
+	return result.value
+}
+
+// Compare device units and the projected screen pixel independently.
+// Preserve the press location even if motion later in the report reverses.
+show_aim :: proc "contextless" (port: int, aim: ^Aim, mode: Mode) {
+	write(port, "aim")
+	for value in aim.position { word(port, u64(value)) }
+	for value in aim.click { word(port, u64(value)) }
+	word(port, aim.presses)
+	word(port, u64(aim.down))
+	if mode == .Absolute && aim.known[0] && aim.known[1] {
+		m, valid := render.cursor_map({1920,1080}, 100)
+		if !valid { rt.exit(1) }
+		for sample in ([2][2]i64{aim.position, aim.click}) {
+			point, ok := render.absolute_point(m, sample, 32767)
+			if !ok { rt.exit(1) }
+			pixel, mapped := render.cursor_pixel(m, &point)
+			if !mapped { rt.exit(1) }
+			for value in pixel { word(port, u64(value)) }
+		}
+	}
+	write(port, "\r\n")
+}
+
+// Treat a driver reply as untrusted at this boundary. Recheck each event
+// and apply the whole report atomically before recording the new aim.
+consume_pointer :: proc "contextless" (aim: ^Aim, mode: Mode, m: ^abi.Message) -> bool {
+	if m.op != protocol.POINTER_READ || m.length == 0 || m.length > len(m.bytes) ||
+	   m.length%size_of(v.Input_Event) != 0 { return false }
+	packet: Report
+	for offset := 0; offset < int(m.length); offset += size_of(v.Input_Event) {
+		e: v.Input_Event
+		copy((cast(^[size_of(e)]u8)&e)[:], m.bytes[offset:][:size_of(e)])
+		if e.kind == 0 || append_event(&packet, mode, e) != .Pending { return false }
+	}
+	return apply_report(aim, mode, &packet)
+}
+
+observe_devices :: proc "contextless" () -> ! {
+	port, keys := rt.handle(protocol.SERIAL), rt.handle(protocol.KEYBOARD)
+	pointer, late := rt.handle(protocol.POINTER), rt.handle("late")
+	if port <= 0 || keys <= 0 || rt.invoke(abi.SYS_DEVICE_IRQ) != abi.NOT_FOUND { rt.exit(1) }
+	aim: Aim
+	mode: Mode
+	announced := false
+	if pointer <= 0 { write(port, "pointer absent\r\n") }
+	prefer_keys := true
+	for {
+		watch: [3]int
+		n := 0
+		for h in ([3]int{keys, pointer, late}) {
+			if h > 0 { watch[n] = h; n += 1 }
+		}
+		events, rc := rt.wait_events(watch[:n])
+		if rc != 0 { rt.exit(1) }
+		if rt.is_closed(&events, late) { rt.close(late); late = 0 }
+		if rt.is_ready(&events, late) {
+			if pointer > 0 { rt.exit(1) }
+			write(port, "late reply rejected\r\n")
+			rt.close(late)
+			late = 0
+		}
+		if rt.is_closed(&events, keys) { rt.close(keys); keys = 0; write(port, "keyboard lost\r\n") }
+		if rt.is_closed(&events, pointer) {
+			aim = {}
+			rt.close(pointer)
+			pointer = 0
+			write(port, "pointer lost\r\n")
+		}
+		key_ready, pointer_ready := rt.is_ready(&events, keys), rt.is_ready(&events, pointer)
+		if key_ready && (prefer_keys || !pointer_ready) {
+			prefer_keys = false
+			code := read_device(keys, protocol.KEY_EVENT)
+			if code == abi.WOULD_BLOCK { continue }
+			batch: protocol.Key_Batch
+			if code != 0 || protocol.decode_keys(rt.message(), false, &batch) != 1 {
+				rt.close(keys)
+				keys = 0
+				write(port, "keyboard lost\r\n")
+				continue
+			}
+			write(port, "key")
+			word(port, u64(batch.keys[0].code))
+			word(port, u64(batch.keys[0].value))
+			write(port, "\r\n")
+		} else if pointer_ready {
+			prefer_keys = true
+			code := read_device(pointer, protocol.POINTER_READ)
+			if code == abi.WOULD_BLOCK { continue }
+			if !announced && (code == int(Mode.Absolute) || code == int(Mode.Relative)) &&
+			   rt.message().length == 0 && rt.message().op == protocol.POINTER_READ {
+				mode, announced = Mode(code), true
+				write(port, "pointer absolute\r\n" if mode == .Absolute else "pointer relative\r\n")
+			} else if announced && code == int(mode) && consume_pointer(&aim, mode, rt.message()) {
+				show_aim(port, &aim, mode)
+			} else {
+				aim = {}
+				rt.close(pointer)
+				pointer = 0
+				write(port, "pointer cancelled\r\n" if code == abi.CANCELLED else "pointer lost\r\n")
+			}
+		}
+	}
+}

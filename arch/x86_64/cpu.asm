@@ -140,7 +140,7 @@ trap_entry:
     je .check_idle
     cmp qword [rsp], 48
     jb .save
-    cmp qword [rsp], 52
+    cmp qword [rsp], 53
     ja .save
 .check_idle:
     test byte [rsp+24], 3

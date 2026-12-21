@@ -222,4 +222,5 @@ private_tables :: proc "contextless" (pages: int) -> int {
 
 // Dedicated Q35 diagnostic function, separate from storage and GPU grants.
 KEYBOARD_SLOT :: 9
+POINTER_SLOT :: 11 // 10 is the optional display timing device.
 VIRTIO_INPUT :: 0x10521af4

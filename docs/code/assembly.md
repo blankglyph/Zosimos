@@ -49,7 +49,7 @@ isr%+vector:
 %endrep
 ```
 
-**[Lines 133–153](../../arch/x86_64/cpu.asm#L133-L153)** check for timer, serial and device vectors (32, 36 and 48–52) interrupted in kernel mode. The saved CS at `rsp+24` distinguishes kernel idle from user execution. On the idle path, clearing IF in the saved flags prevents a second interrupt from overwriting the vector. `pop rax` returns that vector to the scheduler. After skipping the error word, `iretq` resumes `idle` so dispatch can acknowledge the right interrupt.
+**[Lines 133–153](../../arch/x86_64/cpu.asm#L133-L153)** check for timer, serial and device vectors (32, 36 and 48–53) interrupted in kernel mode. The saved CS at `rsp+24` distinguishes kernel idle from user execution. On the idle path, clearing IF in the saved flags prevents a second interrupt from overwriting the vector. `pop rax` returns that vector to the scheduler. After skipping the error word, `iretq` resumes `idle` so dispatch can acknowledge the right interrupt.
 
 ```nasm
 trap_entry:

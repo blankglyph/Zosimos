@@ -73,7 +73,7 @@ when TRACE_SCHEDULER {
 		if !exhausted && b.remaining <= 1_000_000 {
 			switch tasks[current].frame.vector {
 			case 32: schedule_log.near_timer += 1
-			case 48, 49, 50, 51, 52: schedule_log.near_device += 1
+			case 48, 49, 50, 51, 52, 53: schedule_log.near_device += 1
 			}
 		}
 		if tasks[current].state == .Calling {

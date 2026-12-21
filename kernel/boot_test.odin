@@ -57,9 +57,16 @@ display_grant_requires_matching_pixel_bar :: proc(t: ^testing.T) {
 }
 
 @(test)
-device_slots_keep_keyboard_out_of_disk_and_gpu_grants :: proc(t: ^testing.T) {
+device_slots_isolate_input_from_disk_and_gpu_grants :: proc(t: ^testing.T) {
 	for slot in 5..=7 { testing.expect(t, device_index(u64(slot)) == slot-5) }
 	testing.expect(t, device_index(abi.KEYBOARD_SLOT) == 3)
+	testing.expect(t, device_index(abi.POINTER_SLOT) == 5 && GPU_INDEX == 4)
+	for slot in ([]u64{abi.KEYBOARD_SLOT, abi.POINTER_SLOT}) {
+		testing.expect(t, input_class(slot, 0x0900) == (slot == abi.KEYBOARD_SLOT))
+		testing.expect(t, input_class(slot, 0x0902) == (slot == abi.POINTER_SLOT))
+		testing.expect(t, input_class(slot, 0x0980) == (slot == abi.POINTER_SLOT))
+		testing.expect(t, !input_class(slot, 0x0108))
+	}
 	for slot in ([]u64{0, abi.BOOT_DISPLAY_SLOT, abi.GPU_SLOT, 10, max(u64)}) {
 		testing.expect(t, device_index(slot) == -1)
 	}

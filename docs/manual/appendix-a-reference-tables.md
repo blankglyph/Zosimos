@@ -233,6 +233,7 @@ Methods are meaningful only for the service that defines them. The same number c
 | `00:05.0`–`00:07.0` | virtio-blk `1af4:1042`, ICH9 AHCI `8086:2922`, NVMe `1b36:0010` | Block drivers |
 | `00:08.0` | Virtio-GPU `1af4:1050` | Paired display service or serial GPU diagnostic |
 | `00:09.0` | virtio-input `1af4:1052` | Keyboard driver |
+| `00:0b.0` | virtio-input `1af4:1052` | Pointer driver (diagnostic) |
 | other | The virtio boot disk and platform devices | Not assignable |
 
 ## Interrupt vectors
@@ -242,7 +243,7 @@ Methods are meaningful only for the service that defines them. The same number c
 | 0–31 | CPU exceptions (14 = page fault) |
 | 32 | Scheduler timer |
 | 36 | COM1 |
-| 48–52 | MSI or MSI-X of device slots 5, 6, 7, 9, 8 respectively |
+| 48–53 | MSI or MSI-X of device slots 5, 6, 7, 9, 8, 11 respectively |
 | 128 | System call |
 | 255 | Local APIC spurious vector (Q35) |
 

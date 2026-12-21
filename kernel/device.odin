@@ -20,13 +20,20 @@ Device :: struct {
 	pending: bool,
 }
 GPU_INDEX :: 4
-DEVICE_SLOTS := [GPU_INDEX+1]u64{5, 6, 7, abi.KEYBOARD_SLOT, abi.GPU_SLOT}
+DEVICE_SLOTS := [GPU_INDEX+2]u64{5, 6, 7, abi.KEYBOARD_SLOT, abi.GPU_SLOT, abi.POINTER_SLOT}
 devices: [len(DEVICE_SLOTS)]Device
 
 device_index :: proc "contextless" (slot: u64) -> int {
 	// The GPU shares interrupt routing, never the disk exchange path.
-	for n, i in DEVICE_SLOTS[:GPU_INDEX] { if n == slot { return i } }
+	for n, i in DEVICE_SLOTS { if i != GPU_INDEX && n == slot { return i } }
 	return -1
+}
+
+// Input functions share a Virtio ID. Pin each diagnostic grant to
+// the expected PCI class before mapping it. Drivers also check event bits.
+input_class :: proc "contextless" (slot: u64, class: u32) -> bool {
+	if slot == abi.KEYBOARD_SLOT { return class == 0x0900 }
+	return slot == abi.POINTER_SLOT && (class == 0x0902 || class == 0x0980)
 }
 
 // Probe only a known, idle PCI function. Restore the BAR before decoding it again.
@@ -44,8 +51,8 @@ attach :: proc "contextless" (child: ^Task, slot, source: u64) -> int {
 	if slot == abi.BOOT_DISPLAY_SLOT && source == 0 { return attach_display(child) }
 	index := device_index(slot)
 	if index < 0 { return abi.INVALID }
-	keyboard := slot == abi.KEYBOARD_SLOT
-	if keyboard && source != 0 { return abi.DENIED }
+	input := slot == abi.KEYBOARD_SLOT || slot == abi.POINTER_SLOT
+	if input && source != 0 { return abi.DENIED }
 	pde := &table(child.space.user_pd)[(abi.DEVICE_BASE-abi.USER_BASE)>>21]
 	if pde^ != 0 { return abi.BUSY }
 	dev := &devices[index]
@@ -62,7 +69,7 @@ attach :: proc "contextless" (child: ^Task, slot, source: u64) -> int {
 	if free_count-held_frames < 11 { return abi.NO_SPACE }
 	addr := u32(0x80000000 | (slot<<11))
 	id := pci_read(addr)
-	if (id == abi.VIRTIO_INPUT) != keyboard { return abi.NOT_FOUND }
+	if (id == abi.VIRTIO_INPUT) != input { return abi.NOT_FOUND }
 	bar: u32
 	switch id {
 	case 0x10421af4, abi.VIRTIO_INPUT: bar = 4
@@ -82,7 +89,7 @@ attach :: proc "contextless" (child: ^Task, slot, source: u64) -> int {
 	size := pci_bar_size(addr, reg, lo, command)
 	if size < 4096 || size > 65536 || size&(size-1) != 0 || base < abi.RAM_LIMIT ||
 	   base > ADDRESS-size || base%size != 0 { return abi.INVALID }
-	if keyboard && (size != 0x4000 || pci_read(addr+8)>>16 != 0x0900) { return abi.NOT_FOUND }
+	if input && (size != 0x4000 || !input_class(slot, pci_read(addr+8)>>16)) { return abi.NOT_FOUND }
 	for other in devices {
 		if base < other.end && base+size > other.base { return abi.DENIED }
 	}
@@ -92,7 +99,7 @@ attach :: proc "contextless" (child: ^Task, slot, source: u64) -> int {
 	pt := alloc()
 	pde^=pt|BRANCH
 	dev^={owner = child, info = alloc(), base = base, end = base+size}
-	if !keyboard { dev.exchange = alloc() }
+	if !input { dev.exchange = alloc() }
 	info := cast(^abi.Device_Info)uintptr(dev.info)
 	info.bar, info.bytes = u64(bar), size
 	for &word, i in info.config { word = pci_read(addr+u32(i*4)) }
@@ -103,7 +110,7 @@ attach :: proc "contextless" (child: ^Task, slot, source: u64) -> int {
 		table(pt)[16+i] = frame|BRANCH|NX
 	}
 	table(pt)[32] = dev.info|PRESENT|USER|NX
-	if !keyboard { table(pt)[33] = dev.exchange|BRANCH|NX }
+	if !input { table(pt)[33] = dev.exchange|BRANCH|NX }
 	pci_command(addr+4, command|0x406)
 	return 0
 }

@@ -2,6 +2,7 @@
 package compositor
 
 import "os:abi"
+import "os:gesture"
 import rt "os:native"
 import "os:protocol"
 import term "os:terminal"
@@ -9,6 +10,72 @@ import term "os:terminal"
 // Two full-size windows exercise separate front and staging images. Neither
 // client sees the other view, the desktop's actions or the device stream.
 when ROUTING_TEST {
+	// In the scene process, hold a synthetic primary press through the
+	// real tagged presentation. This fixture has no pointer device grant.
+	probe_button: Primary_Button
+	probe_pixel: Point
+	probe_window: Window_Id
+
+	probe_focus_press :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, surfaces: []Surface, target: int) {
+		request: Selection
+		copy((cast(^[size_of(request)]u8)&request)[:], m.bytes[:size_of(request)])
+		require(request.kind == .Point)
+		scene := Pointer_Scene{surfaces, windows^, 64}
+		probe_pixel = request.point
+		hit := pointer_hit(&scene, nil, probe_pixel)
+		probe_window = windows.ids[target-1]
+		require(hit.window == probe_window)
+		require(primary_press(&probe_button, hit, 0, {}) == .Select)
+	}
+
+	probe_focus_release :: proc "contextless" (windows: ^Grid_Windows, surfaces: []Surface, k: ^Keyboard) {
+		// Simulate a newly authorized pointer route using the acknowledged
+		// focus revision. Never hand a client this diagnostic route.
+		route := Pointer_Route{windows.ids[k.target-1], k.revision}
+		require(probe_button.down && probe_window == route.window)
+		require(!primary_release(&probe_button, route))
+		scene := Pointer_Scene{surfaces, windows^, 64}
+		hit := pointer_hit(&scene, nil, probe_pixel)
+		other := surfaces[2-k.target].area
+		across := Point{other.x+1, other.y+80}
+		require(pointer_hit(&scene, nil, across).window != route.window)
+		probe_gestures(&scene, hit, route, across)
+	}
+
+	// Stand in for a single client control. Time and distances are test
+	// inputs. No application receives the other window's identity.
+	probe_gestures :: proc "contextless" (scene: ^Pointer_Scene, hit: Pointer_Hit, route: Pointer_Route, across: Point) {
+		r: gesture.Recognizer
+		g := route.generation
+		gesture.reconcile(&r, g, {4,3,100})
+		start := gesture.Point{i64(hit.local[0]), i64(hit.local[1])}
+		require(primary_press(&probe_button, hit, route.window, route) == .Deliver)
+		require(gesture.consume(&r, {.Press,g,1,start,1,1}) == .Press)
+		require(primary_release(&probe_button, route))
+		require(gesture.consume(&r, {.Release,g,2,start,1,1}) == .Click)
+
+		for cancel in ([2]bool{false, true}) {
+			t: u64 = 10 if cancel else 3
+			require(primary_press(&probe_button, hit, route.window, route) == .Deliver)
+			require(gesture.consume(&r, {.Press,g,t,start,1,1}) == .Press)
+			outside, valid := held_point(&probe_button, route, scene, nil, across)
+			require(valid && (outside[0] < 0 || outside[0] >= WIDTH))
+			require(gesture.consume(&r, {.Move,g,t+1,outside,1,0}) == .Drag_Start)
+			if cancel {
+				_, still_live := held_point(&probe_button, {}, scene, nil, across)
+				require(!still_live && gesture.reconcile(&r, 0, {}) == .Cancel)
+				require(!primary_release(&probe_button, route))
+				require(gesture.consume(&r, {.Release,g,t+2,start,1,1}) == .None)
+				continue
+			}
+			back, live := held_point(&probe_button, route, scene, nil, probe_pixel)
+			require(live && back == start)
+			require(gesture.consume(&r, {.Move,g,t+2,back,1,1}) == .Drag)
+			require(primary_release(&probe_button, route))
+			require(gesture.consume(&r, {.Release,g,t+3,back,1,1}) == .Drag_End)
+		}
+	}
+
 	routing_desktop :: proc "contextless" () -> ! {
 		clients := [2]int{rt.handle("left"), rt.handle("right")}
 		actions := rt.handle("actions")
@@ -40,7 +107,7 @@ when ROUTING_TEST {
 		ids: [2]Window_Id
 		for client, i in clients {
 			area := areas[i]
-			points[i] = {area.x+1, area.y+1}
+			points[i] = {area.x+1, area.y+80}
 			view := paint_grant(scene, i, &ids[i])
 			require(view > 0 && ids[i] != old)
 			if i == 0 {

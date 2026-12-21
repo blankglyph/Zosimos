@@ -403,7 +403,7 @@ trap :: proc "c" (frame: ^Frame, fx: ^Fx_State) -> ! {
 	task.frame = frame^
 	task.fx = fx^
 	switch frame.vector {
-	case 32, 36, 48, 49, 50, 51, 52:
+	case 32, 36, 48, 49, 50, 51, 52, 53:
 		service_interrupt(frame.vector)
 		if ticks_per_slice == 0 { entry = pit_ns }
 		exhausted := charge(task, started_ns, entry)

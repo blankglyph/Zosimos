@@ -5,70 +5,18 @@ import rt "os:native"
 import "os:protocol"
 import "os:virtio"
 
-// Q35 virtio-keyboard-pci. Each writable descriptor in the split
-// event queue points to one eight-byte event. The VM trusts device DMA.
 COUNT :: protocol.KEY_RING
-DESC :: uintptr(abi.DEVICE_DMA)
-AVAIL :: DESC+abi.PAGE
-USED :: AVAIL+abi.PAGE
-DATA :: USED+abi.PAGE
-Descriptor :: struct { address: u64, bytes: u32, flags, next: u16 }
-Event :: struct { kind, code: u16, value: u32 }
-#assert(size_of(Event) == 8 && size_of(Descriptor) == 16)
-#assert(COUNT*size_of(Descriptor) <= abi.PAGE)
-get :: virtio.get
-put :: virtio.put
+#assert(COUNT == virtio.INPUT_COUNT)
+Ring :: virtio.Input_Ring
 
-start :: proc "contextless" () -> uintptr {
-	dev := cast(^abi.Device_Info)uintptr(abi.DEVICE_INFO)
-	r, ok := virtio.registers(dev, abi.VIRTIO_INPUT)
-	if !ok || r.config == 0 { return 0 }
-	notify := virtio.prepare(dev, r, COUNT, true)
-	if notify == 0 { return 0 }
-	// VIRTIO_INPUT_CFG_EV_BITS, EV_KEY. Reject other input devices
-	// without the basic keyboard keys (Enter, A, Space).
-	put(r.config, u8(0x11))
-	put(r.config+1, u8(1))
-	size := get(r.config+2, u8)
-	for code in ([3]u8{28,30,57}) {
-		if size <= code/8 || get(r.config+8+uintptr(code/8), u8)&(1<<(code%8)) == 0 { return 0 }
-	}
-	desc := cast(^[COUNT]Descriptor)DESC
-	for &entry, i in desc {
-		entry = {dev.dma[3]+u64(i*size_of(Event)), size_of(Event), 2, 0}
-		put(AVAIL+4+uintptr(i*2), u16(i))
-	}
-	virtio.barrier()
-	put(AVAIL+2, u16(COUNT))
-	if !virtio.enable(r) { return 0 }
-	put(notify, u16(0))
-	return notify
-}
-
-Ring :: struct {
-	used, avail, data, notify: uintptr,
-	seen: u16,
-}
-
-// Sample the producer exactly once. Newly completed descriptors cannot
-// extend a read while we repost entries. A nil destination discards on reset.
+// A nil destination discards the current snapshot on reset.
 read_keys :: proc "contextless" (ring: ^Ring, dst: []protocol.Key) -> int {
-	pending := get(ring.used+2, u16)-ring.seen
-	if pending > COUNT { return -1 }
-	virtio.barrier()
+	pending := virtio.input_pending(ring)
+	if pending < 0 { return -1 }
 	n := 0
 	for _ in 0..<pending {
-		slot := uintptr(ring.seen%COUNT)
-		id := get(ring.used+4+slot*8, u32)
-		if id >= COUNT || get(ring.used+8+slot*8, u32) != size_of(Event) { return -1 }
-		data := ring.data+uintptr(id*size_of(Event))
-		event := Event{get(data,u16), get(data+2,u16), get(data+4,u32)}
-		put(ring.avail+4+slot*2, u16(id))
-		ring.seen += 1
-		virtio.barrier()
-		put(ring.avail+2, ring.seen+COUNT)
-		virtio.barrier()
-		put(ring.notify, u16(0))
+		event, ok := virtio.take_input(ring)
+		if !ok { return -1 }
 		if len(dst) > 0 && event.kind == 1 && event.value <= 2 {
 			dst[n] = {event.code, u16(event.value)}
 			n += 1
@@ -107,9 +55,10 @@ await_retry :: proc "contextless" (ring: ^Ring, irq: int) -> bool {
 user_main :: proc "c" () -> ! {
 	irq := rt.invoke(abi.SYS_DEVICE_IRQ)
 	if irq <= 0 { rt.exit(1) }
-	notify := start()
-	if notify == 0 { rt.exit(1) }
-	ring := Ring{used=USED, avail=AVAIL, data=DATA, notify=notify}
+	r, ring, available := virtio.prepare_input()
+	// Require Enter, A and Space before enabling a keyboard.
+	if !available || !virtio.has_input_codes(r.config, 1, []u16{28,30,57}) ||
+	   !virtio.enable_input(r, &ring) { rt.exit(1) }
 	batch := protocol.Key_Batch{generation=1}
 	when #config(GENERATION_TEST, false) { final_interval := false }
 	parked: protocol.Stopped
@@ -179,6 +128,12 @@ user_main :: proc "c" () -> ! {
 			when #config(GENERATION_TEST, false) {
 				for key in batch.keys[:n] {
 					if key.code == 88 && key.value == 1 { final_interval = true } // F12
+				}
+			}
+			when #config(KEY_STALL_TEST, false) {
+				// Fault fixture only. Hold the accepted W release indefinitely.
+				if (batch.keys[0] == protocol.Key{17,0}) {
+					for { rt.wait_any([]int{irq}); rt.invoke(abi.SYS_DEVICE_IRQ, irq) }
 				}
 			}
 			if !protocol.encode_keys(m, &batch, n) { rt.exit(1) }

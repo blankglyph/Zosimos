@@ -497,6 +497,7 @@ composite :: proc "contextless" () -> ! {
 					if selection != 0 && selection == keyboard.revision && keyboard.target == 0 {
 						require(change_focus(&keyboard, surfaces[:count], int(i)+1))
 						rc = apply_focus(keyboard.target)
+						when ROUTING_TEST { if rc == 0 { probe_focus_release(&windows, surfaces[:count], &keyboard) } }
 						if rc != 0 {
 							require(change_focus(&keyboard, surfaces[:count], 0))
 							when !ROUTING_TEST { clear_indicators(screen, surfaces[:count], frames[:count]) }

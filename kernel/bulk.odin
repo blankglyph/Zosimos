@@ -15,14 +15,17 @@ when abi.PRESENT_TRACE {
 // while constructing a sender. No graphics types or device mappings.
 when abi.BULK {
 	bulk_store: Object_Store
-	// An exclusive owner grant is suspended until the exact use ends.
-	suspended: [OBJECT_SLOTS]Object_Mapping
-	loans: [OBJECT_SLOTS]struct {
+	// Each object slot owns one handoff. A synchronous call only saves
+	// the writer. An asynchronous loan can outlive both the request and
+	// its owner. Keep these transitions serialized with IPC and teardown.
+	Buffer_Loan :: struct {
+		writer: Object_Mapping,
 		request: ^Request,
 		reader: ^Task,
 		reserve: int,
 		orphan: Space,
 	}
+	loans: [OBJECT_SLOTS]Buffer_Loan
 
 	owned_buffer :: proc "contextless" (s: ^Space) -> ^Memory_Object {
 		for &o in bulk_store.objects { if o.owner == s { return &o } }
@@ -51,7 +54,7 @@ when abi.BULK {
 	freeze_writer :: proc "contextless" (o: ^Memory_Object) -> bool {
 		writer := &o.mappings[0]
 		if writer.space != o.owner || !writer.write { return false }
-		suspended[buffer_slot(o)] = writer^
+		loans[buffer_slot(o)].writer = writer^
 		remove_mapping(o, writer)
 		return true
 	}
@@ -103,37 +106,38 @@ when abi.BULK {
 		}
 		rc := map_object(&bulk_store, o.owner, o.id, &server.space, abi.R)
 		if rc < 0 {
-			if async { end_loan(buffer_slot(o)) } else { restore_buffer(client) }
+			end_loan(buffer_slot(o))
 			return rc
 		}
 		return buffer_address(o)
 	}
 
-	// REPLY, rejection and server exit all pass through wake. An exited
-	// reader has already lost its mappings. Restoring the original owner
-	// needs no allocation or new grant ID, even at identity exhaustion.
+	// A synchronous call can finish without the server ever mapping.
 	restore_buffer :: proc "contextless" (client: ^Task) {
 		o := owned_buffer(&client.space)
 		if o == nil { return }
-		restore_writer(o)
+		slot := buffer_slot(o)
+		if loans[slot].writer.space != nil { end_loan(slot) }
 	}
 
-	restore_writer :: proc "contextless" (o: ^Memory_Object) {
-		saved := &suspended[buffer_slot(o)]
-		if saved.space == nil { return }
-		m := &o.mappings[0]
-		if m.space != nil { remove_mapping(o, m) }
-		for &entry, i in table(o.owner.user_pd)[o.first_pd:][:abi.private_tables(o.pages)] {
-			entry = o.leaves[i]|BRANCH|NX
-		}
-		m^, saved^ = saved^, {}
-	}
-
+	// Rollback, reply and reader exit converge here. Revoke the reader
+	// before restoring write access or reclaiming storage. On one CPU
+	// remove_mapping completes that barrier before returning. Concurrent
+	// entry would require remote invalidation and lifetime revalidation.
 	end_loan :: proc "contextless" (slot: int) {
 		o, loan := &bulk_store.objects[slot], &loans[slot]
+		if o.owner == &loan.orphan {
+			destroy_object(o)
+		} else {
+			m := &o.mappings[0]
+			if m.space != nil { remove_mapping(o, m) }
+			// Restore the saved grant even at identity exhaustion.
+			for &entry, i in table(o.owner.user_pd)[o.first_pd:][:abi.private_tables(o.pages)] {
+				entry = o.leaves[i]|BRANCH|NX
+			}
+			m^ = loan.writer
+		}
 		held_frames -= loan.reserve
-		if o.owner == &loan.orphan { destroy_object(o) }
-		else { restore_writer(o) }
 		loan^ = {}
 	}
 
@@ -149,7 +153,7 @@ when abi.BULK {
 	}
 
 	release_reader :: proc "contextless" (server: ^Task) {
-		for loan, i in loans { if loan.reader == server { end_loan(i) } }
+		for &loan, i in loans { if loan.reader == server { end_loan(i) } }
 	}
 
 	detach_loans :: proc "contextless" (task: ^Task) {
@@ -163,8 +167,7 @@ when abi.BULK {
 			// owner's replacement, while the old pages stay allocated.
 			o.owner = &loan.orphan
 			held_frames -= loan.reserve
-			loan.request, loan.reserve = nil, 0
+			loan.writer, loan.request, loan.reserve = {}, nil, 0
 		} else { loan^ = {} }
-		suspended[slot] = {}
 	}
 }

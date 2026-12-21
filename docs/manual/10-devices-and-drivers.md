@@ -21,9 +21,10 @@ Source: [`kernel/device.odin`](../../kernel/device.odin), [`kernel/display.odin`
 | 5, 6, 7 | 0 | Modern virtio-blk (`1af4:1042`, BAR4), Intel ICH9 AHCI (`8086:2922`, BAR5) or QEMU NVMe (`1b36:0010`, BAR0) | Storage driver grant |
 | 5, 6, 7 | control of that slot's driver | — | Exchange page only, for the filesystem provider of that volume |
 | 8 | 0 | Modern Virtio-GPU (`1af4:1050`, class display) | [Virtio-GPU grant](#104-the-virtio-gpu-grant) |
-| 9 | 0 | Modern virtio-input (`1af4:1052`, class input, 16 KiB BAR4) | Keyboard driver grant, no exchange page |
+| 9 | 0 | Modern virtio-input (`1af4:1052`, class `0900`, 16 KiB BAR4) | Keyboard driver grant, no exchange page |
+| 11 | 0 | Modern virtio-input (`1af4:1052`, class `0902` or `0980`, 16 KiB BAR4) | Pointer driver grant, no exchange page |
 
-**Checks for slots 5–7 and 9.** The register BAR must be a memory BAR (not I/O), 4–64 KiB and a power of two, located above 256 MiB, aligned to its size, and not overlapping any other granted device. The AHCI BAR must be 32-bit. The kernel sizes the BAR by writing all ones and restoring it, with decoding disabled. At least 11 [unreserved frames](../../kernel/device.odin#L62) must be free. A slot can be attached once per boot. If its driver exits, the slot stays quarantined.
+**Checks for slots 5–7, 9 and 11.** The register BAR must be a memory BAR (not I/O), 4–64 KiB and a power of two, located above 256 MiB, aligned to its size, and not overlapping any other granted device. The AHCI BAR must be 32-bit. The kernel sizes the BAR by writing all ones and restoring it, with decoding disabled. At least 11 [unreserved frames](../../kernel/device.odin#L62) must be free. A slot can be attached once per boot. If its driver exits, the slot stays quarantined.
 
 **Driver mapping** at `0x48000000` (see [Memory](04-memory.md#47-special-windows)):
 
@@ -126,7 +127,9 @@ The [keyboard driver](../../user/keyboard/main.odin) owns the Q35 `virtio-keyboa
 - **Events.** It reads completed events in order, reposts their buffers and keeps the first key event (type EV_KEY with value 0 release, 1 press or 2 repeat). Further events stay in the device ring until the consumer reads.
 - **Protocol.** Init uses KEY_READY (21) to check startup. An empty KEY_EVENT (20) request returns a packed 12-byte report containing the generation and Linux key code and value, or WOULD_BLOCK. The [expiry request](../code/abi.md#messages-and-services) sends byte `0x01` for one snapshot of the prefetched key plus completed events, at most 65 keys under one generation. KEY_RESET (22) discards the prefetched event and completed ring entries visible at the boundary, then returns the next generation.
 
-Only the input service holds KEY_EVENT and KEY_RESET. No window receives the device or a raw keyboard grant.
+On the desktop only the input service holds KEY_EVENT and KEY_RESET. No window receives the device or a raw keyboard grant.
+
+The [pointer diagnostic](16-testing.md#virtual-pointer) adds a [second driver](../../user/pointer/main.odin) for a tablet or mouse at `00:0b.0`. Both drivers use the [same queue implementation](../../shared/virtio/input.odin). Each owns a distinct device mapping, DMA buffers and interrupt notification. The keyboard uses vector 51, the paired GPU retains 52 and the pointer uses 53. The pointer checks the advertised axes and primary button, then offers complete reports to an observer with separate read grants for each device.
 
 ## 10.10 Block drivers
 

@@ -162,7 +162,7 @@ The scheduler arms the timer for the earliest required wakeup or remaining quant
 | 0–31 | CPU exceptions |
 | 32 | Scheduler tick: PIT IRQ0 or local APIC timer |
 | 36 | COM1 (IRQ4) through the PIC, unmasked once the console first calls REARM_SERIAL |
-| 48–52 | MSI or MSI-X from storage, keyboard and paired GPU slots (Q35 only) |
+| 48–53 | MSI or MSI-X from storage, keyboard, paired GPU and pointer slots (Q35 only) |
 | 128 | System call (`int 0x80`) |
 
 ## 3.11 The first task

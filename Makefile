@@ -43,7 +43,7 @@ USER_OBJECTS := build/syscall.o build/memcpy.o
 LINK_USER = $(LINK_ELF) -T arch/x86_64/user.ld -o $@ $(@:.elf=.o) $(USER_OBJECTS)
 
 CORE := $(wildcard shared/abi/*.odin shared/image/*.odin)
-SHARED := $(CORE) $(wildcard shared/sha256/*.odin shared/application/*.odin shared/native/*.odin shared/virtio/*.odin shared/protocol/*.odin shared/render/*.odin shared/catalog/*.odin shared/storage/*.odin shared/store/*.odin)
+SHARED := $(CORE) $(wildcard shared/sha256/*.odin shared/application/*.odin shared/native/*.odin shared/virtio/*.odin shared/protocol/*.odin shared/gesture/*.odin shared/render/*.odin shared/catalog/*.odin shared/storage/*.odin shared/store/*.odin)
 PROGRAMS := init console display shell echo filesystem files grid grid-view keyboard appcheck appstage appload
 APPS := $(addprefix build/,$(addsuffix .elf,$(PROGRAMS)))
 
@@ -66,6 +66,7 @@ test: test-store-v2 image build/fault.elf build/probe.elf build/alternate-probe.
 	$(ODIN) test shared/image -collection:os=shared -out:build/image-tests
 	$(ODIN) test shared/catalog -collection:os=shared -out:build/catalog-tests
 	$(ODIN) test shared/protocol -collection:os=shared -out:build/launch-tests
+	$(ODIN) test shared/gesture -collection:os=shared -out:build/gesture-tests
 	$(ODIN) test shared/render -collection:os=shared -out:build/render-tests
 	$(ODIN) test loader -collection:os=shared -out:build/loader-tests
 	$(ODIN) test kernel -collection:os=shared -out:build/kernel-tests
@@ -73,6 +74,7 @@ test: test-store-v2 image build/fault.elf build/probe.elf build/alternate-probe.
 	$(ODIN) test user/files -collection:os=shared -out:build/files-tests
 	$(ODIN) test user/init -collection:os=shared -out:build/init-tests
 	$(ODIN) test user/keyboard -collection:os=shared -out:build/keyboard-tests
+	$(ODIN) test user/pointer -collection:os=shared -out:build/pointer-tests
 	$(ODIN) test user/display -collection:os=shared -out:build/display-tests
 	$(ODIN) test user/compositor -collection:os=shared -out:build/compositor-tests
 	$(ODIN) test shared/shape -collection:os=shared -out:build/shape-tests
@@ -121,8 +123,10 @@ build/quiet-console.elf: $(wildcard user/console/*.odin shared/terminal/*.odin s
 	$(ODIN) build user/console $(ELF) -define:IGNORE_DIAGNOSTICS=true -out:build/quiet-console.o
 	$(LINK_USER)
 
-build/recovery-shell.elf: $(wildcard user/shell/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
-	$(ODIN) build user/shell $(ELF) -define:RECOVERY_TEST=true -out:build/recovery-shell.o
+# Keep the layout and contention probes out of the 4 MiB GPU test bundles.
+build/contention-shell.elf: private SHELL_TEST_FLAGS := -define:CONTENTION_TEST=true
+build/recovery-shell.elf build/contention-shell.elf: $(wildcard user/shell/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+	$(ODIN) build user/shell $(ELF) -define:RECOVERY_TEST=true $(SHELL_TEST_FLAGS) -out:$(@:.elf=.o)
 	$(LINK_USER)
 
 build/alternate-probe.elf: $(wildcard user/probe/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
@@ -370,12 +374,30 @@ profile: image build/block.elf build/blocks.so
 build/blocks.so: tools/blocks.c | build
 	$(CC) -O2 -fPIC -shared $$(pkg-config --cflags glib-2.0) -o $@ $<
 
+.PHONY: test-pointer
+test-pointer: build/BOOTX64.EFI build/kernel.elf build/pointer-init.elf build/keyboard.elf build/pointer.elf build/fault-pointer.elf build/pressure-pointer-init.elf build/stall-keyboard.elf
+	$(ODIN) test user/pointer -collection:os=shared -out:build/pointer-tests
+	python3 tools/test_pointer.py
+
+build/fault-pointer.elf: $(wildcard user/pointer/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+	$(ODIN) build user/pointer $(ELF) -define:POINTER_FAILURE_TEST=true -out:build/fault-pointer.o
+	$(LINK_USER)
+
+build/stall-keyboard.elf: $(wildcard user/keyboard/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+	$(ODIN) build user/keyboard $(ELF) -define:KEY_STALL_TEST=true -out:build/stall-keyboard.o
+	$(LINK_USER)
+
+build/pressure-pointer-init.elf: private POINTER_TEST_FLAGS := -define:POINTER_PRESSURE_TEST=true
+build/pointer-init.elf build/pressure-pointer-init.elf: $(wildcard user/init/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+	$(ODIN) build user/init $(ELF) -define:POINTER_TEST=true $(POINTER_TEST_FLAGS) -out:$(@:.elf=.o)
+	$(LINK_USER)
+
 .PHONY: test-grid test-contention
-CONTENTION := image build/trace-kernel.elf build/recovery-shell.elf build/contention.elf
+CONTENTION := image build/trace-kernel.elf build/contention-shell.elf build/contention.elf
 test-contention: $(CONTENTION)
 	python3 tools/test_contention.py
 
-test-grid: $(CONTENTION) build/fault-editor.elf build/block.elf build/power-test-block.elf build/test-filesystem.elf build/checknote.elf build/stalled-view.elf build/operation-filesystem.elf build/fault-view.elf build/probe.elf build/status-grid.elf build/status-init.elf build/repeat-keyboard.elf \
+test-grid: $(CONTENTION) build/recovery-shell.elf build/fault-editor.elf build/block.elf build/power-test-block.elf build/test-filesystem.elf build/checknote.elf build/stalled-view.elf build/operation-filesystem.elf build/fault-view.elf build/probe.elf build/status-grid.elf build/status-init.elf build/repeat-keyboard.elf \
            build/routing-grid.elf build/routing-init.elf build/release-grid.elf \
            build/service-grid.elf build/focus-grid.elf build/budget-grid.elf build/desktop-grid.elf build/desktop-init.elf build/desktop-shell.elf
 	python3 tools/test_grid.py

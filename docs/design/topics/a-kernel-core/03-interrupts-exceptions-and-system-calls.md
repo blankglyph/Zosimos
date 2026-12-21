@@ -23,7 +23,7 @@ Each lands in a kernel handler through a table of entry points. The handler save
 | 0–31 | CPU exceptions |
 | 32 | Scheduler timer: PIT on PC, local APIC on Q35 |
 | 36 | COM1 through the PIC |
-| 48–52 | MSI or MSI-X from the assignable PCI device slots (Q35) |
+| 48–53 | MSI or MSI-X from the assignable PCI device slots (Q35) |
 | 128 | System call |
 
 **Common path.** Each vector stub pushes an error code and the vector number, then jumps to `trap_entry`. That saves the general registers and the x87/SSE state and calls [`trap`](../../../../kernel/task.odin) ([manual 5.6](../../../manual/05-tasks-scheduling-interrupts.md#56-traps-and-interrupts)):
@@ -44,7 +44,7 @@ flowchart TD
     Q1 -->|"yes: woke from idle"| IDLE["Return the vector<br/>to the idle loop"]
     Q1 -->|"no: user code"| Q2{"Which vector?"}
     Q2 -->|"32: timer"| TM["Check deadlines<br/>and CPU allowance"]
-    Q2 -->|"36, 48–52: device"| DV["Mark the interrupt pending,<br/>acknowledge the controller"]
+    Q2 -->|"36, 48–53: device"| DV["Mark the interrupt pending,<br/>acknowledge the controller"]
     Q2 -->|"128: system call"| SC["Run the call,<br/>put the result in RAX"]
     Q2 -->|"other: exception"| FT["End the task<br/>with a fault record"]
     TM --> DIS["Dispatch the next task"]
@@ -64,7 +64,7 @@ sequenceDiagram
     participant Drv as Driver task
     Drv->>K: WAIT_ANY on its Device_IRQ and its request endpoint
     Note over Drv: blocked
-    Dev->>K: MSI interrupt on vector 48–52
+    Dev->>K: MSI interrupt on vector 48–53
     K->>K: mark pending, acknowledge the APIC
     K-->>Drv: wake: interrupt ready
     Drv->>Dev: read status registers, finish the request

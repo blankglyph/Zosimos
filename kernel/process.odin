@@ -32,8 +32,8 @@ can_terminate :: proc "contextless" (caller: ^Task, cap: Cap) -> int {
 	when abi.BULK {
 		// Prevent forced reclamation in the middle of an accepted loan.
 		// Init supplies no termination grant for these synchronous senders.
-		for m in suspended {
-			if m.space == &cap.target.space { return abi.BUSY }
+		for &loan in loans {
+			if loan.writer.space == &cap.target.space { return abi.BUSY }
 		}
 	}
 	return 0

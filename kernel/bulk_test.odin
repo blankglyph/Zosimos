@@ -11,7 +11,7 @@ when abi.BULK {
 	loan_precedes_publication_to_waiting_reader :: proc(t: ^testing.T) {
 		a, b: Peer
 		owner, reader := request_pair(loan_peers[:], &a, &b)
-		defer { loan_peers, bulk_store, suspended, loans = {}, {}, {}, {} }
+		defer { loan_peers, bulk_store, loans = {}, {}, {} }
 		owner_pd, reader_pd: Table
 		owner.space.user_pd, reader.space.user_pd = u64(uintptr(&owner_pd)), u64(uintptr(&reader_pd))
 		o := &bulk_store.objects[0]
@@ -28,7 +28,7 @@ when abi.BULK {
 		testing.expect_value(t, read_buffer(reader, 1), abi.DENIED)
 		testing.expect_value(t, reply(reader, 0, 0), 0)
 		testing.expect_value(t, submit_buffer(owner, 4), abi.BUSY)
-		testing.expect(t, owner_pd == before && loans[0] == {} && suspended[0] == {})
+		testing.expect(t, owner_pd == before && loans[0] == {})
 		testing.expect_value(t, collect_request(owner, u64(plain), 0), 0)
 
 		// Pause after preparation. The writer is frozen but the reader
@@ -63,13 +63,13 @@ when abi.BULK {
 			old_free, old_held, old_entry := free_count, held_frames, free_list[2]
 			defer {
 				free_count, held_frames, free_list[2] = old_free, old_held, old_entry
-				loan_peers, bulk_store, suspended, loans = {}, {}, {}, {}
+				loan_peers, bulk_store, loans = {}, {}, {}
 			}
 			free_count, held_frames = 2, 0
 			testing.expect_value(t, map_object(&bulk_store, o.owner, 1, o.owner, abi.R|abi.W), 2)
 			before := owner_pd
 			testing.expect_value(t, submit_buffer(owner, 0), abi.DENIED)
-			testing.expect(t, owner_pd == before && loans[0] == {} && suspended[0] == {})
+			testing.expect(t, owner_pd == before && loans[0] == {})
 			h := submit_buffer(owner, 4)
 			testing.expect(t, h > 0 && owner.state == .Ready && owner_pd == {})
 			testing.expect_value(t, submit_buffer(owner, 4), abi.BUSY)
@@ -116,10 +116,80 @@ when abi.BULK {
 	}
 
 	@(test)
+	retiring_reader_cannot_release_replacement_loan :: proc(t: ^testing.T) {
+		for fault in ([2]bool{false, true}) {
+			a, b, replacement, worker: Peer
+			owner, reader := request_pair(loan_peers[:], &a, &b)
+			old_pd, reader_pd, leaves, new_pd, worker_pd: Table
+			old_free, old_entry := free_count, free_list[0]
+			defer {
+				free_count, free_list[0] = old_free, old_entry
+				loan_peers, bulk_store, loans = {}, {}, {}
+			}
+			free_count = 0
+			owner.space.user_pd, reader.space.user_pd = u64(uintptr(&old_pd)), u64(uintptr(&reader_pd))
+			old := &bulk_store.objects[0]
+			old^ = {owner=&owner.space, id=1, pages=1, first_pd=OBJECT_PD, leaves={u64(uintptr(&leaves)),0,0,0}}
+			bulk_store.last_id = 1
+			testing.expect_value(t, map_object(&bulk_store, old.owner, 1, old.owner, abi.R|abi.W), 2)
+			reader.state = .Receiving
+			h := submit_buffer(owner, 4)
+			testing.expect(t, h > 0)
+			testing.expect_value(t, read_buffer(reader, 1), OBJECT_BASE)
+
+			// Follow retire_task ordering. Only the synthetic leaf table
+			// will be freed, and only after the old reader stops using it.
+			detach_loans(owner)
+			detach_objects(&bulk_store, &owner.space)
+			drop_request(owner, abi.slot_of(u64(h)))
+			notify_exit(owner, {kind=.Faulted}, loan_peers[:])
+			testing.expect(t, reader.abandoned && reader_pd != {} && free_count == 0)
+			testing.expect(t, loans[0].request == nil && loans[0].writer == {} && old.owner == &loans[0].orphan)
+			testing.expect_value(t, read_buffer(reader, 1), abi.DENIED)
+
+			// Reuse the task, request address and numeric handle while
+			// the old mapping remains live. Give this owner a new object.
+			owner^ = setup_peer(&replacement)^
+			server := setup_peer(&worker)
+			owner.space.user_pd, server.space.user_pd = u64(uintptr(&new_pd)), u64(uintptr(&worker_pd))
+			owner.caps[4] = Cap{kind=.Endpoint, target=server, op=55}
+			message(owner).op = 55
+			fresh := &bulk_store.objects[1]
+			fresh^ = {owner=&owner.space, id=4, pages=1, first_pd=OBJECT_PD+OBJECT_TABLES, leaves={0x1000,0,0,0}}
+			bulk_store.last_id = 4
+			testing.expect_value(t, map_object(&bulk_store, fresh.owner, 4, fresh.owner, abi.R|abi.W), 5)
+			before := new_pd
+			server.state = .Receiving
+			testing.expect_value(t, submit_buffer(owner, 4), h)
+			testing.expect_value(t, read_buffer(server, 1), OBJECT_BASE+OBJECT_BYTES)
+			mask := u64(1)<<uint(abi.slot_of(u64(h)))
+			testing.expect_value(t, wait_any(owner, mask, abi.FOREVER), 0)
+			if fault {
+				detach_loans(reader)
+				detach_objects(&bulk_store, &reader.space)
+				notify_exit(reader, {kind=.Faulted}, loan_peers[:])
+			} else {
+				testing.expect_value(t, reply(reader, 0, 0), abi.ABANDONED)
+				testing.expect_value(t, reply(reader, 0, 0), abi.INVALID)
+			}
+			check_events(owner)
+			testing.expect(t, owner.state == .Watching && reader_pd == {} && free_count == 1)
+			testing.expect(t, loans[0] == {} && old.owner == nil && new_pd == {} && worker_pd != {})
+			testing.expect_value(t, reply(server, 42, 0), 0)
+			check_events(owner)
+			testing.expect(t, owner.state == .Ready && wait_result(owner).ready == mask)
+			testing.expect(t, new_pd == before && worker_pd == {} && loans[1] == {} && free_count == 1)
+			testing.expect_value(t, collect_request(owner, u64(h), 1), 0)
+			testing.expect(t, request_result(owner)^ == abi.Request_Result{.Replied, 42})
+			testing.expect_value(t, collect_request(owner, u64(h), 0), abi.DENIED)
+		}
+	}
+
+	@(test)
 	buffer_loan_ends_on_reply_or_reader_loss :: proc(t: ^testing.T) {
 		// Supply synthetic directories. The test only installs and
 		// withdraws their entries, it never accesses the leaf frames.
-		defer { bulk_store, suspended = {}, {} }
+		defer { bulk_store, loans = {}, {} }
 		owner_pd, reader_pd: Table
 		owner, reader := &loan_peers[0], &loan_peers[1]
 		defer { loan_peers = {} }
@@ -157,6 +227,6 @@ when abi.BULK {
 		owner.state, owner.peer = .Calling, reader
 		bulk_store.last_id = max(int)
 		testing.expect_value(t, read_buffer(reader, 513), abi.NO_SPACE)
-		testing.expect(t, owner_pd == before && reader_pd == {} && suspended[0].space == nil)
+		testing.expect(t, owner_pd == before && reader_pd == {} && loans[0] == {})
 	}
 }

@@ -3,6 +3,10 @@ package keyboard
 
 import "core:testing"
 import "os:protocol"
+import "os:virtio"
+
+Event :: virtio.Input_Event
+put :: virtio.put
 
 // Feed the same volatile accesses used for DMA from a host-backed ring.
 Fixture :: struct {

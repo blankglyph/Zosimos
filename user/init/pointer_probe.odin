@@ -1,0 +1,51 @@
+package init
+
+import "os:abi"
+import rt "os:native"
+import "os:protocol"
+
+when #config(POINTER_TEST, false) {
+	// The observer, never a driver, receives COM1 and the two read grants.
+	configure_pointer_probe :: proc "contextless" (start: ^abi.Startup, child, pointer: int) -> int {
+		// Even a live device control must not create a storage exchange alias.
+		if rt.invoke(abi.SYS_ATTACH, child, abi.KEYBOARD_SLOT, grid.keyboard) != abi.DENIED { rt.exit(1) }
+		if pointer > 0 && rt.invoke(abi.SYS_ATTACH, child, abi.POINTER_SLOT, pointer) != abi.DENIED { rt.exit(1) }
+		slot := protocol.add_grant(start, protocol.SERIAL)
+		if rc := rt.invoke(abi.SYS_GRANT, child, slot, abi.PORT, 0); rc != 0 { return rc }
+		keys := []Grid_Grant{{protocol.KEYBOARD, grid.keyboard, protocol.KEY_EVENT}}
+		if rc := grant_grid(start, child, keys); rc != 0 { return rc }
+		if pointer <= 0 { return 0 }
+		rc := grant_grid(start, child, []Grid_Grant{
+			{protocol.POINTER, pointer, protocol.POINTER_READ},
+			{"late", pointer, protocol.POINTER_LATE},
+		})
+		// An optional driver may exit during its capability check.
+		// A grant already issued then reports closure to the observer.
+		if rc == abi.INVALID { return 0 }
+		return rc
+	}
+
+	exercise_pointer :: proc "contextless" () -> ! {
+		grid.keyboard = start_keyboard({})
+		if grid.keyboard <= 0 { rt.exit(1) }
+		// Reserve the observer before admitting the optional device.
+		reserve_window("grid", .Input_Probe, 0, INPUT_KEY)
+		when #config(POINTER_PRESSURE_TEST, false) {
+			// Occupy all ordinary factory capacity. The observer still
+			// owns its reserved task slot, handle and image frames.
+			for {
+				h := rt.invoke(abi.SYS_CREATE, abi.FACTORY)
+				if h == abi.NO_SPACE { break }
+				if h <= 0 { rt.exit(1) }
+			}
+		}
+		pointer := launch_role("pointer", "pointer", .Pointer)
+		when #config(POINTER_PRESSURE_TEST, false) {
+			if pointer != abi.NO_SPACE { rt.exit(1) }
+		}
+		// A failed optional launch leaves the reserved keyboard path intact.
+		observer := launch_role("grid", "input", .Input_Probe, INPUT_KEY, pointer)
+		if observer > 0 { rt.wait(rt.invoke(abi.SYS_MAKE_WAIT, observer)) }
+		rt.exit(1)
+	}
+}
