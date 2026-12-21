@@ -127,6 +127,9 @@ wake :: proc "contextless" (task: ^Task, result: int) {
 	when abi.BULK {
 		if task.state == .Calling && task.frame.rcx == abi.CALL_BUFFER { restore_buffer(task) }
 	}
+	when TRACE_SCHEDULER {
+		if task.state == .Calling { trace_call_ready(task) }
+	}
 	task.frame.rax = u64(result)
 	task.state = .Ready
 	task.peer = nil
@@ -328,7 +331,12 @@ finish :: proc "contextless" (task: ^Task, completion: abi.Completion) -> ! {
 // released without switching away from the caller's address space.
 retire_task :: proc "contextless" (task: ^Task, completion: abi.Completion) {
 	when TRACE_SCHEDULER {
-		for &peer, i in tasks { if &peer == task { trace_expected[i] = {}; break } }
+		for &peer, i in tasks {
+			if &peer == task {
+				trace_expected[i], trace_request[i], trace_pending[i] = {}, {}, nil
+				break
+			}
+		}
 	}
 	detach(task)
 	when abi.BULK { detach_loans(task) }

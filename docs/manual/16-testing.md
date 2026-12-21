@@ -33,7 +33,7 @@ Run the suites one after another from the repository root. They share `build/` a
 | `make measure-host-gl` | [Compare GTK and SDL with host OpenGL](#comparing-host-opengl) | Linux X11, GTK 3, SDL2, host GL, Q35, one CPU |
 | `make test-virtio-grid` | Kernel loan tests and **9** [paired grid scenarios](../../tools/virtio_grid.py) with delayed staging and commit, device timeouts, reset, detach, desktop retry, focus, concurrent scrolling and typing, renderer stalls, editing and session recovery | QEMU Q35, one CPU |
 | `make test-terminal-session` | Detachable session and view | QEMU Q35 |
-| `make test-grid` | **71** graphical scenarios without a serial port, driven by QMP key events | QEMU Q35 |
+| `make test-grid` | **72** graphical scenarios without a serial port, driven by QMP key events | QEMU Q35 |
 | `make test-lifecycle` | **24** [guest scenarios](../../tools/test_lifecycle.py) covering stalled peers, partial allocation, service and input recovery, exhausted resources and installed application faults | QEMU Q35 |
 | `make test-local-app` | [Package checks](../../tools/test_application.py) and 53 guest scenarios including [metadata recovery](../../tools/test_storage.py) | Host, then QEMU Q35 |
 | `make test-terminal-shaping` | Optional HarfBuzz view | QEMU Q35 |
@@ -42,7 +42,7 @@ A failing scenario raises an error with the tail of the transcript and makes the
 
 The [acceptance harness](../../tools/test_mvp.py) checks the kit inventory, guide and launcher, scans both images for debug data and local paths, and compares every sector of the initial volume with a freshly provisioned copy containing only the example. It types through the Virtio keyboard and compares the rendered terminal cells and focus indicators. Each run keeps the same QEMU process and disk through guest reboot. QMP reports the reasons for reset and shutdown. After exit the harness checks the unchanged boot image, verifies the data volume and compares the saved bytes and installed build digest.
 
-The [release checks](18-roadmap-and-limits.md#185-acceptance-test) require `make -B test`, `make test-q35`, `make test-storage`, `make test-display`, `make test-terminal-session` and `make test-grid` to pass in sequence. The targets cover 312 host tests, offline storage checks and 133 guest scenarios. Run `make test-local-app` separately for the M6 package checks and `make test-lifecycle` for the M7 failures. Run `make test-terminal-shaping` for the optional HarfBuzz case.
+The [release checks](18-roadmap-and-limits.md#185-acceptance-test) require `make -B test`, `make test-q35`, `make test-storage`, `make test-display`, `make test-terminal-session` and `make test-grid` to pass in sequence. The targets cover 312 host tests, offline storage checks and 134 guest scenarios. Run `make test-local-app` separately for the M6 package checks and `make test-lifecycle` for the M7 failures. Run `make test-terminal-shaping` for the optional HarfBuzz case.
 
 ## 16.2 Host tests
 
@@ -180,7 +180,13 @@ The [verified read scenarios](../../tools/test_grid.py#L2931) inject faults in t
 
 The [`grid-routing` scenario](../../tools/test_grid.py#L2892) checks both full-size windows after edits and Ctrl+] switches. On each switch the desktop tries to open a third window and requires `NO_SPACE`. It holds each key in the service until the other process has tried to read it with the current generation. The host checks the text and event count in both windows, including the unchanged draft.
 
-The [contention scenario](../../tools/test_contention.py) runs last. Use `make test-contention` to run it alone. With COM1 removed, QMP supplies the key events, checks the screen and reads the fixed test buffer from the diagnostic kernel while the VM is stopped. `nm -S` locates the buffer. The test keeps `build/schedule-*.bin` and prints timing summaries. It compares the same focus changes when idle and with two busy workers. The 60-second limit for each loaded pixel comparison is a test timeout.
+The two [contention scenarios](../../tools/test_contention.py) run last. Use `make test-contention` to run them separately from the rest of the grid tests. With COM1 removed, QMP supplies the key events, checks the screen and reads the fixed test buffer from the diagnostic kernel while the VM is stopped. `nm -S` locates the buffer. The test keeps `build/schedule-*.bin` and prints timing summaries. It compares the same focus changes when idle and with two busy workers. The 60-second limit for each loaded pixel comparison is a test timeout.
+
+The contention guest exposes one Q35 CPU. Each [worker](../../user/contention/main.odin) finishes a batch of computation before polling its stop signal. The diagnostic counts successful zero-time relative polls separately from absolute deadline checks. Both workers must finish batches during each loaded interval, including focus loss and return. The trace records time from the shared start deadline to the first batch and the longest gap between successive batches through the final stop poll. Gaps include computation and time spent off CPU. A worker that never finishes another batch fails the progress or completion check.
+
+For keyboard repeat deadlines the harness reports sample count, median, nearest-rank p95 and maximum delay to observation, from observation to dispatch, and across both stages. For synchronous scene calls it separates time blocked waiting for the call to finish from time ready to resume. These totals are recorded on resumption. QMP pixel checks include host input injection and screenshot polling. TCG verifies behavior only.
+
+In the second boot a [test provider](../../user/contention/main.odin) lets the [shell](../../user/shell/recovery.odin) withdraw a queued request, then accepts a second request and withholds its reply. Two workers compute while the other terminal launches `echo` and returns to its prompt. The shell dismisses the wait, shows the uncertain outcome, then releases the provider only after the host checks the screen. The provider must observe rejection of its late reply. Run `make test-contention LONG_STALL=1` to add a 30-second hold and a separate worker progress check before the independent command. The fixture performs no storage writes.
 
 ### Persistent paired display
 

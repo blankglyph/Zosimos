@@ -10,7 +10,8 @@ when TRACE_SCHEDULER {
 	Trace_Task :: struct {
 		label: abi.Task_Label,
 		user_ns, call_ns, denied_ns, denials, quanta, rotations, call_exhaustions, parked_exhaustions: int,
-		requests, request_wait_ns: int,
+		requests, request_wait_ns, request_ready_ns: int,
+		polls, first_poll_ns, last_poll_ns, max_poll_gap_ns: int,
 	}
 	Trace_Wait :: struct {
 		slot, due, observed, dispatched: int,
@@ -25,8 +26,29 @@ when TRACE_SCHEDULER {
 	trace_idle: bool
 	trace_batch: int
 	trace_pending: [len(tasks)]^Trace_Wait
-	trace_request: [len(tasks)]int
+	trace_request: [len(tasks)]struct { parked, ready: int }
 	trace_expected: [len(tasks)]Budget
+
+	// Relative polls mark completed work in the two computation loops.
+	// Reuse the timestamp sampled for WAIT_ANY, without another clock read.
+	trace_poll :: proc "contextless" (now: int) {
+		u := &schedule_log.usage[current]
+		if u.polls == 0 {
+			u.first_poll_ns = now
+		} else {
+			u.max_poll_gap_ns = max(u.max_poll_gap_ns, now-u.last_poll_ns)
+		}
+		u.last_poll_ns = now
+		u.polls += 1
+	}
+
+	trace_call_ready :: proc "contextless" (task: ^Task) {
+		for &peer, slot in tasks {
+			if task != &peer { continue }
+			trace_request[slot].ready = monotonic_ns()
+			return
+		}
+	}
 
 	trace_irq :: proc "contextless" (vector: u64) {
 		if vector == 32 {
@@ -56,7 +78,7 @@ when TRACE_SCHEDULER {
 		}
 		if tasks[current].state == .Calling {
 			u.requests += 1
-			trace_request[current] = end
+			trace_request[current] = {parked=end}
 		}
 		if denied {
 			u.denials += 1
@@ -97,9 +119,11 @@ when TRACE_SCHEDULER {
 		if tasks[slot].budget != b^ { panic_kernel("changed allowance") }
 		u := &schedule_log.usage[slot]
 		if u.label[0] == 0 { u.label = tasks[slot].label }
-		if start := trace_request[slot]; start != 0 {
-			u.request_wait_ns += now-start
-			trace_request[slot] = 0
+		if call := trace_request[slot]; call.parked != 0 {
+			if call.ready < call.parked || call.ready > now { panic_kernel("invalid call timing") }
+			u.request_wait_ns += call.ready-call.parked
+			u.request_ready_ns += now-call.ready
+			trace_request[slot] = {}
 		}
 		for trace_batch < schedule_log.count {
 			schedule_log.waits[trace_batch].next = slot

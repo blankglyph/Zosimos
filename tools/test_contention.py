@@ -1,6 +1,7 @@
 """Measure the real single-CPU Q35 scheduler without a guest tracing API."""
 from collections import namedtuple
 from statistics import median
+import os
 import struct
 import subprocess
 import time
@@ -8,16 +9,17 @@ import time
 from bundle import BUILD, make_image
 from test import boot
 from test_display import configure_q35, monitor
-from test_grid import DEVICES, Grid, PROMPT, repeat_samples
+from test_grid import BANNER, DEVICES, Grid, PROMPT, repeat_samples
 
 KERNEL = "trace-kernel.elf"
 CLIENTS = ("cpu-a", "cpu-b", "pair-a", "pair-b", "later-a", "later-b", "later-c")
 # Mirror the fixed records in kernel/schedule_trace.odin.
 Counts = namedtuple("Counts", "count timers writes devices idle_devices idle_timers scans scan_ns near_timer near_device")
-Usage = namedtuple("Usage", "label user calls denied_ns denials turns rotations sys_exhaust parked requests waiting")
+Usage = namedtuple("Usage", "label user calls denied_ns denials turns rotations sys_exhaust parked "
+                            "requests blocked ready polls first_poll last_poll max_gap")
 Wait = namedtuple("Wait", "slot due observed dispatched running quantum remaining used early next")
 HEADER = struct.Struct("<10q")
-TASK = struct.Struct("<32s10q")
+TASK = struct.Struct("<32s15q")
 WAIT = struct.Struct("<10q")
 
 
@@ -45,20 +47,52 @@ def capture_trace(execute, step):
     return Sample(path.read_bytes())
 
 
-def compare(label, before, after):
+def compare(label, before, after, *, loaded=True):
     c = Counts(*(b-a for a, b in zip(before.counts, after.counts)))
-    usage = {}
-    for name, older, newer in zip(after.names, before.tasks, after.tasks):
-        if name:
-            usage[name] = Usage(name, *(b-a for a, b in zip(older[1:], newer[1:])))
-    workers = [usage[k] for k in CLIENTS[:2] if k in usage]
-    scene = usage["scene"]
+
+    def delta(name):
+        if after.names.count(name) != 1 or before.names.count(name) != 1:
+            raise AssertionError(f"expected one {name} throughout {label}")
+        slot = after.names.index(name)
+        if before.names[slot] != name:
+            raise AssertionError(f"{name} changed slots during {label}")
+        older, newer = before.tasks[slot], after.tasks[slot]
+        # Timestamps and the high-water mark are absolute across phases.
+        return Usage(name, *(b-a for a, b in zip(older[1:-3], newer[1:-3])), *newer[-3:])
+
+    workers = []
+    if loaded:
+        # Each busy loop polls once after its computation. The mixed worker's
+        # additional absolute wait does not count as a completed batch.
+        for name in CLIENTS[:2]:
+            worker = delta(name)
+            if min(worker.turns, worker.user, worker.polls) <= 0:
+                raise AssertionError(f"{name} missing or stalled during {label}: {worker}")
+            workers.append(worker)
+    scene = delta("scene")
     print(f"{label}: timer IRQs={c.timers} writes={c.writes} devices={c.devices} "
           f"scans={c.scans} scan ms={c.scan_ns/1e6:.2f} worker turns={[u.turns for u in workers]} "
-          f"scene calls={scene.requests} waiting ms={scene.waiting/1e6:.2f}", flush=True)
-    if workers and any(u.turns <= 0 or u.user <= 0 for u in workers):
-        raise AssertionError(f"worker stalled during {label}")
+          f"batches={[u.polls for u in workers]} scene calls={scene.requests} "
+          f"blocked ms={scene.blocked/1e6:.2f} ready after call ms={scene.ready/1e6:.2f}", flush=True)
     return c
+
+
+def check_gaps(sample):
+    for name in CLIENTS[:2]:
+        slot = sample.names.index(name)
+        u = sample.tasks[slot]
+        start, = [w.due for w in sample.waits if w.slot == slot]
+        span = u.last_poll - u.first_poll
+        if not (start <= u.first_poll and 0 < u.max_gap <= span <= u.max_gap * (u.polls - 1)):
+            raise AssertionError(f"invalid batch timing for {name}: {u}")
+        print(f"{name}: {u.polls} batches, start to first ms={(u.first_poll-start)/1e6:.3f}, "
+              f"longest interval ms={u.max_gap/1e6:.3f}")
+
+
+def timing(values):
+    ordered = sorted(values)
+    # Nearest-rank p95. Always report the maximum and sample count too.
+    return f"{median(ordered):.3f}/{ordered[(95*len(ordered)-1)//100]:.3f}/{ordered[-1]:.3f}"
 
 
 def check_dispatch(end, edits):
@@ -119,16 +153,61 @@ def check_dispatch(end, edits):
             raise AssertionError(f"no samples for {label}")
         expiry = [(w.observed-w.due)/1e6 for w in group]
         dispatch = [(w.dispatched-w.observed)/1e6 for w in group]
-        print(f"{label} n={len(group)}: median/max ms to observation {median(expiry):.3f}/{max(expiry):.3f}, "
-              f"then to dispatch {median(dispatch):.3f}/{max(dispatch):.3f}")
+        total = [(w.dispatched-w.due)/1e6 for w in group]
+        print(f"{label} n={len(group)}: median/p95/max ms to observation {timing(expiry)}, "
+              f"then to dispatch {timing(dispatch)}, total {timing(total)}")
+
+
+def check_stall(image):
+    # A separate boot keeps the original repeat workload and timing intact.
+    with monitor() as (flags, execute), boot("contention-stall", image, DEVICES + flags):
+        grid = Grid(execute, "contention-stall")
+        grid.type("test-grid-pause\n")
+        left = [BANNER, PROMPT + "test-grid-pause", "Reply paused. X dismisses wait.", ""]
+        right = [BANNER, PROMPT]
+        grid.lines = left
+        grid.verify("accepted")
+        time.sleep(0.5)  # Let both workers pass the common start deadline.
+        before = capture_trace(execute, "paused")
+        if os.environ.get("LONG_STALL") == "1":
+            time.sleep(30)
+            held = capture_trace(execute, "held")
+            compare("30 s without reply", before, held)
+            before = held
+        grid.key("ctrl", "ret")
+        grid.verify_pair("other", 1, left, right)
+        began = time.monotonic()
+        grid.type("echo ready\n")
+        right[-1] += "echo ready"
+        right.extend(["ready", PROMPT])
+        grid.verify_pair("independent", 1, left, right)
+        print(f"paused service: command to expected pixels {time.monotonic()-began:.3f} s", flush=True)
+        grid.key("ctrl", "bracket_right")
+        grid.verify_pair("return", 0, left, right)
+        began = time.monotonic()
+        grid.key("x")
+        left[-1] = "Outcome unknown. R releases service."
+        left.append("")
+        grid.verify_pair("dismissed", 0, left, right)
+        print(f"paused service: dismissal to expected pixels {time.monotonic()-began:.3f} s", flush=True)
+        dismissed = capture_trace(execute, "dismissed")
+        if "echo" in before.names or "echo" not in dismissed.names:
+            raise AssertionError("missing independent echo process during the stall")
+        compare("paused service", before, dismissed)
+        grid.key("r")
+        left[-1] = "Late reply discarded."
+        left.append(PROMPT)
+        grid.verify_pair("released", 0, left, right)
+        check_gaps(capture_trace(execute, "released"))
 
 
 def check():
-    configure_q35(serial="none")
+    configure_q35(serial="none", cpus=1)
     image = BUILD / "contention.img"
     programs = {p: p for p in ("init", "console", "display", "grid", "grid-view", "keyboard",
                                "filesystem", "files", "echo")}
     programs.update({name: "contention" for name in CLIENTS})
+    programs["paused"] = "contention"
     make_image(image, dict(programs, shell="recovery-shell"), kernel=KERNEL)
     with monitor() as (flags, execute), boot("contention", image, DEVICES + flags):
         grid = Grid(execute, "contention")
@@ -192,7 +271,7 @@ def check():
             raise AssertionError(f"lost progress, release or focus cancellation: {rows}")
         if start.counts != quiet.counts:
             raise AssertionError("unexpected timer activity during quiet wait")
-        compare("idle focus pair", quiet, baseline)
+        compare("idle focus pair", quiet, baseline, loaded=False)
         load = compare("load", ready, busy)
         events = compare("load + keys", busy, traffic)
         compare("held keys", traffic, edits)
@@ -202,9 +281,11 @@ def check():
                 and end.counts.idle_timers and end.counts.devices > end.counts.idle_devices):
             raise AssertionError("timer and device traffic missing")
         check_dispatch(end, edits)
+        check_gaps(end)
         grid.lines[3:7] = [" ".join(map(str, row)) for row in rows]
         grid.verify("rows")
         grid.submit("after", "echo ok", "ok")
+    check_stall(image)
 
 
 if __name__ == "__main__":

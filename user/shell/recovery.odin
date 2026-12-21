@@ -73,34 +73,80 @@ when #config(RECOVERY_TEST, false) {
 		}
 	}
 
-	measure_contention :: proc "contextless" () {
-		print("idle then busy\r\n")
-		// Collect all four rows before painting any of them under load.
-		samples: [4][6]int
-		samples[0] = measure_hold('a')
+	load_clients := [?]string{"cpu-a", "cpu-b", "pair-a", "pair-b", "later-a", "later-b", "later-c"}
+
+	start_load :: proc "contextless" (children: []int) -> int {
 		gate := rt.mint_endpoint(1)
 		if gate <= 0 { rt.exit(1) }
-		names := [?]string{"cpu-a", "cpu-b", "pair-a", "pair-b", "later-a", "later-b", "later-c"}
-		children: [len(names)]int
-		for name, i in names {
-			children[i] = rt.launch_on(launcher, []rt.Grant{{"gate", gate}}, name)
+		for _, i in children {
+			children[i] = rt.launch_on(launcher, []rt.Grant{{"gate", gate}}, load_clients[i])
 			if children[i] <= 0 { rt.exit(1) }
 		}
 		epoch := rt.monotonic_ns()+250_000_000
-		for _ in names {
+		for _ in children {
 			if rt.receive().op != 1 { rt.exit(1) }
 			rt.reply(epoch)
 		}
-		samples[1] = measure_hold('a')
-		samples[2] = measure_hold(8)
-		samples[3] = measure_hold(8) // Held across focus loss and restoration.
+		return gate
+	}
+
+	stop_load :: proc "contextless" (gate: int, children: []int) {
 		if rt.set_ready(1, true) != 0 { rt.exit(1) }
 		for child in children {
 			result, rc := rt.wait(child)
 			if rc != 0 || result.kind != .Exited || result.exit_code != 0 { rt.exit(1) }
 		}
 		if rt.set_ready(1, false) != 0 || rt.close(gate) != 0 { rt.exit(1) }
+	}
+
+	measure_contention :: proc "contextless" () {
+		print("idle then busy\r\n")
+		// Collect all four rows before painting any of them under load.
+		samples: [4][6]int
+		samples[0] = measure_hold('a')
+		children: [len(load_clients)]int
+		gate := start_load(children[:])
+		samples[1] = measure_hold('a')
+		samples[2] = measure_hold(8)
+		samples[3] = measure_hold(8) // Held across focus loss and restoration.
+		stop_load(gate, children[:])
 		for sample in samples { print_hold(sample) }
+	}
+
+	// Synthetic service, no storage writes. Hold the provider at explicit
+	// protocol boundaries so cancellation never depends on a timed race.
+	measure_stall :: proc "contextless" () {
+		children: [3]int
+		gate := start_load(children[:2])
+		children[2] = rt.launch_on(launcher, []rt.Grant{{"gate", gate}}, "paused")
+		if children[2] <= 0 { rt.exit(1) }
+		m, count := rt.receive_offers()
+		if m.op != 1 || count != 1 { rt.exit(1) }
+		service := rt.accept_endpoint(2, abi.REPLY_VALUE)
+		if service <= 0 { rt.exit(1) }
+		m^ = {op=2, length=1}
+		m.bytes[0] = 1
+		queued := rt.submit(service, abi.REPLY_VALUE)
+		if queued <= 0 { rt.exit(1) }
+		rejected, rc := rt.collect(queued, true)
+		if rc != 0 || rejected != (abi.Request_Result{.Rejected, abi.CANCELLED}) { rt.exit(1) }
+		rt.reply(0)
+
+		m^ = {op=2, length=1}
+		m.bytes[0] = 2
+		request := rt.submit(service, abi.REPLY_VALUE)
+		if request <= 0 || !rt.ready(rt.wait_any([]int{service, request}), service) { rt.exit(1) }
+		print("Reply paused. X dismisses wait.\r\n")
+		key, status := rt.read_byte(keyboard)
+		if status != 0 || key != 'x' { rt.exit(1) }
+		result, cancelled := rt.collect(request, true)
+		if cancelled != 0 || result != (abi.Request_Result{.Unknown, abi.CANCELLED}) { rt.exit(1) }
+		print("Outcome unknown. R releases service.\r\n")
+		key, status = rt.read_byte(keyboard)
+		if status != 0 || key != 'r' { rt.exit(1) }
+		stop_load(gate, children[:])
+		if rt.close(service) != 0 { rt.exit(1) }
+		print("Late reply discarded.\r\n")
 	}
 
 	stall_reader :: proc "contextless" (draft: bool) {

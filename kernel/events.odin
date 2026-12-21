@@ -193,6 +193,9 @@ wait_any :: proc "contextless" (task: ^Task, mask: u64, time: int, releases: u64
 	if rc != 0 { return rc }
 	if due >= 0 && now >= due { result.flags = abi.WAIT_EXPIRED }
 	if result != (abi.Wait_Result{}) || !absolute && time == 0 {
+		when TRACE_SCHEDULER {
+			if !absolute && time == 0 { trace_poll(now) }
+		}
 		wait_result(task)^ = result
 		return 0
 	}

@@ -7,6 +7,20 @@ import rt "os:native"
 
 MS :: 1_000_000
 
+// The caller can cancel a queued request while we are still offering the
+// endpoint. Accept only the second request and withhold its reply until
+// the host has checked dismissal and signalled the shell to release us.
+stall_provider :: proc "contextless" (gate: int) -> ! {
+	service := rt.mint_endpoint(2)
+	if service <= 0 || rt.request(gate, 1, "", service) != 0 { rt.exit(1) }
+	m := rt.receive()
+	if m.op != 2 || m.length != 1 || m.bytes[0] != 2 { rt.exit(1) }
+	if rt.set_ready(2, true) != 0 { rt.exit(1) }
+	state := rt.wait_any([]int{gate})
+	if !rt.ready(state, gate) || rt.try_reply(0) != abi.ABANDONED { rt.exit(1) }
+	rt.exit(0)
+}
+
 busy :: proc "contextless" (gate: int, mixed: bool) -> ! {
 	start := rt.invoke(abi.SYS_STATS)
 	value: u64 = 1
@@ -19,6 +33,7 @@ busy :: proc "contextless" (gate: int, mixed: bool) -> ! {
 			immediate, rc := rt.wait_until([]int{gate}, 0)
 			if rc != 0 || !immediate.expired { rt.exit(1) }
 		}
+		// The trace harness counts this one relative poll per finished batch.
 		state := rt.wait_any([]int{gate}, 0)
 		if state < 0 { rt.exit(1) }
 		if rt.ready(state, gate) { break }
@@ -30,6 +45,7 @@ busy :: proc "contextless" (gate: int, mixed: bool) -> ! {
 @(export)
 user_main :: proc "c" () -> ! {
 	gate := rt.handle("gate")
+	if rt.program() == "paused" { stall_provider(gate) }
 	epoch := rt.request(gate, 1, "")
 	if epoch <= rt.monotonic_ns() { rt.exit(1) }
 	period := 20*MS

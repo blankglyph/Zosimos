@@ -56,14 +56,23 @@ when abi.BULK {
 		return true
 	}
 
-	submit_buffer :: proc "contextless" (client: ^Task, endpoint: u64) -> int {
+	// Bind only an idle request slot. Submit can wake a waiting reader
+	// immediately. Keep preparation, publication and rollback serialized
+	// with cancellation and exit (currently one CPU with interrupts masked).
+	begin_loan :: proc "contextless" (client: ^Task) -> int {
 		o := owned_buffer(&client.space)
 		if o == nil { return abi.DENIED }
-		if !freeze_writer(o) { return abi.BUSY }
-		// No dispatch between submission and recording the exact request.
+		if request_busy(&client.request) || !freeze_writer(o) { return abi.BUSY }
+		slot := buffer_slot(o)
+		loans[slot].request = &client.request
+		return slot
+	}
+
+	submit_buffer :: proc "contextless" (client: ^Task, endpoint: u64) -> int {
+		slot := begin_loan(client)
+		if slot < 0 { return slot }
 		h := submit(client, endpoint, abi.REPLY_VALUE, 0)
-		if h < 0 { restore_buffer(client); return h }
-		loans[buffer_slot(o)].request = &client.request
+		if h < 0 { end_loan(slot) }
 		return h
 	}
 

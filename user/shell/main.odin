@@ -98,6 +98,7 @@ run :: proc "contextless" (text: []u8) {
 			switch words[0] {
 			case "test-grid-repeat": measure_repeat(); return
 			case "test-grid-load": measure_contention(); return
+			case "test-grid-pause": measure_stall(); return
 			case "test-grid-scroll": scroll_grid(); return
 			case "test-grid-full": fill_slots(); return
 			case "test-grid-hold": hold_waits(false); return

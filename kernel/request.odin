@@ -12,9 +12,13 @@ Request :: struct {
 	result: abi.Request_Result,
 }
 
+request_busy :: proc "contextless" (r: ^Request) -> bool {
+	return r.peer != nil || r.result.kind != .None
+}
+
 submit :: proc "contextless" (client: ^Task, endpoint, expected, guard: u64) -> int {
 	r := &client.request
-	if r.peer != nil || r.result.kind != .None { return abi.BUSY }
+	if request_busy(r) { return abi.BUSY }
 	source := resolve(client, endpoint)
 	if rc := check_endpoint(source); rc != 0 { return rc }
 	if guard != 0 {

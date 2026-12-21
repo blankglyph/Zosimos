@@ -8,6 +8,46 @@ when abi.BULK {
 	loan_peers: [2]Task
 
 	@(test)
+	loan_precedes_publication_to_waiting_reader :: proc(t: ^testing.T) {
+		a, b: Peer
+		owner, reader := request_pair(loan_peers[:], &a, &b)
+		defer { loan_peers, bulk_store, suspended, loans = {}, {}, {}, {} }
+		owner_pd, reader_pd: Table
+		owner.space.user_pd, reader.space.user_pd = u64(uintptr(&owner_pd)), u64(uintptr(&reader_pd))
+		o := &bulk_store.objects[0]
+		o^ = {owner=&owner.space, id=1, pages=1, first_pd=OBJECT_PD, leaves={0x1000,0,0,0}}
+		bulk_store.last_id = 1
+		testing.expect_value(t, map_object(&bulk_store, o.owner, 1, o.owner, abi.R|abi.W), 2)
+		before := owner_pd
+
+		// A busy slot must never turn an ordinary request into a loan.
+		reader.state = .Receiving
+		plain := submit(owner, 4, abi.REPLY_VALUE, 0)
+		testing.expect(t, plain > 0 && reader.caller == owner)
+		testing.expect_value(t, submit_buffer(owner, 4), abi.BUSY)
+		testing.expect_value(t, read_buffer(reader, 1), abi.DENIED)
+		testing.expect_value(t, reply(reader, 0, 0), 0)
+		testing.expect_value(t, submit_buffer(owner, 4), abi.BUSY)
+		testing.expect(t, owner_pd == before && loans[0] == {} && suspended[0] == {})
+		testing.expect_value(t, collect_request(owner, u64(plain), 0), 0)
+
+		// Pause after preparation. The writer is frozen but the reader
+		// cannot discover or map the request until submission.
+		reader.state = .Receiving
+		testing.expect_value(t, begin_loan(owner), 0)
+		testing.expect(t, loans[0].request == &owner.request && owner_pd == {})
+		testing.expect(t, reader.caller == nil && pending_client(reader, loan_peers[:]) == nil)
+		testing.expect_value(t, read_buffer(reader, 1), abi.DENIED)
+		h := submit(owner, 4, abi.REPLY_VALUE, 0)
+		testing.expect(t, h > 0 && reader.caller == owner && reader.state == .Ready)
+		testing.expect_value(t, read_buffer(reader, 1), OBJECT_BASE)
+		testing.expect(t, reader_pd[OBJECT_PD] == (o.leaves[0]|PRESENT|USER|NX) && owner_pd == {})
+		testing.expect_value(t, reply(reader, 0, 0), 0)
+		testing.expect(t, owner_pd == before && reader_pd == {} && loans[0] == {})
+		testing.expect_value(t, collect_request(owner, u64(h), 0), 0)
+	}
+
+	@(test)
 	request_buffer_withdrawal_and_abandonment :: proc(t: ^testing.T) {
 		End :: enum { Withdraw, Pressure, Reply, Reader_Loss, Cancel, Owner_Loss }
 		for mode in End {
@@ -29,7 +69,7 @@ when abi.BULK {
 			testing.expect_value(t, map_object(&bulk_store, o.owner, 1, o.owner, abi.R|abi.W), 2)
 			before := owner_pd
 			testing.expect_value(t, submit_buffer(owner, 0), abi.DENIED)
-			testing.expect(t, owner_pd == before)
+			testing.expect(t, owner_pd == before && loans[0] == {} && suspended[0] == {})
 			h := submit_buffer(owner, 4)
 			testing.expect(t, h > 0 && owner.state == .Ready && owner_pd == {})
 			testing.expect_value(t, submit_buffer(owner, 4), abi.BUSY)
