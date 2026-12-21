@@ -1,6 +1,6 @@
 # 18 · Roadmap and limits
 
-This chapter describes the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) release, the behavior demonstrated in QEMU and the limits of the prototype.
+This chapter describes the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) release, the behavior demonstrated in QEMU and the limits of the prototype. The [v0.2.0 goal](#187-v020-windowing-desktop) is a desktop with mouse input and movable, resizable application windows.
 
 ## 18.1 The v0.1.0 release
 
@@ -134,3 +134,22 @@ Run `make test-mvp` for the persistent Virtio-GPU guest or [`make test-mvp-paire
 | Applications | Repositories, automatic updates, rollback, side-by-side installations, relocation, managed profiles, multiple users and authentication |
 | Kernel and power | SMP, growing private memory after launch, demand paging, swap, ARM and mobile ports, suspend and power management |
 | Userland | Background jobs, multiprocess job control, self-hosting, third-party ports, optional isolated Linux, POSIX or Windows compatibility |
+
+## 18.7 v0.2.0 windowing desktop
+
+**Planned.** A user should be able to open several windows, move and resize them with the mouse, and run an independently installed graphical application. The existing keyboard workflow must remain usable. The first target is the software-rendered Q35 desktop.
+
+| Milestone | What the user should be able to do |
+|---|---|
+| M9 · Mouse and cursor | Move one visible cursor, hover, click to focus, double-click, scroll and hold a button across a window boundary. Recover control if a drag is interrupted. Start with the existing terminal windows. |
+| M10 · Window management | Create, overlap, move, resize and close windows. Minimize, maximize, restore, snap and switch with Alt+Tab. Recover placement and unfinished work after compositor replacement. |
+| M11 · Graphical applications | Build and install a separate Odin package without rebuilding the OS. Open a window, receive scoped input, draw, handle resize and close through the same interface available to other apps. |
+| M12 · Toolkit and desktop | Launch applications from the desktop and switch through a taskbar. Use reusable controls, text editing, menus, layout, file selection and clipboard operations with pointer and keyboard navigation. |
+
+### Release exercise
+
+Boot to the desktop. Open two terminals and an independently installed graphical app. Overlap the windows, drag one across another and resize it from an edge and a corner. Verify that the content follows the new size and that typing goes only to the selected window. Switch back using the keyboard. Stall and then crash one app while another holds an unfinished edit. Keep working, save the edit, reboot, reopen it and launch the installed app again.
+
+Preserve the [v0.1.0 workflow](#185-acceptance-test) as regression coverage. Verify [focus and recovery](../design/hardware-profiles.md#window-focus-and-keyboard-input) during interrupted gestures and service replacement. The previous keyboard timing results do not establish pointer performance.
+
+Address resource and isolation limits as the desktop encounters them. Full application ports, multi-user login, networking, native GPU acceleration and physical hardware qualification remain separate goals.
