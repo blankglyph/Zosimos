@@ -10,7 +10,7 @@ handle_at :: proc "contextless" (task: ^Task, slot: u64) -> int {
 
 resolve :: proc "contextless" (task: ^Task, handle: u64) -> ^Cap {
 	slot := abi.slot_of(handle)
-	if slot == 0 || slot == u64(task.request.reply_slot) || handle > u64(max(int)) || handle / abi.HANDLE_COUNT != task.generations[slot] {
+	if slot == 0 || reserved_reply(task, slot) || handle > u64(max(int)) || handle / abi.HANDLE_COUNT != task.generations[slot] {
 		return nil
 	}
 	return &task.caps[slot]
@@ -25,7 +25,7 @@ empty_slot :: proc "contextless" (task: ^Task, for_wait := false) -> int {
 	limit := MAX_GENERATION-u64(for_wait)
 	for i in abi.SELF+1..<len(task.caps) {
 		if task == &tasks[0] && reserved_slots & (u64(1)<<uint(i)) != 0 { continue }
-		if i != task.request.reply_slot && task.caps[i].kind == .Empty && task.generations[i] <= limit { return i }
+		if !reserved_reply(task, u64(i)) && task.caps[i].kind == .Empty && task.generations[i] <= limit { return i }
 	}
 	return abi.NO_SPACE
 }
@@ -43,9 +43,9 @@ handle_list :: proc "contextless" (task: ^Task) -> ^abi.Handle_List {
 }
 
 deliver :: proc "contextless" (server, client: ^Task) -> int {
-	if client.request.peer == server {
-		message(server)^ = client.request.message
-		client.request.ticket = 0
+	if r := pending_request(client, server); r != nil {
+		message(server)^ = r.message
+		r.ticket = 0
 		server.caller = client
 		wake(server, 0)
 		return 0
@@ -69,7 +69,7 @@ call :: proc "contextless" (task: ^Task, handle: u64, offers: []u64 = nil, expec
 	msg := message(task)
 	if cap.kind != .Endpoint || cap.target == task || cap.op != msg.op { return abi.DENIED }
 	if msg.length > len(msg.bytes) { return abi.INVALID }
-	if task.request.peer == cap.target { return abi.BUSY }
+	if pending_request(task, cap.target) != nil { return abi.BUSY }
 	// A blocked, single-threaded client cannot reuse this slot. Check before
 	// delivery so the service can commit work knowing its reply will fit.
 	slot := 0
@@ -111,8 +111,8 @@ reply :: proc "contextless" (task: ^Task, result: int, transfer: u64) -> int {
 	client := task.caller
 	if client == nil { return abi.INVALID }
 	if message(task).length > len(message(task).bytes) { return abi.INVALID }
-	async := client.request.peer == task
-	slot := client.request.reply_slot if async else client.reply_slot
+	r := pending_request(client, task)
+	slot := r.reply_slot if r != nil else client.reply_slot
 	value := result
 	if transfer != 0 {
 		if slot == 0 { return abi.DENIED }
@@ -124,9 +124,9 @@ reply :: proc "contextless" (task: ^Task, result: int, transfer: u64) -> int {
 		return abi.INVALID
 	}
 	task.caller = nil
-	if async {
-		client.request.message = message(task)^
-		finish_request(&client.request, .Replied, value)
+	if r != nil {
+		r.message = message(task)^
+		finish_request(r, .Replied, value)
 		return 0
 	}
 	message(client)^ = message(task)^

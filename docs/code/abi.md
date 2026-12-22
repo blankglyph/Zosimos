@@ -263,9 +263,9 @@ Unknown numbers return INVALID. The status values are INVALID (−1), DENIED (�
 
 Use [`rt.submit` and `rt.collect`](../../shared/native/request.odin) for work that must coexist with input or cancellation. Set the method and payload as for CALL. [SUBMIT](../../kernel/request.odin) checks the endpoint, method, reply type and length. A guard is an optional, separately checked local endpoint. It grants no authority to the server. A closed guard returns CANCELLED. Loss of that exact guard while pending cancels the request, even after delivery.
 
-Each task has one protected message and result. Submission uses one local slot plus a hidden destination for a possible handle reply. Lack of space returns NO_SPACE before delivery. A second submission before collection or close returns BUSY. A synchronous call to the same server while pending also returns BUSY. Calls and submissions share the receiver's oldest-first order. RECEIVE returns zero offers. Reuse the private message page freely after submission.
+A task can have up to two outstanding submissions to different servers. Each has a protected message and result, a local Request handle and a hidden destination for a possible handle reply. The first record is local to the task. The second comes from eight shared records. The last two are restricted to init and tasks with a factory reservation. These are current implementation limits. Missing request or handle capacity returns NO_SPACE before delivery. Collect or close a request before submitting again to the same live server, including through a different endpoint. A duplicate submission returns BUSY. A synchronous call to the same server while pending also returns BUSY. Calls and submissions share the receiver's oldest-first order. RECEIVE returns zero offers. Reuse the private message page freely after submission.
 
-WAIT_ANY observes completion until collection. A successful COLLECT consumes the request and writes a 16-byte `Request_Result` at `BUFFER + 3752` with a 64-bit kind and signed value. Check the syscall status first. The result has three possible kinds.
+WAIT_ANY observes each completion separately until collection or close. Completions may arrive in either order. Collect by the original request handle and consume each restored message before reusing the page. A successful COLLECT consumes the request and writes a 16-byte `Request_Result` at `BUFFER + 3752` with a 64-bit kind and signed value. Check the syscall status first. The result has three possible kinds.
 
 | Kind | Meaning |
 |---|---|
@@ -277,9 +277,9 @@ CLOSE discards the request, including an uncollected transfer. A detached server
 
 ## Circular waits
 
-Before blocking a task, the kernel follows up to 32 dependencies through pending or accepted CALLs, WAIT and indefinite WAIT_ANY on just one child or outstanding request. If the chain returns to the initiating task, [ADR 058](../design/decisions.md#058--reject-the-operation-that-would-close-a-circular-wait) requires DEADLOCK (−10). This also covers the opposite arrival order, where a child calls the parent already waiting for it. Self-calls remain DENIED. Ordinary validation errors and lack of space for a reply take precedence.
+Before blocking a task, the kernel follows pending or accepted CALLs, WAIT and indefinite WAIT_ANY on one child or one or two requests. Either request may unblock a pair. If the dependency returns to the initiating task with no independent path, [ADR 058](../design/decisions.md#058--reject-the-operation-that-would-close-a-circular-wait) requires DEADLOCK (−10). This also covers the opposite arrival order, where a child calls the parent already waiting for it. Self-calls remain DENIED. Ordinary validation errors and lack of space for a reply take precedence.
 
-A refused operation exposes no offers, takes no place in the queue, retains the wait handle and leaves an existing reply obligation intact. A failed WAIT or WAIT_ANY clears its own result. Service errors can also be forwarded, so the status alone cannot establish whether an earlier operation took effect. Resolve the dependency before retrying. Polls, deadlines, multiple wake sources and service readiness do not form edges. A peer can still stall or never reply.
+A refused operation exposes no offers, takes no place in the queue, retains the wait handle and leaves an existing reply obligation intact. A failed WAIT or WAIT_ANY clears its own result. Service errors can also be forwarded, so the status alone cannot establish whether an earlier operation took effect. Resolve the dependency before retrying. Polls, deadlines, mixed wake sources and service readiness do not form edges. A peer can still stall or never reply.
 
 ## Structured process completion
 

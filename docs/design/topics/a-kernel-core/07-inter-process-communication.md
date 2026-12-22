@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [A · Kernel core](README.md) · Previous: [6 · Memory management](06-memory-management.md) · Next: [8 · Synchronization and concurrency](08-synchronization-and-concurrency.md)
 
-**Status: Implemented** for synchronous calls and readiness. **Partial** for asynchronous submission, which is limited to one guarded request per task.
+**Status: Implemented** for synchronous calls and readiness. Asynchronous submission supports up to two guarded requests to independent servers.
 
 ## Overview
 
@@ -90,7 +90,7 @@ flowchart TD
     branch -.->|"shell revokes descendants"| x["Even if the command has exited,<br/>the helper loses output.<br/>The shell can still print."]
 ```
 
-**Waitable requests.** For slow work, a task can submit one guarded request, keep handling other events and collect the result when it completes. Before acceptance the request can be withdrawn. After acceptance the outcome may be unknown, and callers must treat it that way ([waitable operations](../../../manual/06-capabilities-and-ipc.md#614-waitable-operations)).
+**Waitable requests.** For slow work, a task can submit guarded requests to two independent servers, keep handling other events and collect either completion first. Before acceptance the request can be withdrawn. After acceptance the outcome may be unknown, and callers must treat it that way ([waitable operations](../../../manual/06-capabilities-and-ipc.md#614-waitable-operations)).
 
 ## Design decisions
 
@@ -108,7 +108,7 @@ flowchart TD
 
 ## Missing and open
 
-- **Asynchronous submission.** Only one outstanding guarded request per task. Expanding it needs a concrete use ([ADR 052](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations)).
+- **Asynchronous submission.** The second request uses bounded shared capacity. Further expansion needs a concrete use ([ADR 052](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations)).
 - **Bulk transfer.** No shared-memory transport. Every message is copied.
 - **Not decided.** Call timeouts and priority donation.
 - **By design.** No global service registry. Programs reach services only through grants.

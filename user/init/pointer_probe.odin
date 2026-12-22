@@ -13,7 +13,10 @@ when #config(POINTER_TEST, false) {
 		if pointer > 0 && rt.invoke(abi.SYS_ATTACH, child, abi.POINTER_SLOT, pointer) != abi.DENIED { rt.exit(1) }
 		slot := protocol.add_grant(start, protocol.SERIAL)
 		if rc := rt.invoke(abi.SYS_GRANT, child, slot, abi.PORT, 0); rc != 0 { return rc }
-		keys := []Grid_Grant{{protocol.KEYBOARD, grid.keyboard, protocol.KEY_EVENT}}
+		keys := []Grid_Grant{
+			{protocol.KEYBOARD, grid.keyboard, protocol.KEY_EVENT},
+			{"key-held", grid.keyboard, protocol.PROBE_READ_HELD},
+		}
 		if rc := grant_grid(start, child, keys); rc != 0 { return rc }
 		if grid.display > 0 {
 			screen := []Grid_Grant{{protocol.DISPLAY, grid.display, protocol.PRESENT}}
@@ -23,6 +26,7 @@ when #config(POINTER_TEST, false) {
 		rc := grant_grid(start, child, []Grid_Grant{
 			{protocol.POINTER, pointer, protocol.POINTER_READ},
 			{"late", pointer, protocol.POINTER_LATE},
+			{"ptr-held", pointer, protocol.PROBE_READ_HELD},
 		})
 		// An optional driver may exit during its capability check.
 		// A grant already issued then reports closure to the observer.

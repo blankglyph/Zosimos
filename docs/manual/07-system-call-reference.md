@@ -84,7 +84,7 @@ See [passing capabilities](06-capabilities-and-ipc.md#66-passing-capabilities) f
 
 | # | Call | Authority | Result | Errors |
 |---:|---|---|---|---|
-| 17 | `WAIT_ANY(count, time, release_count = 0, mode = 0)` | All listed handles. The last `release_count` watch endpoint release. | 0 and a [private result](../code/abi.md#waitable-events). Mode 0 takes relative milliseconds, 0 polls, −1 waits indefinitely. Mode 1 takes absolute monotonic nanoseconds. | INVALID for bad counts, duplicate slots, invalid mode or time. DENIED for stale or unsuitable handles. BUSY for Receive with a reply outstanding. DEADLOCK for a circular indefinite wait on a single child or request. |
+| 17 | `WAIT_ANY(count, time, release_count = 0, mode = 0)` | All listed handles. The last `release_count` watch endpoint release. | 0 and a [private result](../code/abi.md#waitable-events). Mode 0 takes relative milliseconds, 0 polls, −1 waits indefinitely. Mode 1 takes absolute monotonic nanoseconds. | INVALID for bad counts, duplicate slots, invalid mode or time. DENIED for stale or unsuitable handles. BUSY for Receive with a reply outstanding. DEADLOCK for a circular indefinite wait on one child or one or two requests. |
 | 18 | `SET_READY(self, method, level)` | Own receive capability. `level` is 0 or 1. | 0 | DENIED, INVALID, NO_SPACE (32 methods already asserted) |
 
 ### Child construction (init)

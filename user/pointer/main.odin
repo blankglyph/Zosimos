@@ -110,6 +110,7 @@ user_main :: proc "c" () -> ! {
 			if m.length != 0 { reports += 1 }
 			if reports == 3 {
 				if mode == .Relative { intrinsics.trap() }
+				if rt.set_ready(protocol.PROBE_READ_HELD, true) != 0 { rt.exit(1) }
 				// Withhold the accepted read until the host sends a release.
 				// The session must time out and process keys independently.
 				for !next_report(&ring, mode, &packet) {

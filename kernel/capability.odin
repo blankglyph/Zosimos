@@ -38,7 +38,7 @@ pending_offer :: proc "contextless" (server: ^Task) -> (^Cap, int) {
 	if server.abandoned { return nil, abi.CLOSED }
 	client := server.caller
 	if client == nil { return nil, abi.INVALID }
-	if client.request.peer == server || client.offer_count == 0 { return nil, abi.NOT_FOUND }
+	if pending_request(client, server) != nil || client.offer_count == 0 { return nil, abi.NOT_FOUND }
 	source := resolve(client, client.offers[0])
 	return source, check_endpoint(source)
 }

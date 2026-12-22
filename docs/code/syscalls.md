@@ -188,7 +188,7 @@ Starts a synchronous request to the target of an endpoint. [Offer validation](..
 msg := message(task)
 if cap.kind != .Endpoint || cap.target == task || cap.op != msg.op { return abi.DENIED }
 if msg.length > len(msg.bytes) { return abi.INVALID }
-if task.request.peer == cap.target { return abi.BUSY }
+if pending_request(task, cap.target) != nil { return abi.BUSY }
 // A blocked, single-threaded client cannot reuse this slot. Check before
 // delivery so the service can commit work knowing its reply will fit.
 slot := 0

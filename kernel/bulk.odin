@@ -62,21 +62,17 @@ when abi.BULK {
 	// Bind only an idle request slot. Submit can wake a waiting reader
 	// immediately. Keep preparation, publication and rollback serialized
 	// with cancellation and exit (currently one CPU with interrupts masked).
-	begin_loan :: proc "contextless" (client: ^Task) -> int {
+	begin_loan :: proc "contextless" (client: ^Task, r: ^Request) -> int {
 		o := owned_buffer(&client.space)
 		if o == nil { return abi.DENIED }
-		if request_busy(&client.request) || !freeze_writer(o) { return abi.BUSY }
+		if request_busy(r) || !freeze_writer(o) { return abi.BUSY }
 		slot := buffer_slot(o)
-		loans[slot].request = &client.request
+		loans[slot].request = r
 		return slot
 	}
 
 	submit_buffer :: proc "contextless" (client: ^Task, endpoint: u64) -> int {
-		slot := begin_loan(client)
-		if slot < 0 { return slot }
-		h := submit(client, endpoint, abi.REPLY_VALUE, 0)
-		if h < 0 { end_loan(slot) }
-		return h
+		return submit_request(client, endpoint, abi.REPLY_VALUE, 0, true)
 	}
 
 	// Only the accepted recipient can map. An asynchronous owner can
@@ -87,9 +83,8 @@ when abi.BULK {
 		o := owned_buffer(&client.space)
 		if o == nil || pages != u64(o.pages) { return abi.DENIED }
 		loan := &loans[buffer_slot(o)]
-		async := client.request.peer == server
-		if async {
-			if loan.request != &client.request || client.request.ticket != 0 { return abi.DENIED }
+		if r := pending_request(client, server); r != nil {
+			if loan.request != r || r.ticket != 0 { return abi.DENIED }
 			if loan.reader != nil { return abi.BUSY }
 			// If the owner dies, its full restart budget must be available
 			// even while this reader finishes. Hold capacity, never a copy.

@@ -34,7 +34,7 @@ when abi.BULK {
 		// Pause after preparation. The writer is frozen but the reader
 		// cannot discover or map the request until submission.
 		reader.state = .Receiving
-		testing.expect_value(t, begin_loan(owner), 0)
+		testing.expect_value(t, begin_loan(owner, &owner.request), 0)
 		testing.expect(t, loans[0].request == &owner.request && owner_pd == {})
 		testing.expect(t, reader.caller == nil && pending_client(reader, loan_peers[:]) == nil)
 		testing.expect_value(t, read_buffer(reader, 1), abi.DENIED)
@@ -45,6 +45,23 @@ when abi.BULK {
 		testing.expect_value(t, reply(reader, 0, 0), 0)
 		testing.expect(t, owner_pd == before && reader_pd == {} && loans[0] == {})
 		testing.expect_value(t, collect_request(owner, u64(h), 0), 0)
+
+		// The borrowed request owns this loan. Collecting an unrelated
+		// request must never restore write access or end the reader's grant.
+		other: Task
+		owner.caps[5] = {kind=.Endpoint,target=&other,op=55}
+		message(owner).op = 55
+		unrelated := submit(owner,5,abi.REPLY_VALUE,0)
+		reader.state = .Receiving
+		borrowed := submit_buffer(owner,4)
+		testing.expect(t, unrelated > 0 && borrowed > 0 && owner.extra != nil && loans[0].request == owner.extra)
+		testing.expect_value(t,read_buffer(reader,1),OBJECT_BASE)
+		testing.expect_value(t,collect_request(owner,u64(unrelated),1),0)
+		testing.expect(t, owner_pd == {} && reader_pd[OBJECT_PD] != 0)
+		testing.expect_value(t,collect_request(owner,u64(borrowed),1),0)
+		testing.expect(t, owner.extra == nil && loans[0].request == nil && owner_pd == {})
+		testing.expect_value(t,reply(reader,0,0),abi.ABANDONED)
+		testing.expect(t, owner_pd == before && reader_pd == {} && loans[0] == {})
 	}
 
 	@(test)

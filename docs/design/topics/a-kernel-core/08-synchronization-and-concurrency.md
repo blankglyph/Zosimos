@@ -36,7 +36,7 @@ flowchart LR
     C -.->|"a CALL to A would close the cycle:<br/>refused with DEADLOCK"| A
 ```
 
-The refused task keeps everything it had and can answer its original caller. The check follows only single-dependency chains, so it cannot detect every possible hang.
+The refused task keeps everything it had and can answer its original caller. The check also follows indefinite waits on two requests when neither peer can progress independently. Mixed wake sources and arbitrary service hangs remain outside that check.
 
 ### What a design must decide
 

@@ -80,7 +80,7 @@ def check(image, absolute, failure=False, keyboard_stall=False, visible=False):
     devices = KEYBOARD + ["-device", f"virtio-{device}-pci,disable-legacy=on,addr=0b.0"]
     name = ("stall" if absolute else "fault") if failure else mode
     if keyboard_stall:
-        name = "keyboard-stall"
+        name = "both-stalled" if failure else "keyboard-stall"
     if visible or failure:
         devices += ["-device", "bochs-display,addr=04.0,xres=1920,yres=1080,vgamem=67108864"]
         name = f"visible-{name}"
@@ -132,6 +132,25 @@ def check(image, absolute, failure=False, keyboard_stall=False, visible=False):
             # The third read is accepted with W and the left button held.
             axis = dict(type="abs" if absolute else "rel", data=dict(axis="x", value=42))
             execute("input-send-event", events=[axis])
+            if absolute:
+                serial.expect("pointer stalled\r\n", timeout=5)
+                if keyboard_stall:
+                    release = dict(type="key", data=dict(down=False, key=dict(type="qcode", data="w")))
+                    execute("input-send-event", events=[release])
+                    # Both reads must have been accepted before either is cancelled.
+                    if serial.expect("\r\n", timeout=5) != b"keyboard stalled":
+                        raise AssertionError("the reads did not overlap")
+                    lost = {serial.expect("\r\n", timeout=5) for _ in range(2)}
+                    if lost != {b"keyboard lost", b"pointer cancelled"}:
+                        raise AssertionError(f"overlapping timeouts delivered {lost!r}")
+                    check_pixels(execute, f"{name}-cleared")
+                    execute("input-send-event", events=[dict(type="btn", data=dict(button="left", down=False))])
+                    if serial.expect("\r\n", timeout=5) != b"late reply rejected":
+                        raise AssertionError("late pointer reply survived overlapping timeouts")
+                    return
+                # Both keyboard edges must arrive before the pointer watchdog.
+                for down in (True, False):
+                    key(execute, serial, "esc", 1, down)
             status = b"pointer cancelled" if absolute else b"pointer lost"
             if serial.expect("\r\n", timeout=5) != status:
                 raise AssertionError("pointer failure did not invalidate the stream")
@@ -148,6 +167,9 @@ def check(image, absolute, failure=False, keyboard_stall=False, visible=False):
         if keyboard_stall:
             release = dict(type="key", data=dict(down=False, key=dict(type="qcode", data="w")))
             execute("input-send-event", events=[release])
+            serial.expect("keyboard stalled\r\n", timeout=5)
+            # Consume real pointer movement before the keyboard watchdog.
+            report((3000, 1000))
             if serial.expect("\r\n", timeout=5) != b"keyboard lost":
                 raise AssertionError("keyboard timeout missed")
         else:
@@ -195,3 +217,6 @@ if __name__ == "__main__":
     key_image = BUILD / "pointer-keyboard-stall.img"
     make_image(key_image, dict(programs, keyboard="stall-keyboard"))
     check(key_image, True, keyboard_stall=True)
+    both = BUILD / "pointer-both-stalled.img"
+    make_image(both, dict(programs, pointer="fault-pointer", keyboard="stall-keyboard", display="display"))
+    check(both, True, failure=True, keyboard_stall=True)

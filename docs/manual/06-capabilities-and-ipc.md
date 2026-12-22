@@ -118,7 +118,7 @@ An admitted **CALL** blocks the caller. If the server is waiting in RECEIVE, the
 
 **Ordering.** A server already waiting in RECEIVE accepts the next call immediately. For calls that queue, [ADR 057](../design/decisions.md#057--accept-the-oldest-eligible-call-first) orders valid requests by admission to the receiving task across all its methods. Revoking a queued call removes it. An accepted call keeps its reply. Clients need no extra handle or retry loop to keep their place. A server that stops receiving or replying can still stall them.
 
-**Circular waits.** The kernel rejects the last operation in a [cycle](../code/abi.md#circular-waits). It follows CALL, WAIT and indefinite WAIT_ANY on a single child or request. A parent serving its child's output should [capture while waiting](../code/abi.md#choosing-output). If WAIT returns DEADLOCK, the wait handle still works. If a callback returns DEADLOCK, the server still owes its original reply. See [ADR 058](../design/decisions.md#058--reject-the-operation-that-would-close-a-circular-wait).
+**Circular waits.** The kernel rejects the last operation in a [cycle](../code/abi.md#circular-waits). It follows CALL, WAIT and indefinite WAIT_ANY on one child or one or two requests. A pair can progress if either peer has an independent path. A parent serving its child's output should [capture while waiting](../code/abi.md#choosing-output). If WAIT returns DEADLOCK, the wait handle still works. If a callback returns DEADLOCK, the server still owes its original reply. See [ADR 058](../design/decisions.md#058--reject-the-operation-that-would-close-a-circular-wait).
 
 ## 6.5 Creating endpoints
 
@@ -297,7 +297,7 @@ On retry, the desktop asks the session to discard any unfinished snapshot transf
 
 [ADR 052](../design/decisions.md#052--combine-synchronous-calls-with-waitable-operations) retains direct calls for callers that can safely wait. For producer-owned state, publish readiness and let authorized consumers fetch it. Use retained records for distinct events such as service exits.
 
-[ABI 22](../code/abi.md#waitable-requests) allows one outstanding submission per task. The [editor](../design/decisions.md#072--keep-the-editor-responsive-during-publication) can wait for a save step and keyboard input together. The [shell](../design/decisions.md#064--control-foreground-work-from-preparation-through-completion) uses a guard endpoint so a stop can interrupt preparation.
+[ABI 22](../code/abi.md#waitable-requests) allows up to two outstanding submissions per task to different servers, subject to capacity. Each consumes a separate request handle. Collect each result independently and read its message before collecting another. The [editor](../design/decisions.md#072--keep-the-editor-responsive-during-publication) can wait for a save step and keyboard input together. The [shell](../design/decisions.md#064--control-foreground-work-from-preparation-through-completion) uses a guard endpoint so a stop can interrupt preparation.
 
 1. Prepare the message and call `rt.submit(endpoint, contract, guard)`. Specify the reply kind. The guard is optional. SUBMIT takes no offers. A positive result is a local Request handle. The kernel has saved the message, so the caller may reuse the page.
 2. Watch the request with `rt.wait_events` alongside other handles. A timeout leaves the request live. Losing the source endpoint withdraws queued work. Losing a guard can also detach the caller after delivery.

@@ -133,6 +133,7 @@ user_main :: proc "c" () -> ! {
 			when #config(KEY_STALL_TEST, false) {
 				// Fault fixture only. Hold the accepted W release indefinitely.
 				if (batch.keys[0] == protocol.Key{17,0}) {
+					if rt.set_ready(protocol.PROBE_READ_HELD, true) != 0 { rt.exit(1) }
 					for { rt.wait_any([]int{irq}); rt.invoke(abi.SYS_DEVICE_IRQ, irq) }
 				}
 			}

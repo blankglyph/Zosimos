@@ -41,7 +41,7 @@ queued_for :: proc "contextless" (client, server: ^Task) -> bool {
 // from the same client to this peer is refused until submission finishes.
 queue_ticket :: proc "contextless" (client, server: ^Task) -> ^u64 {
 	if queued_for(client, server) { return &client.call_ticket }
-	if client.request.peer == server && client.request.ticket != 0 { return &client.request.ticket }
+	if r := pending_request(client, server); r != nil && r.ticket != 0 { return &r.ticket }
 	return nil
 }
 
@@ -89,8 +89,50 @@ watched_child :: proc "contextless" (task: ^Task, mask: u64, due: int) -> ^Task 
 	if due != abi.FOREVER || mask == 0 || mask & (mask-1) != 0 { return nil }
 	cap := &task.caps[intrinsics.count_trailing_zeros(mask)]
 	if cap.kind == .Wait || cap.kind == .Control { return cap.target }
-	if cap.kind == .Request { return task.request.peer }
+	if cap.kind == .Request {
+		r := request_record(task, cap^)
+		if r.result.kind == .None { return r.peer }
+	}
 	return nil
+}
+
+// Either request may break an indefinite two-request wait. A deadline,
+// completed result or unrelated event source remains an escape path.
+request_pair_wait :: proc "contextless" (task: ^Task, mask: u64, due: int) -> (^Task, ^Task) {
+	if task.extra == nil || due != abi.FOREVER || intrinsics.count_ones(mask) != 2 { return nil, nil }
+	a := task.caps[intrinsics.count_trailing_zeros(mask)]
+	b := task.caps[intrinsics.count_trailing_zeros(mask & (mask-1))]
+	if a.kind != .Request || b.kind != .Request { return nil, nil }
+	if task.request.result.kind != .None || task.extra.result.kind != .None { return nil, nil }
+	return task.request.peer, task.extra.peer
+}
+
+// Only branch for a pair of pending requests. Visit each reachable task
+// once. A path to a runnable owner suffices for the whole wait to progress.
+blocked_pair :: proc "contextless" (task, a, b: ^Task) -> bool {
+	work: [len(tasks)]^Task
+	work[0], work[1] = a, b
+	n := 2
+	reaches := false
+	for i := 0; i < n; i += 1 {
+		p := work[i]
+		if p == task { reaches = true; continue }
+		left, right: ^Task
+		#partial switch p.state {
+		case .Calling, .Waiting: left = p.peer
+		case .Watching:
+			left = watched_child(p, p.events.mask, p.events.due_ns)
+			if left == nil { left, right = request_pair_wait(p, p.events.mask, p.events.due_ns) }
+		}
+		if left == nil { return false }
+		for child in ([2]^Task{left,right}) {
+			if child == nil { continue }
+			seen := false
+			for prior in work[:n] { if prior == child { seen = true; break } }
+			if !seen && n < len(work) { work[n] = child; n += 1 }
+		}
+	}
+	return reaches
 }
 
 // Check the proposed edge before changing either task. On this single CPU
@@ -105,7 +147,12 @@ would_deadlock :: proc "contextless" (task, target: ^Task) -> bool {
 		case .Calling, .Waiting:
 			next = next.peer
 		case .Watching:
-			next = watched_child(next, next.events.mask, next.events.due_ns)
+			watch := next
+			next = watched_child(watch, watch.events.mask, watch.events.due_ns)
+			if next == nil {
+				a, b := request_pair_wait(watch, watch.events.mask, watch.events.due_ns)
+				if a != nil && b != nil { return blocked_pair(task,a,b) }
+			}
 		case:
 			return false
 		}
@@ -141,7 +188,7 @@ observe :: proc "contextless" (task: ^Task, mask, releases: u64) -> (abi.Wait_Re
 			if task.caller != nil || task.abandoned { return {}, abi.BUSY }
 			if pending_client(task, tasks[:]) != nil { result.ready |= bit }
 		case .Request:
-			if task.request.result.kind != .None { result.ready |= bit }
+			if request_record(task, cap).result.kind != .None { result.ready |= bit }
 		case .Control, .Wait:
 			// The factory may still need to issue grants while watching
 			// an exact child. Observation never consumes its completion.
@@ -203,6 +250,8 @@ wait_any :: proc "contextless" (task: ^Task, mask: u64, time: int, releases: u64
 	if child := watched_child(task, mask, due); child != nil && would_deadlock(task, child) {
 		return abi.DEADLOCK
 	}
+	a, b := request_pair_wait(task, mask, due)
+	if a != nil && b != nil && blocked_pair(task,a,b) { return abi.DEADLOCK }
 	task.events.mask = mask
 	task.events.releases = releases
 	task.events.due_ns = due

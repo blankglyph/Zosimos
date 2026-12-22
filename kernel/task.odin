@@ -28,6 +28,7 @@ Task :: struct #align(16) {
 	generations: [abi.HANDLE_COUNT]u64,
 	peer, caller: ^Task,
 	request: Request,
+	extra: ^Request,
 	abandoned: bool, // Accepted caller died or cancelled. Consume one late reply.
 	// Independent roles: a server may itself be queued on another service.
 	last_ticket, call_ticket: u64,
@@ -357,9 +358,12 @@ notify_exit :: proc "contextless" (task: ^Task, completion: abi.Completion, peer
 	// A blocked WAIT already consumed its handle and gets the result directly.
 	retain := false
 	for &other in peers {
-		if other.request.peer == task {
-			r := &other.request
-			finish_request(r, .Rejected if r.ticket != 0 else .Unknown, abi.CLOSED)
+		for r in ([2]^Request{&other.request,other.extra}) {
+			if r == nil || r.peer != task { continue }
+			if r.result.kind == .None {
+				finish_request(r, .Rejected if r.ticket != 0 else .Unknown, abi.CLOSED)
+			}
+			r.peer = nil // Preserve completed results across peer slot reuse.
 		}
 		if other.caller == task { other.caller, other.abandoned = nil, true }
 		if other.peer == task {

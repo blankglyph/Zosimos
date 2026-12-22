@@ -58,18 +58,28 @@ word :: proc "contextless" (port: int, value: u64) {
 	write(port, string(buf[:]))
 }
 
-// The fixture exercises the existing single outgoing request slot. Use a
-// fixed watchdog for either source. Never retry a timed-out consuming read.
-read_device :: proc "contextless" (endpoint: int, op: u64) -> int {
-	rt.message()^ = {op=op}
-	request := rt.submit(endpoint, abi.REPLY_VALUE)
-	if request <= 0 { return request }
-	events, rc := rt.wait_until([]int{request}, rt.monotonic_ns()+100_000_000)
-	if rc != 0 { rt.close(request); return rc }
-	result, err := rt.collect(request, events.expired)
-	if err != 0 { rt.close(request); return err }
-	if events.expired { return abi.CANCELLED }
-	if result.kind != .Replied { return abi.CLOSED }
+// One independently timed consuming read per source. Wait on its
+// completion in place of the level-triggered driver until it retires.
+Device_Read :: struct { request, due: int }
+
+read_watch :: proc "contextless" (read: Device_Read, endpoint: int) -> int {
+	return read.request if read.request > 0 else endpoint
+}
+
+read_device :: proc "contextless" (read: ^Device_Read, endpoint: int, op: u64) -> int {
+	if read.request == 0 {
+		rt.message()^ = {op=op}
+		h := rt.submit(endpoint, abi.REPLY_VALUE)
+		if h <= 0 { return h }
+		read^ = {h,rt.monotonic_ns()+100_000_000}
+		return abi.WOULD_BLOCK
+	}
+	// A completed reply wins cancellation. Never retry an uncertain read.
+	h := read.request
+	result, err := rt.collect(h, rt.monotonic_ns() >= read.due)
+	read^ = {}
+	if err != 0 { rt.close(h); return err }
+	if result.kind != .Replied { return abi.CANCELLED if result.value == abi.CANCELLED else abi.CLOSED }
 	return result.value
 }
 
@@ -114,15 +124,34 @@ observe_devices :: proc "contextless" () -> ! {
 	mode: Mode
 	announced := false
 	if pointer <= 0 { write(port, "pointer absent\r\n") }
+	key_read, pointer_read: Device_Read
+	key_held, pointer_held := rt.handle("key-held"), rt.handle("ptr-held")
 	prefer_keys := true
 	for {
-		watch: [3]int
+		watch: [5]int
+		kw, pw := read_watch(key_read,keys), read_watch(pointer_read,pointer)
 		n := 0
-		for h in ([3]int{keys, pointer, late}) {
+		for h in ([5]int{kw, pw, late, key_held, pointer_held}) {
 			if h > 0 { watch[n] = h; n += 1 }
 		}
-		events, rc := rt.wait_events(watch[:n])
+		due := key_read.due
+		if due == 0 || pointer_read.due > 0 && pointer_read.due < due { due = pointer_read.due }
+		events: rt.Events
+		rc: int
+		if due == 0 { events, rc = rt.wait_events(watch[:n]) }
+		else { events, rc = rt.wait_until(watch[:n],due) }
 		if rc != 0 { rt.exit(1) }
+		// Only fault fixtures publish these levels after acceptance.
+		if rt.is_ready(&events,key_held) || rt.is_closed(&events,key_held) {
+			if rt.is_ready(&events,key_held) { write(port,"keyboard stalled\r\n") }
+			rt.close(key_held)
+			key_held = 0
+		}
+		if rt.is_ready(&events,pointer_held) || rt.is_closed(&events,pointer_held) {
+			if rt.is_ready(&events,pointer_held) { write(port,"pointer stalled\r\n") }
+			rt.close(pointer_held)
+			pointer_held = 0
+		}
 		if rt.is_closed(&events, late) { rt.close(late); late = 0 }
 		if rt.is_ready(&events, late) {
 			if pointer > 0 { rt.exit(1) }
@@ -138,10 +167,25 @@ observe_devices :: proc "contextless" () -> ! {
 			pointer = 0
 			write(port, "pointer lost\r\n")
 		}
-		key_ready, pointer_ready := rt.is_ready(&events, keys), rt.is_ready(&events, pointer)
+		now := rt.monotonic_ns()
+		key_ready := rt.is_ready(&events,kw) || key_read.request > 0 && now >= key_read.due
+		pointer_ready := rt.is_ready(&events,pw) || pointer_read.request > 0 && now >= pointer_read.due
 		if key_ready && (prefer_keys || !pointer_ready) {
 			prefer_keys = false
-			code := read_device(keys, protocol.KEY_EVENT)
+			submitting := key_read.request == 0
+			code := read_device(&key_read,keys,protocol.KEY_EVENT)
+			if submitting && code == abi.NO_SPACE && pointer_read.request > 0 {
+				// Submission refused before delivery. Keep the keyboard
+				// operational even when the extra request pool is full.
+				rt.close(pointer_read.request)
+				pointer_read = {}
+				if screen > 0 { paint_aim(screen, mode, &aim, true) }
+				aim = {}
+				rt.close(pointer)
+				pointer = 0
+				write(port, "pointer cancelled\r\n")
+				continue
+			}
 			if code == abi.WOULD_BLOCK { continue }
 			batch: protocol.Key_Batch
 			if code != 0 || protocol.decode_keys(rt.message(), false, &batch) != 1 {
@@ -157,7 +201,7 @@ observe_devices :: proc "contextless" () -> ! {
 		} else if pointer_ready {
 			prefer_keys = true
 			previous := aim
-			code := read_device(pointer, protocol.POINTER_READ)
+			code := read_device(&pointer_read,pointer,protocol.POINTER_READ)
 			if code == abi.WOULD_BLOCK { continue }
 			if !announced && (code == int(Mode.Absolute) || code == int(Mode.Relative)) &&
 			   rt.message().length == 0 && rt.message().op == protocol.POINTER_READ {
