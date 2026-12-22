@@ -2,6 +2,7 @@
 package kernel
 
 import "core:testing"
+import "os:abi"
 
 // Each test owns a small, sparse configuration space on its runner thread.
 @(thread_local)
@@ -70,7 +71,7 @@ pci_walk_publishes_only_complete_paths :: proc(t: ^testing.T) {
 	testing.expect(t, fixture_scan(t, &inv) == .Ready && inv.count == 5 && inv.bus_count == 3)
 	a, b := pci_find(&inv, ROOT+0x5800), pci_find(&inv, ROOT+0x30700)
 	testing.expect(t, a != nil && b != nil && a != b && a.header == b.header)
-	testing.expect(t, a.parent == nil && b.parent.parent.address == PORT && pci_current(b, fixture_read))
+	testing.expect(t, a.parent == nil && b.parent.parent.address == PORT && pci_current(&inv, b, b.lifetime, fixture_read))
 	testing.expect(t, pci_find(&inv, ROOT+0x20000) == nil)
 	before := fixture.reads
 	testing.expect(t, pci_step(&inv, fixture_read) == .Ready && fixture.reads == before)
@@ -142,10 +143,10 @@ pci_changed_parent_blocks_child_access_and_cannot_revive :: proc(t: ^testing.T) 
 	child := pci_find(&inv, TABLET)
 	before := fixture.downstream_reads
 	fixture.rows[1].header.route = 0x020200
-	testing.expect(t, !pci_current(child, fixture_read))
+	testing.expect(t, !pci_current(&inv, child, child.lifetime, fixture_read))
 	fixture.rows[1].header.route = 0x010100
-	testing.expect(t, !pci_current(child, fixture_read) && fixture.downstream_reads == before)
-	testing.expect(t, pci_current(pci_find(&inv, ROOT), fixture_read))
+	testing.expect(t, !pci_current(&inv, child, child.lifetime, fixture_read) && fixture.downstream_reads == before)
+	testing.expect(t, pci_current(&inv, pci_find(&inv, ROOT), inv.functions[0].lifetime, fixture_read))
 }
 
 @(test)
@@ -163,8 +164,93 @@ pci_changed_endpoint_cannot_reuse_an_old_reference :: proc(t: ^testing.T) {
 		case 2: h.kind = 0x80
 		case 3: h.bars[5] += 1
 		}
-		testing.expect(t, !pci_current(f, fixture_read) && pci_find(&inv, PORT) == nil)
+		testing.expect(t, !pci_current(&inv, f, f.lifetime, fixture_read) && pci_find(&inv, PORT) == nil)
 		h^ = f.header
-		testing.expect(t, !pci_current(f, fixture_read) && !pci_current(nil, fixture_read))
+		testing.expect(t, !pci_current(&inv, f, f.lifetime, fixture_read) && !pci_current(&inv, nil, f.lifetime, fixture_read))
 	}
+}
+
+@(test)
+pci_lifetime_does_not_follow_address_or_description :: proc(t: ^testing.T) {
+	fixture_root()
+	twin := PCI_Header{id=abi.VIRTIO_INPUT, class_revision=0x09800000}
+	fixture_add(ROOT+0x5800, twin)
+	fixture_add(ROOT+0x6000, twin)
+	inv: PCI_Inventory
+	testing.expect(t, fixture_scan(t, &inv) == .Ready)
+	old, peer := pci_find(&inv, ROOT+0x5800), pci_find(&inv, ROOT+0x6000)
+	pci_retire(&inv, old)
+	next := pci_append(&inv, old.address, old.header, nil)
+	pci_retire(&inv, old) // Late notification for the previous lifetime.
+	testing.expect(t, next == pci_find(&inv, old.address) && next.lifetime != old.lifetime)
+	before := fixture.reads
+	testing.expect(t, !pci_current(&inv, old, old.lifetime, fixture_read))
+	for stale in ([]abi.PCI_Lifetime{0, old.lifetime, peer.lifetime}) {
+		testing.expect(t, !pci_current(&inv, next, stale, fixture_read))
+	}
+	testing.expect(t, fixture.reads == before)
+	testing.expect(t, pci_current(&inv, next, next.lifetime, fixture_read))
+	testing.expect(t, pci_current(&inv, peer, peer.lifetime, fixture_read))
+}
+
+@(test)
+pci_retirement_follows_the_failed_path :: proc(t: ^testing.T) {
+	fixture_root()
+	fixture_bridge(PORT, 0x020100)
+	fixture_bridge(TABLET, 0x020201)
+	fixture_add(ROOT+0x20000, {id=abi.VIRTIO_INPUT})
+	fixture_add(TABLET+0x800, {id=abi.VIRTIO_INPUT})
+	fixture_add(ROOT+0x5800, {id=abi.VIRTIO_INPUT})
+	inv: PCI_Inventory
+	testing.expect(t, fixture_scan(t, &inv) == .Ready)
+	child := pci_find(&inv, ROOT+0x20000)
+	peer := pci_find(&inv, ROOT+0x5800)
+	before := fixture.downstream_reads
+	fixture.rows[1].header.id = 0xffffffff
+	testing.expect(t, !pci_current(&inv, child, child.lifetime, fixture_read))
+	testing.expect(t, fixture.downstream_reads == before && child.retired && child.parent.retired)
+	testing.expect(t, pci_find(&inv, TABLET+0x800) == nil && pci_find(&inv, PORT) == nil)
+	testing.expect(t, pci_current(&inv, peer, peer.lifetime, fixture_read))
+	fixture.rows[0].header.id = 0xffffffff
+	testing.expect(t, !pci_current(&inv, peer, peer.lifetime, fixture_read))
+	for f in inv.functions[:inv.count] { testing.expect(t, f.retired) }
+}
+
+@(test)
+pci_lifetimes_never_wrap :: proc(t: ^testing.T) {
+	inv := PCI_Inventory{last_lifetime=abi.PCI_Lifetime(max(int)-1)}
+	last := pci_append(&inv, ROOT, {}, nil)
+	testing.expect(t, int(last.lifetime) == max(int))
+	pci_retire(&inv, last)
+	testing.expect(t, pci_append(&inv, ROOT, {}, nil) == nil && inv.count == 1)
+}
+
+@(test)
+pci_boot_observations_are_scoped_and_versioned :: proc(t: ^testing.T) {
+	fixture_root()
+	fixture_add(PORT, {id=abi.VIRTIO_INPUT}) // Outside the provisioned roles.
+	fixture_add(ROOT+0x5800, {id=abi.VIRTIO_INPUT, class_revision=0x09800000})
+	inv: PCI_Inventory
+	start := abi.Startup{bundle_size=1}
+	pci_boot_view(&inv, &start)
+	testing.expect(t, abi.pci_observation(&start, abi.POINTER_SLOT) == {})
+	testing.expect(t, fixture_scan(t, &inv) == .Ready)
+	pci_boot_view(&inv, &start)
+	f := pci_find(&inv, ROOT+0x5800)
+	expected := abi.PCI_Observation{f.lifetime, f.header.id, f.header.class_revision}
+	testing.expect(t, abi.pci_observation(&start, abi.POINTER_SLOT) == expected)
+	for slot in ([]int{-1, 0, 3, abi.KEYBOARD_SLOT, abi.POINTER_SLOT+1}) {
+		testing.expect(t, abi.pci_observation(&start, slot) == {})
+	}
+	start.bundle_size = 0
+	testing.expect(t, abi.pci_observation(&start, abi.POINTER_SLOT) == {})
+	start.bundle_size = 1
+	start.data_len -= 1
+	testing.expect(t, abi.pci_observation(&start, abi.POINTER_SLOT) == {})
+	start.data_len += 1
+	(cast(^abi.PCI_View)&start.data[0]).version -= 1
+	testing.expect(t, abi.pci_observation(&start, abi.POINTER_SLOT) == {})
+	pci_retire(&inv, f)
+	pci_boot_view(&inv, &start)
+	testing.expect(t, abi.pci_observation(&start, abi.POINTER_SLOT) == {})
 }

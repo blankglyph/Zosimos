@@ -43,11 +43,19 @@ Role :: enum { Display, Virtio_Display, Console, Desktop, Terminal, Keyboard, Po
 
 when #config(COMPOSITOR_TEST, false) { scene_display: int }
 
+// Fixed roles use their original boot observation. The kernel rechecks
+// both the lifetime and independent authority before making a grant.
+attach_device :: proc "contextless" (child, slot: int, source := 0) -> int {
+	lifetime := abi.pci_observation(rt.startup(), slot).lifetime
+	if lifetime == 0 { return abi.NOT_FOUND }
+	return rt.invoke(abi.SYS_ATTACH, child, slot, source, int(lifetime))
+}
+
 configure :: proc "contextless" (start: ^abi.Startup, child, peer: int, role: Role, names: []string, reserve: int) -> int {
-	if role == .Virtio_Display { return rt.invoke(abi.SYS_ATTACH, child, abi.GPU_SLOT) }
+	if role == .Virtio_Display { return attach_device(child, abi.GPU_SLOT) }
 	if role == .Display {
 		slot_id :: abi.GPU_SLOT when abi.GPU_GRID else abi.BOOT_DISPLAY_SLOT
-		rc := rt.invoke(abi.SYS_ATTACH, child, slot_id)
+		rc := attach_device(child, slot_id)
 		if rc != 0 || peer == 0 { return rc }
 		slot := protocol.add_grant(start, protocol.DISPLAY_SETUP)
 		if slot < 0 { return slot }
@@ -71,12 +79,17 @@ configure :: proc "contextless" (start: ^abi.Startup, child, peer: int, role: Ro
 		setup := protocol.add_grant(start, protocol.CONSOLE_SETUP)
 		return rt.grant_endpoint(child, setup, abi.SELF, protocol.CONSOLE_READY)
 	}
-	if role == .Keyboard { return rt.invoke(abi.SYS_ATTACH, child, abi.KEYBOARD_SLOT) }
-	if role == .Pointer { return rt.invoke(abi.SYS_ATTACH, child, abi.POINTER_SLOT) }
+	if role == .Keyboard { return attach_device(child, abi.KEYBOARD_SLOT) }
+	if role == .Pointer {
+		when #config(PCI_MATCH_TEST, false) {
+			return rt.invoke(abi.SYS_ATTACH, child, abi.POINTER_SLOT, 0, peer)
+		}
+		return attach_device(child, abi.POINTER_SLOT)
+	}
 	when #config(POINTER_TEST, false) {
 		if role == .Input_Probe { return configure_pointer_probe(start, child, peer) }
 	}
-	if role == .Driver { return rt.invoke(abi.SYS_ATTACH, child, 5+disk_index) }
+	if role == .Driver { return attach_device(child, 5+disk_index) }
 	if role == .Loader { return configure_loader(start, child, peer) }
 	if role == .Disk { return configure_disk(start, child) }
 	if role == .Storage {

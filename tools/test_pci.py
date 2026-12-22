@@ -14,7 +14,7 @@ def inventory(devices, parent=0):
             yield from inventory(dev["pci_bridge"].get("devices", []), address)
 
 
-def check(image, twin, matcher=None, stall=False):
+def check(image, twin, matcher=None, stall=False, replacement=None):
     devices = KEYBOARD + [
         "-device", "pcie-root-port,id=p1,chassis=1,slot=3,addr=03.0",
         "-device", "virtio-tablet-pci,disable-legacy=on,bus=p1,addr=00.0",
@@ -25,6 +25,8 @@ def check(image, twin, matcher=None, stall=False):
     name = "pci-twins" if twin else "pci-behind-bridge"
     if matcher:
         name = "pci-stalled-activation" if stall else f"pci-{matcher}"
+    if replacement:
+        name = f"pci-replace-{replacement}"
     with monitor() as (flags, execute), boot(name, image, devices + flags) as serial:
         execute("qmp_capabilities")
         serial.expect("Zosimos kernel: firmware exited")
@@ -38,12 +40,15 @@ def check(image, twin, matcher=None, stall=False):
         if len(tablets) != 1 + twin or sum(row[1] != 0 for row in tablets) != 1:
             raise AssertionError(f"wrong test topology {tablets}")
         # A discovered device outside the existing grant is still unavailable.
-        # In the matching fixture a tie or timeout must prevent even the
-        # request for a grant. In the original fixture the kernel decides.
-        selected = matcher is None or matcher == "matcher"
-        before = serial.expect("pointer absolute\r\n" if twin and selected and not stall else "pointer absent\r\n")
+        # A missing observation, tie, wrong reply or timeout must prevent
+        # even the request. A later lifetime change is the kernel's check.
+        selected = twin and matcher in (None, "matcher")
+        live = selected and not stall and replacement != "pointer"
+        before = serial.expect("pointer absolute\r\n" if live else "pointer absent\r\n")
         if before.count(b"PCI pointer requested\r\n") != int(selected):
             raise AssertionError(f"unexpected pointer launch in {name}: {before!r}")
+        if before.count(b"PCI lifetime changed\r\n") != int(replacement is not None):
+            raise AssertionError(f"unexpected lifetime change in {name}: {before!r}")
         if before.count(b"PCI pointer detached\r\n") != int(stall):
             raise AssertionError(f"unexpected pointer retirement in {name}: {before!r}")
         for down in (True, False):
@@ -59,8 +64,16 @@ if __name__ == "__main__":
         check(image, twin)
 
     for matcher, driver in (("matcher", "pointer"), ("ambiguous-matcher", "pointer"),
-                            ("stall-matcher", "pointer"), ("matcher", "start-stall-pointer")):
+                            ("stall-matcher", "pointer"), ("stale-matcher", "pointer"),
+                            ("matcher", "start-stall-pointer")):
         image = BUILD / f"pci-{matcher}-{driver}.img"
         make_image(image, {"init": "match-init", "keyboard": "keyboard", "grid": "pointer",
                            "pointer": driver, "matcher": matcher}, kernel="pci-kernel.elf")
         check(image, True, matcher, stall=driver != "pointer")
+
+    for replacement in ("pointer", "other"):
+        image = BUILD / f"pci-replace-{replacement}.img"
+        make_image(image, {"init": "match-init", "keyboard": "keyboard", "grid": "pointer",
+                           "pointer": "pointer", "matcher": "matcher"},
+                   kernel=f"pci-replace-{replacement}.elf")
+        check(image, True, "matcher", replacement=replacement)

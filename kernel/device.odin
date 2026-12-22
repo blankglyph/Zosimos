@@ -15,6 +15,7 @@ foreign {
 Device :: struct {
 	owner: ^Task,
 	function: ^PCI_Function,
+	lifetime: abi.PCI_Lifetime,
 	info, exchange: u64,
 	base, end: u64,
 	irq_reg, irq_enable: u32,
@@ -47,12 +48,19 @@ pci_bar_size :: proc "contextless" (addr, reg, lo: u32, command: u16) -> u64 {
 	return u64(~mask)+1
 }
 
-attach :: proc "contextless" (child: ^Task, slot, source: u64) -> int {
+device_current :: proc "contextless" (dev: ^Device) -> bool {
+	return pci_current(&pci_inventory, dev.function, dev.lifetime, pci_read)
+}
+
+attach :: proc "contextless" (child: ^Task, slot, source: u64, expected: abi.PCI_Lifetime) -> int {
 	when #config(TRACE_PCI, false) {
-		if slot == abi.POINTER_SLOT && source == 0 { log("PCI pointer requested\r\n") }
+		if slot == abi.POINTER_SLOT && source == 0 {
+			log("PCI pointer requested\r\n")
+			when #config(PCI_CHANGE_SLOT, 0) != 0 { pci_simulate_replacement() }
+		}
 	}
-	if slot == abi.GPU_SLOT && source == 0 { return attach_gpu(child) }
-	if slot == abi.BOOT_DISPLAY_SLOT && source == 0 { return attach_display(child) }
+	if slot == abi.GPU_SLOT && source == 0 { return attach_gpu(child, expected) }
+	if slot == abi.BOOT_DISPLAY_SLOT && source == 0 { return attach_display(child, expected) }
 	index := device_index(slot)
 	if index < 0 { return abi.INVALID }
 	input := slot == abi.KEYBOARD_SLOT || slot == abi.POINTER_SLOT
@@ -63,7 +71,7 @@ attach :: proc "contextless" (child: ^Task, slot, source: u64) -> int {
 	if source != 0 {
 		driver := lookup(&tasks[0], source)
 		if driver.kind != .Control || dev.owner == nil || driver.target != dev.owner ||
-		   !pci_current(dev.function, pci_read) { return abi.DENIED }
+		   expected != dev.lifetime || !device_current(dev) { return abi.DENIED }
 		pt := private_frame(&child.space)
 		if pt == 0 { return abi.NO_SPACE }
 		pde^=pt|BRANCH
@@ -72,7 +80,7 @@ attach :: proc "contextless" (child: ^Task, slot, source: u64) -> int {
 	}
 	if dev.info != 0 { return abi.BUSY }
 	if free_count-held_frames < 11 { return abi.NO_SPACE }
-	f := pci_root_function(slot)
+	f := pci_root_function(slot, expected)
 	if f == nil { return abi.NOT_FOUND }
 	addr, id := f.address, f.header.id
 	if (id == abi.VIRTIO_INPUT) != input || input && !input_class(slot, f.header.class_revision>>16) {
@@ -106,7 +114,7 @@ attach :: proc "contextless" (child: ^Task, slot, source: u64) -> int {
 	}
 	pt := alloc()
 	pde^=pt|BRANCH
-	dev^={owner = child, function = f, info = alloc(), base = base, end = base+size}
+	dev^={owner = child, function = f, lifetime = expected, info = alloc(), base = base, end = base+size}
 	if !input { dev.exchange = alloc() }
 	info := cast(^abi.Device_Info)uintptr(dev.info)
 	info.bar, info.bytes = u64(bar), size
@@ -128,7 +136,7 @@ detach :: proc "contextless" (task: ^Task) {
 	for &dev, i in devices {
 		if dev.owner != task { continue }
 		disable_irq(&dev)
-		if pci_current(dev.function, pci_read) {
+		if device_current(&dev) {
 			addr := dev.function.address+4
 			pci_command(addr, u16(pci_read(addr))&~6)
 		} else {
@@ -146,7 +154,7 @@ detach :: proc "contextless" (task: ^Task) {
 // The kernel owns the PCI interrupt configuration and table mappings.
 disable_irq :: proc "contextless" (d: ^Device) {
 	if d.irq_reg != 0 {
-		if pci_current(d.function, pci_read) {
+		if device_current(d) {
 			pci_write(d.irq_reg, pci_read(d.irq_reg)&~d.irq_enable)
 		}
 		d.irq_reg = 0
@@ -162,7 +170,7 @@ acquire_irq :: proc "contextless" (task: ^Task) -> int {
 		if dev.irq_reg != 0 { return abi.BUSY }
 		slot := empty_slot(task)
 		if slot < 0 { return slot }
-		if !pci_current(dev.function, pci_read) { return abi.NOT_FOUND }
+		if !device_current(&dev) { return abi.NOT_FOUND }
 		base := dev.function.address
 		at := pci_read(base+52)&255
 		vector := u32(48+i)

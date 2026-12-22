@@ -25,7 +25,7 @@ for i in 0..<boot.init.count {
 }
 ```
 
-**[Lines 118–122](../../kernel/task.odin#L118-L122)** give `init` a task factory, COM1 delegation and frame accounting. Its startup page names `init` and tells it how many bytes of the archive are valid.
+**[Lines 119–124](../../kernel/task.odin#L119-L124)** give `init` a task factory, COM1 delegation and frame accounting. Its startup page names `init`, gives the archive length and supplies [observations for fixed PCI roles](../../shared/abi/pci.odin). Init must pass the observed lifetime when it requests an attachment.
 
 ```odin
 root.caps[abi.FACTORY].kind = .Factory
@@ -33,9 +33,10 @@ root.caps[abi.PORT].kind = .Delegate_Port
 root.caps[abi.FRAME_STATS].kind = .Frame_Stats
 start := abi.Startup{version=abi.VERSION, bundle_size=boot.bundle_size, label_len=4}
 copy(start.label[:], transmute([]u8)string("init"))
+pci_boot_view(&pci_inventory, &start)
 ```
 
-**[Line 123](../../kernel/task.odin#L123)** calls `prepare` with `critical=true`. There is no launcher to report a failed first task to, so setup errors panic the kernel.
+**[Line 125](../../kernel/task.odin#L125)** calls `prepare` with `critical=true`. There is no launcher to report a failed first task to, so setup errors panic the kernel.
 
 ```odin
 if prepare(root, boot.init.entry, &start, true) != 0 { panic_kernel("init entry") }
@@ -136,7 +137,7 @@ For timer and device vectors, [`service_interrupt`](../../kernel/task.odin#L444)
 
 For `int 0x80`, the kernel runs the [system call](syscalls.md#syscall), writes the signed result into RAX and measures elapsed time again. Direct kernel work counts toward the caller’s budget, even on validation failure or when the caller blocks. A blocked or exhausted task yields its place. The scheduler scan runs outside that charge.
 
-### [`wake`](../../kernel/task.odin#L126)
+### [`wake`](../../kernel/task.odin#L128)
 
 Completes a blocked operation by putting its result in the task's saved `RAX`, marking the task `.Ready` and clearing its outgoing `peer` link. For a bulk call, `wake` restores the caller’s buffer before clearing the ticket, reply slot and offer count. Converting the signed result to `u64` preserves the register bit pattern for negative errors.
 

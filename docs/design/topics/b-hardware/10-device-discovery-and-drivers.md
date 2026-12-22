@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [B · Hardware](README.md) · Previous: [9 · Time](../a-kernel-core/09-time.md) · Next: [11 · DMA and IOMMU](11-dma-and-iommu.md)
 
-**Status · Partial.** The development kernel walks the diagnostic PCI tree at boot. Driver grants still require fixed QEMU slots. A diagnostic matches one pointer in user space. General firmware discovery, installed driver selection, USB, hotplug and general driver restart remain open.
+**Status · Partial.** The development kernel walks the diagnostic PCI tree at boot. Driver grants require both a fixed QEMU slot and the original observation of the function. A diagnostic matches one pointer in user space. General firmware discovery, installed driver selection, USB, hotplug and general driver restart remain open.
 
 ## Overview
 
@@ -72,6 +72,12 @@ The kernel reads configuration space through the legacy I/O ports, which reach o
 
 Firmware assigns register addresses. The kernel checks the requested mapping against the fixture rules. Complete address conflict and isolation checks remain open.
 
+### Live device references
+
+A service may finish choosing a tablet driver after the tablet has been replaced. Both tablets can have identical IDs and occupy the same slot. Under [ADR 133](../../decisions.md#133--identify-live-pci-functions-by-lifetime) the service must return the lifetime it observed. A detected replacement ends that lifetime. An unrelated card changing leaves the selection usable if the two paths and protection requirements are independent.
+
+[Kernel bootstrap](../../../../kernel/task.odin) gives init a read-only [view](../../../../shared/abi/pci.odin) of the fixed roles. Each populated entry holds a nonzero lifetime, PCI ID and class/revision. A missing entry or incompatible view cannot supply a lifetime. The number is meaningful only in this boot and grants no access. The kernel checks the caller separately. A detected bridge change retires its subtree. Losing the single host root invalidates the whole inventory. Retirement alone cannot stop an active device or make its memory safe to reuse.
+
 ### Choosing a driver
 
 [ADR 132](../../decisions.md#132--select-drivers-from-approved-declarations) separates three questions. A driver author declares what the build can operate. System policy decides which builds may serve this device and role. The kernel checks whether the proposed access is safe.
@@ -80,7 +86,7 @@ For example, a generic tablet driver might support a whole PCI class. A vendor d
 
 The [selector](../../../../shared/drivers/match.odin) evaluates at most 16 builds and eight rules per build. A rule names a base class and subclass, an optional vendor and device pair, and an inclusive revision range. Multiple rules in one declaration still describe one candidate. The caller supplies approval and preference separately. The selector rejects incomplete or malformed eligible declarations and never takes a winner from a truncated list. These are internal diagnostic limits. There is no installed driver file format yet.
 
-**From selection to use.** Check the selected build and live device again before granting access. Let only that driver validate device-specific behaviour. In the [pointer diagnostic](../../../../user/init/pointer_probe.odin), an [isolated matcher](../../../../user/matcher/main.odin) receives only the ID and class/revision of the existing pointer position. A successful result permits a request for the ordinary fixed grant. Init observes the driver's first ready indication without consuming the report. The observer receives a pointer endpoint only after the driver has checked the buttons, axes and mode and enabled its queue.
+**From selection to use.** Check the selected build and live device again before granting access. Let only that driver validate device-specific behaviour. In the [pointer diagnostic](../../../../user/init/pointer_probe.odin), an [isolated matcher](../../../../user/matcher/main.odin) receives only the pointer observation. Its one-use completion ties the reply to this request and the single approved pointer build. Init requires an exact lifetime match before requesting the fixed grant. The kernel checks that same lifetime again before probing the device. Init observes the driver's first ready indication without consuming the report. The observer receives a pointer endpoint only after the driver has checked the buttons, axes and mode and enabled its queue.
 
 **Two different timeouts.** A stalled matcher has no hardware access. A stalled driver may already have written registers or prepared DMA. The diagnostic stops the failed task, withholds the pointer endpoint and retains the existing one-attachment limit. A general supervisor can try another driver only after a proven refusal before hardware effects or verified safe retirement. A process exit alone cannot establish that the device has stopped.
 
@@ -88,7 +94,7 @@ The [selector](../../../../shared/drivers/match.odin) evaluates at most 16 build
 
 ### Device grants
 
-Only init can attach a device, and only to a child it is still building. `ATTACH(control, slot, driver)` accepts specific QEMU devices at fixed PCI bus 0 slots ([manual 10.2](../../../manual/10-devices-and-drivers.md#102-device-grants)):
+Only init can attach a device, and only to a child it is still building. `ATTACH(control, slot, driver, lifetime)` accepts specific QEMU devices at fixed PCI bus 0 slots ([manual 10.2](../../../manual/10-devices-and-drivers.md#102-device-grants)):
 
 | Slot | Device | Driver |
 |---|---|---|
@@ -109,7 +115,7 @@ The kernel then enables decoding and bus mastering and disables legacy interrupt
 
 ```mermaid
 flowchart LR
-    I["Init"] -->|"ATTACH slot 5<br/>to a child being built"| K{"Kernel checks IDs,<br/>class and BAR layout"}
+    I["Init"] -->|"ATTACH slot 5 and lifetime<br/>to a child being built"| K{"Kernel checks IDs,<br/>class and BAR layout"}
     K -->|"maps"| DRV
     subgraph DRV["Block driver's device window"]
         r["0x48000000 · register BAR, uncached"]
@@ -169,7 +175,7 @@ A USB controller is one PCI function with one owner, yet it can carry a keyboard
 
 The authority boundary is settled. These questions remain open.
 
-- **Identity.** How are live references exposed to services? Which evidence lets a user preference follow a device across boots without transferring authority?
+- **Persistent identity.** Which evidence lets a user preference follow a device across boots without transferring authority?
 - **Declaration format.** Which additional fields do real drivers need, and how are declarations authenticated and bound to installed builds?
 - **Resources.** Does the kernel accept only addresses assigned by firmware, or can it assign them, including the address windows of bridges?
 - **Boot order.** Which drivers must be available before the first volume can be read, and where are they loaded from?
@@ -187,6 +193,7 @@ The authority boundary is settled. These questions remain open.
 | [ADR 003](../../decisions.md#003--separate-mechanism-from-policy) | The kernel enforces port access, register mappings and interrupt ownership. Drivers and block services run in user space. |
 | [ADR 131](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel) | Establish PCI ownership facts in the kernel. Match, name and supervise drivers in user space. |
 | [ADR 132](../../decisions.md#132--select-drivers-from-approved-declarations) | Filter approved builds by compatibility, resolve preferences and defaults in user space and verify activation before publication. |
+| [ADR 133](../../decisions.md#133--identify-live-pci-functions-by-lifetime) | Use a fresh name per observed function lifetime and verify authority independently. |
 | [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Support modern virtio-blk, AHCI for SATA drives and NVMe. Distinguish transport from media. |
 | [HW-01](../../hardware-profiles.md#accepted-choices) | Define hardware by discoverable capabilities. |
 | [HW-04](../../hardware-profiles.md#processor-and-platform-requirements) | Use PCIe ECAM, with MSI-X preferred or MSI for interrupt-driven PCI devices. |

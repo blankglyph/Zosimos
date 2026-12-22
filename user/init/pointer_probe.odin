@@ -9,8 +9,8 @@ when #config(POINTER_TEST, false) {
 	// The observer, never a driver, receives COM1 and the two read grants.
 	configure_pointer_probe :: proc "contextless" (start: ^abi.Startup, child, pointer: int) -> int {
 		// Even a live device control must not create a storage exchange alias.
-		if rt.invoke(abi.SYS_ATTACH, child, abi.KEYBOARD_SLOT, grid.keyboard) != abi.DENIED { rt.exit(1) }
-		if pointer > 0 && rt.invoke(abi.SYS_ATTACH, child, abi.POINTER_SLOT, pointer) != abi.DENIED { rt.exit(1) }
+		if attach_device(child, abi.KEYBOARD_SLOT, grid.keyboard) != abi.DENIED { rt.exit(1) }
+		if pointer > 0 && attach_device(child, abi.POINTER_SLOT, pointer) != abi.DENIED { rt.exit(1) }
 		slot := protocol.add_grant(start, protocol.SERIAL)
 		if rc := rt.invoke(abi.SYS_GRANT, child, slot, abi.PORT, 0); rc != 0 { return rc }
 		keys := []Grid_Grant{
@@ -54,7 +54,7 @@ when #config(POINTER_TEST, false) {
 		}
 		pointer := 0
 		when #config(PCI_MATCH_TEST, false) {
-			if selected_pointer() { pointer = validated_pointer() }
+			if selected := selected_pointer(); selected != 0 { pointer = validated_pointer(selected) }
 		} else {
 			pointer = launch_role("pointer", "pointer", .Pointer)
 		}
@@ -78,35 +78,40 @@ when #config(PCI_MATCH_TEST, false) {
 
 	// The isolated matcher gets only an observation. Only a timely,
 	// successful result can request the usual fixed pointer launch.
-	selected_pointer :: proc "contextless" () -> bool {
-		start := rt.startup()
-		if start.data_len != size_of(abi.PCI_Sample) { return false }
+	selected_pointer :: proc "contextless" () -> abi.PCI_Lifetime {
+		observation := abi.pci_observation(rt.startup(), abi.POINTER_SLOT)
+		if observation.lifetime == 0 { return 0 }
+		sample := abi.PCI_Sample{abi.PCI_VIEW_VERSION, observation}
+		data := (cast(^[size_of(sample)]u8)&sample)[:]
 		access: int
-		child := spawn({key="matcher", label="matcher"}, start.data[:start.data_len], .App, 0, access=&access)
-		if child <= 0 { return false }
+		child := spawn({key="matcher", label="matcher"}, data, .App, 0, access=&access)
+		if child <= 0 { return 0 }
 		defer rt.close(access)
 		wait := rt.invoke(abi.SYS_MAKE_WAIT, child)
 		if wait <= 0 {
 			rt.invoke(abi.SYS_TERMINATE, access)
 			rt.close(child)
-			return false
+			return 0
 		}
 		if !sample_ready(wait) {
 			rt.invoke(abi.SYS_TERMINATE, access)
 			rt.close(wait)
-			return false
+			return 0
 		}
 		result, status := rt.wait(wait)
-		return status == 0 && result.kind == .Exited && result.exit_code == 0
+		// This child and its one-use completion bind one request and
+		// one approved build. The exact lifetime must also come back.
+		if status != 0 || result.kind != .Exited || result.exit_code != int(observation.lifetime) { return 0 }
+		return observation.lifetime
 	}
 
 	// The first read becomes ready only after the driver has validated
 	// and enabled its event mode. Observe it without consuming the report.
-	validated_pointer :: proc "contextless" () -> int {
+	validated_pointer :: proc "contextless" (selected: abi.PCI_Lifetime) -> int {
 		access: int
 		launch: abi.Payload
 		n, _ := protocol.encode_launch(launch[:], "pointer", nil)
-		child := spawn({key="pointer", label="pointer"}, launch[:n], .Pointer, 0, access=&access)
+		child := spawn({key="pointer", label="pointer"}, launch[:n], .Pointer, int(selected), access=&access)
 		if child <= 0 { return 0 }
 		defer rt.close(access)
 		ready := rt.invoke(abi.SYS_CONTROL_ENDPOINT, child, protocol.POINTER_READ)

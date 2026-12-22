@@ -169,7 +169,7 @@ slot_of :: proc "contextless" (handle: u64) -> u64 {
 	return handle % HANDLE_COUNT
 }
 
-// Init can attach a diagnostic display or storage device to a building child.
+// ATTACH(child, slot, source, lifetime) requires the private PCI boot view.
 // Only storage devices support an exchange page for a filesystem client.
 SYS_ATTACH :: 28
 DEVICE_BASE :: 0x4800_0000
@@ -224,9 +224,3 @@ private_tables :: proc "contextless" (pages: int) -> int {
 KEYBOARD_SLOT :: 9
 POINTER_SLOT :: 11 // 10 is the optional display timing device.
 VIRTIO_INPUT :: 0x10521af4
-
-// Private test-pci fixture only. One observation of the fixed pointer
-// position, with no location, reference, configuration access or rights.
-PCI_SAMPLE_VERSION :: 1
-PCI_Sample :: struct { version, id, class_revision: u32 }
-#assert(size_of(PCI_Sample) <= size_of(Payload))

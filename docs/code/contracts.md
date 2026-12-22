@@ -117,7 +117,7 @@ Message :: struct {
 | [`Startup.label_len`](../../shared/abi/abi.odin#L46) | Bytes in the diagnostic label, at most 32. |
 | [`Startup.data_len`](../../shared/abi/abi.odin#L46) | Bytes of startup data, at most 512. |
 | [`Startup.label`](../../shared/abi/abi.odin#L47) | Display text for diagnostics. Labels can repeat. |
-| [`Startup.data`](../../shared/abi/abi.odin#L48) | The launcher stores the counted selector and argument vector here. Kernel bootstrap leaves this empty. |
+| [`Startup.data`](../../shared/abi/abi.odin#L48) | The launcher stores the counted selector and argument vector here for applications. The kernel gives init a [version 2 PCI view](../../shared/abi/pci.odin) for fixed-role attachment. Only the pointer observation goes to the diagnostic matcher. |
 | [`Startup.grants`](../../shared/abi/abi.odin#L49) | Labels indexed by original slot. `rt.handle` checks that the original grant still occupies the slot. |
 | [`Startup.display`](../../shared/abi/framebuffer.odin) | The kernel supplies four 32-bit fields for an attached display. Width, height, stride and format are zero for all other children. |
 | [`Startup.private_pages`](../../shared/abi/abi.odin#L51) | Kernel-approved count at offset 1616. A positive count maps private RAM at `0x40400000`. |

@@ -128,7 +128,7 @@ flowchart TB
 | 8 | [Synchronization and concurrency](a-kernel-core/08-synchronization-and-concurrency.md) | Partial | Single CPU masks interrupts. Multicore locking rules accepted, not built. |
 | 9 | [Time](a-kernel-core/09-time.md) | Partial | Monotonic clock and absolute deadlines. No wall-clock time. |
 | | **[B · Hardware](b-hardware/README.md)** | | |
-| 10 | [Device discovery and drivers](b-hardware/10-device-discovery-and-drivers.md) | Partial | PCI boot walk and diagnostic user-space driver selection. Fixed QEMU grants. |
+| 10 | [Device discovery and drivers](b-hardware/10-device-discovery-and-drivers.md) | Partial | PCI boot inventory, lifetime checks on fixed QEMU grants and diagnostic driver matching. |
 | 11 | [DMA and IOMMU](b-hardware/11-dma-and-iommu.md) | Accepted design | IOMMU isolation required by the target. Drivers fully trusted today. |
 | 12 | [Power and thermal](b-hardware/12-power-and-thermal.md) | Partial | Q35 guest power-off, reset and idle halt. No sleep, battery or thermal handling. |
 | 39 | [Firmware and platform tables](b-hardware/39-firmware-and-platform-tables.md) | Partial | Static ACPI tables read at boot. No ACPI bytecode, microcode or device firmware. |

@@ -1,8 +1,10 @@
 package kernel
 
+import "os:abi"
+
 // Single segment, single root, conventional configuration space on the
-// static PC and Q35 fixtures. Only boot may populate this table. References
-// never escape the kernel and no entry (including a retired one) is reused.
+// static PC and Q35 fixtures. The kernel retains every record
+// for the boot. Observations name records by lifetime, never by pointer.
 PCI_Read :: proc "c" (address: u32) -> u32
 PCI_Header :: struct {
 	id, class_revision: u32,
@@ -11,6 +13,7 @@ PCI_Header :: struct {
 	route: u32,
 }
 PCI_Function :: struct {
+	lifetime: abi.PCI_Lifetime,
 	address: u32,
 	header: PCI_Header,
 	parent: ^PCI_Function,
@@ -26,6 +29,7 @@ PCI_Inventory :: struct {
 	functions: [128]PCI_Function,
 	buses: [PCI_BUS_LIMIT]PCI_Bus,
 	count, bus_count, bus, devfn: int,
+	last_lifetime: abi.PCI_Lifetime,
 	state: PCI_Scan,
 }
 pci_inventory: PCI_Inventory
@@ -64,6 +68,30 @@ pci_add_bridge :: proc "contextless" (inv: ^PCI_Inventory, bridge: ^PCI_Function
 	return .Pending
 }
 
+// Allocate from a single boot-wide sequence. Never reset it on loss or
+// reissue an old value. The matcher returns a positive machine word.
+pci_append :: proc "contextless" (inv: ^PCI_Inventory, address: u32, header: PCI_Header, parent: ^PCI_Function) -> ^PCI_Function {
+	if inv.count == len(inv.functions) || inv.last_lifetime >= abi.PCI_Lifetime(max(int)) { return nil }
+	inv.last_lifetime += 1
+	f := &inv.functions[inv.count]
+	f^ = {lifetime=inv.last_lifetime, address=address, header=header, parent=parent}
+	inv.count += 1
+	return f
+}
+
+// Parents precede descendants. Retire a whole dependent path in one
+// bounded pass, including every function on loss of the single host root.
+// Revoking existing mappings and draining DMA are separate operations.
+pci_retire :: proc "contextless" (inv: ^PCI_Inventory, f: ^PCI_Function) {
+	if f == nil || f.retired { return }
+	f.retired = true
+	for &child in inv.functions[:inv.count] {
+		if inv.functions[0].retired || child.parent != nil && child.parent.retired {
+			child.retired = true
+		}
+	}
+}
+
 // These two diagnostic root complexes use configuration mechanism #1.
 // A matching ID is only a fixture check. General roots need firmware
 // validation, including segment and address window coverage.
@@ -73,14 +101,12 @@ pci_record :: proc "contextless" (inv: ^PCI_Inventory, address: u32, read: PCI_R
 	if root && id != 0x29c08086 && id != 0x12378086 { return .Invalid }
 	if u16(id) == 0xffff { return .Pending }
 	if u16(id) == 0 || id == 0xffff0001 { return .Invalid } // Invalid vendor or configuration retry.
-	if inv.count == len(inv.functions) { return .Full }
-
-	f := &inv.functions[inv.count]
-	f^ = {address=address, header=pci_header(address, id, read), parent=inv.buses[inv.bus].parent}
-	kind, class := f.header.kind&0x7f, f.header.class_revision>>16
+	header := pci_header(address, id, read)
+	kind, class := header.kind&0x7f, header.class_revision>>16
 	if root && class != 0x0600 { return .Invalid }
 	if kind > 1 || (kind == 1) != (class == 0x0604) { return .Invalid }
-	inv.count += 1
+	f := pci_append(inv, address, header, inv.buses[inv.bus].parent)
+	if f == nil { return .Full }
 	if kind == 1 { return pci_add_bridge(inv, f) }
 	return .Pending
 }
@@ -114,16 +140,38 @@ pci_find :: proc "contextless" (inv: ^PCI_Inventory, address: u32) -> ^PCI_Funct
 	return nil
 }
 
+when #config(TRACE_PCI, false) {
+	// Inject a known lifetime boundary on an unclaimed test function
+	// between selection and grant. The emulated hardware stays put.
+	pci_simulate_replacement :: proc "contextless" () {
+		slot :: #config(PCI_CHANGE_SLOT, 0)
+		when slot == abi.POINTER_SLOT || slot == 12 {
+			inv := &pci_inventory
+			old := pci_find(inv, 0x80000000 | slot<<11)
+			if old == nil || old.parent != nil || old.header.kind&0x7f != 0 { return }
+			for dev in devices { if dev.function == old { return } }
+			pci_retire(inv, old)
+			if pci_append(inv, old.address, old.header, nil) != nil { log("PCI lifetime changed\r\n") }
+		}
+	}
+}
+
 // Check ancestors before touching a downstream address. A mismatch sticks
 // even if the old values reappear. Matching fields cannot detect an
 // unobserved, identical replacement. Live hotplug is outside this profile.
-pci_current :: proc "contextless" (f: ^PCI_Function, read: PCI_Read) -> bool {
-	if f == nil { return false }
-	path: [PCI_BUS_LIMIT]^PCI_Function
+pci_current :: proc "contextless" (inv: ^PCI_Inventory, f: ^PCI_Function, expected: abi.PCI_Lifetime, read: PCI_Read) -> bool {
+	if inv.state != .Ready || f == nil || expected == 0 || f.lifetime != expected { return false }
+	path: [PCI_BUS_LIMIT+1]^PCI_Function
 	n := 0
 	for p := f; p != nil; p = p.parent {
-		if p.retired || n == len(path) { return false }
+		if p.retired || n == PCI_BUS_LIMIT { return false }
 		path[n] = p
+		n += 1
+	}
+	root := &inv.functions[0]
+	if root.retired { return false }
+	if f != root {
+		path[n] = root
 		n += 1
 	}
 	for n > 0 {
@@ -131,19 +179,33 @@ pci_current :: proc "contextless" (f: ^PCI_Function, read: PCI_Read) -> bool {
 		p := path[n]
 		id := read(p.address)
 		if id != p.header.id || pci_header(p.address, id, read) != p.header {
-			p.retired = true
+			pci_retire(inv, p)
 			return false
 		}
 	}
 	return true
 }
 
-// Existing ATTACH roles authorize only function zero of specific root
-// slots. Finding a compatible function elsewhere adds no authority.
-pci_root_function :: proc "contextless" (slot: u64) -> ^PCI_Function {
+// Project only the fixed roles into init's read-only startup page. No
+// configuration writes or live device access are needed for publication.
+pci_boot_view :: proc "contextless" (inv: ^PCI_Inventory, start: ^abi.Startup) {
+	view := cast(^abi.PCI_View)&start.data[0]
+	view^ = {version=abi.PCI_VIEW_VERSION}
+	start.data_len = size_of(abi.PCI_View)
+	for &observation, slot in view.slots {
+		if slot != abi.BOOT_DISPLAY_SLOT && slot != abi.GPU_SLOT && device_index(u64(slot)) < 0 { continue }
+		f := pci_find(inv, 0x80000000 | u32(slot)<<11)
+		if f == nil || f.header.kind&0x7f != 0 { continue }
+		observation = {f.lifetime, f.header.id, f.header.class_revision}
+	}
+}
+
+// Both the authorized role and the original observation must still agree.
+// A stale name never redirects a request to another slot or its new occupant.
+pci_root_function :: proc "contextless" (slot: u64, expected: abi.PCI_Lifetime) -> ^PCI_Function {
 	if slot >= 32 { return nil }
 	f := pci_find(&pci_inventory, 0x80000000 | u32(slot)<<11)
-	if f == nil || f.header.kind&0x7f != 0 || !pci_current(f, pci_read) { return nil }
+	if f == nil || f.header.kind&0x7f != 0 || !pci_current(&pci_inventory, f, expected, pci_read) { return nil }
 	return f
 }
 

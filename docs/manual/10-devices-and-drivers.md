@@ -15,7 +15,7 @@ Source: [`kernel/pci.odin`](../../kernel/pci.odin), [`kernel/device.odin`](../..
 
 ## 10.2 Device grants
 
-`ATTACH(control, slot, driver)` ([`device.odin`](../../kernel/device.odin)):
+`ATTACH(control, slot, driver, lifetime)` requires a nonzero [lifetime](../design/topics/b-hardware/10-device-discovery-and-drivers.md#live-device-references) from init’s read-only boot view. The slot selects a permitted role. The lifetime names the observed function for this boot. The [kernel](../../kernel/device.odin) checks both before probing a BAR or granting access. A copied number cannot authorize a caller.
 
 | Slot (`00:SS.0`) | `driver` | Device accepted | Result |
 |---|---|---|---|
@@ -26,7 +26,7 @@ Source: [`kernel/pci.odin`](../../kernel/pci.odin), [`kernel/device.odin`](../..
 | 9 | 0 | Modern virtio-input (`1af4:1052`, class `0900`, 16 KiB BAR4) | Keyboard driver grant, no exchange page |
 | 11 | 0 | Modern virtio-input (`1af4:1052`, class `0902` or `0980`, 16 KiB BAR4) | Pointer driver grant, no exchange page |
 
-**Checks for slots 5–7, 9 and 11.** The register BAR must be a memory BAR (not I/O), 4–64 KiB and a power of two, located above 256 MiB, aligned to its size, and not overlapping any other granted device. The AHCI BAR must be 32-bit. The kernel sizes the BAR by writing all ones and restoring it, with decoding disabled. At least 11 [unreserved frames](../../kernel/device.odin#L71) must be free. A slot can be attached once per boot. If its driver exits, the slot stays quarantined.
+**Checks for slots 5–7, 9 and 11.** The register BAR must be a memory BAR (not I/O), 4–64 KiB and a power of two, located above 256 MiB, aligned to its size, and not overlapping any other granted device. The AHCI BAR must be 32-bit. The kernel sizes the BAR by writing all ones and restoring it, with decoding disabled. At least 11 [unreserved frames](../../kernel/device.odin#L82) must be free. A slot can be attached once per boot. If its driver exits, the slot stays quarantined.
 
 **Driver mapping** at `0x48000000` (see [Memory](04-memory.md#47-special-windows)):
 
@@ -39,7 +39,7 @@ Source: [`kernel/pci.odin`](../../kernel/pci.odin), [`kernel/device.odin`](../..
 
 The kernel then enables memory decoding and bus mastering and disables legacy INTx.
 
-**Provider mapping.** `ATTACH(provider, slot, driver_control)` checks that `driver_control` is init's control handle for the task that currently owns that slot, then maps **only** the same exchange frame at `0x48021000` into the provider. The provider can exchange one block at a time with its driver but cannot touch registers or DMA pages.
+**Provider mapping.** `ATTACH(provider, slot, driver_control, lifetime)` verifies the live owner and the same lifetime as the storage grant, then maps **only** the same exchange frame at `0x48021000` into the provider. The provider can exchange one block at a time with its driver but cannot touch registers or DMA pages.
 
 ## 10.3 The boot display grant
 

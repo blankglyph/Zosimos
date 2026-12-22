@@ -26,9 +26,9 @@ gpu_ranges :: proc "contextless" (frames: []u32, info: ^abi.GPU_Info) -> bool {
 	return info.count != 0
 }
 
-attach_gpu :: proc "contextless" (child: ^Task) -> int {
+attach_gpu :: proc "contextless" (child: ^Task, expected: abi.PCI_Lifetime) -> int {
 	if devices[GPU_INDEX].info != 0 || display_owner != nil { return abi.BUSY }
-	f := pci_root_function(abi.GPU_SLOT)
+	f := pci_root_function(abi.GPU_SLOT, expected)
 	if f == nil || f.header.id != 0x10501af4 || f.header.class_revision>>16 != 0x0380 { return abi.NOT_FOUND }
 	addr := f.address
 	// Map only the modern Virtio capability BAR, excluding the MSI-X BAR.
@@ -83,7 +83,7 @@ attach_gpu :: proc "contextless" (child: ^Task) -> int {
 		table(io_pt)[16+i] = frame|BRANCH|NX
 	}
 	table(io_pt)[32] = grant|PRESENT|USER|NX
-	devices[GPU_INDEX] = {owner=child, function=f, info=grant, base=base, end=base+size}
+	devices[GPU_INDEX] = {owner=child, function=f, lifetime=expected, info=grant, base=base, end=base+size}
 	when abi.GPU_TIMING {
 		if attach_timing(table(io_pt)) { info.version = abi.GPU_TIMING_VERSION }
 	}
@@ -98,8 +98,10 @@ when abi.GPU_TIMING {
 	// Optional plain shared RAM, no interrupts, register BAR or DMA.
 	// Restrict the first page to reads and the second to this driver.
 	attach_timing :: proc "contextless" (pt: ^Table) -> bool {
-		f := pci_root_function(10)
-		if f == nil || f.header.id != 0x11101af4 || f.header.class_revision&0xffff00ff != 0x05000001 { return false }
+		// This internal fixture has no outstanding user-space selection.
+		f := pci_find(&pci_inventory, 0x80000000 | 10<<11)
+		if f == nil || !pci_current(&pci_inventory, f, f.lifetime, pci_read) { return false }
+		if f.header.kind&0x7f != 0 || f.header.id != 0x11101af4 || f.header.class_revision&0xffff00ff != 0x05000001 { return false }
 		addr := f.address
 		reg := addr+24
 		lo := f.header.bars[2]

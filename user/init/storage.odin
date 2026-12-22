@@ -84,7 +84,7 @@ start_storage :: proc "contextless" () {
 
 configure_disk :: proc "contextless" (start: ^abi.Startup, child: int) -> int {
 	driver := drivers[disk_index]
-	rc := rt.invoke(abi.SYS_ATTACH, child, 5+disk_index, driver)
+	rc := attach_device(child, 5+disk_index, driver)
 	if rc != 0 { return rc }
 	slot := protocol.add_grant(start, "disk")
 	if slot < 0 { return slot }

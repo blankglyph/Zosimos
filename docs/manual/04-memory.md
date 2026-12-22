@@ -112,7 +112,7 @@ START copies an [`abi.Startup`](../../shared/abi/abi.odin) record (1,624 bytes) 
 | `version` | Must equal `abi.VERSION` or START fails. |
 | `bundle_size` | Nonzero only for init. |
 | `label_len`, `label` | A 1–32 byte diagnostic label. The kernel keeps a copy for fault messages. |
-| `data_len`, `data` | Up to 512 opaque bytes. For launched programs this is the counted selector and argument vector (see [9.5](09-init-and-supervision.md#95-the-launch-protocol)). |
+| `data_len`, `data` | Up to 512 opaque bytes. Init receives a [PCI boot view](../../shared/abi/pci.odin). For launched programs this is the counted selector and argument vector (see [9.5](09-init-and-supervision.md#95-the-launch-protocol)). |
 | `grants` | 32 names, one per handle slot, each a length byte and up to 31 bytes. The launcher writes them. The kernel never interprets them. |
 | `display` | Width, height, stride and format of the boot display. The kernel fills it **only** for the task that owns the display grant and clears it for every other task. |
 | `private_pages` | Kernel-supplied 64-bit count of 4 KiB pages at `abi.PRIVATE_BASE`, zero for ordinary launches. |

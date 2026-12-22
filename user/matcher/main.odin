@@ -9,9 +9,13 @@ import rt "os:native"
 @(export=ODIN_OS == .Freestanding)
 user_main :: proc "c" () -> ! {
 	start := rt.startup()
-	if start.data_len != size_of(abi.PCI_Sample) || start.bundle_size != 0 { rt.exit(1) }
+	if start.data_len != size_of(abi.PCI_Sample) || start.bundle_size != 0 { rt.exit(abi.DENIED) }
 	sample := (cast(^abi.PCI_Sample)&start.data[0])^
-	if sample.version != abi.PCI_SAMPLE_VERSION { rt.exit(1) }
+	if sample.version != abi.PCI_VIEW_VERSION || sample.observation.lifetime == 0 { rt.exit(abi.DENIED) }
+	// Even a correct observation cannot authorize the matcher to attach.
+	if rt.invoke(abi.SYS_ATTACH, abi.SELF, abi.POINTER_SLOT, 0, int(sample.observation.lifetime)) != abi.DENIED {
+		rt.exit(abi.DENIED)
+	}
 	when #config(MATCH_STALL, false) {
 		for { rt.invoke(abi.SYS_SLEEP_TICK) }
 	}
@@ -21,7 +25,8 @@ user_main :: proc "c" () -> ! {
 	candidates := []drivers.Candidate{{OTHER, rules[:]}, {POINTER, drivers.pointer[:]}}
 	policy := drivers.Policy{allowed=[]drivers.Build{POINTER, OTHER}}
 	when !#config(MATCH_TIE, false) { policy.default_build = POINTER }
-	decision := drivers.choose({sample.id, sample.class_revision}, candidates, policy)
-	if decision.build != POINTER { rt.exit(1) }
-	rt.exit(0)
+	decision := drivers.choose({sample.observation.id, sample.observation.class_revision}, candidates, policy)
+	if decision.build != POINTER { rt.exit(abi.DENIED) }
+	when #config(MATCH_WRONG_LIFETIME, false) { rt.exit(int(sample.observation.lifetime)+1) }
+	rt.exit(int(sample.observation.lifetime))
 }

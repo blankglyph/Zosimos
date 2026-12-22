@@ -1,0 +1,33 @@
+package abi
+
+// A name inside this boot's inventory. It conveys no authority and must
+// never be retained across boots. Zero means there is no observation.
+PCI_Lifetime :: distinct u64
+PCI_Observation :: struct {
+	lifetime: PCI_Lifetime,
+	id, class_revision: u32,
+}
+
+// Independently versioned kernel-to-init payload. Only the fixed fixture
+// roles have entries. A position in this table is not a live reference.
+PCI_VIEW_VERSION :: 2
+PCI_View :: struct {
+	version: u64,
+	slots: [POINTER_SLOT+1]PCI_Observation,
+}
+
+// Only this projection goes to the isolated one-shot matcher.
+PCI_Sample :: struct {
+	version: u64,
+	observation: PCI_Observation,
+}
+#assert(size_of(PCI_View) <= size_of(Payload))
+#assert(size_of(PCI_Sample) <= size_of(Payload))
+#assert(offset_of(Startup, data) % align_of(PCI_View) == 0)
+
+pci_observation :: proc "contextless" (start: ^Startup, slot: int) -> PCI_Observation {
+	if start.bundle_size == 0 || start.data_len != size_of(PCI_View) { return {} }
+	view := cast(^PCI_View)&start.data[0]
+	if view.version != PCI_VIEW_VERSION || slot < 0 || slot >= len(view.slots) { return {} }
+	return view.slots[slot]
+}

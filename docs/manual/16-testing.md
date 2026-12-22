@@ -15,12 +15,13 @@ Run the suites one after another from the repository root. They share `build/` a
 | `make test-store-v2` | The v2 record codec host tests | Host |
 | `make test-block` | Three [NVMe command tests](../../user/block/drives_test.odin) | Host |
 | `make test-hardware-move` | [Cold move and return](#moving-the-same-installation) with one installation and three cold boots | QEMU Q35, TCG |
+| `make test-hardware-move-matrix` | [One hardware change at a time](#moving-the-same-installation) with one installation and seven cold boots | QEMU Q35, TCG |
 | `make test-uefi` | [Direct boot and GRUB retry](../../tools/test_uefi.py) from read-only GPT images | QEMU PC, TCG |
 | `make test` | All [host test packages](#162-host-tests), including `test-store-v2` and `test-block`, then **15** guest scenarios | Host, then QEMU PC |
 | `make test-q35` | The same suite with `-machine q35,pit=off,hpet=off` | QEMU Q35 |
 | `make test-storage` | `test-block`, **15** guest scenarios and offline checks for provisioning, placement, integrity, legacy upgrade, migration and export | Host, QEMU PC and Q35 |
 | `make test-memory-objects` | [Protected CPU mappings](04-memory.md#protected-cpu-objects), [partial allocation, cancellation and owner reuse](../../user/init/object_probe.odin), exclusive writes, revocation, capacity, [waitable release after the last reader](../../user/init/frame_probe.odin), [three-source composition, grant rollback and renderer recovery with a retained output](../../user/init/render_probe.odin), [whole-set reservation, rollback and protected capacity under pressure](../../user/init/budget_probe.odin) and cleanup | QEMU Q35, one CPU |
-| `make test-pci` | [Six guest boots](../../tools/test_pci.py) comparing PCI inventories with QMP, downstream and identical tablets, fixed grants, approved selection, a tie, stalled selection and activation, keyboard input | QEMU Q35, one CPU, TCG |
+| `make test-pci` | [Nine guest boots](../../tools/test_pci.py) comparing PCI inventories with QMP, downstream and identical tablets, fixed grants, selection, ties, stalls, wrong replies, simulated replacement of the selected or an unrelated function and keyboard input | QEMU Q35, one CPU, TCG |
 | `make test-pointer` | Five [report tests](../../user/pointer/report_test.odin) and ten [virtual pointer boots](#virtual-pointer) | QEMU Q35, one CPU, TCG |
 | `make test-frame-schedule` | [Estimated 60 Hz redraw deadlines](../../tools/test_frame_schedule.py), burst edits, scrolls, two windows, replacement and explicit refocus | QEMU Q35, one CPU, headless |
 | `make test-display` | **16** display scenarios with QMP screen capture | QEMU Q35 |
@@ -57,7 +58,7 @@ Host tests live next to the code in `*_test.odin` files and are marked `@(test)`
 
 | Package | Tests | Covers |
 |---|---:|---|
-| `kernel` | 70 | [PCI topology, limits and stale paths](../../kernel/pci_test.odin), [Concurrent requests, pool limits and wait cycles](../../kernel/concurrent_request_test.odin), [Memory object rights and costs](../../kernel/memory_object_test.odin), watched controls, local offer authentication, waitable requests and protected replies, Task rights, interrupted IPC, handoff limits, private page limits and overlap, role admission, wait snapshots, deadlines, one-shot alarms, CPU accounting, IPC delivery, ticket lifetime and circular waits, capability transfer and cleanup, lifetime and revocation, readiness, completion records, boot display page bounds, Virtio-GPU range packing |
+| `kernel` | 74 | [PCI topology, limits, boot observations and stale lifetimes](../../kernel/pci_test.odin), [Concurrent requests, pool limits and wait cycles](../../kernel/concurrent_request_test.odin), [Memory object rights and costs](../../kernel/memory_object_test.odin), watched controls, local offer authentication, waitable requests and protected replies, Task rights, interrupted IPC, handoff limits, private page limits and overlap, role admission, wait snapshots, deadlines, one-shot alarms, CPU accounting, IPC delivery, ticket lifetime and circular waits, capability transfer and cleanup, lifetime and revocation, readiness, completion records, boot display page bounds, Virtio-GPU range packing |
 | `loader` | 3 | GOP mode validation: padding, colour orders, addresses above 4 GiB, invalid modes |
 | `shared/drivers` | 6 | [Driver matching](../../shared/drivers/match_test.odin), permissions, ordering, revision ranges, capacity, malformed candidates and grant checks |
 | `shared/image` | 3 | ELF load-region rules, tar names and lengths |
@@ -119,6 +120,17 @@ The 15 guest scenarios in `make test` cover the following cases.
 3. Return to the first configuration, read the second revision, run the app and save again.
 
 The harness checks the VM configuration, screen contents and guest shutdown, then verifies the boot image, volume and document identities, exact bytes and application registration offline. Both configurations retain the same data slot, display and keyboard. This exercises [part of HW-16](../design/hardware-profiles.md#moving-an-installation). The allocator still uses only low memory. The test cannot establish support for one combined disk or physical hardware.
+
+`make test-hardware-move-matrix` runs the same exercise and checks over seven cold boots of one new installation. It changes one thing from the first configuration, then returns to that configuration before the next change. Use it to find which change breaks a move, or whether undoing it does.
+
+| Boot | RAM | AVX2 | Data controller |
+|---|---|---|---|
+| 1, 3, 5, 7 | 2 GiB | On | Virtio block |
+| 2 | 1 GiB | On | Virtio block |
+| 4 | 2 GiB | Off | Virtio block |
+| 6 | 2 GiB | On | NVMe |
+
+Only the first boot installs `greet`. Each boot saves a different note for the next one to read. The harness prints both ends of each move before starting QEMU. Boot 4 of 7, for example, is `matrix-3-a -> matrix-4-cpu`. Logs and screen captures use the second name. The boot drive arguments never change, so only `make test-hardware-move` covers a relocated boot device. The limits above still apply. Neither command shows that the guest executes AVX2 instructions or uses high memory, and neither replaces a device while the guest is running.
 
 ## 16.4 Storage scenarios
 

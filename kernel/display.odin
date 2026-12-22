@@ -19,9 +19,9 @@ display_pages :: proc "contextless" (fb: abi.Framebuffer, bar: u32, size: u64) -
 	return int((bytes+abi.PAGE-1)/abi.PAGE)
 }
 
-attach_display :: proc "contextless" (child: ^Task) -> int {
+attach_display :: proc "contextless" (child: ^Task, expected: abi.PCI_Lifetime) -> int {
 	if display_owner != nil || devices[GPU_INDEX].info != 0 { return abi.BUSY }
-	f := pci_root_function(abi.BOOT_DISPLAY_SLOT)
+	f := pci_root_function(abi.BOOT_DISPLAY_SLOT, expected)
 	if boot_display == {} || f == nil || f.header.id != 0x11111234 || f.header.class_revision>>16 != 0x0380 {
 		return abi.NOT_FOUND
 	}

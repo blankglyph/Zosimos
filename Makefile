@@ -385,13 +385,16 @@ build/blocks.so: tools/blocks.c | build
 	$(CC) -O2 -fPIC -shared $$(pkg-config --cflags glib-2.0) -o $@ $<
 
 .PHONY: test-pci
+test-pci: build/stale-matcher.elf build/pci-replace-pointer.elf build/pci-replace-other.elf
 test-pci: build/start-stall-pointer.elf build/match-init.elf build/matcher.elf build/ambiguous-matcher.elf build/stall-matcher.elf
 test-pci: build/BOOTX64.EFI build/pci-kernel.elf build/pointer-init.elf build/keyboard.elf build/pointer.elf
 	python3 tools/test_pci.py
 
-build/pci-kernel.elf: $(wildcard kernel/*.odin) $(CORE) Makefile $(KERNEL_OBJECTS) arch/x86_64/kernel.ld | build
-	$(ODIN) build kernel $(ELF) -define:TRACE_PCI=true -out:build/pci-kernel.o
-	$(LINK_ELF) -T arch/x86_64/kernel.ld -o $@ build/pci-kernel.o $(KERNEL_OBJECTS)
+build/pci-replace-pointer.elf: private PCI_TEST_FLAGS := -define:PCI_CHANGE_SLOT=11
+build/pci-replace-other.elf: private PCI_TEST_FLAGS := -define:PCI_CHANGE_SLOT=12
+build/pci-kernel.elf build/pci-replace-pointer.elf build/pci-replace-other.elf: $(wildcard kernel/*.odin) $(CORE) Makefile $(KERNEL_OBJECTS) arch/x86_64/kernel.ld | build
+	$(ODIN) build kernel $(ELF) -define:TRACE_PCI=true $(PCI_TEST_FLAGS) -out:$(@:.elf=.o)
+	$(LINK_ELF) -T arch/x86_64/kernel.ld -o $@ $(@:.elf=.o) $(KERNEL_OBJECTS)
 
 .PHONY: test-pointer
 test-pointer: build/display.elf build/BOOTX64.EFI build/kernel.elf build/pointer-init.elf build/keyboard.elf build/pointer.elf build/fault-pointer.elf build/pressure-pointer-init.elf build/stall-keyboard.elf
@@ -410,7 +413,8 @@ build/stall-keyboard.elf: $(wildcard user/keyboard/*.odin) $(USER_OBJECTS) arch/
 
 build/ambiguous-matcher.elf: private MATCH_TEST_FLAGS := -define:MATCH_TIE=true
 build/stall-matcher.elf: private MATCH_TEST_FLAGS := -define:MATCH_STALL=true
-build/ambiguous-matcher.elf build/stall-matcher.elf: $(wildcard user/matcher/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+build/stale-matcher.elf: private MATCH_TEST_FLAGS := -define:MATCH_WRONG_LIFETIME=true
+build/ambiguous-matcher.elf build/stall-matcher.elf build/stale-matcher.elf: $(wildcard user/matcher/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
 	$(ODIN) build user/matcher $(ELF) $(MATCH_TEST_FLAGS) -out:$(@:.elf=.o)
 	$(LINK_USER)
 
