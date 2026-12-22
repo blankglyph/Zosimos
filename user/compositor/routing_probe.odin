@@ -21,7 +21,7 @@ when ROUTING_TEST {
 		request: Selection
 		copy((cast(^[size_of(request)]u8)&request)[:], m.bytes[:size_of(request)])
 		require(request.kind == .Point)
-		scene := Pointer_Scene{surfaces, windows^, 64}
+		scene := Pointer_Scene{surfaces, windows^, 64, {1,1}}
 		probe_pixel = request.point
 		hit := pointer_hit(&scene, nil, probe_pixel)
 		probe_window = windows.ids[target-1]
@@ -35,12 +35,13 @@ when ROUTING_TEST {
 		route := Pointer_Route{windows.ids[k.target-1], k.revision}
 		require(probe_button.down && probe_window == route.window)
 		require(!primary_release(&probe_button, route))
-		scene := Pointer_Scene{surfaces, windows^, 64}
+		scene := Pointer_Scene{surfaces, windows^, 64, {1,1}}
 		hit := pointer_hit(&scene, nil, probe_pixel)
 		other := surfaces[2-k.target].area
 		across := Point{other.x+1, other.y+80}
 		require(pointer_hit(&scene, nil, across).window != route.window)
 		probe_gestures(&scene, hit, route, across)
+		require(probe_reflow(route))
 		probe_resize(&scene, k.target-1)
 	}
 
@@ -66,9 +67,17 @@ when ROUTING_TEST {
 		surfaces: [protocol.GRID_WINDOWS]Surface
 		copy(surfaces[:], scene.surfaces)
 		surfaces[slot].area = final.area
-		pending := Pointer_Scene{surfaces[:],scene.windows,scene.header}
+		pending := Pointer_Scene{surfaces[:],scene.windows,scene.header,scene.layouts}
 		require(pointer_hit(scene, &pending, edge).window == 0)
 		require(pointer_hit(scene, &pending, {original.x+1,edge[1]}).window == g.window)
+		// Same pixel, different content interpretation. Until the switch
+		// resolves, neither the press nor its release can perform an action.
+		pending.layouts[slot] += 1
+		ambiguous := pointer_hit(scene, &pending, {original.x+1,edge[1]})
+		button: Primary_Button
+		route := Pointer_Route{g.window,1}
+		require(ambiguous == {} && primary_press(&button, ambiguous, g.window, route) == .Ignore)
+		require(!primary_release(&button, route))
 		require(finish_geometry(&g, ticket, true) && g.confirmed == smaller)
 		require(pointer_hit(&pending, nil, edge).window == 0)
 
@@ -115,8 +124,8 @@ when ROUTING_TEST {
 			require(valid && (outside[0] < 0 || outside[0] >= WIDTH))
 			for e in ([3]Input_Event{
 				{kind=.Key_Down, code=42, generation=g, time_ns=t, modifiers=1},
-				{kind=.Button_Down, generation=g, time_ns=t+1, modifiers=1, point=start},
-				{kind=.Absolute, generation=g, time_ns=t+2, modifiers=1, point=outside, combine=true},
+				{kind=.Button_Down, generation=g, mapping=binding.mapping, time_ns=t+1, modifiers=1, point=start},
+				{kind=.Absolute, generation=g, mapping=binding.mapping, time_ns=t+2, modifiers=1, point=outside, combine=true},
 			}) { require(admit_event(&order, &box, e) == .Queued) }
 			// Simulate a frontend with verified continuity on both crossings.
 			// The unverified case below must invalidate already copied input.
@@ -127,7 +136,7 @@ when ROUTING_TEST {
 			back, live := boundary_motion(&host, &box, binding, scene, nil, probe_pixel)
 			require(live && back == start)
 			for e in ([2]Input_Event{
-				{kind=.Absolute, generation=g, time_ns=t+3, modifiers=1, point=back, combine=true},
+				{kind=.Absolute, generation=g, mapping=binding.mapping, time_ns=t+3, modifiers=1, point=back, combine=true},
 				{kind=.Key_Up, code=42, generation=g, time_ns=t+4},
 			}) { require(admit_event(&order, &box, e) == .Queued) }
 			batch: [4]Input_Event
@@ -140,15 +149,15 @@ when ROUTING_TEST {
 				require(!cross_viewport(&host, &box, false))
 				require(!event_current(&box, batch[3]))
 				require(gesture.reconcile(&r, 0, {}) == .Cancel)
-				require(!boundary_release(&host, &box, binding, t))
+				require(!boundary_release(&host, &box, binding, t, scene, nil))
 				require(gesture.consume(&r, {.Release,g,t+5,start,1,1}) == .None)
 				require(read_events(&box, batch[:]) == 1 && batch[0].kind == .Key_Up)
 				continue
 			}
 			require(batch[3].modifiers == 1 && event_current(&box, batch[3]))
 			require(gesture.consume(&r, {.Move,g,batch[3].time_ns,batch[3].point,1,1}) == .Drag)
-			require(boundary_release(&host, &box, binding, t))
-			require(admit_event(&order, &box, {kind=.Button_Up,generation=g,time_ns=t+5,point=back}) == .Queued)
+			require(boundary_release(&host, &box, binding, t, scene, nil))
+			require(admit_event(&order, &box, {kind=.Button_Up,generation=g, mapping=binding.mapping,time_ns=t+5,point=back}) == .Queued)
 			require(read_events(&box, batch[:]) == 2 && batch[0].kind == .Key_Up)
 			require(batch[1].kind == .Button_Up && batch[1].modifiers == 0)
 			require(gesture.consume(&r, {.Release,g,batch[1].time_ns,batch[1].point,1,1}) == .Drag_End)

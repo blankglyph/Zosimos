@@ -41,7 +41,7 @@ interrupt_pointer :: proc "contextless" (p: ^Pointer_Boundary, box: ^Event_Inbox
 arm_pointer :: proc "contextless" (p: ^Pointer_Boundary, box: ^Event_Inbox, binding: Pointer_Binding,
                                    held, uses_keys: bool, relative := false) -> bool {
 	if p.phase != .Suspended || binding.mapping == 0 || binding.route.window == 0 { return false }
-	if !bind_events(box, .Pointer, binding.route.generation, uses_keys) { return false }
+	if !bind_events(box, .Pointer, binding.route.generation, uses_keys, binding.mapping) { return false }
 	p^ = {phase=.Inside, binding=binding, button={down=held}, relative=relative}
 	return true
 }
@@ -49,10 +49,22 @@ arm_pointer :: proc "contextless" (p: ^Pointer_Boundary, box: ^Event_Inbox, bind
 pointer_live :: proc "contextless" (p: ^Pointer_Boundary, box: ^Event_Inbox, binding: Pointer_Binding) -> bool {
 	if p.phase == .Suspended || p.binding != binding { return false }
 	q := &box.queues[.Pointer]
-	if q.active && q.generation == binding.route.generation { return true }
+	if q.active && q.generation == binding.route.generation && box.mapping == binding.mapping { return true }
 	// Overflow or an independent revocation already ended this binding.
 	p^ = {}
 	return false
+}
+
+// Only for confirmed content reflow with the same coordinate system,
+// owner and live grant. Viewport loss still goes through interrupt_pointer.
+// A repaint has no new layout. Captured aim bypasses content layout.
+confirm_reflow :: proc "contextless" (p: ^Pointer_Boundary, box: ^Event_Inbox,
+                                     binding: Pointer_Binding, layout: u64) -> bool {
+	if !pointer_live(p, box, binding) || p.phase != .Inside || p.relative ||
+	   layout <= binding.mapping { return false }
+	p.binding.mapping, box.mapping = layout, layout
+	box.have_point, box.direction = false, {}
+	return true
 }
 
 // Capture requires a separate, already authorized user action on focused
@@ -63,6 +75,10 @@ boundary_press :: proc "contextless" (p: ^Pointer_Boundary, box: ^Event_Inbox, b
 	if !pointer_live(p, box, binding) || p.phase == .Outside_Drag ||
 	   p.button.down || serial <= p.press { return .Ignore }
 	p.press = serial
+	if p.phase == .Inside && hit.window == binding.route.window && !hit.frame && hit.mapping != binding.mapping {
+		p.button.down = true
+		return .Ignore
+	}
 	if acquire_capture {
 		p.button.down = true
 		if p.relative && p.phase == .Inside && focused == binding.route.window && hit.window == focused && !hit.frame {
@@ -115,17 +131,25 @@ boundary_motion :: proc "contextless" (p: ^Pointer_Boundary, box: ^Event_Inbox, 
 	if !pointer_live(p, box, binding) || p.phase != .Inside || p.button.delivered != binding.route {
 		return {}, false
 	}
-	point, valid := held_point(&p.button, binding.route, confirmed, pending, pixel)
+	point, valid := held_point(&p.button, binding.route, confirmed, pending, pixel, binding.mapping)
 	if !valid { interrupt_pointer(p, box, .Mapping) }
 	return point, valid
 }
 
 boundary_release :: proc "contextless" (p: ^Pointer_Boundary, box: ^Event_Inbox,
-                                        binding: Pointer_Binding, serial: u64) -> bool {
+                                        binding: Pointer_Binding, serial: u64,
+                                        confirmed, pending: ^Pointer_Scene) -> bool {
 	if !pointer_live(p, box, binding) || serial != p.press { return false }
 	if p.phase == .Outside_Drag {
 		interrupt_pointer(p, box, .Leave)
 		return false
+	}
+	if p.phase == .Inside && p.button.delivered == binding.route {
+		_, valid := held_mapping(confirmed, pending, binding.route.window, binding.mapping)
+		if !valid {
+			interrupt_pointer(p, box, .Mapping)
+			return false
+		}
 	}
 	return primary_release(&p.button, binding.route)
 }

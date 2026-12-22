@@ -27,6 +27,7 @@ Event_Queue :: struct {
 
 Event_Inbox :: struct {
 	queues: [Event_Source]Event_Queue,
+	mapping: u64, // Confirmed pointer layout within this generation.
 	// A route using keyboard modifiers depends on that keyboard binding.
 	uses_keys: bool,
 	held, crossed: bool,
@@ -52,20 +53,31 @@ cancel_events :: proc "contextless" (box: ^Event_Inbox, source: Event_Source) {
 	p.active, p.head, p.count = false, 0, 0
 	box.held, box.crossed, box.uses_keys, box.have_point = false, false, false, false
 	box.direction = {}
+	box.mapping = 0
 }
 
-bind_events :: proc "contextless" (box: ^Event_Inbox, source: Event_Source, generation: u64, uses_keys := false) -> bool {
+bind_events :: proc "contextless" (box: ^Event_Inbox, source: Event_Source, generation: u64, uses_keys := false, mapping: u64 = 0) -> bool {
+	if source == .Pointer && mapping == 0 { return false }
 	q := &box.queues[source]
 	if generation <= q.generation || uses_keys && (source != .Pointer || !box.queues[.Keys].active) { return false }
 	cancel_events(box, source)
 	q.generation, q.active = generation, true
-	if source == .Pointer { box.uses_keys = uses_keys }
+	if source == .Pointer { box.uses_keys, box.mapping = uses_keys, mapping }
 	return true
+}
+
+// Recheck this status at dispatch. Only the client library with retained
+// hit data can interpret an older absolute sample from the same grant.
+pointer_status :: proc "contextless" (box: ^Event_Inbox) -> gesture.Mapping {
+	q := &box.queues[.Pointer]
+	if !q.active { return {} }
+	return {q.generation, box.mapping}
 }
 
 event_current :: proc "contextless" (box: ^Event_Inbox, event: Input_Event) -> bool {
 	q := &box.queues[event_source(event.kind)]
-	return q.active && q.generation == event.generation
+	return q.active && q.generation == event.generation &&
+	       (event_source(event.kind) == .Keys || event.mapping == box.mapping)
 }
 
 // Never cross another admitted event, including a transition on a different

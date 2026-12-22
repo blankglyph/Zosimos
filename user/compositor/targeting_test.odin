@@ -9,7 +9,7 @@ inactive_press_is_consumed_across_focus_confirmation :: proc(t: ^testing.T) {
 	windows: Grid_Windows
 	a, b := bind_window(&windows, 0), bind_window(&windows, 1)
 	stack := []Surface{{area={0,0,10,10},visible=true},{area={10,0,10,10},visible=true}}
-	scene := Pointer_Scene{stack, windows, 2}
+	scene := Pointer_Scene{stack, windows, 2, {1,1}}
 	hit := pointer_hit(&scene, nil, {10,2})
 	k := Keyboard{target=1, revision=3}
 	button: Primary_Button
@@ -45,7 +45,7 @@ early_release_and_superseded_selection_never_replay :: proc(t: ^testing.T) {
 @(test)
 pending_layout_suppresses_only_ambiguous_hits :: proc(t: ^testing.T) {
 	stack := [2]Surface{{area={0,0,20,20},visible=true},{area={10,0,10,20},visible=true}}
-	current := Pointer_Scene{surfaces=stack[:], header=2}
+	current := Pointer_Scene{layouts={1,1}, surfaces=stack[:], header=2}
 	left := bind_window(&current.windows, 0)
 	right := bind_window(&current.windows, 1)
 	next := stack
@@ -75,11 +75,11 @@ pending_layout_suppresses_only_ambiguous_hits :: proc(t: ^testing.T) {
 @(test)
 hover_and_scroll_use_only_the_authorized_region :: proc(t: ^testing.T) {
 	stack := []Surface{{area={0,0,20,20},visible=true},{area={10,0,10,20},visible=true}}
-	scene := Pointer_Scene{surfaces=stack, header=2}
+	scene := Pointer_Scene{layouts={1,1}, surfaces=stack, header=2}
 	left := bind_window(&scene.windows, 0)
 	right := bind_window(&scene.windows, 1)
 	hit := pointer_hit(&scene, nil, {13,4})
-	testing.expect(t, hit == Pointer_Hit{right, {3,4}, false})
+	testing.expect(t, hit == Pointer_Hit{right, {3,4}, false, 1})
 	scroll := Pointer_Route{right,8}
 	region := protocol.Rect{3,4,4,2}
 	testing.expect(t, scroll_allowed(hit, scroll, region))
@@ -107,7 +107,7 @@ lost_or_replaced_pointer_route_cannot_inherit_release :: proc(t: ^testing.T) {
 @(test)
 held_pointer_keeps_signed_coordinates_and_original_owner :: proc(t: ^testing.T) {
 	stack := [2]Surface{{area={0,0,10,10},visible=true},{area={10,0,10,10},visible=true}}
-	scene := Pointer_Scene{surfaces=stack[:]}
+	scene := Pointer_Scene{layouts={1,1}, surfaces=stack[:]}
 	left := bind_window(&scene.windows, 0)
 	right := bind_window(&scene.windows, 1)
 	route := Pointer_Route{right,8}
@@ -115,16 +115,16 @@ held_pointer_keeps_signed_coordinates_and_original_owner :: proc(t: ^testing.T) 
 	hit := pointer_hit(&scene, nil, {11,3})
 	testing.expect(t, primary_press(&button, hit, right, route) == .Deliver)
 	testing.expect(t, pointer_hit(&scene, nil, {1,3}).window == left)
-	outside, valid := held_point(&button, route, &scene, nil, {1,3})
+	outside, valid := held_point(&button, route, &scene, nil, {1,3}, 1)
 	testing.expect(t, valid && outside == [2]i64{-9,3})
 	next := stack
 	pending := scene
 	pending.surfaces = next[:]
 	next[0].area.x = 1
-	_, stable := held_point(&button, route, &scene, &pending, {2,4})
+	_, stable := held_point(&button, route, &scene, &pending, {2,4}, 1)
 	testing.expect(t, stable)
 	next[1].area.x = 11
-	_, ambiguous := held_point(&button, route, &scene, &pending, {2,4})
+	_, ambiguous := held_point(&button, route, &scene, &pending, {2,4}, 1)
 	testing.expect(t, !ambiguous && button.down && button.delivered == {})
 	testing.expect(t, primary_press(&button, hit, right, route) == .Ignore)
 	testing.expect(t, !primary_release(&button, route))
@@ -133,7 +133,7 @@ held_pointer_keeps_signed_coordinates_and_original_owner :: proc(t: ^testing.T) 
 @(test)
 lost_or_replaced_owner_cannot_resume_a_held_stream :: proc(t: ^testing.T) {
 	stack := []Surface{{area={0,0,10,10},visible=true}}
-	scene := Pointer_Scene{surfaces=stack}
+	scene := Pointer_Scene{layouts={1,1}, surfaces=stack}
 	owner := bind_window(&scene.windows, 0)
 	route := Pointer_Route{owner,8}
 	replaced := scene
@@ -143,8 +143,8 @@ lost_or_replaced_owner_cannot_resume_a_held_stream :: proc(t: ^testing.T) {
 		button := Primary_Button{true, route}
 		active := route
 		if current == &scene { active.generation += 1 }
-		_, live := held_point(&button, active, current, nil, {1,1})
-		_, revived := held_point(&button, route, &scene, nil, {1,1})
+		_, live := held_point(&button, active, current, nil, {1,1}, 1)
+		_, revived := held_point(&button, route, &scene, nil, {1,1}, 1)
 		testing.expect(t, !live && !revived && !primary_release(&button, route))
 	}
 }

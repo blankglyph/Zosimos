@@ -8,12 +8,14 @@ Pointer_Scene :: struct {
 	surfaces: []Surface,
 	windows: Grid_Windows,
 	header: u32,
+	layouts: [protocol.GRID_WINDOWS]u64, // Content interpretation, independent of repaint.
 }
 
 Pointer_Hit :: struct {
 	window: Window_Id,
 	local: Point,
 	frame: bool,
+	mapping: u64,
 }
 
 // For this unscaled grid translation is the entire inverse transform.
@@ -26,7 +28,9 @@ grid_hit :: proc "contextless" (scene: ^Pointer_Scene, pixel: Point) -> Pointer_
 	if id == 0 { return {} }
 	r := scene.surfaces[slot].area
 	local := Point{pixel[0]-r.x, pixel[1]-r.y}
-	return {id, local, local[1] < scene.header}
+	if local[1] < scene.header { return {id, local, true, 0} }
+	if scene.layouts[slot] == 0 { return {} }
+	return {id, local, false, scene.layouts[slot]}
 }
 
 // A nil confirmed scene means unavailable. A nil pending scene means no
@@ -82,28 +86,35 @@ scroll_allowed :: proc "contextless" (hit: Pointer_Hit, scroll: Pointer_Route, r
 
 // A held press follows the original live window, even outside its bounds.
 // For a translating grid a changed origin requires a new confirmed mapping.
-held_origin :: proc "contextless" (scene: ^Pointer_Scene, owner: Window_Id) -> (Point, bool) {
-	if scene == nil || owner == 0 { return {}, false }
+held_origin :: proc "contextless" (scene: ^Pointer_Scene, owner: Window_Id) -> (Point, u64) {
+	if scene == nil || owner == 0 { return {}, 0 }
 	for id, i in scene.windows.ids {
 		if id != owner || i >= len(scene.surfaces) { continue }
 		s := scene.surfaces[i]
 		if s.visible && s.area.width > 0 && s.area.height > 0 {
-			return {s.area.x, s.area.y}, true
+			return {s.area.x, s.area.y}, scene.layouts[i]
 		}
 	}
-	return {}, false
+	return {}, 0
+}
+
+// Check releases too. A stationary pointer can outlive a layout switch.
+held_mapping :: proc "contextless" (confirmed, pending: ^Pointer_Scene, owner: Window_Id, mapping: u64) -> (Point, bool) {
+	origin, layout := held_origin(confirmed, owner)
+	valid := layout != 0 && layout == mapping
+	if pending != nil {
+		next, proposed := held_origin(pending, owner)
+		valid = valid && proposed == layout && next == origin
+	}
+	return origin, valid
 }
 
 // Invalidate delivery before reporting loss. Keep the physical hold until
 // release or explicit device resynchronization. Never transfer it on hover.
 held_point :: proc "contextless" (button: ^Primary_Button, authorized: Pointer_Route,
-                                   confirmed, pending: ^Pointer_Scene, pixel: Point) -> ([2]i64, bool) {
+                                   confirmed, pending: ^Pointer_Scene, pixel: Point, mapping: u64) -> ([2]i64, bool) {
 	if !button.down || button.delivered.generation == 0 { return {}, false }
-	origin, valid := held_origin(confirmed, button.delivered.window)
-	if pending != nil {
-		next, live := held_origin(pending, button.delivered.window)
-		valid = valid && live && next == origin
-	}
+	origin, valid := held_mapping(confirmed, pending, button.delivered.window, mapping)
 	if !valid || authorized != button.delivered {
 		button.delivered = {}
 		return {}, false
