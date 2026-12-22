@@ -242,12 +242,14 @@ Several executables are built from the same package with `-define:NAME=true`. Te
 | `alternate-probe.elf` | `user/probe` | `ALTERNATE_PROBE` | Second image with the same 254-byte selector prefix. |
 | `test-filesystem.elf` | `user/filesystem` | `FAULT_TEST` | Provider with slow, fault and lost-acknowledgement triggers. |
 | `test-block.elf` | `user/block` | `RESET_TEST` | Block driver that drops its first read completion. |
+| `origin-init.elf` | `user/init` | `ORIGIN_TEST` | Send a limited boot record to the isolated resolver and report its result. |
+| `boot-origin.elf` | `user/origin` | Separate program | Check a direct Virtio boot path and return the candidate PCI lifetime. |
 | `stale-grant-init.elf` | `user/init` | `STALE_BLOCK_TEST` | Supply an incorrect lifetime to the block driver while attaching the real device. |
 | `range-filesystem.elf` | `user/filesystem` | `BLOCK_RANGE_TEST` | Probe refusals and the final block of a disposable data range. |
 
 ## 2.8 Rebuilding after an ABI change
 
-The loader, kernel and every program share `abi.VERSION` (currently 22). The kernel rejects a boot handoff with the wrong version, `prepare` rejects a startup record with the wrong version, and each program can check `SYS_VERSION`. There is no compatibility layer. After any change to a shared record, syscall or method, rebuild everything:
+The native ABI uses `abi.VERSION` (currently 22). The loader and kernel also check the [private handoff layout](03-boot.md#35-the-boot-handoff). The kernel rejects an incompatible handoff, `prepare` rejects a startup record with the wrong version, and each program can check `SYS_VERSION`. There is no compatibility layer. After any change to a shared record, syscall or method, rebuild everything:
 
 ```sh
 make -B image

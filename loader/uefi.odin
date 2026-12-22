@@ -25,7 +25,9 @@ Boot_Services :: struct {
 	get_map: proc "c" (size: ^u64, data: rawptr, key, stride: ^u64, version: ^u32) -> u64,
 	pool_and_events: [11]rawptr,
 	handle_protocol: proc "c" (handle: rawptr, protocol: ^Guid, result: ^rawptr) -> u64,
-	protocols_and_images: [9]rawptr,
+	before_locate_path: [3]rawptr,
+	locate_device_path: proc "c" (protocol: ^Guid, path: ^rawptr, device: ^rawptr) -> u64,
+	images: [5]rawptr,
 	exit_boot_services: proc "c" (handle: rawptr, key: u64) -> u64,
 	misc: [10]rawptr,
 	locate_protocol: proc "c" (protocol: ^Guid, registration: rawptr, iface: ^rawptr) -> u64,
@@ -38,20 +40,22 @@ System_Table :: struct {
 	count: u64,
 	tables: [^]Config_Table,
 }
+#assert(offset_of(Boot_Services, locate_device_path) == 24+20*8)
 #assert(offset_of(Boot_Services, exit_boot_services) == 24+26*8)
 #assert(offset_of(Boot_Services, locate_protocol) == 24+37*8)
 #assert(offset_of(Boot_Services, crc32) == 24+40*8)
 
-volume :: proc "contextless" (bs: ^Boot_Services, handle: rawptr) -> ^File {
+volume :: proc "contextless" (bs: ^Boot_Services, handle: rawptr, source: ^rawptr) -> ^File {
 	loaded_id := Guid{0x5b1b31a1, 0x9562, 0x11d2, {0x8e,0x3f,0,0xa0,0xc9,0x69,0x72,0x3b}}
 	fs_id := Guid{0x964e5b22, 0x6459, 0x11d2, {0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}}
 	li, fs: rawptr
 	root: ^File
-	if bs.handle_protocol(handle, &loaded_id, &li) != 0 { return nil }
+	if bs.handle_protocol(handle, &loaded_id, &li) != 0 || li == nil { return nil }
 	device := (cast(^Loaded_Image)li).device
-	if bs.handle_protocol(device, &fs_id, &fs) != 0 { return nil }
+	if device == nil || bs.handle_protocol(device, &fs_id, &fs) != 0 || fs == nil { return nil }
 	system := cast(^File_System)fs
 	if system.open_volume(system, &root) != 0 { return nil }
+	source^ = device
 	return root
 }
 

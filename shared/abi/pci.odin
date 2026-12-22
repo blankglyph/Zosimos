@@ -10,13 +10,14 @@ PCI_Observation :: struct {
 
 // Independently versioned kernel-to-init payload. Only the fixed fixture
 // roles have entries. A position in this table is not a live reference.
-PCI_VIEW_VERSION :: 2
+PCI_VIEW_VERSION :: 3
 // Private driver operation v1. No operands, target selector or reset
 // authority. Check the caller's existing local Virtio recovery boundary.
 PCI_CHECK_LOCAL_RESET :: 0x504301
 PCI_View :: struct {
 	version: u64,
 	slots: [POINTER_SLOT+1]PCI_Observation,
+	origin: Boot_Origin,
 }
 
 // Only this projection goes to the isolated one-shot matcher.

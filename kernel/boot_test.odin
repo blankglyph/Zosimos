@@ -6,11 +6,13 @@ import "os:abi"
 
 @(test)
 boot_accepts_headless_and_rechecks_optional_display :: proc(t: ^testing.T) {
-	boot := abi.Boot{magic=abi.MAGIC, version=abi.VERSION}
+	boot := abi.Boot{magic=abi.MAGIC, version=abi.BOOT_VERSION}
 	testing.expect(t, valid_handoff(&boot))
 	boot.version -= 1
 	testing.expect(t, !valid_handoff(&boot))
 	boot.version = abi.VERSION
+	testing.expect(t, !valid_handoff(&boot))
+	boot.version = abi.BOOT_VERSION
 	boot.display = {base=0x100000004, bytes=8192, width=1024, height=2, stride=1024, format=abi.RGBX}
 	testing.expect(t, valid_handoff(&boot))
 	boot.display.bytes -= 1
@@ -70,4 +72,20 @@ device_slots_isolate_input_from_disk_and_gpu_grants :: proc(t: ^testing.T) {
 	for slot in ([]u64{0, abi.BOOT_DISPLAY_SLOT, abi.GPU_SLOT, 10, max(u64)}) {
 		testing.expect(t, device_index(slot) == -1)
 	}
+}
+
+@(test)
+boot_origin_is_copied_without_authorizing_any_device :: proc(t: ^testing.T) {
+	inv: PCI_Inventory
+	start := abi.Startup{bundle_size=1}
+	o := abi.Boot_Origin{version=abi.ORIGIN_VERSION, status=.Captured, length=4, blocks=99}
+	o.path[0] = 1
+	pci_boot_view(&inv, &start, &o)
+	view := cast(^abi.PCI_View)&start.data[0]
+	testing.expect(t, view.origin == o && view.slots == {})
+	o.path[0] = 3
+	testing.expect(t, view.origin.path[0] == 1)
+	o.version += 1
+	pci_boot_view(&inv, &start, &o)
+	testing.expect(t, view.origin == {} && view.slots == {})
 }

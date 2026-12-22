@@ -16,7 +16,7 @@ Run the suites one after another from the repository root. They share `build/` a
 | `make test-block` | Eight [command encoding](../../user/block/drives_test.odin) and [grant tests](../../user/block/range_test.odin) | Host |
 | `make test-hardware-move` | [Cold move and return](#moving-the-same-installation) with one installation and three cold boots | QEMU Q35, TCG |
 | `make test-hardware-move-matrix` | [One hardware change at a time](#moving-the-same-installation) with one installation and seven cold boots | QEMU Q35, TCG |
-| `make test-uefi` | [Direct boot and GRUB retry](../../tools/test_uefi.py) from read-only GPT images | QEMU PC, TCG |
+| `make test-uefi` | Six [UEFI boots](../../tools/test_uefi.py) including a GRUB retry, two direct clone selections, an unsupported route and a separate boot manager selecting the second clone | QEMU PC, TCG |
 | `make test` | All [host test packages](#162-host-tests), including `test-store-v2` and `test-block`, then **15** guest scenarios | Host, then QEMU PC |
 | `make test-q35` | The same suite with `-machine q35,pit=off,hpet=off`, plus a [timer setup check](#163-the-guest-test-harness) on the first boot | QEMU Q35 |
 | `make test-storage` | `test-block`, **23** guest scenarios and offline checks for provisioning, placement, integrity, legacy upgrade, migration and export | Host, QEMU PC and Q35 |
@@ -58,8 +58,8 @@ Host tests live next to the code in `*_test.odin` files and are marked `@(test)`
 
 | Package | Tests | Covers |
 |---|---:|---|
-| `kernel` | 88 | [Resource budgets, MSI-X regions and activation](../../kernel/pci_resources_test.odin), [PCI claims, independent grants, local reset checks and late interrupts](../../kernel/pci_claim_test.odin), [PCI topology, limits, boot observations and stale lifetimes](../../kernel/pci_test.odin), [Concurrent requests, pool limits and wait cycles](../../kernel/concurrent_request_test.odin), [Memory object rights and costs](../../kernel/memory_object_test.odin), watched controls, local offer authentication, waitable requests and protected replies, Task rights, interrupted IPC, handoff limits, private page limits and overlap, role admission, wait snapshots, deadlines, one-shot alarms, CPU accounting, IPC delivery, ticket lifetime and circular waits, capability transfer and cleanup, lifetime and revocation, readiness, completion records, boot display page bounds, Virtio-GPU range packing, [UEFI memory descriptor layout, stride and type width](../../kernel/memory_map_test.odin) |
-| `loader` | 12 | [ACPI discovery, checksums, malformed entries, memory-map bounds and repeated handoff attempts](../../loader/acpi_test.odin) with synthetic tables, GOP mode validation: padding, colour orders, addresses above 4 GiB, invalid modes |
+| `kernel` | 89 | [Private handoff and origin relay](../../kernel/boot_test.odin), [Resource budgets, MSI-X regions and activation](../../kernel/pci_resources_test.odin), [PCI claims, independent grants, local reset checks and late interrupts](../../kernel/pci_claim_test.odin), [PCI topology, limits, boot observations and stale lifetimes](../../kernel/pci_test.odin), [Concurrent requests, pool limits and wait cycles](../../kernel/concurrent_request_test.odin), [Memory object rights and costs](../../kernel/memory_object_test.odin), watched controls, local offer authentication, waitable requests and protected replies, Task rights, interrupted IPC, handoff limits, private page limits and overlap, role admission, wait snapshots, deadlines, one-shot alarms, CPU accounting, IPC delivery, ticket lifetime and circular waits, capability transfer and cleanup, lifetime and revocation, readiness, completion records, boot display page bounds, Virtio-GPU range packing, [UEFI memory descriptor layout, stride and type width](../../kernel/memory_map_test.odin) |
+| `loader` | 14 | [Bounded paths, exact parents and changed media](../../loader/origin_test.odin), [ACPI discovery, checksums, malformed entries, memory-map bounds and repeated handoff attempts](../../loader/acpi_test.odin) with synthetic tables, GOP mode validation: padding, colour orders, addresses above 4 GiB, invalid modes |
 | `shared/drivers` | 16 | [Resource plans and fallback modes](../../shared/drivers/resources_test.odin), [shared reset preparation and cleanup](../../shared/drivers/reset_test.odin), [driver matching](../../shared/drivers/match_test.odin), permissions, ordering, revision ranges, capacity, malformed candidates and grant checks |
 | `shared/image` | 3 | ELF load-region rules, tar names and lengths |
 | `shared/catalog` | 3 | Index validation, exact lookup and action matching |
@@ -75,6 +75,7 @@ Host tests live next to the code in `*_test.odin` files and are marked `@(test)`
 | `user/shell` | 14 | Escaped update names, Save As suggestions, relative and explicit path parsing, command ID parsing, history, draft restoration, quoting, parse and launch diagnostics, help scope, grid width, completion context, ambiguity, suffix preservation and line limits |
 | `user/init` | 13 | Session start offers, installed image plans, packet offsets and zero-fill, ticket and image size checks, independent deadlines, active waits, exact service instances, exhausted retry budgets and explicit shell and desktop recovery |
 | `user/block` | 8 | [Grant bounds, permissions, sector formats](../../user/block/range_test.odin) and [NVMe command encoding](../../user/block/drives_test.odin) for 64-bit sector and DMA addresses, boundary values and overflow rejection |
+| `user/origin` | 4 | [Direct boot routes](../../user/origin/main_test.odin), matching copies, incomplete paths and conflicting geometry |
 | `user/keyboard` | 3 | Bounded ring reads, wraparound, discard, invalid completions and a fresh F12 gesture |
 | `user/pointer` | 5 | [Absolute axes, signed reversals, click ordering and malformed or overflowing reports](../../user/pointer/report_test.odin) |
 | `user/files` | 6 | Continued editing during saves, line navigation, splitting, joining, clipping, byte preservation and input limits |
@@ -86,7 +87,7 @@ Host tests live next to the code in `*_test.odin` files and are marked `@(test)`
 
 ### Paired kernel tests
 
-The table counts the ordinary `kernel` tests. Twelve more need the paired configuration, and eight of those run only on Linux. `make test-virtio-grid` runs them before its guest scenarios. To run them alone, create `build/` and use:
+The table counts the ordinary `kernel` tests. Fourteen more need the paired configuration, and ten of those run only on Linux. `make test-virtio-grid` runs them before its guest scenarios. To run them alone, create `build/` and use:
 
 ```sh
 odin test kernel -collection:os=shared -define:GPU_GRID=true -define:ODIN_TEST_THREADS=1 -out:build/bulk-kernel-tests
@@ -95,6 +96,7 @@ odin test kernel -collection:os=shared -define:GPU_GRID=true -define:ODIN_TEST_T
 - **[Loans](../../kernel/bulk_test.odin), four tests.** Withdrawal, cancellation, lost readers and owners, and task slot reuse during a live read.
 - **[Frame reuse](../../kernel/bulk_reuse_test.odin), five tests, Linux only.** Cancel a 600-page buffer at several points or complete it, then require exactly its frames back, zeroed.
 - **[Orphaned reads](../../kernel/bulk_reuse_test.odin), two tests, Linux only.** End an owner while a reader still holds its 600-page buffer, then take every other free frame. Require the reader's bytes to stay intact until it replies late or exits, then exactly the buffer's frames back, zeroed.
+- **[Loan capacity](../../kernel/bulk_reuse_test.odin), two tests, Linux only.** Lend a reserved owner's 323-page buffer with one frame too few, then with exactly enough. Require the refusal to change nothing, and a reply or reader exit to return the extra capacity once and restore the living owner's write access.
 - **[Refused publication](../../kernel/bulk_reuse_test.odin), one test, Linux only.** Inject a conflicting directory entry just before the last step. Require a complete rollback, then a working retry.
 
 These tests replace kernel globals such as the free list, so keep `ODIN_TEST_THREADS=1`. Each Linux-only case maps its own frame pool at an unused host address between 16 MiB and 256 MiB. If none is free, the case fails and says that it did not run. Page tables here are ordinary host data. The tests check the entries that the kernel writes. They cannot show that a CPU enforces them.

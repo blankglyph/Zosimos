@@ -188,10 +188,13 @@ pci_current :: proc "contextless" (inv: ^PCI_Inventory, f: ^PCI_Function, expect
 
 // Project only the fixed roles into init's read-only startup page. No
 // configuration writes or live device access are needed for publication.
-pci_boot_view :: proc "contextless" (inv: ^PCI_Inventory, start: ^abi.Startup) {
+pci_boot_view :: proc "contextless" (inv: ^PCI_Inventory, start: ^abi.Startup, origin: ^abi.Boot_Origin = nil) {
 	view := cast(^abi.PCI_View)&start.data[0]
 	view^ = {version=abi.PCI_VIEW_VERSION}
 	start.data_len = size_of(abi.PCI_View)
+	// The kernel only relays bounded observations to the initial task.
+	// No device claim or PCI exclusion is derived from firmware bytes.
+	if origin != nil && origin.version == abi.ORIGIN_VERSION { view.origin = origin^ }
 	for &observation, slot in view.slots {
 		if slot != abi.BOOT_DISPLAY_SLOT && slot != abi.GPU_SLOT && device_index(u64(slot)) < 0 { continue }
 		f := pci_find(inv, 0x80000000 | u32(slot)<<11)

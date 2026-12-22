@@ -75,6 +75,7 @@ test: test-store-v2 test-block image build/fault.elf build/probe.elf build/alter
 	$(ODIN) test shared/tiling -collection:os=shared -out:build/tiling-tests
 	$(ODIN) test examples/window-layout -collection:os=shared -out:build/layout-example-tests
 	$(ODIN) test loader -collection:os=shared -out:build/loader-tests
+	$(ODIN) test user/origin -collection:os=shared -out:build/origin-tests
 	$(ODIN) test kernel -collection:os=shared -out:build/kernel-tests
 	$(ODIN) test user/shell -collection:os=shared -out:build/shell-tests
 	$(ODIN) test user/files -collection:os=shared -out:build/files-tests
@@ -202,8 +203,16 @@ test-storage: build/stale-grant-init.elf build/range-filesystem.elf test-block i
 	python3 tools/test_storage.py
 
 .PHONY: test-uefi
-test-uefi: image
+test-uefi: image build/origin-init.elf build/boot-origin.elf
 	python3 tools/test_uefi.py
+
+build/origin-init.elf: $(wildcard user/init/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+	$(ODIN) build user/init $(ELF) -define:ORIGIN_TEST=true -out:build/origin-init.o
+	$(LINK_USER)
+
+build/boot-origin.elf: $(wildcard user/origin/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+	$(ODIN) build user/origin $(ELF) -out:build/boot-origin.o
+	$(LINK_USER)
 
 # With the PIT and HPET off, only the local timer keeps time. Check its setup first.
 test-q35:

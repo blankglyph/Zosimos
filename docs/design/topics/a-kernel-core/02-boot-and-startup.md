@@ -48,7 +48,7 @@ sequenceDiagram
 
 1. Require NX support, then open the volume it was loaded from.
 2. Reserve 8 MiB at 64 MiB for the kernel and buffers below 256 MiB.
-3. Read `KERNEL.ELF`, `BOOT.TAR` and `BOOT.CRC`. Check the bundle's CRC32 and validate the kernel and init images.
+3. [Record the opened volume](../../../manual/03-boot.md#boot-origin-evidence) before reading `KERNEL.ELF`, `BOOT.TAR` and `BOOT.CRC`. Recheck it after the reads. Check the bundle’s CRC32 and validate the kernel and init images.
 4. Copy the kernel segments into place and record the current GOP display mode.
 5. Fetch the final memory map, read ACPI tables (MCFG, FADT, MADT) and call `ExitBootServices`, retrying up to three times if the map changed.
 6. Jump to the kernel with the `Boot` record.
@@ -78,6 +78,7 @@ The separate Virtio-GPU console uses the serial path. The [paired Virtio-GPU ima
 | Record | Choice |
 |---|---|
 | [ADR 001](../../decisions.md#001--own-the-kernel-and-boot-path) | The loader reads the kernel and a read-only boot bundle, validates the initial images, takes the final memory map, exits boot services and passes a versioned handoff. |
+| [ADR 147](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume) | Preserve the actual boot source before firmware exit. Resolve it in isolated user space and check the live binding before granting writes. |
 | [ADR 002](../../decisions.md#002--one-reproducible-machine-shape) | Diagnostic QEMU machines: PC with PIT and serial, Q35 without PIT and HPET. The kernel starts at 64 MiB. |
 | [ADR 014](../../decisions.md#014--separate-executable-selection-from-boot-packaging) | A read-only boot index maps public command selectors to archive keys. |
 | [ADR 037](../../decisions.md#037--keep-init-minimal-and-responsive) | Init bootstraps trusted services, holds process creation authority and distributes explicit grants. |

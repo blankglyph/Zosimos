@@ -36,7 +36,8 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 	log("Zosimos loader\r\n")
 	if nx_supported() == 0 { return fail("NX required") }
 	bs := system.boot
-	root := volume(bs, handle)
+	source: rawptr
+	root := volume(bs, handle, &source)
 	if root == nil { return fail("cannot open boot volume") }
 	defer { if root != nil { root.close(root) } }
 	// A boot manager can try another image without restarting firmware.
@@ -60,7 +61,8 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 	if memory_map == 0 { return fail("out of memory") }
 	defer bs.free(memory_map, pages_for(MAP_BYTES))
 	b := cast(^abi.Boot)uintptr(info)
-	b^ = abi.Boot{magic=abi.MAGIC, version=abi.VERSION, bundle=bundle, memory_map=memory_map}
+	b^ = abi.Boot{magic=abi.MAGIC, version=abi.BOOT_VERSION, bundle=bundle, memory_map=memory_map}
+	capture_origin(bs, source, &b.origin)
 	n := read_file(root, "KERNEL.ELF", raw, RAW_BYTES)
 	if n == 0 { return fail("missing or unreadable kernel") }
 	if !image.parse(raw, n, kernel, kernel+KERNEL_BYTES, &b.kernel) { return fail("invalid kernel ELF") }
@@ -71,6 +73,7 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 	   bs.crc32(rawptr(uintptr(bundle)), b.bundle_size, &crc) != 0 || crc != expected {
 		return fail("damaged boot bundle")
 	}
+	confirm_origin(bs, source, &b.origin)
 	root.close(root)
 	root = nil
 	init_base, init_size := image.find(bundle, b.bundle_size, transmute([]u8)string("init"))

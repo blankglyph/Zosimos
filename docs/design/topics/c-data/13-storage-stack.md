@@ -74,12 +74,13 @@ For example, a grant starting at block 3 and spanning 90 blocks maps relative bl
 | [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Keep the separate boot image read-only. Order placement by media type. Persist bindings by volume ID. Report a missing volume as offline. |
 | [ADR 126](../../decisions.md#126--bind-storage-to-the-selected-installation) | Establish which storage belongs to the selected installation before resolving bindings. The Q35 host still supplies the pairing. |
 | [ADR 146](../../decisions.md#146--protect-boot-storage-at-command-submission) | Enforce range and operation rights in the isolated service that constructs the final hardware command. |
+| [ADR 147](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume) | Carry observations from the opened boot volume through firmware exit. Resolve a candidate independently of any grant. |
 | [HW-09](../../hardware-profiles.md#accepted-choices) | Target 32 GiB available for a desktop. Support one HDD, SATA SSD or NVMe SSD and configurable mixed-drive placement. |
 | [Storage implications](../../hardware-profiles.md#implications-for-implementation) | Use GPT on PCs, 64-bit block addresses and 4 KiB filesystem blocks. Support 512e and native 4 KiB sectors. Require reliable flush. Plan for multiple outstanding requests in production. |
 
 ## Missing and open
 
-- **Partitions.** No GPT parsing, boot-source proof or combined boot and data drive.
+- **Partitions.** The [resolver diagnostic](../../../../user/origin/main.odin) checks the firmware partition node. Reading the current GPT independently, proving the binding and sharing a boot and data drive remain open.
 - **Throughput.** No multiple outstanding requests, I/O scheduling or block cache.
 - **Not decided.** Encryption at rest.
 - **Recovery.** Drivers are not restarted. After driver loss, DMA mappings stay quarantined until reboot.

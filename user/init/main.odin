@@ -635,6 +635,7 @@ user_main :: proc "c" () -> ! {
 		if gpu_size > 0 { rt.close(display) } else { monitor_display(display) }
 	}
 	if console < 0 { rt.exit(1) }
+	when #config(ORIGIN_TEST, false) { report(0, origin_probe()) }
 	// The console announces readiness through the normal receive loop.
 	// Its clients can queue work without blocking the factory.
 	when #config(SCHEDULER_TEST, false) {

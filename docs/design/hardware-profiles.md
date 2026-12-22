@@ -35,13 +35,15 @@
 
 **Copies and recovery.** Follow [ADR 126](decisions.md#126--bind-storage-to-the-selected-installation) for a replacement drive, a restored installation or several attached copies. Continue on the selected drive when its origin and protected layout are clear. Keep unresolved separate storage offline without blocking unrelated work.
 
+**[Boot origin](decisions.md#147--preserve-the-origin-of-the-opened-boot-volume).** Check a direct boot and a boot manager on a separate disk. With two identical copies connected, reverse the selection and verify which volume supplied the kernel and bundle. A missing route, contradictory geometry or an unverified live binding must keep affected storage offline. Compare both disks after cancellation.
+
 **[Boot write protection](decisions.md#146--protect-boot-storage-at-command-submission).** Keep boot and recovery contents, partition metadata and unrelated installations outside writable ranges. A trusted user-space issuer checks the final operation and constructs the hardware command privately. Qualify each transport against invalid requests, stale grants, unexpected capacity, reset and bypass through other commands or paths. Require independent lower-level protection where the profile must tolerate a faulty issuer. The diagnostic still boots from a separate read-only image.
 
 **Changes in either direction.** Discover the current hardware at boot and reassess affected devices on supported live changes. Recheck dependencies even when the replacement occupies the same slot. Choose usable drivers, memory budgets, display modes, input routes and application features for the current capabilities. Reuse preferences when valid. Keep windows reachable when a display disappears. A temporary downgrade must not erase preferences or the ability to use a better device when it returns.
 
 **Limits.** Normal startup requires a compatible system build, boot path, essential drivers, resources and protection. Explain missing capabilities and offer safe recovery where available. An incompatible application should leave its data accessible through an authorized compatible alternative. Preserve [volume bindings](decisions.md#025--publish-complete-saves-and-preserve-volume-bindings). Never adopt another PC's disks or infer permission from a matching identifier. A move must respect authentication and any machine-bound protections. Reestablish live grants on the destination. Cold moves and live removal have different safety requirements.
 
-**Current scope.** The [Q35 round trip](../../tools/test_hardware_move.py) exercises a separate read-only boot image and writable data image, a fixed data slot and two controller types. Single-drive installation, general hardware discovery, physical moves and protected credential recovery remain open.
+**Current scope.** The [UEFI diagnostic](../../tools/test_uefi.py) resolves candidate controllers on read-only images. The [Q35 round trip](../../tools/test_hardware_move.py) exercises a separate read-only boot image and writable data image, a fixed data slot and two controller types. Single-drive installation, general hardware discovery, physical moves and protected credential recovery remain open.
 
 ## Processor and platform requirements
 

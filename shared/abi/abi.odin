@@ -31,12 +31,12 @@ Boot :: struct {
 	local_apic, ecam: u64,
 	pm_timer, cpus: u32,
 	display: Framebuffer,
+	origin: Boot_Origin,
 }
 #assert(size_of(Boot) <= PAGE)
 
 Task_Label :: [32]u8
 Payload :: [512]u8
-
 Grant_Name :: struct {
 	length: u8,
 	bytes: [31]u8,

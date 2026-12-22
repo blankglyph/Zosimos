@@ -122,7 +122,7 @@ records         until the end of the member, each:
                   label     length byte + 1–32 bytes, no NUL
 ```
 
-Selectors must appear in strictly increasing byte order. This rules out duplicates and lets lookup stop early. The selectors `init`, `console`, `display`, `virtio-display`, `shell`, `grid`, `grid-view`, `keyboard`, `filesystem`, `block` and `appload` are reserved. Init validates every record at boot, so one malformed record anywhere in the index stops the boot. The label is a diagnostic name: the builder uses the selector when it fits in 32 bytes, otherwise `app`, unless a test overrides it.
+Selectors must appear in strictly increasing byte order. This rules out duplicates and lets lookup stop early. The selectors `init`, `console`, `display`, `virtio-display`, `shell`, `grid`, `grid-view`, `keyboard`, `pointer`, `filesystem`, `block`, [`boot-origin`](03-boot.md#boot-origin-evidence) and `appload` are reserved. Init validates every record at boot, so one malformed record anywhere in the index stops the boot. The label is a diagnostic name: the builder uses the selector when it fits in 32 bytes, otherwise `app`, unless a test overrides it.
 
 Keeping the selector separate from the archive key means a user cannot reach a boot role or an unlisted archive member by guessing its name. The isolation test launches two different programs whose 255-byte selectors share 254 leading bytes and the same diagnostic label, and checks each one sees its exact selector.
 

@@ -88,7 +88,7 @@ The loader fills one page with an [`abi.Boot`](../../shared/abi/abi.odin) record
 | Field | Meaning |
 |---|---|
 | `magic` | `0x4f44494e4f533031`. Read as ASCII from the high byte, the hex digits spell `ODINOS01`, a remnant of the project's former name. |
-| `version` | [`abi.VERSION`](../../shared/abi/abi.odin). The loader writes it and the kernel accepts no other value. |
+| `version` | [`abi.BOOT_VERSION`](../../shared/abi/origin.odin) combines loader layout 1 in the upper 32 bits and native ABI 22 in the lower 32 bits. Both must match. |
 | `memory_map`, `map_size`, `stride` | Physical address, byte length and descriptor stride of the final UEFI memory map. |
 | `bundle`, `bundle_size` | Physical address and length of `BOOT.TAR` in memory. |
 | `kernel`, `init` | Two `Image` records: entry point, segment count and up to eight segment recipes each. `source` addresses point into loader memory. |
@@ -97,6 +97,17 @@ The loader fills one page with an [`abi.Boot`](../../shared/abi/abi.odin) record
 | `pm_timer` | The ACPI PM timer I/O port from the FADT, or zero. |
 | `cpus` | Number of enabled processor-local APIC entries in the MADT. Recorded but not yet used by the kernel. |
 | `display` | An [`abi.Framebuffer`](../../shared/abi/framebuffer.odin): base, byte size, width, height, stride in pixels and format (RGBX = 1, BGRX = 2). All zero when there is no usable linear display. |
+| `origin` | [Boot origin evidence](#boot-origin-evidence) from the volume opened by the loader. |
+
+### Boot origin evidence
+
+The [loader](../../loader/origin.odin) uses the device handle on which it opened the root directory. That device can differ from the one carrying a boot manager. It snapshots the UEFI device path and Block I/O geometry before reading the kernel and bundle and checks them again after the reads. A changed observation invalidates the record. Firmware handles and pointers stay in the loader.
+
+The [private record](../../shared/abi/origin.odin) holds a single complete path of up to 256 bytes including its end node. On a partition, the loader asks firmware for the whole disk at the preceding path, checks the returned path exactly and records its length and geometry. The partition node carries the starting block and length. Each block count uses the corresponding logical block size. Media IDs only help detect a change during the reads.
+
+Only init receives this record through the [bootstrap PCI view](../../shared/abi/pci.odin). A missing, malformed, oversized, unsupported or conflicting observation cannot establish an automatic binding. Independent diagnostic boots can still run. A captured observation alone grants no access.
+
+In [the UEFI tests](../../tools/test_uefi.py), init passes a copy and three PCI observations to a [separate process](../../user/origin/main.odin) without hardware capabilities. It accepts a direct device under one ACPI PCI root, a supported Virtio block controller in slot 5, 6 or 7 and either the whole medium or one GPT partition node. It returns a candidate lifetime. The normal system still uses the [trusted image pair](14-storage.md#148-placement-and-host-tools). See [ADR 147](../design/decisions.md#147--preserve-the-origin-of-the-opened-boot-volume) for the required live checks.
 
 ## 3.6 Display discovery
 

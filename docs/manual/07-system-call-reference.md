@@ -150,7 +150,7 @@ The [paired grid](../../shared/abi/bulk.odin) also uses BUFFER_INIT, BUFFER_SELF
 
 ## 7.5 ABI versions
 
-The boot handoff, the startup record and the system calls share one version number. There is no compatibility with older versions: rebuild everything after a change.
+The startup record and system calls use `abi.VERSION`. The [boot handoff](03-boot.md#35-the-boot-handoff) also checks a private loader layout version. Rebuild the loader, kernel and init together.
 
 | Version | Change |
 |---|---|

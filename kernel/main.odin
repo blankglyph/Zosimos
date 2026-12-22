@@ -52,7 +52,7 @@ panic_kernel :: proc "contextless" (s: string) -> ! {
 }
 
 valid_handoff :: proc "contextless" (boot: ^abi.Boot) -> bool {
-	return boot.magic == abi.MAGIC && boot.version == abi.VERSION &&
+	return boot.magic == abi.MAGIC && boot.version == abi.BOOT_VERSION &&
 	       (boot.display == {} || abi.valid_framebuffer(boot.display))
 }
 

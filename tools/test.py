@@ -49,9 +49,13 @@ class Serial:
 
 
 @contextmanager
-def boot(name, image, devices=(), *, env=None, log_stderr=False):
+def boot(name, image, devices=(), *, env=None, log_stderr=False, boot_slot=None):
     drive = f"format=raw,readonly=on,if=virtio,file={image}"
-    cmd = [os.environ["QEMU"], *shlex.split(os.environ["QEMU_FLAGS"]), *devices, "-drive", drive]
+    media = ["-drive", drive]
+    if boot_slot is not None:
+        media = ["-drive", f"format=raw,readonly=on,if=none,id=selected,file={image}",
+                 "-device", f"virtio-blk-pci,disable-legacy=on,drive=selected,addr={boot_slot:02x}.0,bootindex=1"]
+    cmd = [os.environ["QEMU"], *shlex.split(os.environ["QEMU_FLAGS"]), *devices, *media]
     with (BUILD / f"{name}.log").open("wb") as log, subprocess.Popen(
         cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,
         stderr=log if log_stderr else subprocess.STDOUT
