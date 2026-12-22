@@ -162,6 +162,21 @@ when ROUTING_TEST {
 			require(batch[1].kind == .Button_Up && batch[1].modifiers == 0)
 			require(gesture.consume(&r, {.Release,g,batch[1].time_ns,batch[1].point,1,1}) == .Drag_End)
 		}
+
+		// Reauthorize after the interruption. Both sources borrow from
+		// this reader's reserve. Revoke only the pointer while full.
+		require(bind_events(&box,.Pointer,g+1,true,1))
+		for i in 0..<48 {
+			require(admit_event(&order,&box,{kind=.Key_Down,code=u16(i),generation=g}) == .Queued)
+			require(admit_event(&order,&box,{kind=.Wheel,generation=g+1,mapping=1}) == .Queued)
+		}
+		require(admit_event(&order,&box,{kind=.Wheel,generation=g+1,mapping=1}) == .Lost)
+		require(box.queues[.Keys].active && !box.queues[.Pointer].active)
+		one: [1]Input_Event
+		for i in 0..<48 {
+			require(read_events(&box,one[:]) == 1 && one[0].kind == .Key_Down && one[0].code == u16(i))
+		}
+		require(read_events(&box,one[:]) == 0)
 	}
 
 	routing_desktop :: proc "contextless" () -> ! {

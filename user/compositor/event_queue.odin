@@ -4,7 +4,10 @@ import "os:gesture"
 
 // Private input-service storage. One clock per device group, one inbox per
 // authorized reader. These are diagnostic capacities, not wire formats.
-EVENT_CAPACITY :: 32
+EVENT_FLOOR :: 32
+EVENT_BURST :: 32
+EVENT_CAPACITY :: 2*EVENT_FLOOR + EVENT_BURST
+#assert(EVENT_CAPACITY <= max(u8))
 EDGE_RESERVE :: 8
 Event_Order :: struct { last: u64 }
 Event_Source :: enum { Keys, Pointer }
@@ -18,15 +21,30 @@ Input_Event :: struct {
 	combine: bool,
 }
 
+// Floors are admission guarantees. They do not partition the backing
+// storage. Only the service selects these limits when creating a reader.
+Event_Limits :: struct { keys, pointer, burst: int }
+DEFAULT_EVENT_LIMITS :: Event_Limits{EVENT_FLOOR, EVENT_FLOOR, EVENT_BURST}
+
 Event_Queue :: struct {
 	generation: u64,
 	active: bool,
-	head, count: int,
-	events: [EVENT_CAPACITY]Input_Event,
+	head, tail: u8,
+	count, peak: int,
+	combined, suppressed, losses, cancellations: u64,
 }
 
+// One-based links. Zero means end of chain. A zeroed inbox needs no
+// allocation or initialization pass. A cancelled chain can be returned
+// intact without copying events or walking the other source's queue.
 Event_Inbox :: struct {
 	queues: [Event_Source]Event_Queue,
+	limits: Event_Limits,
+	events: [EVENT_CAPACITY]Input_Event,
+	first_ns: [EVENT_CAPACITY]u64, // Before combining adjacent motion.
+	next: [EVENT_CAPACITY]u8,
+	free, used: u8,
+	edges: int, // Transition room still owed after ordinary motion.
 	mapping: u64, // Confirmed pointer layout within this generation.
 	// A route using keyboard modifiers depends on that keyboard binding.
 	uses_keys: bool,
@@ -41,16 +59,42 @@ event_source :: proc "contextless" (kind: Event_Kind) -> Event_Source {
 	return .Keys if kind == .Key_Down || kind == .Key_Up || kind == .Repeat else .Pointer
 }
 
+configure_events :: proc "contextless" (box: ^Event_Inbox, limits: Event_Limits) -> bool {
+	if box.queues[.Keys].generation != 0 || box.queues[.Pointer].generation != 0 ||
+	   limits.keys < 2 || limits.keys > EVENT_CAPACITY ||
+	   limits.pointer <= EDGE_RESERVE || limits.pointer > EVENT_CAPACITY-limits.keys ||
+	   limits.burst < 0 || limits.burst > EVENT_CAPACITY-limits.keys-limits.pointer { return false }
+	box.limits = limits
+	return true
+}
+
+// Age of the oldest undelivered contribution at each source head.
+// Event timestamps still name the latest sample in a combined record.
+pending_age :: proc "contextless" (box: ^Event_Inbox, source: Event_Source, now_ns: u64) -> u64 {
+	head := box.queues[source].head
+	if head == 0 { return 0 }
+	first := box.first_ns[head-1]
+	return now_ns-min(now_ns,first)
+}
+
+release_events :: proc "contextless" (box: ^Event_Inbox, q: ^Event_Queue) {
+	if q.head != 0 {
+		box.next[q.tail-1] = box.free
+		box.free = q.head
+	}
+	if q.active { q.cancellations += 1 }
+	q.active, q.head, q.tail, q.count = false, 0, 0, 0
+}
+
 // Invalidate already copied batches too. The last generation remains a
 // high-water mark. Only explicit reauthorization can start a fresh stream.
 cancel_events :: proc "contextless" (box: ^Event_Inbox, source: Event_Source) {
 	if source == .Keys {
-		keys := &box.queues[.Keys]
-		keys.active, keys.head, keys.count = false, 0, 0
+		release_events(box, &box.queues[.Keys])
 		if !box.uses_keys { return }
 	}
-	p := &box.queues[.Pointer]
-	p.active, p.head, p.count = false, 0, 0
+	release_events(box, &box.queues[.Pointer])
+	box.edges = 0
 	box.held, box.crossed, box.uses_keys, box.have_point = false, false, false, false
 	box.direction = {}
 	box.mapping = 0
@@ -60,6 +104,7 @@ bind_events :: proc "contextless" (box: ^Event_Inbox, source: Event_Source, gene
 	if source == .Pointer && mapping == 0 { return false }
 	q := &box.queues[source]
 	if generation <= q.generation || uses_keys && (source != .Pointer || !box.queues[.Keys].active) { return false }
+	if box.limits == {} { box.limits = DEFAULT_EVENT_LIMITS }
 	cancel_events(box, source)
 	q.generation, q.active = generation, true
 	if source == .Pointer { box.uses_keys, box.mapping = uses_keys, mapping }
@@ -114,13 +159,17 @@ admit_event :: proc "contextless" (order: ^Event_Order, box: ^Event_Inbox, sampl
 	q := &box.queues[source]
 	if !event_current(box, sample) { return .Stale }
 	if order.last == max(u64) {
+		q.losses += 1
 		cancel_events(box, source)
 		return .Lost
 	}
 	order.last += 1
 	e := sample
 	e.sequence = order.last
-	if e.kind == .Repeat && q.count >= EVENT_CAPACITY/2 { return .Suppressed }
+	if e.kind == .Repeat && q.count >= box.limits.keys/2 {
+		q.suppressed += 1
+		return .Suppressed
+	}
 	motion := e.kind == .Absolute || e.kind == .Relative
 	crossing := false
 	if source == .Pointer {
@@ -134,8 +183,9 @@ admit_event :: proc "contextless" (order: ^Event_Order, box: ^Event_Inbox, sampl
 			box.crossed, crossing, e.combine = true, true, false
 		}
 		if motion && q.count > 0 {
-			last := &q.events[(q.head+q.count-1)%EVENT_CAPACITY]
+			last := &box.events[q.tail-1]
 			if merge_motion(box, last, e) {
+				q.combined += 1
 				box.previous = e.point
 				return .Combined
 			}
@@ -150,14 +200,37 @@ admit_event :: proc "contextless" (order: ^Event_Order, box: ^Event_Inbox, sampl
 		box.have_point = e.kind == .Absolute || e.kind == .Button_Down || e.kind == .Button_Up
 		box.previous = e.point
 	}
-	// A non-equivalent sample cannot be silently replaced. Reserve space
-	// before admitting ordinary motion. Cancellation uses no queue slot.
-	if q.count == EVENT_CAPACITY || motion && !crossing && q.count >= EVENT_CAPACITY-EDGE_RESERVE {
+	// Charge only demand above each floor to the shared reserve. Include
+	// promised edge slots in the pointer demand even when keys arrive last.
+	keys, pointer := box.queues[.Keys].count, box.queues[.Pointer].count
+	edges := box.edges
+	if source == .Keys {
+		keys += 1
+	} else {
+		pointer += 1
+		edges = EDGE_RESERVE if motion && !crossing else max(edges-1,0)
+	}
+	limits := box.limits
+	if max(keys-limits.keys,0) + max(pointer+edges-limits.pointer,0) > limits.burst {
+		q.losses += 1
 		cancel_events(box, source)
 		return .Lost
 	}
-	q.events[(q.head+q.count)%EVENT_CAPACITY] = e
+	box.edges = edges
+	slot := box.free
+	if slot == 0 {
+		box.used += 1
+		slot = box.used
+	} else {
+		box.free = box.next[slot-1]
+	}
+	box.next[slot-1] = 0
+	box.events[slot-1], box.first_ns[slot-1] = e, e.time_ns
+	if q.tail != 0 { box.next[q.tail-1] = slot }
+	else { q.head = slot }
+	q.tail = slot
 	q.count += 1
+	q.peak = max(q.peak,q.count)
 	return .Queued
 }
 
@@ -169,10 +242,17 @@ read_events :: proc "contextless" (box: ^Event_Inbox, dst: []Input_Event) -> int
 		if keys.count == 0 && pointer.count == 0 { return i }
 		q := keys
 		if keys.count == 0 || pointer.count > 0 &&
-		   pointer.events[pointer.head].sequence < keys.events[keys.head].sequence { q = pointer }
-		e = q.events[q.head]
-		q.head = (q.head+1)%EVENT_CAPACITY
+		   box.events[pointer.head-1].sequence < box.events[keys.head-1].sequence { q = pointer }
+		slot := q.head
+		e = box.events[slot-1]
+		q.head = box.next[slot-1]
+		box.next[slot-1] = box.free
+		box.free = slot
 		q.count -= 1
+		if q.head == 0 {
+			q.tail = 0
+			if q == pointer { box.edges = 0 }
+		}
 	}
 	return len(dst)
 }

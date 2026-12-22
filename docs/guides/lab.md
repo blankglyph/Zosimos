@@ -4,7 +4,7 @@
 
 Run `make run` in a terminal. Wait for `zosimos> `, type `echo hello`, then type `help`. Ctrl+C stops the emulator. Compare [the shell's run procedure](../../user/shell/main.odin) with [the echo entry point](../../user/echo/main.odin). Only one of those commands needs a new address space.
 
-Run `make test` from the project root. It runs [384 host tests in 21 packages](../manual/16-testing.md#162-host-tests), then boots 15 QEMU scenarios. The [harness](../../tools/test.py) checks serial transcripts under deadlines. It uses a separate disk for modified images, so test programs stay out of the ordinary boot archive.
+Run `make test` from the project root. It runs [388 host tests in 21 packages](../manual/16-testing.md#162-host-tests), then boots 15 QEMU scenarios. The [harness](../../tools/test.py) checks serial transcripts under deadlines. It uses a separate disk for modified images, so test programs stay out of the ordinary boot archive.
 
 | Selected host tests | What they check |
 |---|---|

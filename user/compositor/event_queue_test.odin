@@ -11,7 +11,7 @@ test_inbox :: proc(t: ^testing.T, linked := true) -> Event_Inbox {
 }
 
 @(test)
-ordered_reads_return_immediately_and_wrap_both_queues :: proc(t: ^testing.T) {
+ordered_reads_return_immediately_and_reuse_both_queues :: proc(t: ^testing.T) {
 	box := test_inbox(t)
 	order: Event_Order
 	out: [3]Input_Event
@@ -105,7 +105,7 @@ reserved_space_keeps_edges_then_cancels_only_pointer :: proc(t: ^testing.T) {
 	out: [4]Input_Event
 	admit_event(&order, &box, {kind=.Button_Down,generation=2,mapping=1})
 	testing.expect(t, read_events(&box, out[:]) == 1)
-	for _ in 0..<EVENT_CAPACITY-EDGE_RESERVE {
+	for _ in 0..<EVENT_FLOOR+EVENT_BURST-EDGE_RESERVE {
 		testing.expect_value(t, admit_event(&order, &box, {kind=.Absolute,generation=2,mapping=1}), .Queued)
 	}
 	testing.expect_value(t, admit_event(&order, &box, {kind=.Absolute,generation=2,mapping=1,point={5,0}}), .Queued)
@@ -128,8 +128,8 @@ lost_keyboard_cancels_only_modifier_dependent_pointer :: proc(t: ^testing.T) {
 		box := test_inbox(t, linked)
 		order: Event_Order
 		admit_event(&order, &box, {kind=.Button_Down,generation=2,mapping=1,modifiers=1})
-		for i in 0..<EVENT_CAPACITY {
-			if i >= EVENT_CAPACITY/2 {
+		for i in 0..<EVENT_FLOOR+EVENT_BURST {
+			if i >= EVENT_FLOOR/2 {
 				testing.expect_value(t, admit_event(&order, &box, {kind=.Repeat,generation=1}), .Suppressed)
 			}
 			testing.expect_value(t, admit_event(&order, &box, {kind=.Key_Down,generation=1}), .Queued)
@@ -146,11 +146,137 @@ lost_keyboard_cancels_only_modifier_dependent_pointer :: proc(t: ^testing.T) {
 motion_limit_and_sequence_exhaustion_never_wrap :: proc(t: ^testing.T) {
 	box := test_inbox(t)
 	order: Event_Order
-	for _ in 0..<EVENT_CAPACITY-EDGE_RESERVE {
+	for _ in 0..<EVENT_FLOOR+EVENT_BURST-EDGE_RESERVE {
 		testing.expect_value(t, admit_event(&order, &box, {kind=.Relative,generation=2,mapping=1}), .Queued)
 	}
 	testing.expect_value(t, admit_event(&order, &box, {kind=.Relative,generation=2,mapping=1}), .Lost)
 	order.last = max(u64)
 	testing.expect_value(t, admit_event(&order, &box, {kind=.Key_Down,generation=1}), .Lost)
 	testing.expect(t, order.last == max(u64) && !box.queues[.Keys].active)
+}
+
+@(test)
+burst_profiles_protect_floors_and_can_only_be_set_before_binding :: proc(t: ^testing.T) {
+	box: Event_Inbox
+	for limits in ([]Event_Limits{{1,32,0},{32,8,0},{32,32,-1},{32,32,33},{32,max(int),0},{max(int),32,0}}) {
+		testing.expect(t, !configure_events(&box,limits))
+	}
+	testing.expect(t, configure_events(&box,{16,48,8}))
+	testing.expect(t, bind_events(&box,.Keys,1) && bind_events(&box,.Pointer,2,false,1))
+	testing.expect(t, !configure_events(&box,{32,32,0}))
+	order: Event_Order
+	for _ in 0..<48 {
+		testing.expect_value(t, admit_event(&order,&box,{kind=.Relative,generation=2,mapping=1}), .Queued)
+	}
+	for _ in 0..<16 {
+		testing.expect_value(t, admit_event(&order,&box,{kind=.Key_Down,generation=1}), .Queued)
+	}
+	// The eight remaining records already belong to pointer transitions.
+	testing.expect_value(t, admit_event(&order,&box,{kind=.Key_Up,generation=1}), .Lost)
+	testing.expect(t, box.queues[.Pointer].active && box.queues[.Keys].losses == 1)
+	testing.expect(t, bind_events(&box,.Keys,3))
+	for _ in 0..<16 {
+		testing.expect_value(t, admit_event(&order,&box,{kind=.Key_Down,generation=3}), .Queued)
+	}
+	for _ in 0..<EDGE_RESERVE {
+		testing.expect_value(t, admit_event(&order,&box,{kind=.Wheel,generation=2,mapping=1}), .Queued)
+	}
+	testing.expect(t, box.used == 72 && box.edges == 0)
+}
+
+@(test)
+mixed_bursts_keep_shot_and_turns_in_either_arrival_order :: proc(t: ^testing.T) {
+	for keys_first in ([2]bool{false,true}) {
+		box := test_inbox(t)
+		order: Event_Order
+		for keys in ([2]bool{keys_first,!keys_first}) {
+			for i in 1..=40 {
+				if keys {
+					testing.expect_value(t, admit_event(&order,&box,{kind=.Key_Down,code=u16(i),generation=1}), .Queued)
+					continue
+				}
+				dx: i64 = 1 if i%2 == 1 else -1
+				testing.expect_value(t, admit_event(&order,&box,{kind=.Relative,generation=2,mapping=1,point={dx,0},combine=true}), .Queued)
+				if i == 15 {
+					for kind in ([2]Event_Kind{.Button_Down,.Button_Up}) {
+						testing.expect_value(t, admit_event(&order,&box,{kind=kind,generation=2,mapping=1}), .Queued)
+					}
+				}
+			}
+		}
+		testing.expect(t, box.queues[.Pointer].peak == 42 && box.queues[.Keys].peak == 40)
+		batch: [7]Input_Event
+		seen, keys, moves, shots := 0, 0, 0, 0
+		aim: i64
+		for {
+			n := read_events(&box,batch[:])
+			if n == 0 { break }
+			for e in batch[:n] {
+				seen += 1
+				testing.expect(t, e.sequence == u64(seen))
+				if e.kind == .Key_Down {
+					keys += 1
+					testing.expect(t, e.code == u16(keys))
+				} else if e.kind == .Relative {
+					moves += 1
+					aim += e.point[0]
+					testing.expect(t, aim == i64(moves%2))
+				} else {
+					testing.expect(t, moves == 15 && aim == 1)
+					if e.kind == .Button_Down { shots += 1 }
+				}
+			}
+		}
+		testing.expect(t, seen == 82 && keys == 40 && moves == 40 && shots == 1 && aim == 0)
+	}
+}
+
+@(test)
+full_inbox_reuses_cancelled_chains_without_disturbing_other_readers :: proc(t: ^testing.T) {
+	box, sibling := test_inbox(t, false), test_inbox(t)
+	order: Event_Order
+	out: [1]Input_Event
+	for i in 0..<48 {
+		for event in ([2]Input_Event{
+			{kind=.Key_Down,generation=1,code=u16(i)},
+			{kind=.Wheel,generation=2,mapping=1},
+		}) { testing.expect_value(t, admit_event(&order,&box,event), .Queued) }
+	}
+	testing.expect(t, box.used == EVENT_CAPACITY)
+	for g in u64(3)..=30 {
+		cancel_events(&box,.Pointer)
+		testing.expect(t, bind_events(&box,.Pointer,g,false,1))
+		for _ in 0..<48 {
+			testing.expect_value(t, admit_event(&order,&box,{kind=.Wheel,generation=g,mapping=1}), .Queued)
+		}
+		testing.expect_value(t, admit_event(&order,&sibling,{kind=.Relative,generation=2,mapping=1}), .Queued)
+		testing.expect(t, read_events(&sibling,out[:]) == 1 && out[0].generation == 2)
+	}
+	testing.expect(t, box.used == EVENT_CAPACITY && box.queues[.Pointer].cancellations == 28)
+	for i in 0..<48 {
+		testing.expect(t, read_events(&box,out[:]) == 1 && out[0].kind == .Key_Down && out[0].code == u16(i))
+	}
+	for _ in 0..<48 {
+		testing.expect(t, read_events(&box,out[:]) == 1 && out[0].kind == .Wheel && out[0].generation == 30)
+	}
+	testing.expect(t, read_events(&box,out[:]) == 0)
+}
+
+@(test)
+combined_motion_retains_oldest_pending_age_and_latest_sample_time :: proc(t: ^testing.T) {
+	box := test_inbox(t)
+	order: Event_Order
+	e := Input_Event{kind=.Relative,generation=2,mapping=1,combine=true,time_ns=10,point={1,0}}
+	testing.expect_value(t, admit_event(&order,&box,e), .Queued)
+	e.time_ns = 70
+	testing.expect_value(t, admit_event(&order,&box,e), .Combined)
+	testing.expect(t, pending_age(&box,.Pointer,100) == 90 && pending_age(&box,.Pointer,9) == 0)
+	testing.expect(t, box.queues[.Pointer].combined == 1 && box.queues[.Pointer].peak == 1)
+	out: [1]Input_Event
+	testing.expect(t, read_events(&box,out[:]) == 1 && out[0].time_ns == 70 && out[0].point[0] == 2)
+	testing.expect(t, pending_age(&box,.Pointer,100) == 0)
+	e.time_ns = 99
+	testing.expect(t, admit_event(&order,&box,e) == .Queued && pending_age(&box,.Pointer,100) == 1)
+	cancel_events(&box,.Pointer)
+	testing.expect(t, pending_age(&box,.Pointer,100) == 0)
 }
