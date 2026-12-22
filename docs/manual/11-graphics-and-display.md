@@ -155,6 +155,8 @@ The [selection request](../../user/compositor/selection.odin) on SOURCE names a 
 
 The scene prepares [one focus presentation](../design/decisions.md#060--activate-input-after-the-selected-frame). The trusted view supplies the request through Acquire_Focus or Bulk_Frame. Bochs submits the top accent last. The paired grid switches the entire image together. After display acceptance, including the final switch and flush on the paired grid, the compositor checks the claimed selection against the current keyboard revision before calling INPUT_FOCUS through its private grant. An unrelated redraw or buffer release cannot activate input. Synthetic diagnostics use a revision and per-surface queue. See [Terminal and input](12-terminal-and-input.md#126-the-keyboard-path).
 
+On the planned dynamic desktop, [window selection](../design/decisions.md#128--keep-window-selection-independent-of-layout-progress) uses the confirmed scene. A user can switch to a visible editor while a layout change waits for a different application. A minimized editor must first return in the current window mode. The ordinary paired grid still uses Ctrl+] with fixed placements.
+
 ## 11.5 Layout and compositor recovery
 
 **[Compositor recovery D](../design/hardware-profiles.md#compositor-failure-recovery)** keeps application work in the clients and window arrangement in a supervisor outside the compositor. The compositor is the only owner of the live scene, so it can fail without losing either.
