@@ -153,3 +153,44 @@ relative_irq_wait_at_tick_boundary :: proc(t: ^testing.T) {
 	testing.expect(t, driver.state == .Ready && devices[0].pending)
 	testing.expect_value(t, wait_result(driver)^, abi.Wait_Result{ready=irq, flags=abi.WAIT_EXPIRED})
 }
+
+@(test)
+absolute_irq_wait_after_stale_notification :: proc(t: ^testing.T) {
+	peer: Peer
+	peers := [1]Task{setup_peer(&peer)^}
+	driver := &peers[0]
+	// Use a different device from the relative wait test.
+	driver.caps[2] = Cap{kind=.Device_IRQ, op=1}
+	irq :: 1 << 2
+	saved := devices[1].pending
+	defer devices[1].pending = saved
+
+	// An older notification is still pending at submission. Acknowledge
+	// it and watch again just before the next global tick.
+	start := QUANTUM_NS-2
+	due := start+QUANTUM_NS
+	devices[1].pending = true
+	testing.expect_value(t, wait_any(driver, irq, due, mode=abi.WAIT_ABSOLUTE, now=start), 0)
+	testing.expect_value(t, wait_result(driver)^, abi.Wait_Result{ready=irq})
+	testing.expect(t, driver.state == .Ready && devices[1].pending)
+	devices[1].pending = false
+	testing.expect_value(t, wait_any(driver, irq, due, mode=abi.WAIT_ABSOLUTE, now=start+1), 0)
+	next, expired := scan_waits(peers[:], QUANTUM_NS)
+	testing.expect(t, driver.state == .Watching && next == due && !expired)
+
+	// A fresh interrupt wakes the watcher before the original deadline.
+	devices[1].pending = true
+	next, expired = scan_waits(peers[:], QUANTUM_NS+1)
+	testing.expect(t, driver.state == .Ready && next == abi.FOREVER && !expired)
+	testing.expect_value(t, wait_result(driver)^, abi.Wait_Result{ready=irq})
+
+	// If the ring is still incomplete, the same deadline applies even
+	// when the next notification and expiry are observed together.
+	devices[1].pending = false
+	testing.expect_value(t, wait_any(driver, irq, due, mode=abi.WAIT_ABSOLUTE, now=QUANTUM_NS+2), 0)
+	testing.expect(t, driver.state == .Watching)
+	devices[1].pending = true
+	next, expired = scan_waits(peers[:], due)
+	testing.expect(t, driver.state == .Ready && next == abi.FOREVER && expired)
+	testing.expect_value(t, wait_result(driver)^, abi.Wait_Result{ready=irq, flags=abi.WAIT_EXPIRED})
+}
