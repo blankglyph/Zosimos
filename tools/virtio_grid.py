@@ -187,13 +187,13 @@ def check(programs, accel, *, paced=False):
         grid.check_focus_commit("gpu-focus", image=focus)
         grid.check_sessions("gpu-sessions", IMAGE)
         scroll = BUILD / "gpu-scroll.img"
-        build(scroll, programs, shell="recovery-shell")
+        build(scroll, programs, shell="gpu-recovery-shell")
         check_scroll("gpu-scroll", scroll, devices)
         stalled = BUILD / "gpu-stalled-view.img"
         build(stalled, programs, **{"grid-view": "gpu-stalled-view"})
         grid.check_stalled_view("gpu-stalled-view", stalled)
         services = BUILD / "gpu-services.img"
-        build(services, programs, grid="gpu-service-grid", shell="recovery-shell")
+        build(services, programs, grid="gpu-service-grid", shell="gpu-recovery-shell")
         grid.check_services("gpu-services", image=services)
         grid.check("gpu-edit", IMAGE)
 
@@ -225,6 +225,6 @@ if __name__ == "__main__":
     elif args.cadence or args.cadence_paced:
         name = "cadence-paced" if args.cadence_paced else "cadence"
         build(BUILD / f"{name}.img", args.programs, kernel="cadence-kernel.elf",
-              shell="recovery-shell", grid=f"{name}-grid", **{"grid-view": "cadence-view"})
+              shell="gpu-recovery-shell", grid=f"{name}-grid", **{"grid-view": "cadence-view"})
     else:
         build(IMAGE, args.programs)

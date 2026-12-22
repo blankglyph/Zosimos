@@ -132,7 +132,9 @@ build/quiet-console.elf: $(wildcard user/console/*.odin shared/terminal/*.odin s
 
 # Keep the layout and contention probes out of the 4 MiB GPU test bundles.
 build/contention-shell.elf: private SHELL_TEST_FLAGS := -define:CONTENTION_TEST=true
-build/recovery-shell.elf build/contention-shell.elf: $(wildcard user/shell/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+# Keep GPU and cadence test bundles within 4 MiB. Use recovery-shell.elf for source lines.
+build/gpu-recovery-shell.elf: private LINK_ELF += --strip-debug
+build/recovery-shell.elf build/contention-shell.elf build/gpu-recovery-shell.elf: $(wildcard user/shell/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
 	$(ODIN) build user/shell $(ELF) -define:RECOVERY_TEST=true $(SHELL_TEST_FLAGS) -out:$(@:.elf=.o)
 	$(LINK_USER)
 
@@ -274,7 +276,7 @@ build/virtio-grid.img: build/zosimos.img build/gpu-kernel.elf build/gpu-init.elf
 	python3 tools/virtio_grid.py $(PROGRAMS)
 
 test-virtio-grid: build/gpu-reset-stall.elf build/gpu-delay-display.elf build/cadence-grid.elf build/cadence-kernel.elf
-test-virtio-grid: build/virtio-grid.img build/gpu-service-grid.elf build/recovery-shell.elf build/gpu-fault-display.elf build/gpu-limit-grid.elf build/gpu-focus-grid.elf build/gpu-stalled-view.elf
+test-virtio-grid: build/virtio-grid.img build/gpu-service-grid.elf build/gpu-recovery-shell.elf build/gpu-fault-display.elf build/gpu-limit-grid.elf build/gpu-focus-grid.elf build/gpu-stalled-view.elf
 	$(ODIN) test kernel -collection:os=shared -define:GPU_GRID=true -define:ODIN_TEST_THREADS=1 -out:build/bulk-kernel-tests
 	python3 tools/virtio_grid.py --test $(ACCEL_OPTION) $(PROGRAMS)
 
@@ -282,7 +284,7 @@ test-virtio-grid: build/virtio-grid.img build/gpu-service-grid.elf build/recover
 .PHONY: test-cadence measure-cadence
 build/cadence.img: build/cadence-grid.elf
 build/cadence-paced.img: build/cadence-paced-grid.elf
-build/cadence.img build/cadence-paced.img: build/virtio-grid.img build/cadence-kernel.elf build/cadence-view.elf build/recovery-shell.elf tools/virtio_grid.py
+build/cadence.img build/cadence-paced.img: build/virtio-grid.img build/cadence-kernel.elf build/cadence-view.elf build/gpu-recovery-shell.elf tools/virtio_grid.py
 	python3 tools/virtio_grid.py --$(basename $(notdir $@)) $(PROGRAMS)
 
 build/observe-window: tools/observe_window.c tools/cadence_digits.h | build
