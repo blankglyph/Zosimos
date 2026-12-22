@@ -2,6 +2,7 @@ package block
 
 import "base:intrinsics"
 import "os:abi"
+import "os:drivers"
 import rt "os:native"
 import fs "os:storage"
 import "os:store"
@@ -31,6 +32,7 @@ wait_reg :: proc "contextless" (addr: uintptr, mask, want: u32) -> bool {
 Transfer :: #type proc "contextless" (op: store.Operation, index: u64) -> bool
 @(export=ODIN_OS == .Freestanding)
 user_main :: proc "c" () -> ! {
+	if !drivers.accepts(info, drivers.block[:]) { rt.exit(1) }
 	irq = rt.invoke(abi.SYS_DEVICE_IRQ)
 	xfer: Transfer
 	capacity: u64

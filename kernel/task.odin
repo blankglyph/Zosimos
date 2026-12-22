@@ -121,6 +121,13 @@ bootstrap :: proc "contextless" (boot: ^abi.Boot) {
 	root.caps[abi.FRAME_STATS].kind = .Frame_Stats
 	start := abi.Startup{version=abi.VERSION, bundle_size=boot.bundle_size, label_len=4}
 	copy(start.label[:], transmute([]u8)string("init"))
+	when #config(TRACE_PCI, false) {
+		if f := pci_root_function(abi.POINTER_SLOT); f != nil {
+			sample := abi.PCI_Sample{abi.PCI_SAMPLE_VERSION, f.header.id, f.header.class_revision}
+			copy(start.data[:], (cast(^[size_of(sample)]u8)&sample)[:])
+			start.data_len = size_of(sample)
+		}
+	}
 	if prepare(root, boot.init.entry, &start, true) != 0 { panic_kernel("init entry") }
 }
 

@@ -2,6 +2,7 @@ package display
 
 import "os:virtio"
 import "os:abi"
+import "os:drivers"
 import "os:protocol"
 import rt "os:native"
 
@@ -175,6 +176,7 @@ gpu_mode :: proc "contextless" (m: Gpu_Mode, paired: bool) -> (abi.Display_Layou
 
 start_gpu :: proc "contextless" () -> (abi.Display_Layout, bool) {
 	info := cast(^abi.GPU_Info)uintptr(abi.DEVICE_INFO)
+	if !drivers.accepts(&info.device, drivers.gpu[:]) { return {}, false }
 	valid := info.version == abi.GPU_GRANT_VERSION
 	when abi.GPU_TIMING {
 		timing_enabled = info.version == abi.GPU_TIMING_VERSION

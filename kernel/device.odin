@@ -48,6 +48,9 @@ pci_bar_size :: proc "contextless" (addr, reg, lo: u32, command: u16) -> u64 {
 }
 
 attach :: proc "contextless" (child: ^Task, slot, source: u64) -> int {
+	when #config(TRACE_PCI, false) {
+		if slot == abi.POINTER_SLOT && source == 0 { log("PCI pointer requested\r\n") }
+	}
 	if slot == abi.GPU_SLOT && source == 0 { return attach_gpu(child) }
 	if slot == abi.BOOT_DISPLAY_SLOT && source == 0 { return attach_display(child) }
 	index := device_index(slot)
@@ -132,6 +135,9 @@ detach :: proc "contextless" (task: ^Task) {
 			log("Zosimos kernel: PCI path changed, grant retired\r\n")
 		}
 		dev.owner = nil
+		when #config(TRACE_PCI, false) {
+			if DEVICE_SLOTS[i] == abi.POINTER_SLOT { log("PCI pointer detached\r\n") }
+		}
 		if i == GPU_INDEX { log("Zosimos kernel: trusted virtio GPU detached\r\n") }
 	}
 }

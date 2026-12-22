@@ -52,7 +52,12 @@ when #config(POINTER_TEST, false) {
 				if h <= 0 { rt.exit(1) }
 			}
 		}
-		pointer := launch_role("pointer", "pointer", .Pointer)
+		pointer := 0
+		when #config(PCI_MATCH_TEST, false) {
+			if selected_pointer() { pointer = validated_pointer() }
+		} else {
+			pointer = launch_role("pointer", "pointer", .Pointer)
+		}
 		when #config(POINTER_PRESSURE_TEST, false) {
 			if pointer != abi.NO_SPACE { rt.exit(1) }
 		}
@@ -60,5 +65,57 @@ when #config(POINTER_TEST, false) {
 		observer := launch_role("grid", "input", .Input_Probe, INPUT_KEY, pointer)
 		if observer > 0 { rt.wait(rt.invoke(abi.SYS_MAKE_WAIT, observer)) }
 		rt.exit(1)
+	}
+}
+
+when #config(PCI_MATCH_TEST, false) {
+	// Test-only boot deadlines. The normal init loop never waits for a match.
+	sample_ready :: proc "contextless" (handle: int) -> bool {
+		if handle <= 0 { return false }
+		events, rc := rt.wait_events([]int{handle}, 100)
+		return rc == 0 && !events.expired && rt.is_ready(&events, handle)
+	}
+
+	// The isolated matcher gets only an observation. Only a timely,
+	// successful result can request the usual fixed pointer launch.
+	selected_pointer :: proc "contextless" () -> bool {
+		start := rt.startup()
+		if start.data_len != size_of(abi.PCI_Sample) { return false }
+		access: int
+		child := spawn({key="matcher", label="matcher"}, start.data[:start.data_len], .App, 0, access=&access)
+		if child <= 0 { return false }
+		defer rt.close(access)
+		wait := rt.invoke(abi.SYS_MAKE_WAIT, child)
+		if wait <= 0 {
+			rt.invoke(abi.SYS_TERMINATE, access)
+			rt.close(child)
+			return false
+		}
+		if !sample_ready(wait) {
+			rt.invoke(abi.SYS_TERMINATE, access)
+			rt.close(wait)
+			return false
+		}
+		result, status := rt.wait(wait)
+		return status == 0 && result.kind == .Exited && result.exit_code == 0
+	}
+
+	// The first read becomes ready only after the driver has validated
+	// and enabled its event mode. Observe it without consuming the report.
+	validated_pointer :: proc "contextless" () -> int {
+		access: int
+		launch: abi.Payload
+		n, _ := protocol.encode_launch(launch[:], "pointer", nil)
+		child := spawn({key="pointer", label="pointer"}, launch[:n], .Pointer, 0, access=&access)
+		if child <= 0 { return 0 }
+		defer rt.close(access)
+		ready := rt.invoke(abi.SYS_CONTROL_ENDPOINT, child, protocol.POINTER_READ)
+		ok := sample_ready(ready)
+		if ready > 0 { rt.close(ready) }
+		if ok { return child }
+		// A grant was made. Never try a second driver on this device.
+		rt.invoke(abi.SYS_TERMINATE, access)
+		rt.close(child)
+		return 0
 	}
 }

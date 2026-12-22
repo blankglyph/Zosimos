@@ -224,3 +224,9 @@ private_tables :: proc "contextless" (pages: int) -> int {
 KEYBOARD_SLOT :: 9
 POINTER_SLOT :: 11 // 10 is the optional display timing device.
 VIRTIO_INPUT :: 0x10521af4
+
+// Private test-pci fixture only. One observation of the fixed pointer
+// position, with no location, reference, configuration access or rights.
+PCI_SAMPLE_VERSION :: 1
+PCI_Sample :: struct { version, id, class_revision: u32 }
+#assert(size_of(PCI_Sample) <= size_of(Payload))

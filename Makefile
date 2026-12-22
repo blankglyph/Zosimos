@@ -43,7 +43,7 @@ USER_OBJECTS := build/syscall.o build/memcpy.o
 LINK_USER = $(LINK_ELF) -T arch/x86_64/user.ld -o $@ $(@:.elf=.o) $(USER_OBJECTS)
 
 CORE := $(wildcard shared/abi/*.odin shared/image/*.odin)
-SHARED := $(CORE) $(wildcard shared/sha256/*.odin shared/application/*.odin shared/native/*.odin shared/virtio/*.odin shared/protocol/*.odin shared/gesture/*.odin shared/render/*.odin shared/catalog/*.odin shared/storage/*.odin shared/store/*.odin)
+SHARED := $(CORE) $(wildcard shared/drivers/*.odin shared/sha256/*.odin shared/application/*.odin shared/native/*.odin shared/virtio/*.odin shared/protocol/*.odin shared/gesture/*.odin shared/render/*.odin shared/catalog/*.odin shared/storage/*.odin shared/store/*.odin)
 PROGRAMS := init console display shell echo filesystem files grid grid-view keyboard appcheck appstage appload
 APPS := $(addprefix build/,$(addsuffix .elf,$(PROGRAMS)))
 
@@ -66,6 +66,7 @@ test: test-store-v2 test-block image build/fault.elf build/probe.elf build/alter
 	$(ODIN) test shared/application -collection:os=shared -out:build/application-tests
 	$(ODIN) test shared/storage -collection:os=shared -out:build/storage-tests
 	$(ODIN) test shared/store -collection:os=shared -out:build/store-tests
+	$(ODIN) test shared/drivers -collection:os=shared -out:build/driver-tests
 	$(ODIN) test shared/image -collection:os=shared -out:build/image-tests
 	$(ODIN) test shared/catalog -collection:os=shared -out:build/catalog-tests
 	$(ODIN) test shared/protocol -collection:os=shared -out:build/launch-tests
@@ -384,6 +385,7 @@ build/blocks.so: tools/blocks.c | build
 	$(CC) -O2 -fPIC -shared $$(pkg-config --cflags glib-2.0) -o $@ $<
 
 .PHONY: test-pci
+test-pci: build/start-stall-pointer.elf build/match-init.elf build/matcher.elf build/ambiguous-matcher.elf build/stall-matcher.elf
 test-pci: build/BOOTX64.EFI build/pci-kernel.elf build/pointer-init.elf build/keyboard.elf build/pointer.elf
 	python3 tools/test_pci.py
 
@@ -396,16 +398,25 @@ test-pointer: build/display.elf build/BOOTX64.EFI build/kernel.elf build/pointer
 	$(ODIN) test user/pointer -collection:os=shared -out:build/pointer-tests
 	python3 tools/test_pointer.py
 
-build/fault-pointer.elf: $(wildcard user/pointer/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
-	$(ODIN) build user/pointer $(ELF) -define:POINTER_FAILURE_TEST=true -out:build/fault-pointer.o
+build/start-stall-pointer.elf: private POINTER_DRIVER_TEST := -define:POINTER_START_STALL=true
+build/fault-pointer.elf: private POINTER_DRIVER_TEST := -define:POINTER_FAILURE_TEST=true
+build/fault-pointer.elf build/start-stall-pointer.elf: $(wildcard user/pointer/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+	$(ODIN) build user/pointer $(ELF) $(POINTER_DRIVER_TEST) -out:$(@:.elf=.o)
 	$(LINK_USER)
 
 build/stall-keyboard.elf: $(wildcard user/keyboard/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
 	$(ODIN) build user/keyboard $(ELF) -define:KEY_STALL_TEST=true -out:build/stall-keyboard.o
 	$(LINK_USER)
 
+build/ambiguous-matcher.elf: private MATCH_TEST_FLAGS := -define:MATCH_TIE=true
+build/stall-matcher.elf: private MATCH_TEST_FLAGS := -define:MATCH_STALL=true
+build/ambiguous-matcher.elf build/stall-matcher.elf: $(wildcard user/matcher/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+	$(ODIN) build user/matcher $(ELF) $(MATCH_TEST_FLAGS) -out:$(@:.elf=.o)
+	$(LINK_USER)
+
+build/match-init.elf: private POINTER_TEST_FLAGS := -define:PCI_MATCH_TEST=true
 build/pressure-pointer-init.elf: private POINTER_TEST_FLAGS := -define:POINTER_PRESSURE_TEST=true
-build/pointer-init.elf build/pressure-pointer-init.elf: $(wildcard user/init/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+build/match-init.elf build/pointer-init.elf build/pressure-pointer-init.elf: $(wildcard user/init/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
 	$(ODIN) build user/init $(ELF) -define:POINTER_TEST=true $(POINTER_TEST_FLAGS) -out:$(@:.elf=.o)
 	$(LINK_USER)
 

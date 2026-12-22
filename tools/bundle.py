@@ -8,7 +8,7 @@ import tarfile
 import zlib
 
 BUILD = Path("build")
-BOOT_ROLES = {"init", "console", "display", "virtio-display", "shell", "filesystem", "block", "grid", "grid-view", "keyboard", "pointer", "appload"}
+BOOT_ROLES = {"init", "console", "display", "virtio-display", "shell", "filesystem", "block", "grid", "grid-view", "keyboard", "pointer", "appload", "matcher"}
 
 
 def counted(value, limit):

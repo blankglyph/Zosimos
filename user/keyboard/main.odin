@@ -1,6 +1,7 @@
 package keyboard
 
 import "os:abi"
+import "os:drivers"
 import rt "os:native"
 import "os:protocol"
 import "os:virtio"
@@ -53,6 +54,8 @@ await_retry :: proc "contextless" (ring: ^Ring, irq: int) -> bool {
 
 @(export=ODIN_OS == .Freestanding)
 user_main :: proc "c" () -> ! {
+	info := cast(^abi.Device_Info)uintptr(abi.DEVICE_INFO)
+	if !drivers.accepts(info, drivers.keyboard[:]) { rt.exit(1) }
 	irq := rt.invoke(abi.SYS_DEVICE_IRQ)
 	if irq <= 0 { rt.exit(1) }
 	r, ring, available := virtio.prepare_input()

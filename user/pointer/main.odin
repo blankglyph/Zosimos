@@ -2,6 +2,7 @@
 package pointer
 
 import "os:abi"
+import "os:drivers"
 import "base:intrinsics"
 import rt "os:native"
 import "os:protocol"
@@ -80,12 +81,18 @@ next_report :: proc "contextless" (ring: ^v.Input_Ring, mode: Mode, packet: ^Rep
 @(export=ODIN_OS == .Freestanding)
 user_main :: proc "c" () -> ! {
 	if rt.program() == "input" { observe_devices() }
+	info := cast(^abi.Device_Info)uintptr(abi.DEVICE_INFO)
+	if !drivers.accepts(info, drivers.pointer[:]) { rt.exit(1) }
 	irq := rt.invoke(abi.SYS_DEVICE_IRQ)
 	if irq <= 0 || rt.handle(protocol.SERIAL) > 0 || rt.handle(protocol.KEYBOARD) > 0 ||
 	   rt.handle(protocol.DISPLAY) > 0 { rt.exit(1) }
 	regs, ring, ok := v.prepare_input()
 	if !ok { rt.exit(1) }
 	mode, found := detect(regs.config)
+	when #config(POINTER_START_STALL, false) {
+		// Simulate an activation that touched hardware but never became ready.
+		for { rt.invoke(abi.SYS_SLEEP_TICK) }
+	}
 	if !found || !v.enable_input(regs, &ring) { rt.exit(1) }
 	// The first empty report announces the validated device mode.
 	packet: Report

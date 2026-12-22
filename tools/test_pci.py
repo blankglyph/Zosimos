@@ -14,7 +14,7 @@ def inventory(devices, parent=0):
             yield from inventory(dev["pci_bridge"].get("devices", []), address)
 
 
-def check(image, twin):
+def check(image, twin, matcher=None, stall=False):
     devices = KEYBOARD + [
         "-device", "pcie-root-port,id=p1,chassis=1,slot=3,addr=03.0",
         "-device", "virtio-tablet-pci,disable-legacy=on,bus=p1,addr=00.0",
@@ -23,6 +23,8 @@ def check(image, twin):
     if twin:
         devices += ["-device", "virtio-tablet-pci,disable-legacy=on,addr=0b.0"]
     name = "pci-twins" if twin else "pci-behind-bridge"
+    if matcher:
+        name = "pci-stalled-activation" if stall else f"pci-{matcher}"
     with monitor() as (flags, execute), boot(name, image, devices + flags) as serial:
         execute("qmp_capabilities")
         serial.expect("Zosimos kernel: firmware exited")
@@ -36,7 +38,14 @@ def check(image, twin):
         if len(tablets) != 1 + twin or sum(row[1] != 0 for row in tablets) != 1:
             raise AssertionError(f"wrong test topology {tablets}")
         # A discovered device outside the existing grant is still unavailable.
-        serial.expect("pointer absolute\r\n" if twin else "pointer absent\r\n")
+        # In the matching fixture a tie or timeout must prevent even the
+        # request for a grant. In the original fixture the kernel decides.
+        selected = matcher is None or matcher == "matcher"
+        before = serial.expect("pointer absolute\r\n" if twin and selected and not stall else "pointer absent\r\n")
+        if before.count(b"PCI pointer requested\r\n") != int(selected):
+            raise AssertionError(f"unexpected pointer launch in {name}: {before!r}")
+        if before.count(b"PCI pointer detached\r\n") != int(stall):
+            raise AssertionError(f"unexpected pointer retirement in {name}: {before!r}")
         for down in (True, False):
             key(execute, serial, "a", 30, down)
 
@@ -48,3 +57,10 @@ if __name__ == "__main__":
                        "pointer": "pointer"}, kernel="pci-kernel.elf")
     for twin in (False, True):
         check(image, twin)
+
+    for matcher, driver in (("matcher", "pointer"), ("ambiguous-matcher", "pointer"),
+                            ("stall-matcher", "pointer"), ("matcher", "start-stall-pointer")):
+        image = BUILD / f"pci-{matcher}-{driver}.img"
+        make_image(image, {"init": "match-init", "keyboard": "keyboard", "grid": "pointer",
+                           "pointer": driver, "matcher": matcher}, kernel="pci-kernel.elf")
+        check(image, True, matcher, stall=driver != "pointer")

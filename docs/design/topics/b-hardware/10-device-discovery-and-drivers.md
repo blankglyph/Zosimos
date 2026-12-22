@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [B · Hardware](README.md) · Previous: [9 · Time](../a-kernel-core/09-time.md) · Next: [11 · DMA and IOMMU](11-dma-and-iommu.md)
 
-**Status · Partial.** The development kernel walks the diagnostic PCI tree at boot. Driver grants still require fixed QEMU slots. User-space matching, general firmware discovery, USB, hotplug and general driver restart remain open.
+**Status · Partial.** The development kernel walks the diagnostic PCI tree at boot. Driver grants still require fixed QEMU slots. A diagnostic matches one pointer in user space. General firmware discovery, installed driver selection, USB, hotplug and general driver restart remain open.
 
 ## Overview
 
@@ -24,7 +24,7 @@ Every OS takes a device through the same stages. The middle column is general ba
 |---|---|---|
 | Find | Walk the buses and list what is present | A bounded read-only walk from bus 0 follows configured PCI bridges. |
 | Identify | Read IDs, class and capabilities. Tell two identical devices apart. | One entry per observed function for this boot. Matching IDs and addresses cannot establish continuity after replacement. |
-| Match | Choose a driver, or report that none fits | [Init](../../../../user/init/main.odin) launches a fixed driver role per slot. The block driver selects its controller code from the PCI ID. |
+| Match | Choose a driver, or report that none fits | [Init](../../../../user/init/main.odin) launches a fixed driver role per slot. A [separate test](../../../../tools/test_pci.py) runs the user-space matcher before requesting a pointer grant. |
 | Grant | Give the driver only its registers, interrupt and DMA memory | Kernel-checked device grants |
 | Supervise | Notice failure and decide whether to restart | Block and keyboard drivers are unsupervised. The displays have limited recovery. |
 | Release | Stop the device and reclaim what it used | The kernel checks the recorded function before disabling it and quarantines DMA memory |
@@ -64,13 +64,27 @@ This is the intended [microkernel boundary](../a-kernel-core/01-kernel-architect
 
 ### Diagnostic boot walk
 
-The [boot inventory](../../../../kernel/pci.odin) recognizes a single PC or Q35 host bridge. Each step checks one possible function. The walk checks all eight functions at each slot, follows only increasing secondary bus numbers within their parent range and rejects overlapping sibling routes. It supports up to 32 buses including the root and 128 functions. A malformed route, unsupported header or exhausted table prevents publication of the entire inventory. All grants dependent on it then fail. The two [guest scenarios](../../../../tools/test_pci.py) compare the inventory with QEMU and check keyboard delivery with a tablet behind a bridge.
+The [boot inventory](../../../../kernel/pci.odin) recognizes a single PC or Q35 host bridge. Each step checks one possible function. The walk checks all eight functions at each slot, follows only increasing secondary bus numbers within their parent range and rejects overlapping sibling routes. It supports up to 32 buses including the root and 128 functions. A malformed route, unsupported header or exhausted table prevents publication of the entire inventory. All grants dependent on it then fail. The [guest scenarios](../../../../tools/test_pci.py) compare the inventory with QEMU and check keyboard delivery with a tablet behind a bridge.
 
 This run happens once before scheduling. It reads endpoint base address registers (BARs) without changing device state. A separate grant check still sizes the requested BAR on known fixtures. The inventory supplies one internal record per function for this boot. A changed ID, class, revision, header type, endpoint BAR or bridge bus route detected during revalidation retires that path for the boot. An identical replacement between checks is undetectable here. There is no live rescan.
 
 The kernel reads configuration space through the legacy I/O ports, which reach only the first 256 bytes of each function. PCIe features such as error reporting and access control between devices live in the extended space beyond that. Reaching it needs ECAM, which the target requires and the kernel does not use yet.
 
 Firmware assigns register addresses. The kernel checks the requested mapping against the fixture rules. Complete address conflict and isolation checks remain open.
+
+### Choosing a driver
+
+[ADR 132](../../decisions.md#132--select-drivers-from-approved-declarations) separates three questions. A driver author declares what the build can operate. System policy decides which builds may serve this device and role. The kernel checks whether the proposed access is safe.
+
+For example, a generic tablet driver might support a whole PCI class. A vendor driver might list a specific product and revision range. Both can be compatible. A more detailed declaration earns no extra priority. An approved user preference wins when eligible. Otherwise use the reviewed system default or the only compatible authorized driver. With several remaining candidates and no decision, leave the device offline and explain the ambiguity. Two identical tablets are two independent matching requests. Selecting a driver for either one says nothing about which one should control the cursor.
+
+The [selector](../../../../shared/drivers/match.odin) evaluates at most 16 builds and eight rules per build. A rule names a base class and subclass, an optional vendor and device pair, and an inclusive revision range. Multiple rules in one declaration still describe one candidate. The caller supplies approval and preference separately. The selector rejects incomplete or malformed eligible declarations and never takes a winner from a truncated list. These are internal diagnostic limits. There is no installed driver file format yet.
+
+**From selection to use.** Check the selected build and live device again before granting access. Let only that driver validate device-specific behaviour. In the [pointer diagnostic](../../../../user/init/pointer_probe.odin), an [isolated matcher](../../../../user/matcher/main.odin) receives only the ID and class/revision of the existing pointer position. A successful result permits a request for the ordinary fixed grant. Init observes the driver's first ready indication without consuming the report. The observer receives a pointer endpoint only after the driver has checked the buttons, axes and mode and enabled its queue.
+
+**Two different timeouts.** A stalled matcher has no hardware access. A stalled driver may already have written registers or prepared DMA. The diagnostic stops the failed task, withholds the pointer endpoint and retains the existing one-attachment limit. A general supervisor can try another driver only after a proven refusal before hardware effects or verified safe retirement. A process exit alone cannot establish that the device has stopped.
+
+**Current boot.** The [compiled declarations](../../../../shared/drivers/boot.odin) also run inside the block, keyboard, pointer and Virtio GPU drivers. Each checks the read-only grant before requesting interrupts or programming hardware. The normal boot still launches known roles directly and relies on trusted DMA. The optional selection worker and bounded waits run only in the test image.
 
 ### Device grants
 
@@ -156,7 +170,7 @@ A USB controller is one PCI function with one owner, yet it can carry a keyboard
 The authority boundary is settled. These questions remain open.
 
 - **Identity.** How are live references exposed to services? Which evidence lets a user preference follow a device across boots without transferring authority?
-- **Matching.** How does a driver declare what it supports? What happens when two drivers match, or none does?
+- **Declaration format.** Which additional fields do real drivers need, and how are declarations authenticated and bound to installed builds?
 - **Resources.** Does the kernel accept only addresses assigned by firmware, or can it assign them, including the address windows of bridges?
 - **Boot order.** Which drivers must be available before the first volume can be read, and where are they loaded from?
 - **Shared parents.** Who owns a bridge, multifunction device or controller whose reset affects other drivers?
@@ -172,6 +186,7 @@ The authority boundary is settled. These questions remain open.
 |---|---|
 | [ADR 003](../../decisions.md#003--separate-mechanism-from-policy) | The kernel enforces port access, register mappings and interrupt ownership. Drivers and block services run in user space. |
 | [ADR 131](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel) | Establish PCI ownership facts in the kernel. Match, name and supervise drivers in user space. |
+| [ADR 132](../../decisions.md#132--select-drivers-from-approved-declarations) | Filter approved builds by compatibility, resolve preferences and defaults in user space and verify activation before publication. |
 | [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Support modern virtio-blk, AHCI for SATA drives and NVMe. Distinguish transport from media. |
 | [HW-01](../../hardware-profiles.md#accepted-choices) | Define hardware by discoverable capabilities. |
 | [HW-04](../../hardware-profiles.md#processor-and-platform-requirements) | Use PCIe ECAM, with MSI-X preferred or MSI for interrupt-driven PCI devices. |
@@ -183,7 +198,7 @@ The authority boundary is settled. These questions remain open.
 
 ## Missing and open
 
-- **General discovery.** No general firmware roots, service-facing inventory, dynamic driver matching or grants beyond fixed slots.
+- **General discovery.** No general firmware roots, service-facing inventory, installed driver matching or grants beyond fixed slots.
 - **Configuration access.** No ECAM, so extended PCIe capabilities are out of reach.
 - **Interrupts.** One vector per device.
 - **Device classes.** No USB, hotplug or physical device drivers.
@@ -197,5 +212,5 @@ The authority boundary is settled. These questions remain open.
 ## Where to look
 
 - **Source.** [`kernel/pci.odin`](../../../../kernel/pci.odin), [`kernel/device.odin`](../../../../kernel/device.odin), [`kernel/virtio_gpu.odin`](../../../../kernel/virtio_gpu.odin), [`shared/virtio/`](../../../../shared/virtio/), drivers under [`user/`](../../../../user/).
-- **Tests.** [`kernel/pci_test.odin`](../../../../kernel/pci_test.odin), [`tools/test_pci.py`](../../../../tools/test_pci.py), [`tools/test_storage.py`](../../../../tools/test_storage.py), [`tools/test_pointer.py`](../../../../tools/test_pointer.py), [`kernel/boot_test.odin`](../../../../kernel/boot_test.odin).
+- **Tests.** [`shared/drivers/match_test.odin`](../../../../shared/drivers/match_test.odin), [`kernel/pci_test.odin`](../../../../kernel/pci_test.odin), [`tools/test_pci.py`](../../../../tools/test_pci.py), [`tools/test_storage.py`](../../../../tools/test_storage.py), [`tools/test_pointer.py`](../../../../tools/test_pointer.py), [`kernel/boot_test.odin`](../../../../kernel/boot_test.odin).
 - **Manual.** [Devices and drivers](../../../manual/10-devices-and-drivers.md), [What is not supervised yet](../../../manual/09-init-and-supervision.md#912-what-is-not-supervised-yet).
