@@ -79,6 +79,8 @@ cycle_key :: proc "contextless" (c: ^Focus_Cycle, key: protocol.Key) {
 Input_Service :: struct {
 	keys: Keymap,
 	cycle: Focus_Cycle,
+	switch_keys: Switch_Keys,
+	switch_other: bool,
 	generation: u64,
 	focused, paused, active, lost, changed, reactivate, cancel: bool,
 	action, retry: protocol.Shortcut,
@@ -133,6 +135,7 @@ observe_input :: proc "contextless" (s: ^Input_Service) -> protocol.Input_Status
 drop_text :: proc "contextless" (s: ^Input_Service) {
 	s.keys.held = {}
 	s.cycle = {}
+	s.switch_keys, s.switch_other = {},false
 	s.head, s.count, s.repeating, s.due = 0, 0, 0, 0
 }
 
@@ -214,6 +217,31 @@ input_reports :: proc "contextless" (s: ^Input_Service, m: ^abi.Message, expired
 	return true
 }
 
+// The routing fixture has exactly two fixed clients for its entire input
+// interval. Both directions reach the same peer, so the existing desktop
+// action can carry the final result without reporting intermediate steps.
+// A changing population requires ordered steps and lifetime revalidation.
+routing_switch_key :: proc "contextless" (s: ^Input_Service, event: protocol.Key) -> bool {
+	if !s.active || s.action != .None { return false }
+	action := switch_chord(&s.switch_keys,&s.keys,event)
+	if action == .Pass { return false }
+	// Track physical releases even when cancelling. No gesture byte or
+	// repeat from the original reader may escape to the next interval.
+	translate(&s.keys,event)
+	s.due, s.repeating = 0,0
+	switch action {
+	case .Forward,.Backward: s.switch_other = !s.switch_other
+	case .Cancel: s.switch_other = false
+	case .Commit:
+		if s.switch_other {
+			cancel_input(s)
+			s.action = .Toggle_Focus
+		}
+	case .Pass,.Consume:
+	}
+	return true
+}
+
 input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report, now: int) {
 	event := report.key
 	if report.generation != s.generation || event.value > 1 { return }
@@ -225,6 +253,9 @@ input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report,
 		return
 	}
 	if s.cycle.pending > 0 { return }
+	when #config(INPUT_ROUTING_TEST, false) {
+		if routing_switch_key(s,event) { return }
+	}
 	key := translate(&s.keys, event)
 	if event.value == 0 && s.repeating == event.code { s.due, s.repeating = 0, 0 }
 	if key == 0 || s.action != .None { return }

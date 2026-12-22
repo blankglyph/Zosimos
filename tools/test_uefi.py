@@ -1,0 +1,73 @@
+"""Exercise direct boot and same-session recovery through x64 UEFI GRUB."""
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from bundle import BUILD
+from test import boot
+
+
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+
+def gpt_disk(esp, name):
+    """Wrap a FAT image in a disposable GPT disk without mounting it."""
+    disk = esp.parent / name
+    size = esp.stat().st_size
+    assert size % 512 == 0
+    with disk.open("xb") as target:
+        target.truncate(size + (2 << 20))
+    layout = f"label: gpt\nstart=2048, size={size // 512}, type=U\n"
+    run("sfdisk", "--quiet", disk, input=layout.encode())
+    with disk.open("r+b") as target, esp.open("rb") as source:
+        target.seek(1 << 20)
+        shutil.copyfileobj(source, target)
+    return disk
+
+
+def exercise(folder):
+    esp = folder / "esp.img"
+    shutil.copyfile(BUILD / "zosimos.img", esp)
+    with boot("uefi-direct", gpt_disk(esp, "direct.img")) as serial:
+        serial.prompt()
+        serial.command("echo direct", "direct\r\n")
+
+    # Only GRUB gets a fallback path. A firmware retry cannot accidentally
+    # launch the good image if the second chainloader command fails.
+    run("mmd", "-i", esp, "::/EFI/Zosimos")
+    run("mren", "-i", esp, "::/EFI/BOOT/BOOTX64.EFI", "::/EFI/Zosimos/loader.efi")
+    good = gpt_disk(esp, "good.img")
+    run("mdel", "-i", esp, "::/KERNEL.ELF")
+    config = folder / "grub.cfg"
+    config.write_text("""serial --unit=0 --speed=115200
+terminal_output serial
+echo GRUB-first
+set root=(hd0,gpt1)
+chainloader /EFI/Zosimos/loader.efi
+boot
+echo GRUB-retry
+set root=(hd1,gpt1)
+chainloader /EFI/Zosimos/loader.efi
+boot
+halt
+""")
+    grub = folder / "grub.efi"
+    run("grub-mkstandalone", "-O", "x86_64-efi", "--modules=part_gpt fat serial chain",
+        "-o", grub, f"boot/grub/grub.cfg={config}")
+    run("mcopy", "-i", esp, grub, "::/EFI/BOOT/BOOTX64.EFI")
+    first = gpt_disk(esp, "first.img")
+    with boot("uefi-retry", good, ["-drive", f"format=raw,readonly=on,if=virtio,file={first}"]) as serial:
+        serial.expect("GRUB-first")
+        serial.expect("loader: missing or unreadable kernel")
+        serial.expect("GRUB-retry")
+        serial.expect("Zosimos loader")
+        serial.expect("Zosimos kernel: firmware exited")
+        serial.prompt()
+        serial.command("echo recovered", "recovered\r\n")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        exercise(Path(tmp))

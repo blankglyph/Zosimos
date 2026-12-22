@@ -41,6 +41,10 @@ test-mvp: mvp-image
 	python3 tools/test_profiles.py
 	python3 tools/test_mvp.py $(ACCEL_OPTION)
 
+.PHONY: test-hardware-move
+test-hardware-move: mvp-paired-programs
+	python3 tools/test_hardware_move.py
+
 mvp-paired-image: mvp-image
 
 run-mvp-paired: mvp-paired-programs

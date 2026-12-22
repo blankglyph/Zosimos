@@ -27,6 +27,17 @@
 | HW-13 | GPU hardware | Stage support across virtual, integrated and discrete GPUs. Start with Virtio-GPU 2D. Test Venus, then qualify the Radeon 780M and RTX 5060 Ti as physical references. |
 | HW-14 | Display server and compositor, recovery, focus, keyboard, input service placement | Use one system compositor, replaceable shells and guaranteed services. Recover from live clients and saved layout. Default to explicit focus. Offer physical keys and composed text through a [dedicated input service](decisions.md#034--run-a-dedicated-input-service-per-graphical-session). |
 | HW-15 | [Hardware acceleration](#hardware-acceleration) | Support general-purpose GPU compute and qualify media acceleration. Require profiling and measured end-to-end benefit for each optimization across CPU, GPU and specialized hardware. |
+| HW-16 | [Hardware changes and installation portability](#moving-an-installation) | Keep a working installation usable across repeated component changes and moves between compatible PCs. Reassess capabilities on each machine and protect the ability to move back. |
+
+## Moving an installation
+
+**Target.** A person can shut down, replace a component or move the drive containing Zosimos and their data to another supported PC, select it for boot and continue offline. They can edit a document, shut down and take the drive back. Keep the installation, compatible apps, preferences and committed work without reinstalling, rebuilding a boot image or preparing a hardware profile on the old machine. A failed motherboard must not make the old machine a prerequisite for recovery.
+
+**Changes in either direction.** Discover the current hardware at boot and reassess affected devices on supported live changes. Recheck dependencies even when the replacement occupies the same slot. Choose usable drivers, memory budgets, display modes, input routes and application features for the current capabilities. Reuse preferences when valid. Keep windows reachable when a display disappears. A temporary downgrade must not erase preferences or the ability to use a better device when it returns.
+
+**Limits.** Normal startup requires a compatible system build, boot path, essential drivers, resources and protection. Explain missing capabilities and offer safe recovery where available. An incompatible application should leave its data accessible through an authorized compatible alternative. Preserve [volume bindings](decisions.md#025--publish-complete-saves-and-preserve-volume-bindings). Never adopt another PC's disks or infer permission from a matching identifier. A move must respect authentication and any machine-bound protections. Reestablish live grants on the destination. Cold moves and live removal have different safety requirements.
+
+**Current scope.** The [Q35 round trip](../../tools/test_hardware_move.py) exercises a separate read-only boot image and writable data image, a fixed data slot and two controller types. Single-drive installation, general hardware discovery, physical moves and protected credential recovery remain open.
 
 ## Processor and platform requirements
 

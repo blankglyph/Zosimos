@@ -72,6 +72,7 @@ These questions are open. No decision has been recorded.
 | [HW-02](../../hardware-profiles.md#accepted-choices) | Use x86-64-v3 for native applications. Add faster paths only when the processor and OS support their state. |
 | [HW-04](../../hardware-profiles.md#processor-and-platform-requirements) | Follow the production and development requirement table. Processor protection is mandatory in both. |
 | [CPU eligibility](../../hardware-profiles.md#processor-and-platform-requirements) | Validate the baseline on every CPU that runs applications. Keep the loader and early diagnostics usable before features are enabled. |
+| [HW-16](../../hardware-profiles.md#moving-an-installation) | Reassess capabilities on each machine. |
 
 ## Missing and open
 

@@ -50,7 +50,13 @@ The kernel never parses ELF or tar. The loader turns `init` into a list of valid
 10. **Exit the firmware**, up to three attempts. Each attempt fetches the memory map into the reserved buffer, reads ACPI metadata (see [3.7](#37-platform-discovery)) and calls `ExitBootServices` with the map key. A stale key (EFI_INVALID_PARAMETER) triggers another attempt. Any other failure, or three stale keys, prints `firmware handoff failed`.
 11. **Enter the kernel.** The assembly [`enter_kernel`](../../loader/entry.asm) disables interrupts, clears the direction flag, moves the `Boot` pointer from the Win64 argument register RDX to the System V register RDI and jumps to the kernel entry point.
 
-All loader allocations are EfiLoaderData. The kernel treats them as reserved for the whole boot, so the kernel image, the bundle, the memory map and the handoff stay valid.
+All loader page allocations are EfiLoaderData. On success the kernel treats them as reserved for the whole boot, so the kernel image, the bundle, the memory map and the handoff stay valid. If the loader rejects an image, it closes the boot directory and frees its pages before returning. This lets a boot manager try another image at the same kernel address. A failed `ExitBootServices` attempt can leave firmware partially shut down. The [retry test](../../tools/test_uefi.py) covers rejection before that boundary.
+
+### Booting through a menu
+
+Zosimos has its own x64 UEFI loader. The [firmware boot manager](https://uefi.org/specs/UEFI/2.11/03_Boot_Manager.html) can launch it directly. A UEFI build of [GRUB](https://www.gnu.org/software/grub/manual/grub/grub.pdf#page=85) can also start that same EFI application with `chainloader`. In either case Zosimos opens the filesystem identified by the loaded image and loads the kernel itself.
+
+The [diagnostic image](../../tools/bundle.py) is a FAT volume with the x64 fallback path `\EFI\BOOT\BOOTX64.EFI`. The loader reads `KERNEL.ELF`, `BOOT.TAR` and `BOOT.CRC` from the volume root even if the EFI application moves. **Do not copy this layout over an existing EFI system partition or write the image to a system disk.** It can replace another loader or destroy the disk layout. The VM uses read-only boot media and [trusted devices](15-security-model.md#152-trusted-base). Physical installation, authenticated boot and shared-disk protection remain open.
 
 ## 3.3 ELF acceptance rules
 

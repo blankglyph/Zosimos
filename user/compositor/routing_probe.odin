@@ -20,6 +20,11 @@ when ROUTING_TEST {
 	probe_focus_press :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, surfaces: []Surface, target: int) {
 		request: Selection
 		copy((cast(^[size_of(request)]u8)&request)[:], m.bytes[:size_of(request)])
+		if request.kind == .Window {
+			require(request.window == windows.ids[target-1] && !probe_button.down)
+			probe_window = request.window
+			return
+		}
 		require(request.kind == .Point)
 		scene := Pointer_Scene{surfaces, windows^, 64, {1,1}}
 		probe_pixel = request.point
@@ -33,7 +38,8 @@ when ROUTING_TEST {
 		// Simulate a newly authorized pointer route using the acknowledged
 		// focus revision. Never hand a client this diagnostic route.
 		route := Pointer_Route{windows.ids[k.target-1], k.revision}
-		require(probe_button.down && probe_window == route.window)
+		require(probe_window == route.window)
+		if !probe_button.down { return } // Keyboard selection has no pointer release.
 		require(!primary_release(&probe_button, route))
 		scene := Pointer_Scene{surfaces, windows^, 64, {1,1}}
 		hit := pointer_hit(&scene, nil, probe_pixel)
@@ -44,6 +50,10 @@ when ROUTING_TEST {
 		require(probe_reflow(route))
 		require(probe_close(route))
 		require(probe_placement(route.window))
+		require(probe_resize_feedback(route.window))
+		require(probe_layout_mode(windows.ids[0],windows.ids[1]))
+		require(probe_divider(windows.ids[0],windows.ids[1]))
+		require(probe_switch_scope(windows.ids[0],windows.ids[1]))
 		probe_resize(&scene, k.target-1)
 	}
 
@@ -226,9 +236,17 @@ when ROUTING_TEST {
 			rt.close(view)
 		}
 		selected := 0
+		// Start with a point selection. Subsequent keyboard switches use
+		// exact live identities on this same source grant.
+		request := Selection{version=SELECTION_VERSION,kind=.Point,point=points[0]}
+		members := [2]Mode_Member{{window=ids[0]},{window=ids[1]}}
+		workspaces := [1]Switch_Workspace{{scene=1,id=1,display=1,members=members[:]}}
+		history: Frame_History
+		buffer: Switch_Buffer
+		gesture: Window_Switch
 		for {
 			clear_focus(source)
-			revision := select_point(source, points[selected])
+			revision := select_target(source,request)
 			// Reject both malformed and stale requests without cancelling
 			// the pending presentation or turning a miss into a clear.
 			require(request_selection(source, {version=SELECTION_VERSION, kind=.Window, window=old}) == abi.NOT_FOUND)
@@ -237,6 +255,8 @@ when ROUTING_TEST {
 			// Even the desktop's authorized hit-test route cannot inject.
 			require(inject(source, revision, {.Press,'x'}) == abi.DENIED)
 			require(focus_view(clients[selected], revision) == 0)
+			desktop := Switch_Desktop{1,revision,ids[selected],1,workspaces[:]}
+			require(remember_desktop(&history,desktop,ids[selected]))
 			for {
 				events := rt.wait_any([]int{actions, clients[0], clients[1]})
 				require(events > 0 && !rt.ready(events, clients[1-selected]))
@@ -249,7 +269,12 @@ when ROUTING_TEST {
 					// Wait for the old focus indicator to disappear before
 					// asking the scene to activate the next window.
 					require(rt.request(clients[selected], CONTROL, "-") == 0)
-					selected = 1-selected
+					view, eligible := switch_view(&buffer,desktop)
+					require(eligible && step_switch(&gesture,view,&history,.Forward))
+					choice := finish_switch(&gesture,view,.Commit)
+					next, valid := switch_selection(&gesture,choice,view)
+					require(valid && next.window == ids[1-selected])
+					request, selected = next,1-selected
 					break
 				}
 				// Leave the byte queued while the other process tries to

@@ -29,7 +29,7 @@ wait_reg :: proc "contextless" (addr: uintptr, mask, want: u32) -> bool {
 	return false
 }
 Transfer :: #type proc "contextless" (op: store.Operation, index: u64) -> bool
-@(export)
+@(export=ODIN_OS == .Freestanding)
 user_main :: proc "c" () -> ! {
 	irq = rt.invoke(abi.SYS_DEVICE_IRQ)
 	xfer: Transfer

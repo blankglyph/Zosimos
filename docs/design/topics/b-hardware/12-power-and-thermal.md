@@ -117,6 +117,7 @@ These questions are open. No decision has been recorded.
 | [ADR 078](../../decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes) | The main graphical shells can request shutdown and reboot on Q35. Hold storage quiet from the flush until power changes, and refuse if work is pending. Suspend and a general driver shutdown protocol are separate work. |
 | [Capacity targets](../../hardware-profiles.md#capacity-targets) | Swap and hibernation stay optional. |
 | [Q35 guest power](../../hardware-profiles.md#processor-and-platform-requirements) | Limit the built-in power controls to the supported QEMU grid. Physical machines need separate discovery and qualification. |
+| [HW-16](../../hardware-profiles.md#moving-an-installation) | Treat a move with the power off and a removal while running as different cases. |
 
 ## Missing and open
 

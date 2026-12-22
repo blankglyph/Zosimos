@@ -47,7 +47,7 @@ SHARED := $(CORE) $(wildcard shared/sha256/*.odin shared/application/*.odin shar
 PROGRAMS := init console display shell echo filesystem files grid grid-view keyboard appcheck appstage appload
 APPS := $(addprefix build/,$(addsuffix .elf,$(PROGRAMS)))
 
-.PHONY: image run debug test test-store-v2 clean
+.PHONY: image run debug test test-store-v2 test-block clean
 image: build/zosimos.img
 
 debug: DEBUG_FLAGS := -S -gdb unix:build/gdb.sock,server=on,wait=off
@@ -58,7 +58,10 @@ run debug: image
 test-store-v2: | build
 	$(ODIN) test shared/store_v2 -collection:os=shared -out:build/store-v2-tests
 
-test: test-store-v2 image build/fault.elf build/probe.elf build/alternate-probe.elf build/exercise.elf build/spin.elf build/test-init.elf build/events.elf \
+test-block: | build
+	$(ODIN) test user/block -collection:os=shared -out:build/block-tests
+
+test: test-store-v2 test-block image build/fault.elf build/probe.elf build/alternate-probe.elf build/exercise.elf build/spin.elf build/test-init.elf build/events.elf \
       build/recovery-shell.elf build/recovery-init.elf build/stress-init.elf build/quiet-console.elf
 	$(ODIN) test shared/application -collection:os=shared -out:build/application-tests
 	$(ODIN) test shared/storage -collection:os=shared -out:build/storage-tests
@@ -68,6 +71,8 @@ test: test-store-v2 image build/fault.elf build/probe.elf build/alternate-probe.
 	$(ODIN) test shared/protocol -collection:os=shared -out:build/launch-tests
 	$(ODIN) test shared/gesture -collection:os=shared -out:build/gesture-tests
 	$(ODIN) test shared/render -collection:os=shared -out:build/render-tests
+	$(ODIN) test shared/tiling -collection:os=shared -out:build/tiling-tests
+	$(ODIN) test examples/window-layout -collection:os=shared -out:build/layout-example-tests
 	$(ODIN) test loader -collection:os=shared -out:build/loader-tests
 	$(ODIN) test kernel -collection:os=shared -out:build/kernel-tests
 	$(ODIN) test user/shell -collection:os=shared -out:build/shell-tests
@@ -192,8 +197,12 @@ storage-init:
 storage-run: image build/block.elf
 	python3 tools/storage.py --folder "$(STORAGE_FOLDER)" run
 
-test-storage: image build/block.elf build/fsprobe.elf build/test-filesystem.elf build/test-block.elf
+test-storage: test-block image build/block.elf build/fsprobe.elf build/test-filesystem.elf build/test-block.elf
 	python3 tools/test_storage.py
+
+.PHONY: test-uefi
+test-uefi: image
+	python3 tools/test_uefi.py
 
 test-q35:
 	$(MAKE) test QEMU_FLAGS="$(subst -machine pc,-machine q35$(comma)pit=off$(comma)hpet=off,$(QEMU_FLAGS))"
@@ -210,11 +219,11 @@ build/scene-init.elf: $(wildcard user/init/*.odin) $(USER_OBJECTS) arch/x86_64/u
 	$(ODIN) build user/init $(ELF) -define:COMPOSITOR_TEST=true -define:SHELL_RESTARTS=0 -out:build/scene-init.o
 	$(LINK_USER)
 
-build/terminal-demo.elf: $(wildcard user/compositor/*.odin) $(TERMINAL) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+build/terminal-demo.elf: $(wildcard user/compositor/*.odin shared/tiling/*.odin) $(TERMINAL) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
 	$(ODIN) build user/compositor $(ELF) -define:TERMINAL_DEMO=true -out:build/terminal-demo.o
 	$(LINK_USER)
 
-READER := $(wildcard user/compositor/*.odin) $(TERMINAL) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile
+READER := $(wildcard user/compositor/*.odin shared/tiling/*.odin) $(TERMINAL) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile
 READER_FLAGS := $(ELF) -define:TERMINAL_DEMO=true -define:TERMINAL_READER=true
 
 # Opt-in paired scanout. Keep the kit and single-resource serial fixture independent.

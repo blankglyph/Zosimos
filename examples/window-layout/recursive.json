@@ -1,0 +1,17 @@
+{
+  "layout": "recursive",
+  "gap": 10,
+  "work": {"x": 5, "y": 3, "width": 1010, "height": 610},
+  "windows": [
+    {"id": 1, "minimum": [400, 300]},
+    {"id": 2, "minimum": [300, 200]},
+    {"id": 3, "minimum": [150, 100]},
+    {"id": 4, "minimum": [150, 100]}
+  ],
+  "root": 1,
+  "splits": [
+    {"target": 1, "window": 2, "direction": "right", "share": 600},
+    {"target": 2, "window": 3, "direction": "below", "share": 500},
+    {"target": 3, "window": 4, "direction": "right", "share": 500}
+  ]
+}

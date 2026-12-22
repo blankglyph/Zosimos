@@ -22,6 +22,7 @@ Frame_Metrics :: struct {
 	percent: u16,
 }
 Frame_View :: struct {
+	origin: [2]i32, // Preserve the signed placement independently of cropping.
 	mapping: u64,
 	image: protocol.Extent,
 	menu: protocol.Rect,
@@ -29,7 +30,20 @@ Frame_View :: struct {
 }
 Frame_Scene :: struct {
 	layout: Layout,
+	workspace: u32,
+	extent: protocol.Extent,
+	work: protocol.Rect,
+	metrics: Frame_Metrics,
 	views: [len(Layout{}.windows)]Frame_View,
+}
+
+frame_dimensions :: proc "contextless" (metrics: Frame_Metrics) -> (i64,i64,i64,i64) {
+	scale :: proc "contextless" (value, percent: u16) -> i64 {
+		return (i64(value)*i64(percent)+99)/100
+	}
+	edge, title := scale(metrics.edge,metrics.percent), scale(metrics.title,metrics.percent)
+	menu, grip := scale(metrics.menu,metrics.percent), scale(metrics.grip,metrics.percent)
+	return edge,title,menu,grip
 }
 
 // A controller can also use this path without the shell for bring-back.
@@ -38,11 +52,7 @@ Frame_Scene :: struct {
 // If the image cannot fit, pan a viewport without resizing the producer.
 project_frame :: proc "contextless" (work: protocol.Rect, metrics: Frame_Metrics, b: Frame_Binding,
                                     origin: [2]i32) -> (protocol.Rect, Frame_View, bool) {
-	scale :: proc "contextless" (value, percent: u16) -> i64 {
-		return (i64(value)*i64(percent)+99)/100
-	}
-	edge, title := scale(metrics.edge,metrics.percent), scale(metrics.title,metrics.percent)
-	menu, grip := scale(metrics.menu,metrics.percent), scale(metrics.grip,metrics.percent)
+	edge, title, menu, grip := frame_dimensions(metrics)
 	w, h := i64(b.image[0]), i64(b.image[1])
 	// The private renderer represents row stride in u16 and offset in u32.
 	if edge == 0 || title == 0 || menu == 0 || grip == 0 || w == 0 || h == 0 ||
@@ -71,15 +81,15 @@ project_frame :: proc "contextless" (work: protocol.Rect, metrics: Frame_Metrics
 	button := protocol.Rect{u32(vx+edge),u32(y+edge),u32(menu),u32(title)}
 	dst := protocol.Rect{button.x,button.y+button.height,u32(cw),u32(ch)}
 	layer := render.Layer{dst,u32(sy*w+sx),b.source,u16(w)}
-	return area, {b.mapping,b.image,button,layer}, true
+	return area, {origin,b.mapping,b.image,button,layer}, true
 }
 
 // Stage the whole candidate against an exact base. The caller keeps the
 // confirmed scene separate until its output ticket is acknowledged.
 arrange_frames :: proc "contextless" (candidate: ^Frame_Scene, generation, base: u64, extent: protocol.Extent,
                                      work: protocol.Rect, metrics: Frame_Metrics, live: []Frame_Binding,
-                                     order: []Frame_Position) -> bool {
-	if generation == 0 || generation != candidate.layout.generation || base != candidate.layout.revision ||
+                                     order: []Frame_Position, workspace: u32 = 1) -> bool {
+	if workspace == 0 || generation == 0 || generation != candidate.layout.generation || base != candidate.layout.revision ||
 	   base == max(u64) || !fits(work,extent) || len(order) != len(live) ||
 	   len(order) > len(candidate.views) { return false }
 	placements: [len(Layout{}.windows)]Placement
@@ -89,14 +99,15 @@ arrange_frames :: proc "contextless" (candidate: ^Frame_Scene, generation, base:
 			if b.window != p.window { continue }
 			r, view, ok := project_frame(work,metrics,b,p.origin)
 			if !ok { return false }
-			placements[i] = {u64(p.window),1,0,r}
+			placements[i] = {u64(p.window),workspace,0,r}
 			views[i] = view
 			break
 		}
 		// Missing and duplicate identities fail commit_layout together.
 	}
 	if !commit_layout(&candidate.layout,generation,base+1,extent,placements[:len(order)]) { return false }
-	candidate.views = views
+	candidate.extent, candidate.work, candidate.metrics = extent, work, metrics
+	candidate.workspace, candidate.views = workspace, views
 	return true
 }
 
@@ -158,8 +169,13 @@ frame_hit :: proc "contextless" (scene: ^Frame_Scene, pixel: Point) -> Frame_Hit
 	return {}
 }
 
-confirmed_frame_hit :: proc "contextless" (confirmed, pending: ^Frame_Scene, pixel: Point) -> Frame_Hit {
+// Include previews still visible or able to land, even after the pointer
+// reverses or the request is refused. Only presentation retires the mask.
+confirmed_frame_hit :: proc "contextless" (confirmed, pending: ^Frame_Scene, pixel: Point,
+                                           feedback: ^Preview_Output = nil) -> Frame_Hit {
 	if confirmed == nil || confirmed.layout.generation == 0 { return {} }
+	if feedback != nil && (preview_blocks(&feedback.visible,pixel) ||
+	   feedback.pair.pending && preview_blocks(&feedback.submitted,pixel)) { return {} }
 	hit := frame_hit(confirmed,pixel)
 	if pending != nil && (confirmed.layout.generation != pending.layout.generation ||
 	   frame_hit(pending,pixel) != hit) { return {} }
@@ -174,28 +190,46 @@ Frame_History :: struct {
 	recent: [len(Layout{}.windows)]Window_Id,
 }
 
-remember_frame :: proc "contextless" (history: ^Frame_History, confirmed: ^Frame_Scene, activated: Window_Id) -> bool {
+remember_frame :: proc "contextless" (history: ^Frame_History, confirmed: ^Frame_Scene, activated: Window_Id,
+                                   minimized: []Window_Id = nil) -> bool {
 	layout := &confirmed.layout
 	if layout.generation == 0 || layout.revision == 0 { return false }
 	live :: proc "contextless" (layout: ^Layout, id: Window_Id) -> bool {
 		for w in layout.windows[:layout.count] { if Window_Id(w.key) == id { return true } }
 		return false
 	}
-	next := Frame_History{generation=layout.generation}
-	n := 0
-	if activated != 0 {
-		if !live(layout,activated) { return false }
-		next.recent[0], n = activated, 1
+	// Minimized lifetimes are absent from the scene. Keep their deliberate
+	// activation order, but never accept them as newly activated.
+	if len(minimized) > len(history.recent)-layout.count { return false }
+	for id, i in minimized {
+		if id == 0 || live(layout,id) { return false }
+		for prior in minimized[:i] { if prior == id { return false } }
 	}
-	if history.generation == next.generation {
+	if activated != 0 && !live(layout,activated) { return false }
+	ids: [len(history.recent)]Window_Id
+	for w, i in layout.windows[:layout.count] { ids[i] = Window_Id(w.key) }
+	copy(ids[layout.count:],minimized)
+	remember_lifetimes(history,layout.generation,activated,ids[:layout.count+len(minimized)])
+	return true
+}
+
+@(private)
+remember_lifetimes :: proc "contextless" (history: ^Frame_History, generation: u64, activated: Window_Id, live: []Window_Id) {
+	next := Frame_History{generation=generation}
+	n := 0
+	if activated != 0 { next.recent[0], n = activated, 1 }
+	if history.generation == generation {
 		for id in history.recent {
-			if id == 0 { break }
-			if id != activated && live(layout,id) {
-				next.recent[n] = id
-				n += 1
+			if id == 0 || n == len(next.recent) { break }
+			if id == activated { continue }
+			for member in live {
+				if member == id {
+					next.recent[n] = id
+					n += 1
+					break
+				}
 			}
 		}
 	}
 	history^ = next
-	return true
 }

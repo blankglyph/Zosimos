@@ -153,6 +153,7 @@ These questions are open. No decision has been recorded.
 | [HW-01](../../hardware-profiles.md#accepted-choices) | Define hardware by discoverable capabilities. |
 | [HW-04](../../hardware-profiles.md#processor-and-platform-requirements) | Use PCIe ECAM, with MSI-X preferred or MSI for interrupt-driven PCI devices. |
 | [Device ownership and driver exit](../../hardware-profiles.md#processor-and-platform-requirements) | Give each isolatable group one security owner. On driver exit, quiesce the device, stop interrupts, revoke DMA mappings and quarantine anything that cannot be safely reclaimed. |
+| [HW-16](../../hardware-profiles.md#moving-an-installation) | Discover the current hardware at each boot and recheck dependencies even when a replacement occupies the same slot. |
 | [HW-12](../../hardware-profiles.md#gpu-driver-strategy) | GPU drivers are native user-space services that can reuse outside components, and each stays replaceable by a fully custom driver. |
 | [HW-15](../../hardware-profiles.md#hardware-acceleration) | Qualify compute and media capabilities separately from graphics. Bound each client's work and memory, and verify safe reclamation on device loss. |
 | [Keyboard](../../hardware-profiles.md#window-focus-and-keyboard-input) | Exercise a virtual keyboard before xHCI and USB HID. |

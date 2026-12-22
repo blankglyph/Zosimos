@@ -64,17 +64,22 @@ sata :: proc "contextless" (op: store.Operation, index: u64) -> bool {
 Queue :: struct { tail, head: u32, phase, cid: u16 }
 queues: [2]Queue
 stride: uintptr
+nvme_command :: proc "contextless" (cid: u16, opcode, ns: u32, ptr: u64, a, b, c: u32) -> [16]u32 {
+	cmd: [16]u32
+	cmd[0] = opcode|u32(cid)<<16
+	cmd[1] = ns
+	cmd[6], cmd[7] = u32(ptr), u32(ptr>>32)
+	cmd[10], cmd[11], cmd[12] = a, b, c
+	return cmd
+}
+
 submit_nvme :: proc "contextless" (q: int, opcode, ns: u32, ptr: u64, a, b, c: u32) -> bool {
 	queue := &queues[q]
 	sq := dma+uintptr(q*8192)+uintptr(queue.tail)*64
 	cq := dma+uintptr(q*8192)+4096+uintptr(queue.head)*16
 	cmd := cast(^[16]u32)sq
 	queue.cid += 1
-	cmd^={}
-	cmd[0] = opcode|u32(queue.cid)<<16
-	cmd[1] = ns
-	cmd[6] = u32(ptr)
-	cmd[10], cmd[11], cmd[12] = a, b, c
+	cmd^ = nvme_command(queue.cid, opcode, ns, ptr, a, b, c)
 	fence()
 	queue.tail = (queue.tail+1)%8
 	bell := io+4096+uintptr(2*q)*stride
@@ -116,7 +121,18 @@ nvme_start :: proc "contextless" () -> u64 {
 	   !submit_nvme(0, 1, 0, info.dma[2], 0x70001, 0x10001, 0) { return 0 }
 	return size/u64(sector_count)
 }
+// One 4 KiB block spans one or eight logical sectors. CDW10 and CDW11
+// hold the starting LBA, and CDW12 holds the zero-based sector count.
+nvme_range :: proc "contextless" (index: u64, sectors: u32) -> ([3]u32, bool) {
+	if sectors != 1 && sectors != 8 { return {}, false }
+	if index > max(u64)/u64(sectors) { return {}, false }
+	lba := index*u64(sectors)
+	return {u32(lba), u32(lba>>32), sectors-1}, true
+}
+
 nvme :: proc "contextless" (op: store.Operation, index: u64) -> bool {
 	if op == .Flush { return submit_nvme(1, 0, 1, 0, 0, 0, 0) }
-	return submit_nvme(1, 1 if op == .Write else 2, 1, info.dma[7], u32(index)*sector_count, 0, sector_count-1)
+	words, ok := nvme_range(index, sector_count)
+	if !ok { return false }
+	return submit_nvme(1, 1 if op == .Write else 2, 1, info.dma[7], words[0], words[1], words[2])
 }

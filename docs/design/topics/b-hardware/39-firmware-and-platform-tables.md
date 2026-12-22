@@ -87,6 +87,7 @@ No record covers bytecode, runtime services, microcode or firmware files. These 
 | [I/O](../../hardware-profiles.md#processor-and-platform-requirements) | Use PCIe ECAM. |
 | [Q35 guest power](../../hardware-profiles.md#processor-and-platform-requirements) | Only the supported QEMU grid uses the built-in power-off value. Physical machines need their own discovery and qualification. |
 | [HW-12](../../hardware-profiles.md#gpu-driver-strategy) | Manage GPU firmware in user-space device services where protection permits. Hardware may still require vendor firmware. |
+| [HW-16](../../hardware-profiles.md#moving-an-installation) | Discover the current hardware at each boot. Preparing the old machine must not be a prerequisite for moving. |
 
 ## Missing and open
 

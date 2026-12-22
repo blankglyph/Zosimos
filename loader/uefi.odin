@@ -21,7 +21,7 @@ Boot_Services :: struct {
 	header: [24]u8,
 	raise_tpl, restore_tpl: rawptr,
 	allocate: proc "c" (kind, memory_type: u32, pages: u64, address: ^u64) -> u64,
-	free: rawptr,
+	free: proc "c" (address, pages: u64) -> u64,
 	get_map: proc "c" (size: ^u64, data: rawptr, key, stride: ^u64, version: ^u32) -> u64,
 	pool_and_events: [11]rawptr,
 	handle_protocol: proc "c" (handle: rawptr, protocol: ^Guid, result: ^rawptr) -> u64,

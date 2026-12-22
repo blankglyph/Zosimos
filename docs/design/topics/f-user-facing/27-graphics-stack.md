@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [F · User-facing](README.md) · Previous: [26 · Console, terminal and shell](26-console-terminal-and-shell.md) · Next: [28 · Input](28-input.md)
 
-**Status: Partial.** A software compositor runs two terminal windows over the boot framebuffer or Virtio-GPU 2D. The [release](../../../guides/getting-started.md) uses paired Virtio-GPU 2D with Vulkan or GTK on the host. Moving and resizing windows run only in diagnostics. Guest acceleration and multiple displays remain design only.
+**Status: Partial.** A software compositor runs two terminal windows over the boot framebuffer or Virtio-GPU 2D. The [release](../../../guides/getting-started.md) uses paired Virtio-GPU 2D with Vulkan or GTK on the host. Moving, resizing and tiling windows run only in diagnostics. Guest acceleration and multiple displays remain design only.
 
 ## Overview
 
@@ -74,7 +74,7 @@ The normal desktop shows two terminals in fixed positions. The rules for a gener
 | Buffer budgets | A [Q35 diagnostic](../../../../user/init/budget_probe.odin) reserves kernel objects and memory before use. The paired desktop still has one image object per sender. |
 | Moving and resizing | A [controller diagnostic](../../../../user/compositor/geometry.odin) tracks proposals, previews and confirmation. |
 | Closing | Ctrl+W [detaches a terminal](../../../../user/compositor/desktop.odin). Asking an application to close runs only in a [diagnostic](../../../../user/compositor/lifetime_probe.odin). |
-| Placement | A [controller model](../../../../user/compositor/placement.odin) keeps windows reachable on one screen area. |
+| Placement | A [controller model](../../../../user/compositor/placement.odin) keeps windows reachable on one screen area. Floating and tiling run as a round trip on a separate test scene. |
 
 ### Text
 
@@ -98,9 +98,10 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 | [ADR 105](../../decisions.md#105--select-windows-by-lifetime) | A window has its own identity, separate from its process, buffers and position. Keyboard and pointer selection are separate. |
 | [ADR 106](../../decisions.md#106--present-final-pixels-from-the-isolated-renderer), [110](../../decisions.md#110--grant-the-renderer-independent-read-access-to-surfaces) | An isolated renderer reads each source through its own grant and gives the display service only finished pixels. |
 | [ADR 107](../../decisions.md#107--budget-protected-window-buffers-on-demand), [109](../../decisions.md#109--bound-protected-allocation-and-recovery-work), [112](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations) | Reserve a whole change before showing any of it. Protect capacity for input, recovery and returning to a terminal. Bound each preparation step. |
-| [ADR 108](../../decisions.md#108--move-retained-images-and-adapt-resize-work) | Move the retained image. Allow one resize proposal in flight per window, with a clipped preview or an outline meanwhile. A preview grants no input. |
+| [ADR 108](../../decisions.md#108--move-retained-images-and-adapt-resize-work), [114](../../decisions.md#114--adapt-resize-feedback-while-waiting-for-content) | Move the retained image. Allow one resize proposal in flight per window, with a clipped preview or an outline meanwhile. A preview grants no input. |
 | [ADR 111](../../decisions.md#111--close-a-window-independently-of-its-process) | Closing a window, detaching a session and quitting a program are separate operations. The application may ask to save or cancel. |
 | [ADR 113](../../decisions.md#113--keep-partially-visible-windows-reachable) | Keep a usable title grip visible and provide a trusted way to bring any window back. |
+| [ADR 115](../../decisions.md#115--switch-floating-and-tiling-across-the-session), [116](../../decisions.md#116--make-tiling-policy-replaceable) | One action switches the session between floating and tiling. Layout programs only propose geometry, and the controller validates it. |
 | [Compositor recovery](../../hardware-profiles.md#compositor-failure-recovery) | Rebuild the scene from live clients and the last committed layout. |
 | [ADR 032](../../decisions.md#032--keep-text-layout-native-and-the-shaper-replaceable) | Zosimos owns text layout. HarfBuzz shapes text behind a replaceable interface. |
 | [ADR 036](../../decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions) | Redraw only changed regions, checked against the last presented frame. |

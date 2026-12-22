@@ -20,9 +20,14 @@ fail :: proc "contextless" (reason: string) -> u64 {
 	return 0x8000_0000_0000_0001
 }
 
+pages_for :: proc "contextless" (bytes: u64) -> u64 {
+	return (bytes+abi.PAGE-1)/abi.PAGE
+}
+
 reserve :: proc "contextless" (bs: ^Boot_Services, bytes: u64) -> u64 {
 	address: u64 = abi.RAM_LIMIT-1
-	if bs.allocate(1, 2, (bytes+4095)/4096, &address) != 0 { return 0 }
+	if bs.allocate(1, 2, pages_for(bytes), &address) != 0 { return 0 }
+	if address == 0 { bs.free(address, pages_for(bytes)) }
 	return address
 }
 
@@ -33,18 +38,32 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 	bs := system.boot
 	root := volume(bs, handle)
 	if root == nil { return fail("cannot open boot volume") }
+	defer { if root != nil { root.close(root) } }
+	// A boot manager can try another image without restarting firmware.
+	// Only errors return through these defers. enter_kernel never returns.
+	KERNEL_BYTES :: 8<<20
+	RAW_BYTES :: 4<<20
+	MAP_BYTES :: 128<<10
 	kernel: u64 = abi.KERNEL_BASE
-	if bs.allocate(2, 2, 2048, &kernel) != 0 { return fail("kernel address unavailable") }
-	raw := reserve(bs, 4<<20)
+	if bs.allocate(2, 2, pages_for(KERNEL_BYTES), &kernel) != 0 { return fail("kernel address unavailable") }
+	defer bs.free(kernel, pages_for(KERNEL_BYTES))
+	raw := reserve(bs, RAW_BYTES)
+	if raw == 0 { return fail("out of memory") }
+	defer bs.free(raw, pages_for(RAW_BYTES))
 	bundle := reserve(bs, abi.MAX_BUNDLE)
+	if bundle == 0 { return fail("out of memory") }
+	defer bs.free(bundle, pages_for(abi.MAX_BUNDLE))
 	info := reserve(bs, abi.PAGE)
-	memory_map := reserve(bs, 128<<10)
-	if raw == 0 || bundle == 0 || info == 0 || memory_map == 0 { return fail("out of memory") }
+	if info == 0 { return fail("out of memory") }
+	defer bs.free(info, 1)
+	memory_map := reserve(bs, MAP_BYTES)
+	if memory_map == 0 { return fail("out of memory") }
+	defer bs.free(memory_map, pages_for(MAP_BYTES))
 	b := cast(^abi.Boot)uintptr(info)
 	b^ = abi.Boot{magic=abi.MAGIC, version=abi.VERSION, bundle=bundle, memory_map=memory_map}
-	n := read_file(root, "KERNEL.ELF", raw, 4<<20)
+	n := read_file(root, "KERNEL.ELF", raw, RAW_BYTES)
 	if n == 0 { return fail("missing or unreadable kernel") }
-	if !image.parse(raw, n, kernel, kernel+(8<<20), &b.kernel) { return fail("invalid kernel ELF") }
+	if !image.parse(raw, n, kernel, kernel+KERNEL_BYTES, &b.kernel) { return fail("invalid kernel ELF") }
 	b.bundle_size = read_file(root, "BOOT.TAR", bundle, abi.MAX_BUNDLE)
 	crc, expected: u32
 	if b.bundle_size == 0 ||
@@ -53,6 +72,7 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 		return fail("damaged boot bundle")
 	}
 	root.close(root)
+	root = nil
 	init_base, init_size := image.find(bundle, b.bundle_size, transmute([]u8)string("init"))
 	if !image.parse(init_base, init_size, abi.USER_BASE, abi.IMAGE_LIMIT, &b.init) {
 		return fail("invalid init ELF")
@@ -68,7 +88,7 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 	key: u64
 	version: u32
 	for attempt in 0..<3 {
-		b.map_size = 128<<10
+		b.map_size = MAP_BYTES
 		if bs.get_map(&b.map_size, rawptr(uintptr(memory_map)), &key, &b.stride, &version) != 0 {
 			return fail("memory map unavailable")
 		}

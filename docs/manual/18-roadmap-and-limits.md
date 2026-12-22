@@ -156,4 +156,8 @@ Run `make test-mvp` for the persistent Virtio-GPU guest or [`make test-mvp-paire
 
 Preserve the [v0.1.0 workflow](#185-acceptance-test) as regression coverage. Verify [focus and recovery](../design/hardware-profiles.md#window-focus-and-keyboard-input) during interrupted gestures and service replacement. The previous keyboard timing results do not establish pointer performance.
 
-Address resource and isolation limits as the desktop encounters them. Full application ports, multi-user login, networking, native GPU acceleration and physical hardware qualification remain separate goals.
+**Hardware portability.** The v0.2.0 target includes [device discovery and access](../design/topics/b-hardware/10-device-discovery-and-drivers.md), memory beyond the diagnostic limit, multiple drives per controller, recovery from device loss and a review of [platform requirements](../design/hardware-profiles.md#processor-and-platform-requirements). The same installed application should keep working when devices move. Losing a destination during a save must leave the draft available and make any uncertainty about the saved copy clear.
+
+**[Moving an installation](../design/hardware-profiles.md#moving-an-installation).** After a hardware change, use the available capabilities and keep the user's files and settings. The [Q35 round trip](16-testing.md#moving-the-same-installation) moves the boot and data images together between virtual configurations and back. A single system drive with writable user data remains a separate case.
+
+The current Q35 guest still uses fixed device slots and trusted drivers. Full application ports, multi-user login, networking, native GPU acceleration and physical hardware qualification remain separate goals.
