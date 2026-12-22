@@ -386,6 +386,7 @@ build/blocks.so: tools/blocks.c | build
 	$(CC) -O2 -fPIC -shared $$(pkg-config --cflags glib-2.0) -o $@ $<
 
 .PHONY: test-pci
+test-pci: build/pci-budget.elf build/plan-pointer.elf
 test-pci: build/claim-init.elf build/stale-matcher.elf build/pci-replace-pointer.elf build/pci-replace-other.elf
 test-pci: build/start-stall-pointer.elf build/match-init.elf build/matcher.elf build/ambiguous-matcher.elf build/stall-matcher.elf
 test-pci: build/BOOTX64.EFI build/pci-kernel.elf build/pointer-init.elf build/keyboard.elf build/pointer.elf
@@ -393,7 +394,8 @@ test-pci: build/BOOTX64.EFI build/pci-kernel.elf build/pointer-init.elf build/ke
 
 build/pci-replace-pointer.elf: private PCI_TEST_FLAGS := -define:PCI_CHANGE_SLOT=11
 build/pci-replace-other.elf: private PCI_TEST_FLAGS := -define:PCI_CHANGE_SLOT=12
-build/pci-kernel.elf build/pci-replace-pointer.elf build/pci-replace-other.elf: $(wildcard kernel/*.odin) $(CORE) Makefile $(KERNEL_OBJECTS) arch/x86_64/kernel.ld | build
+build/pci-budget.elf: private PCI_TEST_FLAGS := -define:PCI_RESOURCE_TEST=true
+build/pci-budget.elf build/pci-kernel.elf build/pci-replace-pointer.elf build/pci-replace-other.elf: $(wildcard kernel/*.odin) $(CORE) Makefile $(KERNEL_OBJECTS) arch/x86_64/kernel.ld | build
 	$(ODIN) build kernel $(ELF) -define:TRACE_PCI=true $(PCI_TEST_FLAGS) -out:$(@:.elf=.o)
 	$(LINK_ELF) -T arch/x86_64/kernel.ld -o $@ $(@:.elf=.o) $(KERNEL_OBJECTS)
 
@@ -404,7 +406,8 @@ test-pointer: build/display.elf build/BOOTX64.EFI build/kernel.elf build/pointer
 
 build/start-stall-pointer.elf: private POINTER_DRIVER_TEST := -define:POINTER_START_STALL=true
 build/fault-pointer.elf: private POINTER_DRIVER_TEST := -define:POINTER_FAILURE_TEST=true
-build/fault-pointer.elf build/start-stall-pointer.elf: $(wildcard user/pointer/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+build/plan-pointer.elf: private POINTER_DRIVER_TEST := -define:POINTER_PLAN_TEST=true
+build/plan-pointer.elf build/fault-pointer.elf build/start-stall-pointer.elf: $(wildcard user/pointer/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
 	$(ODIN) build user/pointer $(ELF) $(POINTER_DRIVER_TEST) -out:$(@:.elf=.o)
 	$(LINK_USER)
 

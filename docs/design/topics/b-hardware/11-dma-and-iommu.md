@@ -41,7 +41,9 @@ The kernel allocates each driver's DMA memory when it grants the device:
 
 The frames are zeroed and stay in place while the driver runs. A read-only info page lists their physical addresses, and the driver programs its device with them. The GPU's image memory is described as at most 128 contiguous ranges, so a badly fragmented system refuses the grant ([manual 10.4](../../../manual/10-devices-and-drivers.md#104-the-virtio-gpu-grant)).
 
-Nothing stops the device from using any other address, so these drivers belong to the trusted base ([security gaps](../../../manual/15-security-model.md#155-known-gaps)). When a driver exits, the kernel disables bus mastering. It quarantines the DMA frames instead of returning them to the free pool, because the device might still complete an earlier transfer into them.
+The [activation check](10-device-discovery-and-drivers.md#resource-plans) keeps bus mastering off until the prepared driver accepts its exact grant. The kernel checks the complete MSI-X table and pending bit array against the mapped register pages, including when the driver polls.
+
+After activation nothing stops the trusted device from using any other address, so these drivers belong to the trusted base ([security gaps](../../../manual/15-security-model.md#155-known-gaps)). When a driver exits, the kernel disables bus mastering. It quarantines the DMA frames instead of returning them to the free pool, because the device might still complete an earlier transfer into them.
 
 Clients never hand their own memory to a device. Storage data is copied through the driver's exchange page, and window images are copied into the GPU's image memory.
 
@@ -134,6 +136,7 @@ These questions are open. The accepted target above says what must hold, not how
 | [ADR 131](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel) | The kernel establishes group membership and conflicting claims before granting access. The boot walk alone cannot establish isolation. |
 | [ADR 134](../../decisions.md#134--keep-one-security-owner-per-isolation-group) | Admit jointly trusted drivers under a single owner. Check reset effects independently. |
 | [ADR 138](../../decisions.md#138--coordinate-resets-across-affected-owners) | Use the narrowest safe reset. Coordinate shared effects across owners and require verified retirement. |
+| [ADR 142](../../decisions.md#142--reserve-device-resources-before-activation) | Reserve complete known device requirements and revalidate each stage of access. |
 | [Device ownership](../../hardware-profiles.md#processor-and-platform-requirements) | Start with DMA denied and map only explicitly granted buffers through the IOMMU. |
 | [Diagnostic mode](../../hardware-profiles.md#processor-and-platform-requirements) | Enter it only when explicitly selected. Never give untrusted drivers unrestricted DMA. Advertising IOMMU capabilities in QEMU alone cannot qualify a configuration. |
 | [HW-07](../../hardware-profiles.md#accepted-choices) | Share authorized buffers when suitable and account for physical allocations once. |

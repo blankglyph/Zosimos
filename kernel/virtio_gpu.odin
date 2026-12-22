@@ -26,29 +26,9 @@ gpu_ranges :: proc "contextless" (frames: []u32, info: ^abi.GPU_Info) -> bool {
 	return info.count != 0
 }
 
-attach_gpu :: proc "contextless" (child: ^Task, member: ^PCI_Member) -> int {
-	if pci_claim.slots[abi.BOOT_DISPLAY_SLOT].driver != nil { return abi.BUSY }
-	f := member.function
-	addr := f.address
-	// Map only the modern Virtio capability BAR, excluding the MSI-X BAR.
-	reg := addr+16+4*4
-	lo := f.header.bars[4]
-	command := u16(pci_read(addr+4))
-	if lo&7 != 4 || command&2 == 0 { return abi.INVALID }
-	base := u64(lo&0xfffffff0) | u64(f.header.bars[5])<<32
-	size := pci_bar_size(addr, reg, lo, command)
-	if size != 0x4000 || base < 2<<30 || base > ADDRESS-size || base%size != 0 { return abi.INVALID }
-	for other in devices {
-		if base < other.end && base+size > other.base { return abi.DENIED }
-	}
-	pd := table(child.space.user_pd)
-	io :: (abi.DEVICE_BASE-abi.USER_BASE)>>21
-	if pd[io] != 0 { return abi.BUSY }
-	for i in 0..<GPU_TABLES {
-		if pd[DISPLAY_PD+i] != 0 { return abi.BUSY }
-	}
-	// BAR table, read-only grant, eight queue pages, backing, tables and stack.
-	if free_count-held_frames < 10+abi.GPU_PAGES+GPU_TABLES+abi.STACK_PAGES+2 { return abi.NO_SPACE }
+// The common device admission path already checked the budget and
+// destination slots. A fragmented backing may still fail to fit the grant.
+gpu_backing :: proc "contextless" (pd: ^Table) -> u64 {
 	grant := alloc()
 	info := cast(^abi.GPU_Info)uintptr(grant)
 	frames := free_list[free_count-abi.GPU_PAGES:free_count]
@@ -58,7 +38,7 @@ attach_gpu :: proc "contextless" (child: ^Task, member: ^PCI_Member) -> int {
 	if !gpu_ranges(frames, info) {
 		free_count += len(frames)
 		release(grant)
-		return abi.NO_SPACE
+		return 0
 	}
 	// No fallible operations after reserving the whole allocation.
 	for i in 0..<GPU_TABLES {
@@ -69,26 +49,8 @@ attach_gpu :: proc "contextless" (child: ^Task, member: ^PCI_Member) -> int {
 			entry = frame|BRANCH|NX
 		}
 	}
-	io_pt := alloc()
-	pd[io] = io_pt|BRANCH
-	for i: u64 = 0; i < size/abi.PAGE; i += 1 {
-		table(io_pt)[i] = (base+i*abi.PAGE)|BRANCH|NX|0x18
-	}
 	info.version = abi.GPU_GRANT_VERSION
-	info.device.bar, info.device.bytes = 4, size
-	for &word, i in info.device.config { word = pci_read(addr+u32(i*4)) }
-	for &frame, i in info.device.dma {
-		frame = alloc()
-		table(io_pt)[16+i] = frame|BRANCH|NX
-	}
-	table(io_pt)[32] = grant|PRESENT|USER|NX
-	devices[GPU_INDEX] = {member=member, lifetime=f.lifetime, info=grant, base=base, end=base+size}
-	when abi.GPU_TIMING {
-		if attach_timing(table(io_pt)) { info.version = abi.GPU_TIMING_VERSION }
-	}
-	pci_command(addr+4, command|0x406)
-	log("Zosimos kernel: trusted virtio GPU attached\r\n")
-	return 0
+	return grant
 }
 
 when abi.GPU_TIMING {
@@ -110,7 +72,7 @@ when abi.GPU_TIMING {
 		size := pci_bar_size(addr, reg, lo, command)
 		if size != 2*abi.PAGE || base < 2<<30 || base > ADDRESS-size || base%size != 0 { return false }
 		for other in devices {
-			if base < other.end && base+size > other.base { return false }
+			if base < other.end && base+size > other.base || base < other.irq_end && base+size > other.irq_base { return false }
 		}
 		pci_command(addr+4, (command|0x400)&~4)
 		timing_base = base

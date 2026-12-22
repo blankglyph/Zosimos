@@ -121,9 +121,11 @@ See [passing capabilities](06-capabilities-and-ipc.md#66-passing-capabilities) f
 | 11 | `IN(port, offset)` | Port | The byte read from COM1 register `0x3f8 + offset` | DENIED (offset ≥ 8) |
 | 12 | `OUT(port, offset, value)` | Port | 0 after writing the low byte | DENIED |
 | 30 | `REARM_SERIAL(interrupt)` | Interrupt | 0. Clears the pending COM1 event and unmasks IRQ4. | DENIED |
-| 31 | `DEVICE_IRQ(handle = 0)` | With 0: a task that owns an attached device on Q35. With a handle: Device_IRQ. | With 0: a new Device_IRQ handle for the device's MSI or MSI-X vector. With a handle: 0 after clearing the pending flag. | NOT_FOUND (PC profile, no owned device, no MSI capability), BUSY (already acquired), INVALID, NO_SPACE, DENIED |
+| 31 | `DEVICE_IRQ(handle = 0)` | With 0: an activated Q35 driver reopening its reserved route. With a handle: Device_IRQ. | With 0: a new Device_IRQ handle for the device's MSI or MSI-X vector. With a handle: 0 after clearing the pending flag. | NOT_FOUND (no active routed grant or changed device), BUSY (already acquired), INVALID, NO_SPACE, DENIED |
 
 ### Private build extensions
+
+[`PCI_ACTIVATE(bar, bytes, dma_pages, vectors)`](../../shared/abi/pci.odin) at `0x504302` accepts the exact version 1 offer for the caller's [prepared device](10-devices-and-drivers.md#102-device-grants). Supply the register BAR index, mapped register size, total DMA page count and zero or one vector. It returns zero for polling or a positive Device_IRQ handle. A wrong caller or mode returns DENIED, repeated activation returns BUSY and a changed function or route returns NOT_FOUND. No operation accepts a driver-selected physical address.
 
 [`PCI_CHECK_LOCAL_RESET`](../../shared/abi/pci.odin) is the version 1 private driver check at `0x504301`. All four operands must be zero. It returns 0 for a current eligible direct grant, DENIED for an ineligible caller, NOT_FOUND on a changed path or lifetime and INVALID for nonzero operands. It executes no reset and accepts no target. See [local recovery](10-devices-and-drivers.md#local-recovery-before-exit).
 

@@ -56,7 +56,7 @@ await_retry :: proc "contextless" (ring: ^Ring, irq: int) -> bool {
 user_main :: proc "c" () -> ! {
 	info := cast(^abi.Device_Info)uintptr(abi.DEVICE_INFO)
 	if !drivers.accepts(info, drivers.keyboard[:]) { rt.exit(1) }
-	irq := rt.invoke(abi.SYS_DEVICE_IRQ)
+	irq := drivers.activate(info)
 	if irq <= 0 { rt.exit(1) }
 	r, ring, available := virtio.prepare_input()
 	// Require Enter, A and Space before enabling a keyboard.

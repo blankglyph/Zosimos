@@ -108,7 +108,7 @@ move_reply :: proc "contextless" (server, client: ^Task, handle: u64, peers: []T
 }
 
 grant_slot_available :: proc "contextless" (child: ^Task, slot: u64) -> bool {
-	return slot > abi.SELF && slot < len(child.caps) && child.caps[slot].kind == .Empty
+	return slot > abi.SELF && slot < len(child.caps) && slot != u64(child.irq_slot) && child.caps[slot].kind == .Empty
 }
 
 grant_copy :: proc "contextless" (child: ^Task, slot: u64, source: ^Cap) -> int {

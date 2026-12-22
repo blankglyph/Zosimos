@@ -13,7 +13,8 @@ user_main :: proc "c" () -> ! {
 	sample := (cast(^abi.PCI_Sample)&start.data[0])^
 	if sample.version != abi.PCI_VIEW_VERSION || sample.observation.lifetime == 0 { rt.exit(abi.DENIED) }
 	// Even a correct observation cannot authorize the matcher to attach.
-	if rt.invoke(abi.PCI_CHECK_LOCAL_RESET) != abi.DENIED { rt.exit(abi.DENIED) }
+	if rt.invoke(abi.PCI_ACTIVATE, 4, 16384, 8, 1) != abi.DENIED ||
+	   rt.invoke(abi.PCI_CHECK_LOCAL_RESET) != abi.DENIED { rt.exit(abi.DENIED) }
 	if rt.invoke(abi.SYS_ATTACH, abi.SELF, abi.POINTER_SLOT, 0, int(sample.observation.lifetime)) != abi.DENIED {
 		rt.exit(abi.DENIED)
 	}

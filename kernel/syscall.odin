@@ -25,7 +25,7 @@ empty_slot :: proc "contextless" (task: ^Task, for_wait := false) -> int {
 	limit := MAX_GENERATION-u64(for_wait)
 	for i in abi.SELF+1..<len(task.caps) {
 		if task == &tasks[0] && reserved_slots & (u64(1)<<uint(i)) != 0 { continue }
-		if !reserved_reply(task, u64(i)) && task.caps[i].kind == .Empty && task.generations[i] <= limit { return i }
+		if i != task.irq_slot && !reserved_reply(task, u64(i)) && task.caps[i].kind == .Empty && task.generations[i] <= limit { return i }
 	}
 	return abi.NO_SPACE
 }
@@ -233,6 +233,8 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 	case abi.SYS_ATTACH:
 		if task != &tasks[0] || cap.kind != .Control || cap.target.state != .Building { return abi.DENIED }
 		return attach(task, cap.target, b, c, abi.PCI_Lifetime(d))
+	case abi.PCI_ACTIVATE:
+		return activate_device(task, a, b, c, d)
 	case abi.PCI_CHECK_LOCAL_RESET:
 		if a != 0 || b != 0 || c != 0 || d != 0 { return abi.INVALID }
 		return pci_check_local_reset(&pci_inventory, &pci_claim, &devices, task, pci_read)

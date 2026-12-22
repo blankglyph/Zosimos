@@ -20,6 +20,10 @@ After setting up the CPU, the kernel [checks](../../kernel/main.odin#L54) the ma
 
 The interrupt path checks the route and driver in memory. It ignores disabled routes, retired functions and detached drivers. Teardown disables the matching device before `pci_drop_driver` clears the driver and quarantines the DMA role. Aborting a building task uses the same teardown. The boot owner stays fixed. The [pixel grant](../../kernel/display.odin) can be issued again because it gives no DMA access.
 
+### [Device admission](../../kernel/pci_resources.odin)
+
+The role determines the fixed resource template. `pci_budget` checks the complete known cost before BAR sizing. `msix_regions` bounds both MSI-X regions and excludes register pages visible to the driver. [Attachment](../../kernel/device.odin) reserves the handle and supervisor table before the child starts. `activate_device` verifies the exact request and original route, installs the interrupt without allocating and enables bus mastering. Aborting a prepared grant releases the unused supervisor table. The DMA frames remain pinned. See [ADR 142](../design/decisions.md#142--reserve-device-resources-before-activation).
+
 ### [Local reset checks](../../kernel/pci_claim.odin)
 
 `pci_check_local_reset` resolves the caller through its live direct grant. Only the diagnostic Virtio block driver and paired Virtio GPU driver have in-service recovery. Verify the pinned member, driver, lifetime and recorded PCI path. A failed check returns before the trusted driver reuses its queue. The kernel does not run the Virtio protocol or issue a hardware reset.

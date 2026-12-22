@@ -25,6 +25,7 @@ fixture_read :: proc "c" (address: u32) -> u32 {
 		case 0: return h.id
 		case 8: return h.class_revision
 		case 12: return u32(h.kind)<<16
+		case 52: return 0 // No interrupt capability in this fixture.
 		case 16, 20, 24, 28, 32, 36:
 			if h.kind == 1 { return h.route }
 			return h.bars[(address&255)/4-4]

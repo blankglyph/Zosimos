@@ -48,9 +48,9 @@ start_queue :: proc "contextless" (dev: ^abi.Device_Info) -> bool {
 	r, ok := registers(dev)
 	if !ok { return false }
 	irq := queue.irq
-	when abi.GPU_GRID {
-		if irq == 0 { irq = rt.invoke(abi.SYS_DEVICE_IRQ) }
-		if irq <= 0 { return false }
+	if irq == 0 {
+		irq = drivers.activate(dev)
+		if irq < 0 || abi.GPU_GRID && irq == 0 { return false }
 	}
 	doorbell := virtio.prepare(dev, r, 8, irq > 0, rebuild=queue.irq > 0)
 	// Preserve fence identity even across a successful device reset.

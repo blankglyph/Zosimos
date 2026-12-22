@@ -26,7 +26,9 @@ Source: [`kernel/pci.odin`](../../kernel/pci.odin), [`kernel/device.odin`](../..
 | 9 | 0 | Modern virtio-input (`1af4:1052`, class `0900`, 16 KiB BAR4) | Keyboard driver grant, no exchange page |
 | 11 | 0 | Modern virtio-input (`1af4:1052`, class `0902` or `0980`, 16 KiB BAR4) | Pointer driver grant, no exchange page |
 
-**Checks for slots 5–7, 9 and 11.** The register BAR must be a memory BAR (not I/O), 4–64 KiB and a power of two, located above 256 MiB, aligned to its size, and not overlapping any other granted device. The AHCI BAR must be 32-bit. The kernel sizes the BAR by writing all ones and restoring it, with decoding disabled. At least 11 [unreserved frames](../../kernel/device.odin#L103) must be free. A slot can be attached once per boot. If its driver exits, the slot stays quarantined.
+**Admission.** The [kernel](../../kernel/device.odin) checks the unreserved frame budget and launch headroom before sizing a BAR. Input requires ten frames for the grant, including eight DMA pages. Storage also needs an exchange page. The GPU adds its backing and page tables. MSI-X adds one supervisor page table. A reserved interrupt handle cannot be taken by a later grant. On the single active CPU the budget check and allocation run without an intervening allocator.
+
+**Register checks.** The trusted fixture sizes memory BARs on known idle devices by disabling decoding, writing all ones and restoring the original values. Check alignment, the 256 MiB RAM ceiling, supported sizes and conflicts with granted device and interrupt ranges. Virtio uses 16 KiB, AHCI uses 4 KiB and NVMe exposes only the first 8 KiB. Check the entire MSI-X table and pending bit array against the mapping. The fixture requires both to occupy the same BAR and keeps both out of the driver window. A DMA slot remains quarantined through reboot on exit or abort.
 
 **Driver mapping** at `0x48000000` (see [Memory](04-memory.md#47-special-windows)):
 
@@ -37,7 +39,7 @@ Source: [`kernel/pci.odin`](../../kernel/pci.odin), [`kernel/device.odin`](../..
 | `0x48020000` | `abi.Device_Info`, read-only: the first 256 bytes of PCI configuration space, the eight DMA addresses, the BAR index and the mapped size. |
 | `0x48021000` | One 4 KiB exchange page (storage devices only). |
 
-The kernel then enables memory decoding and bus mastering and disables legacy INTx.
+**Activation.** ATTACH enables memory decoding and leaves bus mastering and legacy INTx disabled. The final 24 bytes of the read-only page hold the [private offer](../../shared/abi/pci.odin), giving its version, total DMA pages including GPU backing and reserved vector count. The driver checks the offer against its [compiled resource modes](../../shared/drivers/resources.odin) and calls [PCI_ACTIVATE](07-system-call-reference.md#private-build-extensions). The kernel rechecks the live function, register and interrupt configuration and exact mode before enabling bus mastering. No ordinary I/O requests go through this check. These are trusted drivers with writable registers and no DMA remapping.
 
 **Provider mapping.** `ATTACH(provider, slot, driver_control, lifetime)` verifies the current storage driver and the same lifetime as the storage grant, then maps **only** the same exchange frame at `0x48021000` into the provider. The provider can exchange one block at a time with its driver but cannot touch registers or DMA pages.
 
@@ -54,11 +56,11 @@ The kernel maps the pitched scanout (stride × height × 4 bytes, rounded up to 
 
 ## 10.4 The Virtio-GPU grant
 
-[`attach_gpu`](../../kernel/virtio_gpu.odin) supports two trusted Q35 images. The grant has a version specific to each build.
+The common [attachment path](../../kernel/device.odin) uses [`gpu_backing`](../../kernel/virtio_gpu.odin) for two trusted Q35 images. The grant has a version specific to each build.
 
 - Requires a modern Virtio-GPU at `00:08.0` with a 64-bit, 16 KiB BAR4 at or above 2 GiB, and no boot display owner.
 - Reserves **8 MiB** for the serial image or **16 MiB** for the paired grid, zeroes those frames and maps them at `0x60000000` as the scanout backing store.
-- Describes those frames as at most 128 contiguous physical ranges in an `abi.GPU_Info` record (version 1 or 2 respectively) on the info page. If the free stack is too fragmented, the grant fails before taking any frames.
+- Describes those frames as at most 128 contiguous physical ranges in an `abi.GPU_Info` record (version 1 or 2 respectively) on the info page. If the backing needs more ranges, the kernel returns the temporary frames before publishing the grant.
 - Maps BAR4 and eight DMA frames as for storage drivers.
 - Logs `Zosimos kernel: trusted virtio GPU attached` and, at exit, `… detached`.
 
@@ -70,11 +72,11 @@ The backing and DMA pages are never returned to the allocator, and init never re
 
 **COM1.** The console receives an Interrupt capability (`os.com1_irq`). The kernel sets a pending flag when IRQ4 arrives. The console observes it with WAIT_ANY and clears it with REARM_SERIAL, which also unmasks IRQ4 at the PIC. Closing the capability masks IRQ4 again.
 
-**MSI and MSI-X (Q35 only).** A driver calls `DEVICE_IRQ(0)` after start. The kernel:
+**MSI and MSI-X (Q35 only).** Input and paired graphics require an interrupt. Storage has an approved polling mode when no route is available, including on PC. A malformed or unsafe interrupt layout fails attachment even for polling.
 
-1. Requires the calibrated local APIC timer (so the PC profile returns NOT_FOUND) and a direct grant to the calling driver. The boot owner receives no driver interrupt handle.
-2. Walks the PCI capability list. For an MSI-X capability it maps the MSI-X table page supervisor-only, programs entry 0 to deliver vector `48 + device index` to the local APIC, and enables MSI-X. For AHCI it may use plain MSI instead.
-3. Returns a Device_IRQ handle.
+1. At attachment, the kernel checks the PCI capability list and reserves a handle slot and any MSI-X mapping cost. A route requires the calibrated local APIC timer.
+2. At activation, the kernel installs the reserved supervisor-only MSI-X mapping and programs entry 0 for vector `48 + device index`. AHCI can use MSI. The calling driver receives the waitable Device_IRQ handle.
+3. Closing the handle disables the route. Only the active driver can call `DEVICE_IRQ(0)` to reopen it. A polling grant cannot add a route this way.
 
 The kernel ignores late vectors for disabled routes or detached drivers. The driver waits on that handle with WAIT_ANY and calls `DEVICE_IRQ(handle)` to clear the pending flag. The paired GPU requires MSI-X on vector 52. The serial GPU diagnostic uses bounded polling.
 

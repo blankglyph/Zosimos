@@ -77,11 +77,11 @@ pci_check_local_reset :: proc "contextless" (inv: ^PCI_Inventory, claim: ^PCI_Cl
 		member := &claim.slots[DEVICE_SLOTS[i]]
 		if member.driver != task { continue }
 		f := member.function
-		if dev.member != member || member.quarantined || f == nil { return abi.DENIED }
+		if !dev.active || dev.member != member || member.quarantined || f == nil { return abi.DENIED }
 		block := DEVICE_SLOTS[i] >= 5 && DEVICE_SLOTS[i] <= 7 && f.header.id == 0x10421af4
 		gpu := abi.GPU_GRID && i == GPU_INDEX && f.header.id == 0x10501af4
 		if !block && !gpu { return abi.DENIED }
-		if !pci_current(inv, f, dev.lifetime, read) { return abi.NOT_FOUND }
+		if !pci_current(inv, f, dev.lifetime, read) || !pci_route_current(inv, &dev, read) { return abi.NOT_FOUND }
 		return 0
 	}
 	return abi.DENIED

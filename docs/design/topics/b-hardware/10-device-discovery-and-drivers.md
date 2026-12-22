@@ -100,6 +100,12 @@ If the audio driver exits, its clients lose that route. Whether graphics can con
 
 **Current boot.** Without remapping, all the fixture's DMA drivers already share trust. The [boot claim](../../../../kernel/pci_claim.odin) pins the permitted roles to the actual inventory entries and gives critical init sole authority to assign them. Each direct grant goes to a distinct building task. The kernel checks the role and original lifetime again at attachment. A driver cannot reassign a peer. The diagnostic relies on init and the boot archive for driver selection. The kernel has no evidence of independently isolatable groups on this path.
 
+### Resource plans
+
+An [approved build](#choosing-a-driver) declares complete modes for its role. A network device might require one queue and one interrupt vector, with an optional mode using eight of each. The service may select the smaller mode if only one vector is available. It cannot invent a different combination. A register request names a device-relative range. The kernel derives addresses, checks ownership and refuses any mapping that would expose other controls.
+
+Under [ADR 142](../../decisions.md#142--reserve-device-resources-before-activation), reserve known mandatory capacity together before programming the device. A reservation grants no access. Recheck each stage against the current hardware, policy and grant. Allow bounded requests at specified stages for capabilities learned during setup. If an upgrade fails, keep the original configuration only while it remains safe. After uncertain effects, require containment and retirement before handing resources to a new driver. Keep the control service out of ordinary device traffic.
+
 ### Device grants
 
 Only init can attach a device, and only to a child it is still building. `ATTACH(control, slot, driver, lifetime)` accepts specific QEMU devices at fixed PCI bus 0 slots ([manual 10.2](../../../manual/10-devices-and-drivers.md#102-device-grants)):
@@ -119,7 +125,9 @@ The kernel rechecks the recorded function, applies the slot’s ID, class and BA
 - A read-only info page with PCI configuration and the DMA addresses.
 - For storage, one 4 KiB exchange page.
 
-The kernel then enables decoding and bus mastering and disables legacy interrupts.
+The [fixture budget](../../../../kernel/pci_resources.odin) covers the grant, mapping tables, DMA frames, any exchange page or graphics backing and the interrupt resources. It excludes frames held for other tasks and checks launch headroom before probing. The diagnostic assumes one active CPU and known idle devices. It still sizes BARs with reversible configuration writes.
+
+Attachment enables memory decoding and leaves bus mastering and legacy interrupts disabled. The driver checks the read-only offer against its [compiled modes](../../../../shared/drivers/resources.odin). On [activation](../../../manual/10-devices-and-drivers.md#102-device-grants) the kernel checks the exact offer, live path and interrupt layout, installs any reserved interrupt and enables bus mastering. Storage can poll. Input and paired presentation require an interrupt. General negotiation and isolated DMA remain open.
 
 ```mermaid
 flowchart LR
@@ -141,7 +149,7 @@ flowchart LR
 
 ### Interrupts
 
-A driver asks for its interrupt after it starts. The kernel programs MSI-X or MSI itself, with one vector per device, and keeps the vector table out of the driver's mapping. The driver receives a Device_IRQ capability and waits for it with WAIT_ANY alongside its other events ([3 · Interrupts](../a-kernel-core/03-interrupts-exceptions-and-system-calls.md)).
+A driver receives its reserved interrupt handle at activation. The kernel programs MSI-X or MSI itself, with one vector per device, and keeps the vector table out of the driver's mapping. The driver receives a Device_IRQ capability and waits for it with WAIT_ANY alongside its other events ([3 · Interrupts](../a-kernel-core/03-interrupts-exceptions-and-system-calls.md)).
 
 ### Talking to clients
 
@@ -217,6 +225,7 @@ The authority boundary is settled. These questions remain open.
 | [ADR 133](../../decisions.md#133--identify-live-pci-functions-by-lifetime) | Use a fresh name per observed function lifetime and verify authority independently. |
 | [ADR 134](../../decisions.md#134--keep-one-security-owner-per-isolation-group) | Permit several jointly trusted direct drivers under one kernel-enforced group claim. |
 | [ADR 138](../../decisions.md#138--coordinate-resets-across-affected-owners) | Use the narrowest safe reset. Coordinate shared effects across owners and require verified retirement. |
+| [ADR 142](../../decisions.md#142--reserve-device-resources-before-activation) | Reserve complete known device requirements and revalidate each stage of access. |
 | [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Support modern virtio-blk, AHCI for SATA drives and NVMe. Distinguish transport from media. |
 | [HW-01](../../hardware-profiles.md#accepted-choices) | Define hardware by discoverable capabilities. |
 | [HW-04](../../hardware-profiles.md#processor-and-platform-requirements) | Use PCIe ECAM, with MSI-X preferred or MSI for interrupt-driven PCI devices. |
@@ -241,6 +250,6 @@ The authority boundary is settled. These questions remain open.
 
 ## Where to look
 
-- **Source.** [`kernel/pci_claim.odin`](../../../../kernel/pci_claim.odin), [`kernel/pci.odin`](../../../../kernel/pci.odin), [`kernel/device.odin`](../../../../kernel/device.odin), [`kernel/virtio_gpu.odin`](../../../../kernel/virtio_gpu.odin), [`shared/virtio/`](../../../../shared/virtio/), drivers under [`user/`](../../../../user/).
-- **Tests.** [`shared/drivers/reset_test.odin`](../../../../shared/drivers/reset_test.odin), [`kernel/pci_claim_test.odin`](../../../../kernel/pci_claim_test.odin), [`shared/drivers/match_test.odin`](../../../../shared/drivers/match_test.odin), [`kernel/pci_test.odin`](../../../../kernel/pci_test.odin), [`tools/test_pci.py`](../../../../tools/test_pci.py), [`tools/test_storage.py`](../../../../tools/test_storage.py), [`tools/test_pointer.py`](../../../../tools/test_pointer.py), [`kernel/boot_test.odin`](../../../../kernel/boot_test.odin).
+- **Source.** [`kernel/pci_resources.odin`](../../../../kernel/pci_resources.odin), [`kernel/pci_claim.odin`](../../../../kernel/pci_claim.odin), [`kernel/pci.odin`](../../../../kernel/pci.odin), [`kernel/device.odin`](../../../../kernel/device.odin), [`kernel/virtio_gpu.odin`](../../../../kernel/virtio_gpu.odin), [`shared/virtio/`](../../../../shared/virtio/), drivers under [`user/`](../../../../user/).
+- **Tests.** [`shared/drivers/resources_test.odin`](../../../../shared/drivers/resources_test.odin), [`kernel/pci_resources_test.odin`](../../../../kernel/pci_resources_test.odin), [`shared/drivers/reset_test.odin`](../../../../shared/drivers/reset_test.odin), [`kernel/pci_claim_test.odin`](../../../../kernel/pci_claim_test.odin), [`shared/drivers/match_test.odin`](../../../../shared/drivers/match_test.odin), [`kernel/pci_test.odin`](../../../../kernel/pci_test.odin), [`tools/test_pci.py`](../../../../tools/test_pci.py), [`tools/test_storage.py`](../../../../tools/test_storage.py), [`tools/test_pointer.py`](../../../../tools/test_pointer.py), [`kernel/boot_test.odin`](../../../../kernel/boot_test.odin).
 - **Manual.** [Devices and drivers](../../../manual/10-devices-and-drivers.md), [What is not supervised yet](../../../manual/09-init-and-supervision.md#912-what-is-not-supervised-yet).

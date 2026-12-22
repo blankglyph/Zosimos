@@ -83,6 +83,8 @@ These mechanisms apply to the x86-64 PC. Future SoCs need equivalent protection 
 
 **[Recovery resets](decisions.md#138--coordinate-resets-across-affected-owners).** Verify the effect of each reset method on the current machine. Require a safe stopping point from every affected healthy service and independent containment of failed participants. Recheck scope, grants and outstanding effects before execution. Prefer local recovery. Withhold a shared reset if effects cannot be controlled. Separate emergency isolation from restarting a device. Keep the trusted diagnostic limited to local protocol recovery.
 
+**[Resource plans](decisions.md#142--reserve-device-resources-before-activation).** Qualify complete modes per build and role. Reserve the known minimum before hardware changes. Keep essential devices and recovery viable when optional capacity is scarce. Enable access by stage after rechecking the live device, ranges, interrupt routes and DMA protection. Exercise a reduced mode, an unavailable minimum and a stale grant. The diagnostic uses compiled templates and fixed vectors. Its bus-master check cannot isolate DMA.
+
 **Driver exit.** Quiesce or contain the device, stop interrupt delivery, revoke DMA mappings, complete translation and interrupt-cache invalidations and account for outstanding transactions before reuse. Quarantine resources if safe reclamation cannot be established.
 
 **Diagnostic mode** is explicitly selected. Keep x64 UEFI, ACPI and PCIe discovery on the PC target. The small serial VM and trusted devices without remapping remain useful as bring-up fixtures. Never silently enter diagnostic mode or give untrusted drivers unrestricted DMA. Advertising IOMMU capabilities in QEMU alone cannot qualify a configuration.

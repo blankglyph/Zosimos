@@ -33,7 +33,8 @@ Transfer :: #type proc "contextless" (op: store.Operation, index: u64) -> bool
 @(export=ODIN_OS == .Freestanding)
 user_main :: proc "c" () -> ! {
 	if !drivers.accepts(info, drivers.block[:]) { rt.exit(1) }
-	irq = rt.invoke(abi.SYS_DEVICE_IRQ)
+	irq = drivers.activate(info)
+	if irq < 0 { rt.exit(1) }
 	xfer: Transfer
 	capacity: u64
 	switch info.config[0] {

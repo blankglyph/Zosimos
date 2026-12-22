@@ -15,7 +15,7 @@ def inventory(devices, parent=0):
             yield from inventory(dev["pci_bridge"].get("devices", []), address)
 
 
-def check(image, twin, matcher=None, stall=False, replacement=None, claim=False):
+def check(image, twin, matcher=None, stall=False, replacement=None, claim=False, resource=None):
     devices = KEYBOARD + [
         "-device", "pcie-root-port,id=p1,chassis=1,slot=3,addr=03.0",
         "-device", "virtio-tablet-pci,disable-legacy=on,bus=p1,addr=00.0",
@@ -28,6 +28,8 @@ def check(image, twin, matcher=None, stall=False, replacement=None, claim=False)
         name = "pci-stalled-activation" if stall else f"pci-{matcher}"
     if replacement:
         name = f"pci-replace-{replacement}"
+    if resource:
+        name = f"pci-{resource}"
     if claim:
         name = "pci-claim"
         devices += GRID_DEVICES[:2]  # Pixel-only Bochs display.
@@ -47,7 +49,8 @@ def check(image, twin, matcher=None, stall=False, replacement=None, claim=False)
         # A missing observation, tie, wrong reply or timeout must prevent
         # even the request. A later lifetime change is the kernel's check.
         selected = twin and matcher in (None, "matcher")
-        live = selected and not stall and not claim and replacement != "pointer"
+        prepared = selected and replacement != "pointer" and resource != "budget"
+        live = prepared and not stall and not claim
         before = serial.expect("pointer absolute\r\n" if live else "pointer absent\r\n")
         if claim and before.count(b"boot display attached\r\n") != 2:
             raise AssertionError(f"expected two pixel grants in {name}: {before!r}")
@@ -57,6 +60,12 @@ def check(image, twin, matcher=None, stall=False, replacement=None, claim=False)
             raise AssertionError(f"unexpected lifetime change in {name}: {before!r}")
         if before.count(b"PCI pointer detached\r\n") != int(stall or claim):
             raise AssertionError(f"unexpected pointer retirement in {name}: {before!r}")
+        if before.count(b"PCI pointer budget refused\r\n") != int(resource == "budget"):
+            raise AssertionError(f"wrong budget outcome in {name}: {before!r}")
+        if before.count(b"PCI pointer prepared\r\n") != int(prepared):
+            raise AssertionError(f"wrong number of prepared grants in {name}: {before!r}")
+        if before.count(b"PCI pointer activated\r\n") != int(prepared and not claim):
+            raise AssertionError(f"wrong number of activations in {name}: {before!r}")
         for down in (True, False):
             key(execute, serial, "a", 30, down)
 
@@ -81,6 +90,13 @@ if __name__ == "__main__":
         make_image(image, {"init": "match-init", "keyboard": "keyboard", "grid": "pointer",
                            "pointer": driver, "matcher": matcher}, kernel="pci-kernel.elf")
         check(image, True, matcher, stall=driver != "pointer")
+
+    for resource in ("budget", "plan"):
+        image = BUILD / f"pci-{resource}.img"
+        make_image(image, {"init": "pointer-init", "keyboard": "keyboard", "grid": "pointer",
+                           "pointer": "plan-pointer" if resource == "plan" else "pointer"},
+                   kernel="pci-budget.elf" if resource == "budget" else "pci-kernel.elf")
+        check(image, True, resource=resource)
 
     for replacement in ("pointer", "other"):
         image = BUILD / f"pci-replace-{replacement}.img"

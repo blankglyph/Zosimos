@@ -2046,3 +2046,53 @@ Let the user split a chosen pane for a new launch or move an existing window int
 **Why.** A recorder authorized for a game should never acquire a private call when both play through the same headphones. Temporary sessions let a musician record several takes without repeated prompts or lasting access. Tracking authority through effects and shared buffers adds complexity. Restrict capture to isolated source outputs wherever the system cannot verify the boundary.
 
 **Scope.** Tentative and unimplemented. The filesystem exercises scoped withdrawal. Audio capture, trusted indicators, session boundaries, application update policy and enforcement during stalls and restarts remain [open](topics/f-user-facing/29-audio.md#what-a-design-must-decide). Audio remains outside v0.2.0.
+
+## 141 · Isolate audio processing by authority and failure impact
+
+**Tentative direction.** Keep policy and setup away from time-critical processing. A small trusted user-space engine handles mixing, volume, essential conversion, synchronization, authorized delivery and deadline handling. Keep third-party plugins outside the engine. Let applications process their own audio locally. Prepare and validate changes while the current [graph](#135--share-one-audio-graph-across-desktop-and-professional-workloads) runs, preserving independent [capture withdrawal](#140--limit-audio-capture-to-authorized-sources-and-lifetimes).
+
+**Grouping.** Isolate independent third-party processors by default. Share a worker only when the components trust each other, each may access all the group's data and capabilities, their timing needs are compatible and they can fail and restart together. Require a measured benefit. Sharing a processing interval alone gives no reason to share an address space.
+
+**Failure.** Define the permitted response for each path before activation. On a missed deadline or fault, discard late results, keep independent paths moving and use an approved bypass, silence or suspension. Never let a failed component authorize its own bypass. Allow bounded replacement and revalidate before resuming. Report recording gaps and preserve completed work. Keep project state and saved settings recoverable independently of a failed worker where possible.
+
+**Why.** A stalled guitar effect should leave a browser playing through the same output. Bypassing a required voice mask could disclose unprocessed speech. A central plugin host puts unrelated work at risk, while a process per effect can add coordination costs across long chains. Grouping complicates access checks and recovery. Prefer individual isolation if measurements show little benefit from grouping.
+
+**Scope.** Tentative and unimplemented. Audio remains outside v0.2.0. See the tentative [scheduling](#143--protect-time-sensitive-audio-with-bounded-cpu-reservations) and [buffer transport](#144--use-one-audio-buffer-lifecycle-across-transports) directions. Worker placement, recovery protocols and the [cost of isolation](topics/f-user-facing/29-audio.md#what-a-design-must-decide) remain open.
+
+## 142 · Reserve device resources before activation
+
+**Rule.** Bind a bounded, data-only resource plan to each [approved driver build and role](#132--select-drivers-from-approved-declarations). Describe complete supported modes using device-relative register ranges and access rights, DMA limits, queue and interrupt needs. Distinguish mandatory resources from optional upgrades. Provide reusable templates and validate the entire plan against the build during development and installation. A declaration cannot authorize an address or grant.
+
+**Admission.** A supervised user-space service selects an approved mode within current policy and capacity. Reserve all known mandatory resources together before changing hardware. Protect essential services and recovery capacity. Bound the lifetime and cost of a reservation and release unused capacity promptly. A reservation conveys no access. Grant only what the current stage requires. Keep negotiation out of ordinary input, rendering and I/O.
+
+**Enforcement.** The [kernel](#131--keep-pci-ownership-checks-in-the-kernel) independently derives and checks actual ranges, DMA and interrupt routes against live hardware, boot exclusions, the owner and the selected grant. Protect complete pages containing interrupt controls or [wider reset controls](#138--coordinate-resets-across-affected-owners). Mediate or deny unsafe mappings. Recheck the binding before activation.
+
+**Changes and failure.** Permit a bounded amendment at a declared negotiation stage for capabilities that only become known then. Validate and reserve the complete new configuration before committing it. Keep a working mode on upgrade failure when safe. Otherwise unwind clean reservations or contain and retire affected access before retrying if hardware effects are possible. Report the unavailable resource and any reduced mode. Never silently weaken protection or combine incompatible parts of different modes.
+
+**Why.** An adapter with one usable queue can preserve connectivity when extra vectors are scarce. Discovering a missing essential vector after programming the controller can instead force disruptive recovery. Plans add maintenance for driver authors and can hold scarce capacity too early. Prefer shared templates and short reservations. Reconsider incremental admission if real controllers routinely discover essential needs too late for bounded changes.
+
+**Scope.** The [trusted boot drivers](../../shared/drivers/resources.odin) use compiled templates. The [kernel](../../kernel/device.odin) checks the fixed budget and reserves interrupt resources at attachment, then checks the requested mode before enabling bus mastering. The fixture still uses reversible BAR probes, fixed slots and trusted DMA. Independent build authorization, general resource arbitration, dynamic amendments, interruption-safe replacement and remapping remain open.
+
+## 143 · Protect time-sensitive audio with bounded CPU reservations
+
+**Tentative direction.** Use ordinary scheduling and suitable buffering where they suffice. Avoid periodic audio wakeups at idle. For demanding paths, explore bounded CPU reservations and dispatch according to deadlines. The audio service identifies the work needed from capture through effects, mixing and delivery. The [kernel](#003--separate-mechanism-from-policy) enforces authorized budgets, preemption and accounting. Declaring a stream purpose confers no scheduling rights.
+
+**Admission.** Account for dependencies across processing groups. Preserve existing commitments, trusted controls including mute and revocation, storage, recovery and progress for ordinary tasks. Offer a [compatible alternative](#137--negotiate-audio-streams-through-one-native-interface) or explain a refusal if capacity is insufficient. Let other tasks use spare time when it can be reclaimed in time. Contain an overrunning processor within its allowance and apply the [approved fallback](#141--isolate-audio-processing-by-authority-and-failure-impact) without consuming another path's reserved time.
+
+**Timing claims.** Best effort carries no maximum delay. Protected processing receives an enforced CPU reservation under stated conditions. Claim a guaranteed end-to-end bound only after establishing it for the complete path, hardware and workload, including interrupt delays and device buffering. Neither a block duration nor a CPU budget establishes that bound.
+
+**Why.** A music player can buffer ahead while a guitarist needs prompt feedback. Larger buffers add monitoring delay. Raising the mixer's priority alone leaves it waiting on late effects. Accounting for dependencies costs more to implement and verify, especially across CPUs. Prefer simpler bounded priorities if representative tests show equivalent protection, responsiveness and cost.
+
+**Scope.** Tentative and unimplemented. The [current scheduler](topics/a-kernel-core/05-cpu-scheduling.md#how-it-works) remains best effort. Audio is outside v0.2.0. The scheduling algorithm, admission tests, CPU affinity, dedicated cores, acceleration and numeric targets remain open. No change to the general scheduler has been selected.
+
+## 144 · Use one audio buffer lifecycle across transports
+
+**Tentative direction.** Keep sample transport behind the [native stream interface](#137--negotiate-audio-streams-through-one-native-interface). Applications can acquire and submit playback blocks or receive and release capture blocks. The library can hide these steps for ordinary use. Separate control and readiness messages from bulk sample transfer. Start with bounded copies. Consider protected handoffs or dedicated stream rings only where [repeatable comparisons](#design-priorities) show a meaningful end-to-end benefit with equivalent protection and recovery.
+
+**Capacity and progress.** Prepare storage before time-critical work. Bound each stream's bytes, mappings, bookkeeping, queued duration and outstanding blocks, including those retained by each consumer. Keep slow consumers from exhausting shared capacity or delaying independent paths. Reject stale submissions and releases. Report underruns and use an [approved fallback](#141--isolate-audio-processing-by-authority-and-failure-impact). Report capture overflow as a gap in the recording.
+
+**Protection.** Restrict access to the authorized stream and direction. For stable input, copy into private storage or withdraw write access before publishing a completed block. Validate positions and bound work independently of client claims. On [capture withdrawal](#140--limit-audio-capture-to-authorized-sources-and-lifetimes), stop further publication to the affected allocation. On device loss, invalidate affected work and follow the [routing policy](#139--preserve-user-choices-when-audio-devices-change). Confirm [last use](#085--release-each-buffer-after-its-last-use) by readers, writers and devices before reuse. Clear old samples before exposing storage to a new recipient.
+
+**Why.** A private copy lets playback continue when a recorder stalls. Protected handoffs might save repeated large copies. A dedicated ring might reduce mapping changes for frequent small blocks. Each extra transport adds synchronization, withdrawal and testing costs. Keep copies alone if they meet the intended workloads without a material disadvantage.
+
+**Scope.** Tentative and unimplemented. Audio remains outside v0.2.0. Current [memory objects](../../kernel/memory_object.odin) exclude readers while a writer is mapped. Concurrent ring access would need a separately reviewed protection contract. No ring mechanism, buffer size, switching policy or performance result is established.

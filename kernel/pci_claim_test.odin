@@ -139,7 +139,7 @@ pci_local_recovery_checks_driver_and_live_scope :: proc(t: ^testing.T) {
 		m := &claim.slots[DEVICE_SLOTS[i]]
 		if m.function == nil { continue }
 		m.driver = &workers[i]
-		d = {member=m, lifetime=m.function.lifetime}
+		d = {member=m, lifetime=m.function.lifetime, active=true}
 	}
 	before := fixture.reads
 	for caller in ([]^Task{nil, &owner, &peer, &workers[1], &workers[3]}) {
@@ -165,6 +165,8 @@ pci_local_recovery_loses_permission_during_reset :: proc(t: ^testing.T) {
 	member := &claim.slots[5]
 	member.driver = &driver
 	grants[0] = {member=member, lifetime=member.function.lifetime}
+	testing.expect(t, pci_check_local_reset(&inv, &claim, &grants, &driver, fixture_read) == abi.DENIED)
+	grants[0].active = true
 	testing.expect(t, pci_check_local_reset(&inv, &claim, &grants, &driver, fixture_read) == 0)
 	fixture.rows[1].header.bars[4] += 0x4000
 	testing.expect(t, pci_check_local_reset(&inv, &claim, &grants, &driver, fixture_read) == abi.NOT_FOUND)

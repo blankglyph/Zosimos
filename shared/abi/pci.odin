@@ -34,3 +34,13 @@ pci_observation :: proc "contextless" (start: ^Startup, slot: int) -> PCI_Observ
 	if view.version != PCI_VIEW_VERSION || slot < 0 || slot >= len(view.slots) { return {} }
 	return view.slots[slot]
 }
+
+// Private driver handshake v1. This trailer is outside both existing
+// records on the same read-only grant page. No addresses come from user space.
+PCI_ACTIVATE :: 0x504302
+PCI_RESOURCE_VERSION :: 1
+PCI_Offer :: struct {
+	version, dma_pages, vectors: u64,
+}
+PCI_OFFER_OFFSET :: PAGE-size_of(PCI_Offer)
+#assert(size_of(GPU_Info) <= PCI_OFFER_OFFSET && PCI_OFFER_OFFSET%align_of(PCI_Offer) == 0)

@@ -83,7 +83,20 @@ user_main :: proc "c" () -> ! {
 	if rt.program() == "input" { observe_devices() }
 	info := cast(^abi.Device_Info)uintptr(abi.DEVICE_INFO)
 	if !drivers.accepts(info, drivers.pointer[:]) { rt.exit(1) }
-	irq := rt.invoke(abi.SYS_DEVICE_IRQ)
+	when #config(POINTER_PLAN_TEST, false) {
+		// Neither a route request nor an oversized DMA request may
+		// consume this prepared grant. The exact request still works.
+		if rt.invoke(abi.SYS_DEVICE_IRQ) != abi.NOT_FOUND ||
+		   rt.invoke(abi.PCI_ACTIVATE, 4, 16384, 9, 1) != abi.DENIED { rt.exit(1) }
+	}
+	irq := drivers.activate(info)
+	when #config(POINTER_PLAN_TEST, false) {
+		if drivers.activate(info) != abi.BUSY || rt.invoke(abi.SYS_DEVICE_IRQ) != abi.BUSY { rt.exit(1) }
+		rt.close(irq)
+		reopened := rt.invoke(abi.SYS_DEVICE_IRQ)
+		if reopened <= 0 || reopened == irq || rt.invoke(abi.SYS_DEVICE_IRQ, irq) != abi.DENIED { rt.exit(1) }
+		irq = reopened
+	}
 	if irq <= 0 || rt.handle(protocol.SERIAL) > 0 || rt.handle(protocol.KEYBOARD) > 0 ||
 	   rt.handle(protocol.DISPLAY) > 0 { rt.exit(1) }
 	regs, ring, ok := v.prepare_input()

@@ -37,6 +37,7 @@ Task :: struct #align(16) {
 	offers: [abi.MAX_OFFERS]u64,
 	offer_count: int,
 	startup_slots: u64,
+	irq_slot: int, // Reserved at device attachment until activation.
 	critical: bool,
 	completion: abi.Completion,
 	preemptions: int,

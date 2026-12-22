@@ -80,6 +80,7 @@ gantt
 
 - **Multicore.** Running on several CPUs needs per-CPU kernel stacks, locking and TLB invalidation first ([ADR 004](../../decisions.md#004--allocate-at-launch-and-take-turns)).
 - **Not decided.** Priority classes, priority donation through IPC, CPU affinity and real-time guarantees. [ADR 047](../../decisions.md#047--allow-one-early-rotation-per-quantum) leaves priority classes and scheduler replacement out of scope.
+- **Audio.** [ADR 143](../../decisions.md#143--protect-time-sensitive-audio-with-bounded-cpu-reservations) tentatively proposes CPU reservations for demanding audio paths. The scheduling algorithm and timing bounds remain open.
 - **Tuning.** Shorter Q35 turns cost more timer interrupts under load ([ADR 053](../../decisions.md#053--bound-direct-handoffs-during-synchronous-calls)).
 
 ## Related topics

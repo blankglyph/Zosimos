@@ -47,7 +47,7 @@ The kernel never parses ELF or tar. The loader turns `init` into a list of valid
 7. **Validate init.** The [tar reader](#34-boot-bundle-reader) finds the member named `init`. It must pass the ELF rules within the user image window (`0x40000000` up to `0x401ed000`). The resulting segment list is stored in the `Boot` record. Otherwise: `invalid init ELF`.
 8. **Install the kernel.** Copy each kernel segment's file bytes to its address and zero the rest of the segment, which covers BSS.
 9. **Capture the display.** Look up the first Graphics Output Protocol instance and copy its current mode (see [3.6](#36-display-discovery)). The loader never changes the mode.
-10. **Exit the firmware**, up to three attempts. Each attempt fetches the memory map into the reserved buffer, reads ACPI metadata (see [3.7](#37-platform-discovery)) and calls `ExitBootServices` with the map key. A stale key (EFI_INVALID_PARAMETER) triggers another attempt. Any other failure, or three stale keys, prints `firmware handoff failed`.
+10. **Exit the firmware**, up to three attempts. Each attempt fetches the memory map into the reserved buffer, reads the ACPI metadata again (see [3.7](#37-platform-discovery)) and calls `ExitBootServices` with the map key. A stale key (EFI_INVALID_PARAMETER) triggers another attempt. Any other failure, or three stale keys, prints `firmware handoff failed`.
 11. **Enter the kernel.** The assembly [`enter_kernel`](../../loader/entry.asm) disables interrupts, clears the direction flag, moves the `Boot` pointer from the Win64 argument register RDX to the System V register RDI and jumps to the kernel entry point.
 
 All loader page allocations are EfiLoaderData. On success the kernel treats them as reserved for the whole boot, so the kernel image, the bundle, the memory map and the handoff stay valid. If the loader rejects an image, it closes the boot directory and frees its pages before returning. This lets a boot manager try another image at the same kernel address. A failed `ExitBootServices` attempt can leave firmware partially shut down. The [retry test](../../tools/test_uefi.py) covers rejection before that boundary.
@@ -88,12 +88,12 @@ The loader fills one page with an [`abi.Boot`](../../shared/abi/abi.odin) record
 | Field | Meaning |
 |---|---|
 | `magic` | `0x4f44494e4f533031`. Read as ASCII from the high byte, the hex digits spell `ODINOS01`, a remnant of the project's former name. |
-| `version` | `abi.VERSION`, currently **17**. |
+| `version` | [`abi.VERSION`](../../shared/abi/abi.odin). The loader writes it and the kernel accepts no other value. |
 | `memory_map`, `map_size`, `stride` | Physical address, byte length and descriptor stride of the final UEFI memory map. |
 | `bundle`, `bundle_size` | Physical address and length of `BOOT.TAR` in memory. |
 | `kernel`, `init` | Two `Image` records: entry point, segment count and up to eight segment recipes each. `source` addresses point into loader memory. |
 | `local_apic` | The local APIC address from the MADT, or zero. |
-| `ecam` | The PCIe ECAM base for segment 0, bus 0 from MCFG, or zero. Zero means a legacy PC without MCFG. |
+| `ecam` | The PCIe ECAM base from the first MCFG allocation if that covers segment 0 from bus 0, or zero. Zero means that the loader found no usable base. It does not identify the machine. |
 | `pm_timer` | The ACPI PM timer I/O port from the FADT, or zero. |
 | `cpus` | Number of enabled processor-local APIC entries in the MADT. Recorded but not yet used by the kernel. |
 | `display` | An [`abi.Framebuffer`](../../shared/abi/framebuffer.odin): base, byte size, width, height, stride in pixels and format (RGBX = 1, BGRX = 2). All zero when there is no usable linear display. |
@@ -112,7 +112,11 @@ The kernel rejects a handoff whose descriptor is nonempty but invalid. A valid d
 2. Walk the XSDT's 64-bit entries.
 3. **MCFG**: if the first allocation covers segment 0 starting at bus 0, record its ECAM base.
 4. **FACP**: record the PM timer port if it lies between 1 and 65535.
-5. **APIC (MADT)**: record the local APIC address and count enabled processor-local APIC entries. A malformed entry list clears `local_apic`.
+5. **APIC (MADT)**: record the local APIC address and count enabled processor-local APIC entries. A malformed entry list clears `local_apic` and adds none of its processors to the count.
+
+Each handoff attempt calls `platform` with the same `Boot` record and the newest memory map. It first clears `ecam`, `local_apic`, `pm_timer` and `cpus`, then reads the tables again. Nothing found in an earlier attempt is kept. A missing or rejected MCFG, FADT or MADT leaves only its own fields at zero. Without a valid RSDP and XSDT all four stay zero.
+
+**Two different retries.** The loader repeats these steps itself when firmware rejects a map key. The GRUB case in [`make test-uefi`](16-testing.md#161-suites) never gets that far. Its first loader returns an error because the kernel file is missing, and GRUB then starts another copy with a new record. The [host tests](../../loader/acpi_test.odin) call `platform` repeatedly on one record with synthetic tables. No test makes firmware reject a map key.
 
 ## 3.8 Kernel entry
 
@@ -158,8 +162,10 @@ The kernel calibrates the clock before preparing init. PC uses 10 ms turns. Q35 
 
 1. Maps the APIC registers uncached at `0x30000000` (supervisor only).
 2. Enables the APIC with spurious vector `0xff`, sets LINT0 to ExtINT so the PIC can still deliver COM1, and selects divide-by-16.
-3. Measures changes in local timer counts and timestamp counter cycles across at least 35,795 PM timer ticks (about 10 ms). Each pair of counter reads sits between two PM readings. Use their midpoint and retry the sample if the gap exceeds 50 µs. This bounds the effect of a pause during calibration. Failed calibration keeps the PIT.
+3. Measures changes in local timer counts and timestamp counter cycles across at least 35,795 PM timer ticks (about 10 ms). Each pair of counter reads sits between two PM readings. Use their midpoint and retry the sample if the gap exceeds 50 µs. This bounds the effect of a pause during calibration.
 4. Masks all PIC lines, including IRQ0, and configures the APIC timer in one-shot mode on vector 32.
+
+If a required value is missing or calibration fails, the PIT stays selected. A Q35 started with `pit=off` then has no tick. The shell can still answer, so a prompt alone does not show that the timer works. Look for `Zosimos kernel: Q35 local timer` on COM1.
 
 The scheduler arms the timer for the earliest required wakeup or remaining quantum. It can reuse a suitable alarm. During indefinite idle it disarms the local timer while the timestamp counter keeps advancing. The PIT on PC keeps ticking.
 

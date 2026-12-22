@@ -1,6 +1,7 @@
 #+build !freestanding
 package loader
 
+import "core:fmt"
 import "core:testing"
 import "core:time"
 import "os:abi"
@@ -91,11 +92,33 @@ make_firmware :: proc(f: ^Firmware) -> []u8 {
 	return b
 }
 
+found :: proc(boot: abi.Boot) -> Found {
+	return {boot.ecam, boot.local_apic, boot.pm_timer, boot.cpus}
+}
+// One attempt on a fresh record.
 discover :: proc(f: ^Firmware) -> Found {
 	system := System_Table{count=len(f.config), tables=&f.config[0]}
 	boot := f.boot
 	platform(&system, &boot)
-	return {boot.ecam, boot.local_apic, boot.pm_timer, boot.cpus}
+	return found(boot)
+}
+
+// efi_main passes one record to every attempt. Fill the fields that platform
+// must not touch and keep only the map live.
+make_record :: proc(f: ^Firmware) -> (boot: abi.Boot) {
+	bytes := ([^]u8)(&boot)[:size_of(boot)]
+	for &b, i in bytes { b = u8(i%251)+1 }
+	boot.memory_map, boot.map_size, boot.stride = f.boot.memory_map, f.boot.map_size, f.boot.stride
+	boot.ecam, boot.local_apic, boot.pm_timer, boot.cpus = 0, 0, 0, 0
+	return
+}
+attempt :: proc(t: ^testing.T, system: ^System_Table, boot: ^abi.Boot, want: Found, what: string, loc := #caller_location) {
+	before := boot^
+	platform(system, boot)
+	got := found(boot^)
+	testing.expectf(t, got == want, "%s: %v, expected %v", what, got, want, loc=loc)
+	before.ecam, before.local_apic, before.pm_timer, before.cpus = got.ecam, got.local_apic, got.pm_timer, got.cpus
+	testing.expectf(t, before == boot^, "%s: another handoff field changed", what, loc=loc)
 }
 
 @(test)
@@ -175,10 +198,79 @@ acpi_rejects_malformed_processor_entries :: proc(t: ^testing.T) {
 		put(b, APIC+4, c.table_length, 4)
 		seal_all(b)
 		got := discover(&f)
-		testing.expectf(t, got.local_apic == 0, "case %v: %v", i, got)
+		// The first processor is valid and enabled. It must not be counted.
+		testing.expectf(t, got.local_apic == 0 && got.cpus == 0, "case %v: %v", i, got)
 		testing.expectf(t, got.ecam == VALID.ecam && got.pm_timer == VALID.pm_timer, "case %v: %v", i, got)
-		// The count of earlier entries is unspecified here.
 	}
+}
+
+@(test)
+acpi_retry_forgets_the_previous_map :: proc(t: ^testing.T) {
+	Change :: enum { Descriptor_Gone, Descriptor_Reused, Root_Checksum, List_Checksum, Unknown_Table, No_Tables, Null_Tables }
+	f: Firmware
+	for change in Change {
+		b := make_firmware(&f)
+		system := System_Table{count=len(f.config), tables=&f.config[0]}
+		boot := make_record(&f)
+		attempt(t, &system, &boot, VALID, "first attempt")
+		switch change {
+		case .Descriptor_Gone: boot.map_size = boot.stride // Only the unrelated first descriptor is left.
+		case .Descriptor_Reused: f.descriptors[6] = 7
+		case .Root_Checksum: b[RSDP+32] += 1
+		case .List_Checksum: b[XSDT+9] += 1
+		case .Unknown_Table: f.config[1].id.a += 1
+		case .No_Tables: system.count = 0
+		case .Null_Tables: system.tables = nil // Returns before looking for a table.
+		}
+		attempt(t, &system, &boot, {}, fmt.tprint(change))
+	}
+}
+
+@(test)
+acpi_retry_replaces_each_table_alone :: proc(t: ^testing.T) {
+	// Every table moves on to a new value, so a kept one cannot pass for a fresh one.
+	NEXT :: Found{0x56_7890_0000, 0xfee02000, 0x708, 3}
+	no_ecam, no_timer, no_apic := NEXT, NEXT, NEXT
+	no_ecam.ecam, no_timer.pm_timer = 0, 0
+	no_apic.local_apic, no_apic.cpus = 0, 0
+	Case :: struct { name: string, table: int, want: Found }
+	f: Firmware
+	for c in ([?]Case{{"MCFG", MCFG, no_ecam}, {"FACP", FACP, no_timer}, {"APIC", APIC, no_apic}}) {
+		b := make_firmware(&f)
+		system := System_Table{count=len(f.config), tables=&f.config[0]}
+		boot := make_record(&f)
+		attempt(t, &system, &boot, VALID, c.name)
+		put(b, MCFG+44, NEXT.ecam, 8)
+		put(b, FACP+76, u64(NEXT.pm_timer), 4)
+		put(b, APIC+36, NEXT.local_apic, 4)
+		b[APIC+56] = 1 // Enable the second processor.
+		seal_all(b)
+		b[c.table+9] += 1
+		attempt(t, &system, &boot, c.want, c.name)
+		b[c.table+9] -= 1
+		attempt(t, &system, &boot, NEXT, c.name)
+	}
+}
+
+@(test)
+acpi_retry_discards_a_partial_processor_count :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, 5*time.Second)
+	f: Firmware
+	b := make_firmware(&f)
+	system := System_Table{count=len(f.config), tables=&f.config[0]}
+	boot := make_record(&f)
+	no_apic := VALID
+	no_apic.local_apic, no_apic.cpus = 0, 0
+	for _ in 0..<2 {
+		attempt(t, &system, &boot, VALID, "valid")
+		attempt(t, &system, &boot, VALID, "valid again") // The count must not grow.
+		b[LAST_CPU+1] = 0
+		seal(b, APIC)
+		attempt(t, &system, &boot, no_apic, "malformed")
+		b[LAST_CPU+1] = 8
+		seal(b, APIC)
+	}
+	attempt(t, &system, &boot, VALID, "recovered")
 }
 
 @(test)
