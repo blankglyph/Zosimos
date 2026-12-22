@@ -211,6 +211,7 @@ The legacy Bochs path can expose intermediate tiles. The paired grid uses [prote
 | [HW-14](../design/hardware-profiles.md#display-server-and-compositor) Compositor | One system compositor per graphical session with replaceable desktop shells. Zosimos supplies essential desktop services, including window and display capture with consent, indicators and revocation, through common interfaces. Explicit focus by default. Keyboard input through a dedicated input service. |
 | [HW-15](../design/hardware-profiles.md#hardware-acceleration) Acceleration | Start general-purpose GPU compute with Vulkan. Qualify media engines separately. Measure responsiveness during background computation and require a demonstrated end-to-end benefit for each optimization. |
 | [ADR 036](../design/decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions) Redraw | Compare against the last presented state and repaint only changed regions, through the view, the compositor and the display. Publish a complete first frame on every new surface. |
+| [ADR 127](../design/decisions.md#127--reconcile-presentation-after-window-closure) Late presentation | Account for what appeared even if a window closed. Keep it inactive, block clicks through stale pixels and redraw survivors. Rebuild the affected output if its state cannot be established. |
 
 ## 11.8 Images that exercise graphics
 
