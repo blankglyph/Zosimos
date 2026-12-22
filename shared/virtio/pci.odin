@@ -50,20 +50,38 @@ registers :: proc "contextless" (device: ^abi.Device_Info, id: u32) -> (Register
 	return r, at == 0 && r.common != 0 && r.notify != 0
 }
 
+// Only local device status, never a bus or platform reset. Do not touch
+// a previously live queue until both the device and the grant check out.
+reset_device :: proc "contextless" (common: uintptr, ticks: int, recovering: bool) -> bool {
+	if recovering && rt.invoke(abi.PCI_CHECK_LOCAL_RESET) != 0 { return false }
+	start := rt.monotonic_ns()
+	if start < 0 { return false }
+	put(common+20, u8(0))
+	for i in 0..=ticks {
+		ack := get(common+20, u8) == 0
+		when #config(RESET_ACK_STALL, false) {
+			if recovering { ack = false }
+		}
+		now := rt.monotonic_ns()
+		if now < start || now-start >= ticks*10_000_000 { return false }
+		if ack {
+			if recovering && rt.invoke(abi.PCI_CHECK_LOCAL_RESET) != 0 { return false }
+			barrier()
+			return true
+		}
+		if i == ticks || rt.invoke(abi.SYS_SLEEP_TICK) != 0 { return false }
+	}
+	return false
+}
+
 // Modern PCI queue zero on the diagnostic GPU and keyboard. Drivers
 // populate their descriptors before enabling the device with DRIVER_OK.
 prepare :: proc "contextless" (dev: ^abi.Device_Info, r: Registers, count: u16, irq: bool, rebuild := false) -> uintptr {
 	c := r.common
-	put(c+20, u8(0))
-	for _ in 0..<100 {
-		if get(c+20, u8) == 0 { break }
-		rt.invoke(abi.SYS_SLEEP_TICK)
-	}
-	if get(c+20, u8) != 0 { return 0 }
+	if !reset_device(c, 100, rebuild) { return 0 }
 	// Only reset completion permits reinitializing a previously live ring.
 	// The kernel zeroes these pages on the first launch.
 	if rebuild {
-		barrier()
 		(cast(^[3*abi.PAGE]u8)uintptr(abi.DEVICE_DMA))^ = {}
 	}
 	put(c+20, u8(1))

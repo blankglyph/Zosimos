@@ -82,6 +82,10 @@ The kernel ignores late vectors for disabled routes or detached drivers. The dri
 
 When a driver exits or faults, or init aborts its launch after attachment, the kernel detaches that driver. Interrupt setup and teardown recheck the same boot record used for the grant. On a match the kernel disables the interrupt, memory decoding and bus mastering during teardown. On a detected mismatch it skips writes to the changed function. Either way it clears the direct driver assignment. Init retains the boot claim. A matching record cannot prove continuity after an unnoticed replacement. Hotplug is unsupported. The register mapping disappears with the address space. **DMA frames, the info page and the exchange page are quarantined until reboot**, because the device might still complete a transfer into them. For the same reason a DMA role cannot be attached again during this boot. The [Bochs display](#103-the-boot-display-grant) uses a pixel-only mapping and can be reassigned after teardown.
 
+### Local recovery before exit
+
+The [block driver](../../user/block/main.odin) may attempt two Virtio resets and only replays reads. The [paired GPU driver](../../user/display/scanout_pair.odin) may recover once and rebuild the image. Before resetting and again after acknowledgement, both ask the kernel to check the original grant. The [reset wait](../../shared/virtio/pci.odin) is bounded by elapsed time and poll count. The limits are two seconds for Virtio block and one second for the display. Failure leaves the old queue unavailable for reuse. Neither path can request a [shared PCI reset](../design/topics/b-hardware/10-device-discovery-and-drivers.md#reset-authority).
+
 ## 10.7 Serial console
 
 The [console](../../user/console/main.odin) drives the 16550 UART at `0x3f8`. It is essential on serial boots.

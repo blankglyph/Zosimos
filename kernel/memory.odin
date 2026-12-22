@@ -24,8 +24,10 @@ Space :: struct {
 	root, directory, user_pd, leaves: u64,
 	reservation: ^Reservation,
 }
+// UEFI defines Type as 32 bits. Padding before physical may hold anything.
 Descriptor :: struct {
-	kind, physical, virtual, pages, attributes: u64,
+	kind: u32,
+	physical, virtual, pages, attributes: u64,
 }
 
 free_list: [abi.RAM_LIMIT / abi.PAGE]u32

@@ -60,6 +60,29 @@ def check_device_loss(programs, devices, accel, *, paced=False):
         vm.quiet()
 
 
+def check_reset_stall(programs, devices, accel):
+    from test_display import boot, configure_q35, monitor, verify_accel
+    from test_grid import Grid
+
+    name = "gpu-reset-stall"
+    image = BUILD / f"{name}.img"
+    build(image, programs, display="gpu-reset-stall")
+    configure_q35(cpus=1, accel=accel)
+    with monitor() as (flags, execute), boot(name, image, devices + flags) as vm:
+        grid = Grid(execute, name)
+        verify_accel(execute, accel)
+        vm.expect("trusted virtio GPU attached")
+        grid.verify("ready")
+        # Drop the first switch, then hide the reset acknowledgement.
+        # The driver must time out and detach on this very first edit.
+        started = time.monotonic()
+        grid.key("a")
+        vm.expect("trusted virtio GPU detached\r\n", timeout=6)
+        if time.monotonic() - started < 1.35:
+            raise AssertionError("driver exited before the switch and reset waits")
+        vm.quiet()
+
+
 def check_output_delay(programs, devices, *, paced=False):
     from cadence import read_markers
     from test_display import boot, capture, monitor
@@ -148,6 +171,8 @@ def check(programs, accel, *, paced=False):
 
     devices = ["-device", GPU, *grid.DEVICES[2:]]
     check_device_loss(programs, devices, accel, paced=paced)
+    if not paced:
+        check_reset_stall(programs, devices, accel)
     configure_q35(serial="none", cpus=1, accel=accel)
     check_output_delay(programs, devices, paced=paced)
     if paced:

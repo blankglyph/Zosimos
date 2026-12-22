@@ -242,8 +242,9 @@ build/gpu-init.elf build/gpu-display.elf: build/gpu-%.elf: $(USER_OBJECTS) arch/
 	$(LINK_USER)
 
 build/gpu-fault-display.elf: private GPU_TEST_FLAGS := -define:GPU_RECOVERY_TEST=true
+build/gpu-reset-stall.elf: private GPU_TEST_FLAGS := -define:GPU_RECOVERY_TEST=true -define:RESET_ACK_STALL=true
 build/gpu-delay-display.elf: private GPU_TEST_FLAGS := -define:GPU_DELAY_TEST=true
-build/gpu-fault-display.elf build/gpu-delay-display.elf: $(wildcard user/display/*.odin) $(TERMINAL) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+build/gpu-fault-display.elf build/gpu-reset-stall.elf build/gpu-delay-display.elf: $(wildcard user/display/*.odin) $(TERMINAL) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
 	$(ODIN) build user/display $(ELF) -define:GPU_GRID=true $(GPU_TEST_FLAGS) -out:$(@:.elf=.o)
 	$(LINK_USER)
 
@@ -262,7 +263,7 @@ build/gpu-view.elf build/gpu-stalled-view.elf build/cadence-view.elf: $(READER) 
 build/virtio-grid.img: build/zosimos.img build/gpu-kernel.elf build/gpu-init.elf build/gpu-display.elf build/gpu-grid.elf build/gpu-view.elf tools/virtio_grid.py
 	python3 tools/virtio_grid.py $(PROGRAMS)
 
-test-virtio-grid: build/gpu-delay-display.elf build/cadence-grid.elf build/cadence-kernel.elf
+test-virtio-grid: build/gpu-reset-stall.elf build/gpu-delay-display.elf build/cadence-grid.elf build/cadence-kernel.elf
 test-virtio-grid: build/virtio-grid.img build/gpu-service-grid.elf build/recovery-shell.elf build/gpu-fault-display.elf build/gpu-limit-grid.elf build/gpu-focus-grid.elf build/gpu-stalled-view.elf
 	$(ODIN) test kernel -collection:os=shared -define:GPU_GRID=true -define:ODIN_TEST_THREADS=1 -out:build/bulk-kernel-tests
 	python3 tools/virtio_grid.py --test $(ACCEL_OPTION) $(PROGRAMS)

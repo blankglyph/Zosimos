@@ -125,6 +125,8 @@ See [passing capabilities](06-capabilities-and-ipc.md#66-passing-capabilities) f
 
 ### Private build extensions
 
+[`PCI_CHECK_LOCAL_RESET`](../../shared/abi/pci.odin) is the version 1 private driver check at `0x504301`. All four operands must be zero. It returns 0 for a current eligible direct grant, DENIED for an ineligible caller, NOT_FOUND on a changed path or lifetime and INVALID for nonzero operands. It executes no reset and accepts no target. See [local recovery](10-devices-and-drivers.md#local-recovery-before-exit).
+
 The [paired grid](../../shared/abi/bulk.odin) also uses BUFFER_INIT, BUFFER_SELF, BUFFER_READ and BUFFER_SUBMIT for [protected CPU images](04-memory.md#protected-cpu-objects). For BUFFER_INIT, init supplies the child, page count and zero to obtain a ticket. It repeats the call with that ticket while the result is WOULD_BLOCK. Zero completes the mapping. ABORT cancels child construction. CALL_BUFFER is a flag in the fourth argument of CALL. Only authorized roles can offer or borrow these images. Object probes and presentation traces have separate build flags. The [dispatcher](../../kernel/syscall.odin) returns INVALID for unknown numbers.
 
 ## 7.4 Records shared with the kernel

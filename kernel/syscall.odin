@@ -233,6 +233,9 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 	case abi.SYS_ATTACH:
 		if task != &tasks[0] || cap.kind != .Control || cap.target.state != .Building { return abi.DENIED }
 		return attach(task, cap.target, b, c, abi.PCI_Lifetime(d))
+	case abi.PCI_CHECK_LOCAL_RESET:
+		if a != 0 || b != 0 || c != 0 || d != 0 { return abi.INVALID }
+		return pci_check_local_reset(&pci_inventory, &pci_claim, &devices, task, pci_read)
 	case abi.SYS_CONTROL_ENDPOINT:
 		if cap.kind != .Control || c > 1 { return abi.DENIED }
 		slot := empty_slot(task)

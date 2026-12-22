@@ -106,7 +106,7 @@ user_main :: proc "c" () -> ! {
 		if !success {
 			if transport != 1 || resets >= 2 { rt.exit(2) }
 			resets += 1
-			if virtio_start() != capacity { rt.exit(2) }
+			if virtio_start(recovering=true) != capacity { rt.exit(2) }
 			// A failed write may have landed. Only reads can be retried here.
 			if op == .Read { success = xfer(op, r.index) }
 		}

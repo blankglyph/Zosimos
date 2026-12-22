@@ -67,3 +67,22 @@ pci_drop_driver :: proc "contextless" (claim: ^PCI_Claim, task: ^Task) {
 		member.quarantined = slot != abi.BOOT_DISPLAY_SLOT
 	}
 }
+
+// Only the trusted, single-function Virtio block and paired GPU fixtures
+// have in-service protocol recovery. No caller-supplied target or scope.
+// This rechecks a grant. It cannot police a driver's existing MMIO writes.
+pci_check_local_reset :: proc "contextless" (inv: ^PCI_Inventory, claim: ^PCI_Claim, grants: ^[len(DEVICE_SLOTS)]Device, task: ^Task, read: PCI_Read) -> int {
+	if task == nil || claim.owner == nil || task == claim.owner { return abi.DENIED }
+	for &dev, i in grants^ {
+		member := &claim.slots[DEVICE_SLOTS[i]]
+		if member.driver != task { continue }
+		f := member.function
+		if dev.member != member || member.quarantined || f == nil { return abi.DENIED }
+		block := DEVICE_SLOTS[i] >= 5 && DEVICE_SLOTS[i] <= 7 && f.header.id == 0x10421af4
+		gpu := abi.GPU_GRID && i == GPU_INDEX && f.header.id == 0x10501af4
+		if !block && !gpu { return abi.DENIED }
+		if !pci_current(inv, f, dev.lifetime, read) { return abi.NOT_FOUND }
+		return 0
+	}
+	return abi.DENIED
+}

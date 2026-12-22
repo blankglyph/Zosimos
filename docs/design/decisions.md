@@ -1959,7 +1959,7 @@ Let the user split a chosen pane for a new launch or move an existing window int
 
 **Rule.** The [kernel](#131--keep-pci-ownership-checks-in-the-kernel) enforces one claim per independently isolatable hardware group. Tie the claim to one supervised owner lifetime. Establish the entire group, including unclaimed peers, before authorizing direct access. The owner may operate several functions through distinct user-space drivers. Approve the participating builds together for the trust required by the whole group. Keep a single driver where the hardware needs coordinated operation or splitting offers no useful independence.
 
-**Authority.** Derive separate grants for each function and driver lifetime. Restrict register mappings, interrupt notifications and buffers to what each driver needs. A driver cannot admit a peer or reset shared hardware merely because it holds one grant. An untrusted component may use checked operations offered by a trusted driver. Otherwise leave it offline. Contain unused functions and withhold the group if their safety is uncertain. Apply [HW-05](hardware-profiles.md#processor-and-platform-requirements) to the entire group. CPU address spaces alone cannot isolate devices that can reach each other.
+**Authority.** Derive separate grants for each function and driver lifetime. Restrict register mappings, interrupt notifications and buffers to what each driver needs. A driver cannot admit a peer or [reset shared hardware](#138--coordinate-resets-across-affected-owners) merely because it holds one grant. An untrusted component may use checked operations offered by a trusted driver. Otherwise leave it offline. Contain unused functions and withhold the group if their safety is uncertain. Apply [HW-05](hardware-profiles.md#processor-and-platform-requirements) to the entire group. CPU address spaces alone cannot isolate devices that can reach each other.
 
 **Failure.** Check owner, membership and [function lifetimes](#133--identify-live-pci-functions-by-lifetime) when rights change. On owner loss or uncertain membership, stop new grants and contain affected access before rebuilding. A driver exit alone transfers no authority. Account separately for pending DMA, interrupt delivery, affected clients and every device a reset may disturb, even across group boundaries. Continue unaffected work only where safety is established. Keep resources quarantined through uncertain retirement.
 
@@ -1999,7 +1999,7 @@ Let the user split a chosen pane for a new launch or move an existing window int
 
 **Why.** Purpose alone cannot express exact capture requirements. Requiring every application to try configurations in turn duplicates fallback logic and makes device behavior vary by application. A short list handles linked settings without a general constraint solver. It adds work to validation and error reporting. Reconsider one configuration per request with library-managed retries if applications rarely need alternatives.
 
-**Scope.** Tentative and unimplemented. Audio remains outside v0.2.0. The API syntax, configuration limits, cancellation protocol and [routing of active streams](topics/f-user-facing/29-audio.md#what-a-design-must-decide) remain open.
+**Scope.** Tentative and unimplemented. Audio remains outside v0.2.0. The API syntax, configuration limits and cancellation protocol remain open. See the tentative [routing policy](#139--preserve-user-choices-when-audio-devices-change).
 
 ## 138 · Coordinate resets across affected owners
 
@@ -2013,4 +2013,36 @@ Let the user split a chosen pane for a new launch or move an existing window int
 
 **Why.** A network device and an SSD may share a reset boundary. Waiting for the storage service to reach a safe point can restore connectivity without a reboot. The cost is maintaining consistent holds across several lifetimes through partial failure. Restrict recovery to fixed boundaries wherever effects or coordination cannot be verified.
 
-**Scope.** The trusted fixtures support bounded in-process recovery for [Virtio block](../../user/block/main.odin) and the [paired display](../../user/display/scanout_pair.odin). No driver can request a shared PCI reset. Physical reset discovery, independent containment and live cross-owner execution remain open.
+**Scope.** The trusted fixtures support bounded in-process recovery for [Virtio block](../../user/block/main.odin) and the [paired display](../../user/display/scanout_pair.odin). The [kernel](../../kernel/pci_claim.odin) rechecks the direct grant before local recovery and after acknowledgement. [User-space preparation](../../shared/drivers/reset.odin) tracks a bounded attempt against a supplied impact set. It has no connection to a physical reset mechanism. No driver can request a shared PCI reset. Physical reset discovery, independent containment and live cross-owner execution remain open.
+
+## 139 · Preserve user choices when audio devices change
+
+**Tentative direction.** Keep the desired route separate from the active route. Show both and explain any suspension. Let users change application routes within current permissions and [stream requirements](#137--negotiate-audio-streams-through-one-native-interface). Connecting a device alone leaves existing choices in place.
+
+| Mode | Proposed behavior |
+|---|---|
+| Follow default | Ordinary streams follow deliberate changes to the relevant default. |
+| Prefer device | Use the preferred device when available. Allow only permitted fallbacks. Restore the preference when eligible unless a newer choice supersedes it. |
+| Fixed device | Suspend the affected stream on loss. Keep the application session available and report any gap. Never silently substitute another device. |
+
+**Loss and return.** On unexpected loss, suspend private playback before it could reach exposed speakers unless the user previously approved that fallback. Stop affected capture and report the interruption. Switching microphones requires authority for the new source. Preserve per-application preferences across sessions. Recheck device identity, permissions, stream requirements and the [sharing policy](#136--share-audio-devices-while-protecting-active-streams) before restoring a route. A [saved preference](hardware-profiles.md#moving-an-installation) grants no access and cannot prove continuity.
+
+**Why.** A deliberate switch to speakers should move ordinary playback. A headset battery failure gives no reason to broadcast a call. Always following the default risks unwanted disclosure or a recording from the wrong microphone. Fixing every stream to a device makes people move applications one at a time.
+
+**Trade-off.** Restoring preferences adds conflicts between earlier and newer choices. Reconsider keeping just default and fixed routes if users cannot reliably predict where playback will resume.
+
+**Scope.** Tentative and unimplemented. Audio remains outside v0.2.0. Detailed precedence, device recognition and safe switching during hardware loss remain open. See the tentative [capture policy](#140--limit-audio-capture-to-authorized-sources-and-lifetimes).
+
+## 140 · Limit audio capture to authorized sources and lifetimes
+
+**Tentative direction.** Give an application access only to the microphone, physical channels, application outputs or combination the user authorizes. Require distinct, explicit approval for the entire eligible system mix. Playback confers no capture rights. Preserve the authorized source set through [routing changes](#139--preserve-user-choices-when-audio-devices-change) and processing. Withhold a feed if the system cannot separate authorized audio from other sources.
+
+**Lifetime.** Default to temporary access for one operation or a user-controlled session. Also allow access for one application instance or an explicit remembered choice. The application cannot extend a grant just by holding a stream open. Treat remembered approval as a policy for issuing fresh grants after checking the current application identity, source and permissions. A device preference alone conveys no authority.
+
+**User control.** A trusted system indicator shows who is actively capturing which sources, separately from who holds permission. Applications cannot hide it. Provide a remappable system microphone mute that blocks live microphone delivery without ending permissions. Let the user stop a selected capture session or revoke the relevant access and its remembered approval. Keep controls available independently of application focus and progress.
+
+**Withdrawal.** Apply [scoped revocation](#055--let-providers-group-scoped-grants-for-revocation) to derived access, pending requests and [buffer access](#085--release-each-buffer-after-its-last-use). Confirm withdrawal only when no further samples can become accessible through that grant. Report an unconfirmed cutoff if a provider stalls and containment is unproven. Preserve independent sessions. Withdrawal cannot recall samples already obtained.
+
+**Why.** A recorder authorized for a game should never acquire a private call when both play through the same headphones. Temporary sessions let a musician record several takes without repeated prompts or lasting access. Tracking authority through effects and shared buffers adds complexity. Restrict capture to isolated source outputs wherever the system cannot verify the boundary.
+
+**Scope.** Tentative and unimplemented. The filesystem exercises scoped withdrawal. Audio capture, trusted indicators, session boundaries, application update policy and enforcement during stalls and restarts remain [open](topics/f-user-facing/29-audio.md#what-a-design-must-decide). Audio remains outside v0.2.0.

@@ -121,3 +121,54 @@ pci_claim_drops_late_vectors_without_disturbing_peers :: proc(t: ^testing.T) {
 	device_signal(&key)
 	testing.expect(t, !key.pending && fixture.reads == before)
 }
+
+@(test)
+pci_local_recovery_checks_driver_and_live_scope :: proc(t: ^testing.T) {
+	fixture_root()
+	fixture_add(ROOT+0x2800, {id=0x10421af4, class_revision=0x01000000})
+	fixture_add(ROOT+0x3000, {id=0x00101b36, class_revision=0x01080000})
+	fixture_add(ROOT+0x4000, {id=0x10501af4, class_revision=0x03800000})
+	fixture_add(ROOT+0x4800, {id=abi.VIRTIO_INPUT, class_revision=0x09000000})
+	inv: PCI_Inventory
+	claim: PCI_Claim
+	owner, peer: Task
+	workers: [len(DEVICE_SLOTS)]Task
+	grants: [len(DEVICE_SLOTS)]Device
+	testing.expect(t, fixture_scan(t, &inv) == .Ready && pci_claim_boot(&claim, &inv, &owner))
+	for &d, i in grants {
+		m := &claim.slots[DEVICE_SLOTS[i]]
+		if m.function == nil { continue }
+		m.driver = &workers[i]
+		d = {member=m, lifetime=m.function.lifetime}
+	}
+	before := fixture.reads
+	for caller in ([]^Task{nil, &owner, &peer, &workers[1], &workers[3]}) {
+		testing.expect(t, pci_check_local_reset(&inv, &claim, &grants, caller, fixture_read) == abi.DENIED)
+	}
+	testing.expect(t, fixture.reads == before)
+	testing.expect(t, pci_check_local_reset(&inv, &claim, &grants, &workers[0], fixture_read) == 0)
+	gpu := pci_check_local_reset(&inv, &claim, &grants, &workers[GPU_INDEX], fixture_read)
+	testing.expect(t, gpu == (0 if abi.GPU_GRID else abi.DENIED))
+	pci_drop_driver(&claim, &workers[0])
+	testing.expect(t, pci_check_local_reset(&inv, &claim, &grants, &workers[0], fixture_read) == abi.DENIED)
+}
+
+@(test)
+pci_local_recovery_loses_permission_during_reset :: proc(t: ^testing.T) {
+	fixture_root()
+	fixture_add(ROOT+0x2800, {id=0x10421af4, class_revision=0x01000000})
+	inv: PCI_Inventory
+	claim: PCI_Claim
+	owner, driver: Task
+	grants: [len(DEVICE_SLOTS)]Device
+	testing.expect(t, fixture_scan(t, &inv) == .Ready && pci_claim_boot(&claim, &inv, &owner))
+	member := &claim.slots[5]
+	member.driver = &driver
+	grants[0] = {member=member, lifetime=member.function.lifetime}
+	testing.expect(t, pci_check_local_reset(&inv, &claim, &grants, &driver, fixture_read) == 0)
+	fixture.rows[1].header.bars[4] += 0x4000
+	testing.expect(t, pci_check_local_reset(&inv, &claim, &grants, &driver, fixture_read) == abi.NOT_FOUND)
+	fixture.rows[1].header.bars[4] -= 0x4000
+	testing.expect(t, pci_check_local_reset(&inv, &claim, &grants, &driver, fixture_read) == abi.NOT_FOUND)
+	testing.expect(t, member.function.retired)
+}

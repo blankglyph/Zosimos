@@ -37,7 +37,7 @@ Run the suites one after another from the repository root. They share `build/` a
 | `make measure-cadence` | [Guest and window measurements](#measuring-presentation) with GTK and SDL | X11 desktop, Q35, one CPU |
 | `make measure-host` | [Correlate QEMU commands, GTK redraws, Cairo paints and X11 samples](#tracing-host-delivery) | Linux X11, GTK 3, Q35, one CPU |
 | `make measure-host-gl` | [Compare GTK and SDL with host OpenGL](#comparing-host-opengl) | Linux X11, GTK 3, SDL2, host GL, Q35, one CPU |
-| `make test-virtio-grid` | [Kernel loan tests](../../kernel/bulk_test.odin) including task slot reuse during a live read and **9** [paired grid scenarios](../../tools/virtio_grid.py) with delayed staging and commit, device timeouts, reset, detach, desktop retry, focus, concurrent scrolling and typing, renderer stalls, editing and session recovery | QEMU Q35, one CPU |
+| `make test-virtio-grid` | [Kernel loan tests](../../kernel/bulk_test.odin) including task slot reuse during a live read and **10** [paired grid scenarios](../../tools/virtio_grid.py) with delayed staging and commit, device timeouts, reset, withheld reset acknowledgement, detach, desktop retry, focus, concurrent scrolling and typing, renderer stalls, editing and session recovery | QEMU Q35, one CPU |
 | `make test-terminal-session` | Detachable session and view | QEMU Q35 |
 | `make test-grid` | **73** graphical scenarios without a serial port, driven by QMP key events | QEMU Q35 |
 | `make test-lifecycle` | **24** [guest scenarios](../../tools/test_lifecycle.py) covering stalled peers, partial allocation, service and input recovery, exhausted resources and installed application faults | QEMU Q35 |
@@ -54,13 +54,13 @@ The [release checks](18-roadmap-and-limits.md#185-acceptance-test) require `make
 
 ## 16.2 Host tests
 
-Host tests live next to the code in `*_test.odin` files and are marked `@(test)`. They exercise the same contextless procedures the guest runs.
+Host tests live next to the code in `*_test.odin` files and are marked `@(test)`. They exercise contextless procedures used by the guest and isolated models such as shared reset preparation.
 
 | Package | Tests | Covers |
 |---|---:|---|
-| `kernel` | 78 | [PCI claims, independent grants and late interrupts](../../kernel/pci_claim_test.odin), [PCI topology, limits, boot observations and stale lifetimes](../../kernel/pci_test.odin), [Concurrent requests, pool limits and wait cycles](../../kernel/concurrent_request_test.odin), [Memory object rights and costs](../../kernel/memory_object_test.odin), watched controls, local offer authentication, waitable requests and protected replies, Task rights, interrupted IPC, handoff limits, private page limits and overlap, role admission, wait snapshots, deadlines, one-shot alarms, CPU accounting, IPC delivery, ticket lifetime and circular waits, capability transfer and cleanup, lifetime and revocation, readiness, completion records, boot display page bounds, Virtio-GPU range packing |
+| `kernel` | 82 | [PCI claims, independent grants, local reset checks and late interrupts](../../kernel/pci_claim_test.odin), [PCI topology, limits, boot observations and stale lifetimes](../../kernel/pci_test.odin), [Concurrent requests, pool limits and wait cycles](../../kernel/concurrent_request_test.odin), [Memory object rights and costs](../../kernel/memory_object_test.odin), watched controls, local offer authentication, waitable requests and protected replies, Task rights, interrupted IPC, handoff limits, private page limits and overlap, role admission, wait snapshots, deadlines, one-shot alarms, CPU accounting, IPC delivery, ticket lifetime and circular waits, capability transfer and cleanup, lifetime and revocation, readiness, completion records, boot display page bounds, Virtio-GPU range packing |
 | `loader` | 3 | GOP mode validation: padding, colour orders, addresses above 4 GiB, invalid modes |
-| `shared/drivers` | 6 | [Driver matching](../../shared/drivers/match_test.odin), permissions, ordering, revision ranges, capacity, malformed candidates and grant checks |
+| `shared/drivers` | 13 | [Shared reset preparation and cleanup](../../shared/drivers/reset_test.odin), [driver matching](../../shared/drivers/match_test.odin), permissions, ordering, revision ranges, capacity, malformed candidates and grant checks |
 | `shared/image` | 3 | ELF load-region rules, tar names and lengths |
 | `shared/catalog` | 3 | Index validation, exact lookup and action matching |
 | `shared/application` | 4 | Whole-package hashing, split headers, invalid load plans and read-only revision checks |

@@ -175,6 +175,19 @@ Some drivers can recover without exiting:
 | Keyboard | None | Not restarted |
 | Serial Bochs display | None | Replaced up to three times. It uses no DMA. |
 
+### Reset authority
+
+Suppose the only way to restart a network adapter is to reset a bus that also carries an SSD. A game may lose its connection. Interrupting an outstanding save could also leave the user unsure which version of a file reached the disk. [ADR 138](../../decisions.md#138--coordinate-resets-across-affected-owners) lets a supervisor coordinate recovery only when it can protect both operations.
+
+1. Prefer a verified local operation. For a wider reset, the kernel establishes which functions the method can affect. Each owner accounts for its dependent clients.
+2. Prepare those owners against one attempt and deadline. Hold back conflicting work. Require healthy owners to reach a safe point and independent confirmation that failed participants are contained. Preserve uncertain writes for reconciliation.
+3. Recheck the complete set, authority, holds and operation lifetimes at execution. A changed dependency, veto or timeout before execution cancels the attempt. Unwind every preparation, even if its reply arrived late.
+4. After issuing the reset, a lost completion means the outcome is uncertain. Keep affected access contained. Verify retirement before resuming. A retry with a wider scope needs separate approval. Emergency containment remains possible independently.
+
+**Diagnostic limits.** The [Virtio drivers](../../../../shared/virtio/pci.odin) check their local grant before in-service reset and again after acknowledgement. These trusted drivers still have writable registers. A check cannot prevent arbitrary writes through an existing mapping. Keep controls with wider effects behind an enforceable boundary on protected hardware.
+
+The [user-space review](../../../../shared/drivers/reset.odin) handles one attempt against up to 16 supplied function records, including cancellation, lost completion and cleanup. Each record identifies a function lifetime, owner and grant. The [host cases](../../../../shared/drivers/reset_test.odin) supply synthetic evidence. There is no live impact discovery, cross-owner admission barrier or bus-reset operation.
+
 ### Controllers with many devices
 
 A USB controller is one PCI function with one owner, yet it can carry a keyboard, a camera and a drive at once. Its driver therefore becomes a provider of further devices. Each needs its own narrow grant, and a reset of the controller interrupts all of them. The same pattern applies to a storage controller with several drives. Nothing of this kind runs yet: each block driver serves one volume on its own controller.
@@ -187,7 +200,7 @@ The authority boundary is settled. These questions remain open.
 - **Declaration format.** Which additional fields do real drivers need, and how are declarations authenticated and bound to installed builds?
 - **Resources.** Does the kernel accept only addresses assigned by firmware, or can it assign them, including the address windows of bridges?
 - **Boot order.** Which drivers must be available before the first volume can be read, and where are they loaded from?
-- **Shared resets.** When may a recovery operation disturb other functions, groups or downstream clients, and who coordinates it?
+- **Reset mechanisms.** Which platform evidence can establish the effect of each reset method and which registers need mediated access?
 - **Restart.** What proves that a device is safe to hand to a new driver without a reboot? What do its clients see meanwhile?
 - **Removal.** How do planned ejection and surprise removal differ for the driver, its clients and the user?
 - **New USB devices.** Does a newly connected keyboard or drive need approval? What about a device that claims to be both?
@@ -203,6 +216,7 @@ The authority boundary is settled. These questions remain open.
 | [ADR 132](../../decisions.md#132--select-drivers-from-approved-declarations) | Filter approved builds by compatibility, resolve preferences and defaults in user space and verify activation before publication. |
 | [ADR 133](../../decisions.md#133--identify-live-pci-functions-by-lifetime) | Use a fresh name per observed function lifetime and verify authority independently. |
 | [ADR 134](../../decisions.md#134--keep-one-security-owner-per-isolation-group) | Permit several jointly trusted direct drivers under one kernel-enforced group claim. |
+| [ADR 138](../../decisions.md#138--coordinate-resets-across-affected-owners) | Use the narrowest safe reset. Coordinate shared effects across owners and require verified retirement. |
 | [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Support modern virtio-blk, AHCI for SATA drives and NVMe. Distinguish transport from media. |
 | [HW-01](../../hardware-profiles.md#accepted-choices) | Define hardware by discoverable capabilities. |
 | [HW-04](../../hardware-profiles.md#processor-and-platform-requirements) | Use PCIe ECAM, with MSI-X preferred or MSI for interrupt-driven PCI devices. |
@@ -228,5 +242,5 @@ The authority boundary is settled. These questions remain open.
 ## Where to look
 
 - **Source.** [`kernel/pci_claim.odin`](../../../../kernel/pci_claim.odin), [`kernel/pci.odin`](../../../../kernel/pci.odin), [`kernel/device.odin`](../../../../kernel/device.odin), [`kernel/virtio_gpu.odin`](../../../../kernel/virtio_gpu.odin), [`shared/virtio/`](../../../../shared/virtio/), drivers under [`user/`](../../../../user/).
-- **Tests.** [`kernel/pci_claim_test.odin`](../../../../kernel/pci_claim_test.odin), [`shared/drivers/match_test.odin`](../../../../shared/drivers/match_test.odin), [`kernel/pci_test.odin`](../../../../kernel/pci_test.odin), [`tools/test_pci.py`](../../../../tools/test_pci.py), [`tools/test_storage.py`](../../../../tools/test_storage.py), [`tools/test_pointer.py`](../../../../tools/test_pointer.py), [`kernel/boot_test.odin`](../../../../kernel/boot_test.odin).
+- **Tests.** [`shared/drivers/reset_test.odin`](../../../../shared/drivers/reset_test.odin), [`kernel/pci_claim_test.odin`](../../../../kernel/pci_claim_test.odin), [`shared/drivers/match_test.odin`](../../../../shared/drivers/match_test.odin), [`kernel/pci_test.odin`](../../../../kernel/pci_test.odin), [`tools/test_pci.py`](../../../../tools/test_pci.py), [`tools/test_storage.py`](../../../../tools/test_storage.py), [`tools/test_pointer.py`](../../../../tools/test_pointer.py), [`kernel/boot_test.odin`](../../../../kernel/boot_test.odin).
 - **Manual.** [Devices and drivers](../../../manual/10-devices-and-drivers.md), [What is not supervised yet](../../../manual/09-init-and-supervision.md#912-what-is-not-supervised-yet).

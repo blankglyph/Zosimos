@@ -131,7 +131,7 @@ flowchart TB
 | 8 | [Synchronization and concurrency](a-kernel-core/08-synchronization-and-concurrency.md) | Partial | Single CPU masks interrupts. Multicore locking rules accepted, not built. |
 | 9 | [Time](a-kernel-core/09-time.md) | Partial | Monotonic clock and absolute deadlines. No wall-clock time. |
 | | **[B · Hardware](b-hardware/README.md)** | | |
-| 10 | [Device discovery and drivers](b-hardware/10-device-discovery-and-drivers.md) | Partial | PCI boot inventory, one trusted owner with per-function grants and diagnostic driver matching. |
+| 10 | [Device discovery and drivers](b-hardware/10-device-discovery-and-drivers.md) | Partial | PCI inventory, trusted boot claim, diagnostic driver matching and local Virtio recovery checks. |
 | 11 | [DMA and IOMMU](b-hardware/11-dma-and-iommu.md) | Accepted design | IOMMU isolation required by the target. Drivers fully trusted today. |
 | 12 | [Power and thermal](b-hardware/12-power-and-thermal.md) | Partial | Q35 guest power-off, reset and idle halt. No sleep, battery or thermal handling. |
 | 39 | [Firmware and platform tables](b-hardware/39-firmware-and-platform-tables.md) | Partial | Static ACPI tables read at boot. No ACPI bytecode, microcode or device firmware. |
@@ -157,7 +157,7 @@ flowchart TB
 | 26 | [Console, terminal and shell](f-user-facing/26-console-terminal-and-shell.md) | Implemented | Two supervised graphical terminals. No scrollback or resizing. |
 | 27 | [Graphics stack](f-user-facing/27-graphics-stack.md) | Partial | Software compositor with two fixed windows. Window management in diagnostics only. No GPU acceleration. |
 | 28 | [Input](f-user-facing/28-input.md) | Partial | Virtual keyboard through a dedicated input service. Pointer in diagnostics only. US layout only. |
-| 29 | [Audio](f-user-facing/29-audio.md) | Tentative | One graph and stream interface for desktop and professional audio, with protection for active streams. Nothing runs yet. |
+| 29 | [Audio](f-user-facing/29-audio.md) | Tentative | Shared graph, stream negotiation, routing and capture limited to authorized sources. Nothing runs yet. |
 | 30 | [Accessibility and internationalization](f-user-facing/30-accessibility-and-internationalization.md) | Not started · Partial | No accessibility. Unicode text designed, ASCII in use. |
 | 31 | [Sessions and multi-user](f-user-facing/31-sessions-and-multi-user.md) | Not started | One user, one graphical session. |
 | | **[G · Lifecycle and operations](g-lifecycle/README.md)** | | |

@@ -1,11 +1,12 @@
 package block
 
 import "os:store"
+import transport "os:virtio"
 
 common, doorbell: uintptr
 sequence: u16
 
-virtio_start :: proc "contextless" () -> u64 {
+virtio_start :: proc "contextless" (recovering := false) -> u64 {
 	cfg := cast(^[256]u8)&info.config
 	at := int(cfg[52])
 	device: uintptr
@@ -25,13 +26,7 @@ virtio_start :: proc "contextless" () -> u64 {
 	}
 	if at != 0 || common == 0 || doorbell == 0 || device == 0 { return 0 }
 	c := common
-	put(c+20, u8(0))
-	// Never reuse ring pages until the device has acknowledged reset.
-	for i in 0..<200 {
-		if get(c+20, u8) == 0 { break }
-		pause()
-	}
-	if get(c+20, u8) != 0 { return 0 }
+	if !transport.reset_device(c, 200, recovering) { return 0 }
 	sequence = 0
 	(cast(^[3]store.Page)dma)^ = {}
 	fence()

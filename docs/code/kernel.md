@@ -20,6 +20,10 @@ After setting up the CPU, the kernel [checks](../../kernel/main.odin#L54) the ma
 
 The interrupt path checks the route and driver in memory. It ignores disabled routes, retired functions and detached drivers. Teardown disables the matching device before `pci_drop_driver` clears the driver and quarantines the DMA role. Aborting a building task uses the same teardown. The boot owner stays fixed. The [pixel grant](../../kernel/display.odin) can be issued again because it gives no DMA access.
 
+### [Local reset checks](../../kernel/pci_claim.odin)
+
+`pci_check_local_reset` resolves the caller through its live direct grant. Only the diagnostic Virtio block driver and paired Virtio GPU driver have in-service recovery. Verify the pinned member, driver, lifetime and recorded PCI path. A failed check returns before the trusted driver reuses its queue. The kernel does not run the Virtio protocol or issue a hardware reset.
+
 ### [Diagnostic display grant](../../kernel/display.odin)
 
 When init requests slot 4 for a building child, the kernel checks the Q35 device identity, PCI class, memory decoding and dedicated pixel BAR against the saved handoff. Only the attached child gets the display layout. See [display tests](../manual/16-testing.md#165-display-and-graphical-scenarios).
