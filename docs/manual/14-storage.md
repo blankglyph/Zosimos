@@ -40,7 +40,7 @@ A provider fault is contained in its process. Two RAM providers and up to three 
 - **Names depend on grants.** A collection name such as `@projects` is a shell binding to a collection capability, not a global path. A workspace shell calls a granted directory `@project`, so two workspaces can both say `@project/README.md` and mean different documents. A leading `/` has no meaning.
 - **One child name per lookup.** The [shell](../../user/shell/paths.odin) interprets `.` and `..` and opens one named child at a time. The provider checks parent steps and name display against the retained binding.
 - **Names** are 1–255 bytes of exact UTF-8, compared bytewise and case-sensitively, excluding NUL, `/`, `.` and `..`. Overlong encodings and surrogates are rejected.
-- **Identity.** A persistent object is identified by its volume ID and an object ID that is never reused. A **revision** identifies the expected state of its contents. Moving a document within the volume keeps its identity and open grants. Copying or moving to another volume creates new identities.
+- **Identity.** Within one volume history, a volume ID and a never-reused object ID identify a persistent object. A **revision** identifies the expected state of its contents. Moving a document within the volume keeps its identity and open grants. Copying or moving to another volume creates new identities.
 - **Authority.** A capability authorizes an operation. An ID alone authorizes nothing: reopening by identity requires a fresh grant to the containing collection.
 
 ## 14.3 The storage protocol
@@ -208,7 +208,9 @@ An uncertain first save can leave the caller without an object ID. Inspect the n
 | `make run`, `make run-volatile-display`, `make run-virtio-grid` | Two RAM providers. Everything is lost at shutdown. |
 | `make storage-init` then `make storage-run` | One to three data images in `.zosimos-data/`, plus a RAM `@temporary` |
 
-**The `mounts` record.** A storage image's bundle contains a 64-byte `mounts` member: three little-endian 64-bit volume IDs in PCI slot order (5, 6, 7, zero for an empty slot) followed by five volume IDs for `home`, `documents`, `projects`, `downloads` and `archive`. Init starts a driver and a provider for each present volume and routes each collection to the provider with the matching ID. A collection whose volume is missing shows `offline`. Bindings are by volume ID, so reordering devices or changing preferences never redirects existing data.
+**The `mounts` record.** A storage image's bundle contains a 64-byte `mounts` member: three little-endian 64-bit volume IDs in PCI slot order (5, 6, 7, zero for an empty slot) followed by five volume IDs for `home`, `documents`, `projects`, `downloads` and `archive`. Init starts a driver and a provider for each present volume and routes each collection to the provider with the matching ID. A collection whose volume is missing shows `offline`. With distinct volume IDs, reordering the configured drives preserves the bindings.
+
+**Copies of a workspace.** The host supplies the image pair. The guest checks the expected volume ID and size. Two extractions of the same ZIP pass those checks even after their contents diverge. Keep [each workspace together](../guides/getting-started.md#start-from-the-image-kit). [ADR 126](../design/decisions.md#126--bind-storage-to-the-selected-installation) requires independent evidence or trusted selection before using separate media. The current kit cannot enforce this.
 
 **Provisioning** with [`tools/storage.py`](../../tools/storage.py):
 

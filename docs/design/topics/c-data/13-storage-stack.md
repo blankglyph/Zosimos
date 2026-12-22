@@ -38,7 +38,7 @@ flowchart TB
 
 **One block at a time.** A provider sends a BLOCK request on its driver endpoint and the data travels through a shared 4 KiB exchange page. The driver moves it with DMA. Each volume has one outstanding request. A save calls flush twice before reporting durability, so drivers must support a reliable flush ([14 · File systems](14-file-systems.md)).
 
-**Volumes and placement.** The boot volume is a read-only FAT image. Each data image is one v1 volume that starts at block 0, with no partition table. A host tool ([`tools/storage.py`](../../../../tools/storage.py)) provisions images and writes explicit mount bindings. Init binds collections such as `@home` to providers by volume ID, not by device order. Reordering devices or changing preferences therefore cannot redirect existing data, and a missing volume is reported offline rather than replaced ([placement](../../../manual/14-storage.md#148-placement-and-host-tools)).
+**Volumes and placement.** The boot volume is a read-only FAT image. Each data image is one v1 volume that starts at block 0, with no partition table. A host tool ([`tools/storage.py`](../../../../tools/storage.py)) provisions images and writes explicit mount bindings. Init binds collections such as `@home` to providers by volume ID and reports missing volumes offline. This assumes the host supplied the correct images. [Copies of one kit](../../../manual/14-storage.md#148-placement-and-host-tools) share a volume ID.
 
 **Choosing a drive.** For new placement, prefer NVMe SSD, then SATA SSD, then HDD, then unknown. `@archive` prefers HDD first. Overrides and pins are allowed. A RAM provider serves `@temporary`.
 
@@ -62,6 +62,7 @@ flowchart TD
 |---|---|
 | [ADR 020](../../decisions.md#020--use-independent-filesystem-services) | Block services and drivers handle device I/O separately from filesystem providers. |
 | [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Keep the boot medium read-only. Order placement by media type. Persist bindings by volume ID. Report a missing volume as offline. |
+| [ADR 126](../../decisions.md#126--bind-storage-to-the-selected-installation) | Establish which storage belongs to the selected installation before resolving bindings. The Q35 host still supplies the pairing. |
 | [HW-09](../../hardware-profiles.md#accepted-choices) | Target 32 GiB available for a desktop. Support one HDD, SATA SSD or NVMe SSD and configurable mixed-drive placement. |
 | [Storage implications](../../hardware-profiles.md#implications-for-implementation) | Use GPT on PCs, 64-bit block addresses and 4 KiB filesystem blocks. Support 512e and native 4 KiB sectors. Require reliable flush. Plan for multiple outstanding requests in production. |
 

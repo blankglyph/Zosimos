@@ -35,7 +35,9 @@ python3 run.py
 
 Keep the directory printed by `pwd` to reopen the same workspace. For GTK or TCG, substitute the corresponding [launch command](#choose-an-execution-profile) on the last line. Python’s ZIP extractor drops the executable bit. The `chmod` command restores it for the presenter. You can also extract with `unzip` and run one of the commands above from the extracted directory. Keep `run.py`, `interactive.py` and `presenter-interactive` together. Use a terminal so that you can see errors and recovery prompts.
 
-If firmware detection fails, point `OVMF` at the combined file, for example `OVMF=/usr/share/edk2/x64/OVMF.4m.fd python3 run.py`. The same override works with Make. Keep `boot.img`, `volume-0.img` and `mounts.json` together. The read-only boot image identifies its writable data disk. Run `python3 run.py` in the same directory again to keep your work. Extract the ZIP into a different empty directory for a fresh start. Never extract over a workspace you want to keep.
+If firmware detection fails, point `OVMF` at the combined file, for example `OVMF=/usr/share/edk2/x64/OVMF.4m.fd python3 run.py`. The same override works with Make.
+
+**Keep each workspace together.** Every extraction of the same ZIP has the same volume ID. Mixing files can make the guest save to the wrong copy without warning. Shut down the VM before moving or backing up the whole directory. Keep `boot.img`, `volume-0.img` and `mounts.json` from the same workspace together. Run `python3 run.py` in the same directory again to keep your work. Extract the ZIP into a different empty directory for a fresh start. Never extract over a workspace you want to keep.
 
 ## Start from source
 
