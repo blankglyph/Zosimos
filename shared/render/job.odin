@@ -7,15 +7,19 @@ import "os:protocol"
 // order. Only the controller knows window identities, focus and clients.
 // Each allocation is bound separately by the controller. IDs confer no access.
 COMPOSE :: 0x524e4401
-VERSION :: 1
+VERSION :: 2
 Layer :: struct {
 	area: protocol.Rect,
-	offset: u32, // Pixel offset in the read-only packed RGB source.
+	offset: u32, // Pixel offset within this source, including packed snapshots.
+	source: u32,
 }
 
 Job_Id :: struct {
 	scene, revision: u64,
-	source, output: protocol.Frame_Id,
+	output: protocol.Frame_Id,
+	// Each non-recycled read grant binds one immutable frame to this
+	// worker. Retrying even the same scene gets a new set of grants.
+	reads: [8]u64,
 }
 
 Job :: struct {
@@ -58,23 +62,65 @@ valid_frame :: proc "contextless" (id: protocol.Frame_Id) -> bool {
 	return id.generation != 0 && id.allocation != 0 && id.sequence != 0
 }
 
-// Bind only after matching the job to the actual grants. Validate every
-// span before touching output, including the last layer of a partial job.
-bind_layers :: proc "contextless" (job: ^Job, src, dst: []protocol.RGB,
-                                  stack: ^[len(Job{}.layers)]Surface) -> bool {
+// Local bindings supplied independently of the job. A source can serve
+// several layers. The controller checks the exact lease before delegation.
+Source :: struct {
+	grant: u64,
+	frame: protocol.Frame_Id,
+	pixels: []protocol.RGB,
+}
+
+overlap :: proc "contextless" (a, b: []protocol.RGB) -> bool {
+	x, y := uintptr(raw_data(a)), uintptr(raw_data(b))
+	if x <= y { return y-x < uintptr(len(a))*size_of(protocol.RGB) }
+	return x-y < uintptr(len(b))*size_of(protocol.RGB)
+}
+
+// Before lending any object the controller checks that every source is
+// required and every layer fits. Repeat with the worker's actual lengths.
+valid_layout :: proc "contextless" (job: ^Job, lengths: []int, capacity: int) -> bool {
 	w, h := job.extent[0], job.extent[1]
+	if job.version != VERSION || job.id.scene == 0 || job.id.revision == 0 ||
+	   len(lengths) > len(job.id.reads) || job.count > len(job.layers) ||
+	   w == 0 || h == 0 || capacity <= 0 || u64(w)*u64(h) > u64(capacity) { return false }
+	used: [len(job.id.reads)]bool
+	for layer in job.layers[:job.count] {
+		r := layer.area
+		if int(layer.source) >= len(lengths) || r.width == 0 || r.height == 0 || r.x >= w || r.y >= h ||
+		   r.width > w-r.x || r.height > h-r.y { return false }
+		length := lengths[layer.source]
+		at := u64(layer.offset)
+		if length <= 0 || at > u64(length) || u64(r.width)*u64(r.height) > u64(length)-at { return false }
+		used[layer.source] = true
+	}
+	for live in used[:len(lengths)] { if !live { return false } }
+	return true
+}
+
+// Validate the entire grant set and all spans before publishing even the
+// first layer. CPU mappings enforce access rights and physical isolation.
+bind_layers :: proc "contextless" (job: ^Job, sources: []Source, dst: []protocol.RGB,
+                                  stack: ^[len(Job{}.layers)]Surface) -> bool {
 	id := job.id
-	if job.version != VERSION || id.scene == 0 || id.revision == 0 ||
-	   !valid_frame(id.source) || !valid_frame(id.output) || id.source.allocation == id.output.allocation ||
-	   job.count > len(job.layers) || w == 0 || h == 0 || u64(w)*u64(h) > u64(len(dst)) { return false }
+	lengths: [len(id.reads)]int
+	if len(sources) > len(lengths) || !valid_frame(id.output) { return false }
+	for grant in id.reads[len(sources):] { if grant != 0 { return false } }
+	for s, i in sources {
+		lengths[i] = len(s.pixels)
+		if s.grant == 0 || s.grant != id.reads[i] || !valid_frame(s.frame) ||
+		   s.frame.allocation == id.output.allocation || overlap(s.pixels, dst) { return false }
+		for prior in sources[:i] {
+			if s.grant == prior.grant || s.frame.allocation == prior.frame.allocation ||
+			   overlap(s.pixels, prior.pixels) { return false }
+		}
+	}
+	if !valid_layout(job, lengths[:len(sources)], len(dst)) { return false }
+	stack^ = {}
 	for layer, i in job.layers[:job.count] {
 		r := layer.area
-		if r.width == 0 || r.height == 0 || r.x >= w || r.y >= h ||
-		   r.width > w-r.x || r.height > h-r.y { return false }
-		at := u64(layer.offset)
-		n := u64(r.width)*u64(r.height)
-		if at > u64(len(src)) || n > u64(len(src))-at { return false }
-		stack[i] = {r, src[at:at+n], true}
+		at := int(layer.offset)
+		n := int(r.width)*int(r.height)
+		stack[i] = {r, sources[layer.source].pixels[at:at+n], true}
 	}
 	return true
 }

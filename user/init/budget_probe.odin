@@ -66,7 +66,7 @@ when abi.OBJECT_TEST {
 
 	// Two terminal pairs, a resizing app and a renderer with an old output
 	// still held. Four bytes per pixel is a stress case, not a wire format.
-	check_buffer_budget :: proc "contextless" () {
+	check_buffer_budget :: proc "contextless" (elf: ^abi.Image) {
 		terminal :: (protocol.WINDOW_PIXELS*4+abi.PAGE-1)/abi.PAGE
 		app :: 1280*720*4/abi.PAGE
 		full :: 1920*1080*4/abi.PAGE
@@ -120,6 +120,9 @@ when abi.OBJECT_TEST {
 		   rt.invoke(abi.SYS_STATS, abi.FRAME_STATS) != before-peak ||
 		   retire_buffer(old) || intrinsics.volatile_load(pixel) != 3 ||
 		   intrinsics.volatile_load(content) != 42 { rt.exit(1) }
+		check_direct_render(elf, ledger[:])
+		if intrinsics.volatile_load(pixel) != 3 || intrinsics.volatile_load(content) != 42 ||
+		   rt.invoke(abi.SYS_STATS, abi.FRAME_STATS) != before-peak { rt.exit(1) }
 		release_image(old)
 		release_image(&ledger[5])
 		for &a in ledger {

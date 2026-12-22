@@ -154,6 +154,8 @@ For an asynchronous read from a reserved owner the kernel holds enough free capa
 
 The [frame handoff exercise](../../user/init/frame_probe.odin) uses two terminal-sized objects. A writer submits a complete image. The owner removes write access and registers both readers before they run. The producer waits for release while the owner copies pixels to a separate output. After the second reader faults and its mapping disappears, the source can be reused while the output remains protected. See [ADR 085](../design/decisions.md#085--release-each-buffer-after-its-last-use).
 
+The [renderer diagnostic](../../user/init/render_probe.odin) gives a worker independent read-only grants for three complete sources and exclusive write access to a separate output. The [job](../../shared/render/job.odin) references the grants in order. Each layer selects a source and a checked pixel span. Several layers may use one protected snapshot. A retry receives fresh grants even for the same content. The controller verifies the exact reply and retires the worker’s reads before handling the output. See [ADR 110](../design/decisions.md#110--grant-the-renderer-independent-read-access-to-surfaces).
+
 ## 4.8 Building and tearing down an address space
 
 **Construction** happens while the child is in the Building state ([Tasks](05-tasks-scheduling-interrupts.md#53-constructing-a-task)):

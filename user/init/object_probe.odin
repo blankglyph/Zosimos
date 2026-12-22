@@ -153,7 +153,7 @@ when abi.OBJECT_TEST {
 		retire(97)
 		check_object_preparation()
 		check_object_slots()
-		check_buffer_budget()
+		check_buffer_budget(&elf)
 		check_frame_handoff(&elf)
 		check_render_recovery(&elf)
 		if rt.invoke(abi.SYS_STATS, abi.FRAME_STATS) != baseline { rt.exit(1) }
