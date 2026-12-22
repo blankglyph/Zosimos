@@ -145,14 +145,14 @@ Save results print `saved revision N (durable)` on a disk volume or `saved revis
 |---|---|
 | `invalid name or request` | Bad path, bad name or malformed request |
 | `access denied` | The grant does not permit the operation, or a path escaped its binding |
-| `provider unavailable` | The provider restarted or is offline. Reopen the path. |
+| `provider unavailable` | Run `storage` to check the volume. Reopen the path when it is available. A [failed mount](14-storage.md#149-failure-behaviour) can leave it offline for the session. |
 | `not found` | No such entry |
 | `already exists` | Name taken |
 | `directory not empty` | `remove` on a nonempty directory |
 | `wrong object type` | A document where a directory was expected, or the reverse |
 | `capacity exhausted` | No free slot, session, entry or contiguous space |
 | `revision conflict` | Someone saved first |
-| `damaged volume` | Checksums failed. The volume is read-only. |
+| `damaged volume` | The provider could not verify the data. A read failure during mount can also trigger this warning. The volume is read-only. |
 | `save uncertain, reopen before retry` | The system could not confirm the outcome of the commit. The new revision may already be present. |
 | `busy` | A session is already in use |
 | `storage I/O error` | Device failure or another unexpected error |

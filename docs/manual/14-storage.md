@@ -236,10 +236,11 @@ An uncertain first save can leave the caller without an object ID. Inspect the n
 
 | Failure | Behaviour |
 |---|---|
-| Provider fault | Init restarts it up to three times. Every old session and root is Closed. A RAM provider starts empty. A disk provider remounts and reconnects to its driver. |
+| Provider fault | Init restarts it up to three times. Every old session and root is Closed. A RAM provider starts empty. A replacement disk provider reconnects to its driver and attempts to mount the volume. |
 | Fourth provider fault | The affected collections show `restart limit reached` for this boot. Other volumes still work. Only [confirmed retirement of the dedicated temporary provider](../design/decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement) permits a missing barrier during reboot or shutdown. |
 | Lost commit reply | Reconcile by reopening and checking revision and token. |
-| Damaged document data | That document returns CORRUPT, the volume becomes read-only, siblings stay readable. |
+| Document verification fails during mount | A failed read or a repeated checksum mismatch can mark the document damaged and make the volume read-only. Verified siblings remain readable. |
+| Replacement fails to mount | The [provider](../../user/filesystem/main.odin) can stay alive and offline. [Init](../../user/init/storage.odin) restarts an exited provider only. The affected collections stay unavailable and the [storage check](../../user/filesystem/power.odin) can prevent shutdown and reboot. |
 | Invalid metadata | The volume does not mount and its collections are offline. |
 | Driver fault | The volume stays offline until reboot. DMA pages are quarantined. |
 | Missing image | Its collections show `offline`. Other volumes work. |

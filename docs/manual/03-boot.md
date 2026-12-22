@@ -191,7 +191,9 @@ The kernel sets up its clock before building init. PC uses 10 ms turns. Q35 with
 4. Masks all PIC lines, including IRQ0, and configures the APIC timer in one-shot mode on vector 32. It stays disarmed until the scheduler needs it.
 5. Logs `Zosimos kernel: Q35 local timer`.
 
-If a required value is missing or calibration fails, the PIT stays selected and nothing is logged. A Q35 started with `pit=off` then has no tick. The serial shell can still answer. On the paired graphical image, startup can stall before the first terminal appears, with no visible error.
+If a required value is missing or calibration fails, the PIT stays selected and nothing is logged. A Q35 started with `pit=off` then has no tick. A machine with a serial port can still answer shell commands.
+
+**A blank paired window can hide a running system.** On the paired Q35 kit, the [GPU grant](../../kernel/device.odin) requires an interrupt route and the kernel enables that route only after timer calibration succeeds. If the grant fails, [init](../../user/init/main.odin) can start the serial console and shell even though the kit has no serial port. The system can read the data volume without ever showing a terminal or a clock error. A blank window alone cannot tell you whether the guest has stopped.
 
 **What the message shows.** `Zosimos kernel: Q35 local timer` on COM1 confirms that calibration finished and the kernel selected this timer. It cannot confirm that a later alarm will interrupt the CPU. [`make test-q35`](16-testing.md#163-the-guest-test-harness) requires the message on its first boot, then checks a blocking deadline and worker overlap in separate boots. The ordinary paired guest has no serial console, so neither the message nor its absence is visible there.
 

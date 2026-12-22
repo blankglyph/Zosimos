@@ -115,3 +115,41 @@ budget_exhaustion_survives_block_and_interrupt :: proc(t: ^testing.T) {
 	testing.expect(t, !worker.budget.rotated)
 	testing.expect(t, charge(&worker, 0, QUANTUM_NS+1) && worker.budget.remaining == 0)
 }
+
+@(test)
+relative_irq_wait_at_tick_boundary :: proc(t: ^testing.T) {
+	peer: Peer
+	driver := setup_peer(&peer)
+	driver.caps[2] = Cap{kind=.Device_IRQ, op=0}
+	irq :: 1 << 2
+	saved := devices[0].pending
+	defer devices[0].pending = saved
+
+	// The block driver asks for 10 ms. One nanosecond before the next
+	// global tick, a relative wait can expire after just that nanosecond.
+	now := QUANTUM_NS-1
+	devices[0].pending = false
+	testing.expect_value(t, wait_any(driver, irq, 10, now=now), 0)
+	testing.expect(t, driver.state == .Watching && driver.events.due_ns == QUANTUM_NS)
+	check_events(driver, now)
+	testing.expect(t, driver.state == .Watching)
+	check_events(driver, QUANTUM_NS)
+	testing.expect(t, driver.state == .Ready)
+	testing.expect_value(t, wait_result(driver)^, abi.Wait_Result{flags=abi.WAIT_EXPIRED})
+
+	// A pending interrupt returns immediately. Observing it does not
+	// acknowledge it or identify which device request completed.
+	devices[0].pending = true
+	testing.expect_value(t, wait_any(driver, irq, 10, now=QUANTUM_NS), 0)
+	testing.expect(t, driver.state == .Ready && devices[0].pending)
+	testing.expect_value(t, wait_result(driver)^, abi.Wait_Result{ready=irq})
+
+	// If the interrupt and the deadline coincide, report both.
+	devices[0].pending = false
+	testing.expect_value(t, wait_any(driver, irq, 10, now=QUANTUM_NS), 0)
+	testing.expect(t, driver.state == .Watching && driver.events.due_ns == 2*QUANTUM_NS)
+	devices[0].pending = true
+	check_events(driver, 2*QUANTUM_NS)
+	testing.expect(t, driver.state == .Ready && devices[0].pending)
+	testing.expect_value(t, wait_result(driver)^, abi.Wait_Result{ready=irq, flags=abi.WAIT_EXPIRED})
+}
