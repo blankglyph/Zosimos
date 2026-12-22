@@ -42,6 +42,7 @@ Mode_Member :: struct {
 	window: Window_Id,
 	role: enum { Ordinary, Dialog, Utility },
 	minimized, maximized: bool,
+	suspended_owner: u64, // Controller binding retained across membership refreshes.
 	floating_exception: bool, // Already placed independently by the controller.
 	minimum, maximum: protocol.Extent, // Content size, in output pixels.
 }
@@ -61,6 +62,7 @@ Mode_Request :: struct {
 	preference: Tile_Preference,
 	only: Window_Id,
 	maximizing: bool,
+	change: Tile_Change,
 	count: int,
 	work: protocol.Rect,
 	windows: [len(Layout{}.windows)]tiling.Window,
@@ -132,7 +134,15 @@ remember_layout :: proc "contextless" (ws: ^Mode_Workspace, confirmed: ^Frame_Sc
 	for member, i in members[:n] {
 		if member.window == 0 { return false }
 		for prior, j in ws.members[:ws.count] {
-			if prior.window == member.window { saved[i] = ws.floating[j]; break }
+			if prior.window != member.window { continue }
+			saved[i] = ws.floating[j]
+			if prior.suspended_owner != 0 {
+				if !member.minimized || member.suspended_owner != 0 && member.suspended_owner != prior.suspended_owner {
+					return false
+				}
+				members[i].suspended_owner = prior.suspended_owner
+			}
+			break
 		}
 		if member.minimized { continue }
 		found := false
@@ -173,21 +183,31 @@ remember_layout :: proc "contextless" (ws: ^Mode_Workspace, confirmed: ^Frame_Sc
 
 // Only visible workspaces need geometry. A fullscreen surface keeps its
 // presentation until exit. The policy sees only eligible ordinary IDs.
-mode_request :: proc "contextless" (ws: ^Mode_Workspace, scene: ^Frame_Scene, intent: Mode_Intent) -> (Mode_Request, bool) {
+mode_request :: proc "contextless" (ws: ^Mode_Workspace, scene: ^Frame_Scene, intent: Mode_Intent,
+                                  restoring: ^Window_Lifetime = nil) -> (Mode_Request, bool) {
 	if ws.visibility != .Visible || ws.ticket != {} || ws.id == 0 || ws.id != scene.workspace || ws.scene == 0 ||
 	   ws.scene != scene.layout.generation || ws.base == 0 || scene.layout.revision != ws.base ||
-	   ws.applied == intent.mode && (intent.mode == .Floating || ws.settings == ws.tiled_settings) {
+	   restoring == nil && ws.applied == intent.mode && (intent.mode == .Floating || ws.settings == ws.tiled_settings) {
 		return {}, false
 	}
 	req := Mode_Request{intent=intent,workspace=ws.id,scene=ws.scene,base=scene.layout.revision,
 	                    settings=ws.settings,output=ws.output,preference=ws.preference,work=scene.work}
 	if req.preference == {} { req.preference = tiling.defaults() }
-	if intent.mode == .Tiling && ws.only != 0 {
-		req.only = ws.only
+	only := ws.only
+	if restoring != nil {
+		if intent.mode != .Tiling || hidden_tile(ws,restoring) < 0 { return {},false }
+		req.change = {.Restore,restoring.key}
+		// A deliberate restore selects this tile in monocle and ends a
+		// temporary maximize. Keep the confirmed workspace untouched.
+		only = restoring.key.window if ws.preference.layout == tiling.MONOCLE else 0
+	}
+	if intent.mode == .Tiling && only != 0 {
+		req.only = only
 		req.maximizing = ws.preference.layout != tiling.MONOCLE
 		req.preference = {layout=tiling.MONOCLE}
 	}
-	for m in ws.members[:ws.count] {
+	for member in ws.members[:ws.count] {
+		m := proposed_member(member,req.change)
 		if !tile_participant(m) || req.only != 0 && m.window != req.only { continue }
 		window := tiling.Window{id=u64(m.window)}
 		if intent.mode == .Tiling {
@@ -238,8 +258,8 @@ place_ready :: proc "contextless" (next: ^Frame_Scene, id: Window_Id, target: Mo
 // infer a usable image or a new input mapping from a layout proposal.
 stage_mode :: proc "contextless" (ws: ^Mode_Workspace, confirmed: ^Frame_Scene, intent: Mode_Intent,
                                  req: ^Mode_Request, tiles: []tiling.Rect, ready: []Frame_Binding,
-                                 ticket: render.Output_Ticket) -> bool {
-	current, ok := mode_request(ws,confirmed,intent)
+                                 ticket: render.Output_Ticket, restoring: ^Window_Lifetime = nil) -> bool {
+	current, ok := mode_request(ws,confirmed,intent,restoring)
 	tiled := intent.mode == .Tiling
 	if !ok || current != req^ || ticket.generation == 0 || ticket.generation != ws.output ||
 	   ticket.sequence <= ws.last || !render.valid_frame(ticket.frame) ||
@@ -259,9 +279,11 @@ stage_mode :: proc "contextless" (ws: ^Mode_Workspace, confirmed: ^Frame_Scene, 
 	// Keep the confirmed stacking order and copy auxiliary windows intact.
 	// They owe no response just because the ordinary layout changed.
 	next := confirmed^
+	if restoring != nil && !insert_tile_view(&next,ws,restoring.key.window) { return false }
 	for &v in next.views[:next.layout.count] { v.covered = false }
 	n := 0
-	for m, i in ws.members[:ws.count] {
+	for member, i in ws.members[:ws.count] {
+		m := proposed_member(member,req.change)
 		if !tile_participant(m) { continue }
 		if req.only != 0 && m.window != req.only {
 			if !cover_tile(&next,m.window) { return false }
@@ -296,22 +318,30 @@ stage_mode :: proc "contextless" (ws: ^Mode_Workspace, confirmed: ^Frame_Scene, 
 // A discarded output changes neither the mode nor any remembered bounds.
 // An uncertain switch stays quarantined for independent reconciliation.
 finish_mode :: proc "contextless" (ws: ^Mode_Workspace, confirmed: ^Frame_Scene,
-                                  ticket: render.Output_Ticket, presented: bool) -> bool {
+                                  ticket: render.Output_Ticket, presented: bool, lifetime: ^Window_Lifetime = nil) -> bool {
 	if ticket == {} || ticket != ws.ticket || ticket.generation != ws.output { return false }
 	if presented {
 		if confirmed.workspace != ws.submitted.workspace || confirmed.layout.generation != ws.submitted.scene ||
 		   confirmed.layout.revision != ws.submitted.base {
 			return false
 		}
+	}
+	if ws.submitted.change != {} && !finish_tile_change(ws,lifetime,presented) { return false }
+	if presented {
 		confirmed^ = ws.candidate
 		ws.base = confirmed.layout.revision
 		was_tiled := ws.applied == .Tiling
 		ws.applied = ws.submitted.intent.mode
 		if ws.divider != {} { ws.pairs[ws.divider.slot] = ws.divider.pair }
 		if ws.applied == .Tiling {
-			ws.tiled_settings = ws.submitted.settings
-			for &m in ws.members[:ws.count] {
-				if tile_participant(m) { m.maximized = ws.submitted.maximizing && m.window == ws.submitted.only }
+			kind := ws.submitted.change.kind
+			if kind == .Minimize {
+				ws.tiled_settings = 0 // Reflow survivors on the next opportunity.
+			} else if kind != .Float {
+				ws.tiled_settings = ws.submitted.settings
+				for &m in ws.members[:ws.count] {
+					if tile_participant(m) { m.maximized = ws.submitted.maximizing && m.window == ws.submitted.only }
+				}
 			}
 		} else if was_tiled {
 			if ws.preference.layout != tiling.MONOCLE { ws.only = 0 }

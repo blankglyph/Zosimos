@@ -55,6 +55,7 @@ when ROUTING_TEST {
 		require(probe_divider(windows.ids[0],windows.ids[1]))
 		require(probe_switch_scope(windows.ids[0],windows.ids[1]))
 		require(probe_maximize(windows.ids[0],windows.ids[1]))
+		require(probe_minimize(windows.ids[0],windows.ids[1]))
 		probe_resize(&scene, k.target-1)
 	}
 

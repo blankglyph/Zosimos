@@ -1812,3 +1812,15 @@ Let the user split a chosen pane for a new launch or move an existing window int
 **Recovery.** Before switching, explain known application incompatibilities and any restart needed. Preserve the [working installation on failure](hardware-profiles.md#implications-for-implementation). Recovery must work offline and preserve saved work, including changes made since the upgrade. A repository or [personal app installation](#application-sources) has no authority to replace OS components.
 
 **Design only.** The [Q35 launcher](../../tools/mvp_vm.py) attaches a read-only boot image. The guest has no [network stack](topics/c-data/15-networking.md) or OS updater. Check and download defaults, optional automation, release authentication and the boot recovery mechanism remain open. These are outside the [v0.2.0 desktop](../manual/18-roadmap-and-limits.md#187-v020-windowing-desktop).
+
+## 123 · Preserve the place of a minimized tile
+
+**Rule.** Reclaim the space of a minimized tile. Keep its logical position, independent floating bounds and window identity until closure. Withdraw input and capture immediately. Keep it discoverable in the [window switcher](#119--switch-individual-windows-in-activation-order). A highlight never restores it. Confirm the final placement before requesting fresh activation.
+
+**Restoration.** Project the current order or [split tree](#117--split-a-selected-pane-explicitly) with the returning member included. Respect deliberate edits, including promotion of a different master. Keep surviving ratios and remove closed identities. In [monocle](#121--maximize-one-tile-and-offer-monocle-separately), show another eligible tile when possible and select the restored tile on deliberate return. Retain monocle as the workspace layout.
+
+**Failure and cost.** Keep withdrawal independent of neighboring resize replies. Keep the confirmed layout usable and the target discoverable if a restore stalls. Allow cancellation and offer a reachable floating placement if the tiles cannot fit. Minimize and restore may resize neighboring clients twice. Reuse valid unchanged images. A layout provider may offer fixed positions for workloads where stable dimensions matter more than reclaiming space.
+
+**Why.** Temporarily hiding a terminal above a log should release its space without losing the arrangement. Restoring an old snapshot could undo later edits or revive closed windows. Retaining the logical place lets the policy adapt to those changes and to the current display.
+
+**Scope.** The [controller](../../user/compositor/minimize.odin) and [routing exercise](../../user/compositor/minimize_probe.odin) use private scene and lifetime records. They separate withdrawal from reflow and check restoration against the current workspace. The paired desktop still needs live controls, client negotiation and real output integration.

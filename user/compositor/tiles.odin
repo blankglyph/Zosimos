@@ -23,7 +23,12 @@ swap_tiles :: proc "contextless" (ws: ^Mode_Workspace, a, b: Window_Id) -> bool 
 		if m.window == a { first = i }
 		if m.window == b { second = i }
 	}
-	if first < 0 || second < 0 { return false }
+	return swap_positions(ws,first,second)
+}
+
+@(private)
+swap_positions :: proc "contextless" (ws: ^Mode_Workspace, first, second: int) -> bool {
+	if first < 0 || second < 0 || ws.settings == max(u64) { return false }
 	ws.members[first], ws.members[second] = ws.members[second], ws.members[first]
 	ws.floating[first], ws.floating[second] = ws.floating[second], ws.floating[first]
 	ws.settings += 1
@@ -31,9 +36,14 @@ swap_tiles :: proc "contextless" (ws: ^Mode_Workspace, a, b: Window_Id) -> bool 
 }
 
 promote_tile :: proc "contextless" (ws: ^Mode_Workspace, window: Window_Id) -> bool {
-	for m in ws.members[:ws.count] {
-		if tile_participant(m) {
-			return window == m.window || swap_tiles(ws,m.window,window)
+	// Promotion claims the logical master position, even when its
+	// previous occupant is minimized and absent from the proposal.
+	first := -1
+	for m, i in ws.members[:ws.count] {
+		if m.role != .Ordinary || m.floating_exception { continue }
+		if first < 0 { first = i }
+		if m.window == window && !m.minimized {
+			return first == i || swap_positions(ws,first,i)
 		}
 	}
 	return false

@@ -139,6 +139,7 @@ Status labels: **Implemented** (tested in the indicated configuration), **Partia
 | [120](../design/decisions.md#120--switch-across-displayed-workspaces) | Switch across displayed workspaces by default and reveal hidden choices only on commit. | [16](16-testing.md#162-host-tests) | [Workspace policy](../../user/compositor/switch_scope.odin) and [routing exercise](../../user/compositor/switch_scope_probe.odin). | Identity, State, Input, Display, Experience |
 | [121](../design/decisions.md#121--maximize-one-tile-and-offer-monocle-separately) | Maximize one tile temporarily or choose monocle for the workspace. | [16](16-testing.md#162-host-tests) | [Controller](../../user/compositor/maximize.odin) and [layout preview](../guides/window-layout.md#try-monocle). | State, Input, Display, Experience |
 | [122](../design/decisions.md#122--keep-system-updates-voluntary) | Offer OS updates over the network. Allow indefinite deferral and ordinary shutdown and restart without updating. | [18](18-roadmap-and-limits.md#186-outside-the-release-scope) | Design only | Authority, State, Progress, Recovery, Data, Hardware, Experience |
+| [123](../design/decisions.md#123--preserve-the-place-of-a-minimized-tile) | Reclaim space and keep a minimized tile’s logical position through edits. | [16](16-testing.md#162-host-tests) | [Controller](../../user/compositor/minimize.odin) and [routing exercise](../../user/compositor/minimize_probe.odin). | Identity, State, Input, Display, Experience |
 
 ## 17.3 Hardware decisions
 

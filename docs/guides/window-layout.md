@@ -42,6 +42,12 @@ The target keeps half the available width. Try changing window 4's minimum width
 
 The [preview adapter](../../examples/window-layout/recursive.odin) replays explicit arrivals. Each step names a new window from the snapshot. Omit its step while keeping the window and the result is `Unassigned`. A manager can keep this window floating until the user chooses a pane.
 
+### Minimizing and restoring
+
+The controller supplies eligible tiles in logical order. A minimized window drops out of the geometry input. When it returns, use the new input order, which includes any explicit promotions made in the meantime. For example, minimizing the master in `[21, 34, 55]` leaves `[34, 55]`. If the user explicitly promotes 55, restoring 21 yields `[55, 34, 21]` with the built-in swap policy. Geometry code needs no copy of the old screen rectangles.
+
+A [stateful policy](../design/decisions.md#123--preserve-the-place-of-a-minimized-tile) should keep placement state for an omitted member until the controller reports its closure. A policy that reserves empty regions can omit a hidden window's rectangle and keep its neighbors in place. Neither case requires receiving an application's pixels or input.
+
 ### Maintaining a tree
 
 Keep one [Split_State](../../shared/tiling/splits.odin) per workspace in your policy. Copy it into a draft, then call `plan_split` with the participating windows, an edit and an output slice. Adopt the draft only when its matching scene is confirmed. A refused proposal leaves state and output untouched.

@@ -167,16 +167,13 @@ finish_switch :: proc "contextless" (s: ^Window_Switch, view: Switch_Context, ac
 	return choice
 }
 
-// Recheck after any asynchronous restore. A later gesture supersedes a
-// pending choice even if it picks the very same window. The existing
-// selection path checks the live source grant and waits for confirmed focus.
-switch_selection :: proc "contextless" (s: ^Window_Switch, choice: Switch_Choice, view: Switch_Context,
-                                         workspace: ^Mode_Workspace = nil) -> (Selection, bool) {
-	if choice == {} || choice != s.pending { return {},false }
+@(private)
+pending_switch_item :: proc "contextless" (s: ^Window_Switch, choice: Switch_Choice, view: Switch_Context) -> Switch_Item {
+	if choice == {} || choice != s.pending { return {} }
 	if !valid_switch_context(view) || choice.scene != view.scene || choice.input != view.input ||
 	   choice.origin != view.focused || choice.filter != view.filter || choice.item.id == view.focused {
 		s.pending = {}
-		return {},false
+		return {}
 	}
 	item := switch_item(view.items,choice.item.id)
 	// Only a committed hidden choice may request a reveal. Wait for
@@ -185,8 +182,26 @@ switch_selection :: proc "contextless" (s: ^Window_Switch, choice: Switch_Choice
 	if item.id == 0 || choice.reveal != 0 && choice.reveal != item.workspace ||
 	   item.display == 0 && choice.reveal == 0 || item.minimized && !choice.item.minimized {
 		s.pending = {}
-		return {},false
+		return {}
 	}
+	return item
+}
+
+// Check before requesting a restore and again before submitting the
+// result. A cancelled or superseded gesture cannot reveal a hidden tile.
+switch_restores_tile :: proc "contextless" (s: ^Window_Switch, choice: Switch_Choice, view: Switch_Context,
+                                          ws: ^Mode_Workspace, w: ^Window_Lifetime) -> bool {
+	item := pending_switch_item(s,choice,view)
+	return item.minimized && item.display != 0 && item.display == ws.output && item.workspace == ws.id &&
+	       view.scene == ws.scene && ws.visibility == .Visible && w.key.window == item.id && hidden_tile(ws,w) >= 0
+}
+
+// Recheck after any asynchronous restore. A later gesture supersedes a
+// pending choice even if it picks the very same window. The existing
+// selection path checks the live source grant and waits for confirmed focus.
+switch_selection :: proc "contextless" (s: ^Window_Switch, choice: Switch_Choice, view: Switch_Context,
+                                         workspace: ^Mode_Workspace = nil) -> (Selection, bool) {
+	item := pending_switch_item(s,choice,view)
 	if item.display == 0 || item.minimized { return {},false }
 	// The fixed routing fixture has no dynamic layout. A tiled workspace
 	// must first confirm the chosen pane, even after an earlier submission.
