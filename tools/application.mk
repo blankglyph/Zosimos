@@ -14,3 +14,8 @@ local-app: build/appcheck $(USER_OBJECTS)
 
 test-local-app: image build/block.elf build/appcheck build/operation-filesystem.elf build/test-filesystem.elf $(USER_OBJECTS)
 	python3 tools/test_application.py
+
+.PHONY: test-compute
+test-compute: mvp-paired-image
+	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
+	python3 tools/test_compute.py

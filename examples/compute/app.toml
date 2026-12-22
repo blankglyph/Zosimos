@@ -1,0 +1,5 @@
+# Test workload for tools/test_compute.py.
+id = "62ec5213-6db3-4a63-b4af-13b85a7bcd01"
+command = "compute"
+abi = 22
+capabilities = ["os.output"]
