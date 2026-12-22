@@ -29,11 +29,25 @@ flowchart TB
 
 ## How it works
 
-**Today.** Each storage or display driver gets eight zeroed, pinned DMA frames. Their physical addresses appear in its read-only info page, and the driver programs its device with them. Nothing stops the device from using any other address, so these drivers belong to the trusted base ([security gaps](../../../manual/15-security-model.md#155-known-gaps)).
+### DMA memory today
 
-When a driver exits, the kernel disables bus mastering. It quarantines the DMA frames instead of returning them to the free pool, because the device might still complete an earlier transfer into them.
+The kernel allocates each driver's DMA memory when it grants the device:
 
-**Target design.** The [hardware profiles](../../hardware-profiles.md#processor-and-platform-requirements) set out how the protected system will work:
+| Driver | DMA memory | Mapped at |
+|---|---|---|
+| Storage, keyboard, pointer | Eight 4 KiB frames | `0x48010000` |
+| Virtio-GPU | Eight 4 KiB frames, plus 16 MiB of image memory on the paired grid or 8 MiB in the serial image | `0x48010000` and `0x60000000` |
+| Bochs display | None. It writes to the device's own framebuffer. | — |
+
+The frames are zeroed and stay in place while the driver runs. A read-only info page lists their physical addresses, and the driver programs its device with them. The GPU's image memory is described as at most 128 contiguous ranges, so a badly fragmented system refuses the grant ([manual 10.4](../../../manual/10-devices-and-drivers.md#104-the-virtio-gpu-grant)).
+
+Nothing stops the device from using any other address, so these drivers belong to the trusted base ([security gaps](../../../manual/15-security-model.md#155-known-gaps)). When a driver exits, the kernel disables bus mastering. It quarantines the DMA frames instead of returning them to the free pool, because the device might still complete an earlier transfer into them.
+
+Clients never hand their own memory to a device. Storage data is copied through the driver's exchange page, and window images are copied into the GPU's image memory.
+
+### Accepted target
+
+The [hardware profiles](../../hardware-profiles.md#processor-and-platform-requirements) set out how the protected system will work:
 
 1. Each independently isolatable device group gets one security owner and its own IOMMU domain.
 2. DMA starts denied. The kernel maps only buffers that were explicitly granted.
@@ -53,7 +67,60 @@ flowchart LR
 
 This exit sequence is the accepted target. Today the kernel only disables bus mastering and quarantines the frames.
 
-**Shared buffers.** When graphics or storage buffers are shared between programs and devices, CPU and device mappings are granted separately. Physical bytes are charged once, and reuse waits for completion. A shared physical address never implies device access, cache coherence or completion ([implications](../../hardware-profiles.md#implications-for-implementation)).
+### Shared buffers
+
+When graphics or storage buffers are shared between programs and devices, CPU and device mappings are granted separately. Physical bytes are charged once, and reuse waits for completion. A shared physical address never implies device access, cache coherence or completion ([implications](../../hardware-profiles.md#implications-for-implementation)).
+
+### Isolation groups
+
+An IOMMU cannot always separate every device. Two functions of one card may reach each other internally. Devices behind some bridges can exchange data without passing the IOMMU, or appear to it as one device. The smallest set that can be isolated from everything else is a *group* ([background from the Linux VFIO documentation](https://docs.kernel.org/driver-api/vfio.html)). This diagram is general background:
+
+```mermaid
+flowchart TD
+    IO{"IOMMU"}
+    subgraph G1["Group 1"]
+        a["NVMe drive"]
+    end
+    subgraph G2["Group 2"]
+        b["Bridge without<br/>access control"]
+        c["Network card"]
+        d["Capture card"]
+        c --- b
+        d --- b
+        c -.->|"direct transfers<br/>the IOMMU never sees"| d
+    end
+    a --> IO
+    b --> IO
+    IO --> M["Memory"]
+```
+
+The accepted rule gives each group one security owner. Two drivers that do not trust each other therefore cannot split a group, even when each controls a different device in it.
+
+### Device addresses
+
+With an IOMMU, a device uses *device addresses* that the kernel maps to physical memory, much as a program uses virtual addresses. This has uses beyond protection. Scattered frames can look contiguous to the device, and a device limited to 32-bit addresses can reach memory above 4 GiB.
+
+Today drivers receive physical addresses. All managed RAM lies below 256 MiB, so no address limit can show up yet.
+
+### Interrupts are DMA writes
+
+A PCI device raises an MSI or MSI-X interrupt by writing to a special address. A device that can write anywhere can therefore also send interrupts its driver was never granted. The kernel programs the vector tables itself and keeps them out of driver mappings, but only *interrupt remapping* can check the source of each write.
+
+### What a design must decide
+
+These questions are open. The accepted target above says what must hold, not how.
+
+- **Groups.** How does the kernel work out isolation groups, and what happens when two needed devices share one?
+- **Address choice.** Does the kernel assign device addresses, or may a driver choose them inside its own domain?
+- **Driver interface.** Does a driver keep a fixed pool, or map and unmap buffers as it works? Who is charged for the memory and the mapping tables?
+- **Client memory.** When may a device read or write a client's buffer directly instead of a copy? What stops the client from changing it during the transfer?
+- **Invalidation.** Is each removed mapping flushed at once, or may flushes be grouped? Grouping is faster but leaves a short time when the device can still reach the memory.
+- **Blocked transfers.** After a device touches memory it was not granted, is the request failed, the driver stopped or the device disabled?
+- **Time limits.** How long may the kernel wait for a device to stop before it quarantines the memory for good?
+- **Start of protection.** What covers the time between leaving firmware and enabling the IOMMU? How are memory ranges handled that firmware reserves for a device?
+- **Device-side caches.** Some devices cache translations or present addresses as already translated. Are those features left off, and for which devices would that be too slow?
+- **Hardware backends.** What common interface covers Intel VT-d and AMD-Vi without hiding differences that affect safety?
+- **Evidence.** Which tests on an emulated IOMMU are meaningful, and which need a physical machine?
 
 ## Design decisions
 
@@ -66,14 +133,17 @@ This exit sequence is the accepted target. Today the kernel only disables bus ma
 
 ## Missing and open
 
-- **Isolation.** No IOMMU domains, interrupt remapping or safe DMA revocation.
+- **Isolation.** No IOMMU domains, isolation groups, interrupt remapping or safe DMA revocation.
+- **Discovery.** The loader does not read the tables that describe an IOMMU ([39 · Firmware and platform tables](39-firmware-and-platform-tables.md)).
+- **Virtio.** The virtio drivers ([shared setup](../../../../shared/virtio/pci.odin), [block driver](../../../../user/block/virtio.odin)) do not negotiate the feature that makes a virtio device use platform DMA translation. They need it before an emulated IOMMU can protect against those devices.
+- **Address width.** The [virtio block](../../../../user/block/virtio.odin) and [AHCI](../../../../user/block/drives.odin) drivers program only the low 32 bits of their queue addresses. They cannot yet use DMA memory above 4 GiB.
 - **Within a GPU.** Isolating clients that share one GPU needs protected contexts and checked submission, beyond an IOMMU domain for the device ([GPU driver strategy](../../hardware-profiles.md#gpu-driver-strategy)).
 
 ## Related topics
 
-[6 · Memory management](../a-kernel-core/06-memory-management.md) · [10 · Device discovery and drivers](10-device-discovery-and-drivers.md) · [17 · Access control](../d-security/17-access-control.md)
+[6 · Memory management](../a-kernel-core/06-memory-management.md) · [10 · Device discovery and drivers](10-device-discovery-and-drivers.md) · [17 · Access control](../d-security/17-access-control.md) · [39 · Firmware and platform tables](39-firmware-and-platform-tables.md) · [41 · Hardware errors and device health](41-hardware-errors-and-device-health.md)
 
 ## Where to look
 
-- **Source.** [`kernel/device.odin`](../../../../kernel/device.odin).
-- **Manual.** [Device model](../../../manual/10-devices-and-drivers.md#101-the-device-model), [When a driver exits](../../../manual/10-devices-and-drivers.md#106-when-a-driver-exits).
+- **Source.** [`kernel/device.odin`](../../../../kernel/device.odin), [`kernel/virtio_gpu.odin`](../../../../kernel/virtio_gpu.odin), [`shared/virtio/pci.odin`](../../../../shared/virtio/pci.odin).
+- **Manual.** [Device model](../../../manual/10-devices-and-drivers.md#101-the-device-model), [The Virtio-GPU grant](../../../manual/10-devices-and-drivers.md#104-the-virtio-gpu-grant), [When a driver exits](../../../manual/10-devices-and-drivers.md#106-when-a-driver-exits).

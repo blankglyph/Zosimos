@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [A · Kernel core](README.md) · Previous: [7 · Inter-process communication](07-inter-process-communication.md) · Next: [9 · Time](09-time.md)
 
-**Status: Partial.** One CPU and single-threaded tasks make mutual exclusion simple today. No design exists yet for concurrent kernel entry or user-space locks.
+**Status: Partial.** One CPU and single-threaded tasks make mutual exclusion simple today. The rules for concurrent kernel entry are accepted but not built. User-space locks have no design.
 
 ## Overview
 
@@ -38,26 +38,36 @@ flowchart LR
 
 The refused task keeps everything it had and can answer its original caller. The check also follows indefinite waits on two requests when neither peer can progress independently. Mixed wake sources and arbitrary service hangs remain outside that check.
 
+### Accepted rules for several CPUs
+
+[ADR 004](../../decisions.md#004--allocate-at-launch-and-take-turns) sets these rules. None of them runs yet, and v0.2.0 still requires only one active CPU.
+
+- **Local state.** Each processor keeps its own execution state.
+- **One shared lock first.** Concurrent kernel entry starts with a single lock. Split it only where independent work can overlap safely and measurements show a material gain.
+- **Common protection.** Scheduling, waits, IPC and grant changes stay under the same protection where they share the task graph. Define a lock order before splitting it.
+- **Withdraw before reuse.** Remove access, establish the last use and invalidate affected translations. Recheck the lifetime under protection before reusing storage.
+- **No lock across a wait.** Never hold a shared lock across a user reply, a device wait or unbounded cleanup.
+
 ### What a design must decide
 
-These questions are open. No decision has been recorded.
+These questions are open.
 
-- **Kernel locking.** Per-CPU state, which kernel data needs locks, lock types and lock ordering.
-- **Mapping changes.** How address-space changes reach other CPUs (TLB shootdown) before a frame is reused.
-- **Threads.** Whether tasks gain threads, and which user-space primitives they would get, such as futex-style waits or atomics in the runtime.
+- **Lock details.** The kind of lock, how long it may be held and the order to use once it is split.
+- **Mapping changes.** How one CPU tells the others to drop a translation (TLB shootdown), and how the kernel verifies that before a frame is reused.
+- **Threads.** Whether tasks gain threads, and which user-space primitives they would get, such as futex-style waits or atomics in the runtime. [ADR 052](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations) tries a reusable helper process first.
 - **Scans.** How the bounded table scans change under concurrent mutation.
 
 ## Design decisions
 
 | Record | Choice |
 |---|---|
-| [ADR 004](../../decisions.md#004--allocate-at-launch-and-take-turns) | Kernel handlers run with ordinary interrupts masked on one CPU. Multicore needs safe stacks, synchronization and translation invalidation first. |
+| [ADR 004](../../decisions.md#004--allocate-at-launch-and-take-turns) | Kernel handlers run with ordinary interrupts masked on one CPU. For several CPUs, keep execution state local, start with one shared lock and invalidate translations before reuse. |
 | [ADR 013](../../decisions.md#013--track-endpoint-ancestry-and-handle-generations), [ADR 057](../../decisions.md#057--accept-the-oldest-eligible-call-first) | Bounded table scans rely on the single CPU. Larger tables or concurrent mutation require revisiting them. |
 | [ADR 058](../../decisions.md#058--reject-the-operation-that-would-close-a-circular-wait) | The kernel refuses circular waits between tasks. |
 
 ## Missing and open
 
-- **SMP.** No locking design for multiple CPUs.
+- **SMP.** The accepted rules are not implemented. Kernel entry still relies on one CPU.
 - **User primitives.** No synchronization primitives beyond IPC and waits.
 - **Memory ordering.** No documented rules.
 

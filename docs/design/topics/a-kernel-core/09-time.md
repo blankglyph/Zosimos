@@ -76,6 +76,7 @@ gantt
 | [ADR 045](../../decisions.md#045--wait-for-events-until-an-absolute-deadline) | One monotonic clock shared by kernel and runtime. Waits accept an absolute deadline that survives unrelated wakeups. |
 | [ADR 046](../../decisions.md#046--arm-the-timer-for-the-earliest-required-wakeup) | Arm the timer for the earliest required wakeup. Stop it during indefinite idle on Q35. |
 | [ADR 044](../../decisions.md#044--schedule-key-repeat-in-the-input-service) | Key repeat timing belongs to the input service, not to a timer service. |
+| [ADR 086](../../decisions.md#086--bound-each-output-to-one-pending-presentation), [ADR 092](../../decisions.md#092--test-pacing-at-the-final-output-switch) | Schedule display work with absolute deadlines and skip missed intervals. An idle output needs no timer. Pacing remains experimental. |
 | [ADR 023](../../decisions.md#023--encode-inline-v2-object-records) | Filesystem v2 records can store a modification time in signed Unix nanoseconds, gated on volume support. Access-time writes are off by default. |
 | [HW-04](../../hardware-profiles.md#processor-and-platform-requirements) | Production needs a validated invariant TSC and TSC-deadline timer. Development allows a validated alternative clock. |
 
@@ -88,7 +89,7 @@ gantt
 
 ## Related topics
 
-[5 · CPU scheduling](05-cpu-scheduling.md) · [14 · File systems](../c-data/14-file-systems.md) · [28 · Input](../f-user-facing/28-input.md)
+[5 · CPU scheduling](05-cpu-scheduling.md) · [14 · File systems](../c-data/14-file-systems.md) · [27 · Graphics stack](../f-user-facing/27-graphics-stack.md) · [28 · Input](../f-user-facing/28-input.md) · [40 · Processor features and topology](../b-hardware/40-processor-features-and-topology.md)
 
 ## Where to look
 

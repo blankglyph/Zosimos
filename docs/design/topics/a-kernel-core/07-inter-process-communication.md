@@ -101,15 +101,15 @@ flowchart TD
 | [ADR 009](../../decisions.md#009--wait-for-readiness-outside-a-call), [ADR 050](../../decisions.md#050--report-each-closed-endpoint-in-a-wait), [ADR 051](../../decisions.md#051--return-wait-results-in-the-private-buffer-page) | Level-triggered readiness. WAIT_ANY reports ready handles, each closed endpoint and deadline expiry together, in the private buffer page. |
 | [ADR 010](../../decisions.md#010--copy-request-endpoints-and-move-reply-handles), [ADR 011](../../decisions.md#011--name-startup-grants-and-report-io-progress) | Offered endpoints are copied on explicit acceptance. Replies move. Startup grants have names. |
 | [ADR 013](../../decisions.md#013--track-endpoint-ancestry-and-handle-generations) | Endpoint ancestry allows selective revocation. Generations distinguish slot occupants. |
-| [ADR 052](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations) | Pick the mechanism by who owns the work: calls for short requests, readiness for producer-owned state, waitable submission for slow work. Bulk transport needs a demonstrated workload. |
+| [ADR 052](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations) | Pick the mechanism by who owns the work: calls for short requests, readiness for producer-owned state, waitable submission for slow work. A task may have two requests outstanding, to different servers. Bulk transport needs a demonstrated workload. |
 | [ADR 054](../../decisions.md#054--construct-related-grants-from-one-authorized-session) | One trusted issuer constructs a set of related grants. |
 | [ADR 057](../../decisions.md#057--accept-the-oldest-eligible-call-first), [ADR 058](../../decisions.md#058--reject-the-operation-that-would-close-a-circular-wait) | Accept the oldest eligible call. Refuse the operation that would close a circular wait. |
-| [ADR 064](../../decisions.md#064--control-foreground-work-from-preparation-through-completion), [ADR 070](../../decisions.md#070--move-documents-atomically-within-a-volume) | One waitable, withdrawable request per task. ACCEPT_LOCAL authenticates an offer without creating a handle. |
+| [ADR 064](../../decisions.md#064--control-foreground-work-from-preparation-through-completion), [ADR 070](../../decisions.md#070--move-documents-atomically-within-a-volume) | A submitted request can be withdrawn before the server accepts it. ACCEPT_LOCAL authenticates an offer without creating a handle. |
 
 ## Missing and open
 
 - **Asynchronous submission.** The second request uses bounded shared capacity. Further expansion needs a concrete use ([ADR 052](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations)).
-- **Bulk transfer.** No shared-memory transport. Every message is copied.
+- **Bulk transfer.** Every message is copied. The paired grid lends [protected images](../../decisions.md#088--transfer-window-damage-in-bulk) read-only, but there is no general bulk transport.
 - **Not decided.** Call timeouts and priority donation.
 - **By design.** No global service registry. Programs reach services only through grants.
 

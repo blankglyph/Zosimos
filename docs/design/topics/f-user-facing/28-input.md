@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [F · User-facing](README.md) · Previous: [27 · Graphics stack](27-graphics-stack.md) · Next: [29 · Audio](29-audio.md)
 
-**Status: Partial.** One virtual keyboard flows through a dedicated input service with careful focus, repeat and overflow handling. Pointer, touch, USB and non-US layouts are missing.
+**Status: Partial.** One virtual keyboard flows through a dedicated input service with careful focus, repeat and overflow handling. A virtual pointer runs only in diagnostics. Touch, USB and non-US layouts are missing.
 
 ## Overview
 
@@ -65,6 +65,20 @@ sequenceDiagram
 
 **When queues fill.** Extra automatic repeats are suppressed first, which keeps deliberate taps. If an intentional key cannot be kept, delivery stops for that generation, a pending Enter is discarded and a trusted warning appears. The user presses Ctrl+] to resume deliberately, so a half-typed command can never run by accident ([ADR 041](../../decisions.md#041--keep-controls-responsive-when-input-queues-fill)).
 
+### Pointer input
+
+The normal desktop is keyboard-only. Two separate diagnostics cover the pointer:
+
+- **Device path.** A [second driver](../../../../user/pointer/main.odin) reads a virtual tablet or mouse in its own process. An observer holds separate read grants for the pointer and keyboard, so one can stall or fail while the other keeps working ([virtual pointer tests](../../../manual/16-testing.md#virtual-pointer)).
+- **Routing.** The [targeting rules](../../../../user/compositor/targeting.odin) and [gesture library](../../../../shared/gesture/gesture.odin) run on synthetic input in the compositor's [routing diagnostic](../../../../user/compositor/routing_probe.odin).
+
+[ADR 105](../../decisions.md#105--select-windows-by-lifetime) sets the rules the desktop will follow:
+
+- **Clicking an inactive window only selects it.** The whole gesture is consumed, so it cannot also press a control.
+- **Hover never changes focus.** Scrolling can reach an authorized, visible area under the pointer without moving the typing target.
+- **A held press stays with its window** until it completes or is cancelled. Losing focus or the device cancels it.
+- **Uncertain presses are dropped.** If the window or control under the pointer is unclear during a screen change, nothing receives the press.
+
 ## Design decisions
 
 | Record | Choice |
@@ -75,11 +89,13 @@ sequenceDiagram
 | [ADR 044](../../decisions.md#044--schedule-key-repeat-in-the-input-service), [ADR 059](../../decisions.md#059--sample-queued-key-releases-before-repeating) | The input service schedules key repeat and checks queued releases first. |
 | [ADR 054](../../decisions.md#054--construct-related-grants-from-one-authorized-session) | One trusted issuer builds each terminal's read, status and target grants together. |
 | [ADR 060](../../decisions.md#060--activate-input-after-the-selected-frame) | Activate input only after the selected window's frame is presented. |
+| [ADR 105](../../decisions.md#105--select-windows-by-lifetime) | Select windows by identity and target the pointer by confirmed position. Bind each gesture to its original window. |
 | [HW-14 focus and keyboard](../../hardware-profiles.md#window-focus-and-keyboard-input) | Focus changes explicitly by default, with optional pointer dwell. Offer physical keys and composed text. A named shortcut grants only its action. |
 
 ## Missing and open
 
-- **Devices.** No mouse, pointer, touch or USB HID.
+- **Pointer.** The normal desktop has no cursor or pointer delivery. The device path and the routing rules have not been joined.
+- **Devices.** No touch or USB HID.
 - **Text.** No other layouts, text composition or input methods.
 - **Shortcuts.** Not configurable.
 - **Driver recovery.** The keyboard driver is not supervised.
@@ -90,6 +106,6 @@ sequenceDiagram
 
 ## Where to look
 
-- **Source.** [`user/keyboard/`](../../../../user/keyboard/), [`user/compositor/input_service.odin`](../../../../user/compositor/input_service.odin), [`user/compositor/boot_input.odin`](../../../../user/compositor/boot_input.odin), [`user/compositor/keymap.odin`](../../../../user/compositor/keymap.odin).
-- **Tests.** [`tools/test_grid.py`](../../../../tools/test_grid.py), [`user/compositor/input_service_test.odin`](../../../../user/compositor/input_service_test.odin).
+- **Source.** [`user/keyboard/`](../../../../user/keyboard/), [`user/pointer/`](../../../../user/pointer/), [`user/compositor/input_service.odin`](../../../../user/compositor/input_service.odin), [`user/compositor/boot_input.odin`](../../../../user/compositor/boot_input.odin), [`user/compositor/keymap.odin`](../../../../user/compositor/keymap.odin).
+- **Tests.** [`tools/test_grid.py`](../../../../tools/test_grid.py), [`tools/test_pointer.py`](../../../../tools/test_pointer.py), [`user/compositor/input_service_test.odin`](../../../../user/compositor/input_service_test.odin).
 - **Manual.** [The keyboard path](../../../manual/12-terminal-and-input.md#126-the-keyboard-path), [Keyboard driver](../../../manual/10-devices-and-drivers.md#109-keyboard-driver).

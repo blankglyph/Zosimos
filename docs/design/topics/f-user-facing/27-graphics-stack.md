@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [F · User-facing](README.md) · Previous: [26 · Console, terminal and shell](26-console-terminal-and-shell.md) · Next: [28 · Input](28-input.md)
 
-**Status: Partial.** A software compositor runs two terminal windows over the boot framebuffer or Virtio-GPU 2D. The [release](../../../guides/getting-started.md) uses paired Virtio-GPU 2D with Vulkan or GTK on the host. Guest acceleration, shared client surfaces and multiple displays remain design only.
+**Status: Partial.** A software compositor runs two terminal windows over the boot framebuffer or Virtio-GPU 2D. The [release](../../../guides/getting-started.md) uses paired Virtio-GPU 2D with Vulkan or GTK on the host. Moving and resizing windows run only in diagnostics. Guest acceleration and multiple displays remain design only.
 
 ## Overview
 
@@ -63,9 +63,26 @@ sequenceDiagram
     Note over In: input stays off until the user<br/>refocuses with Ctrl+]
 ```
 
-**Text.** Zosimos owns text layout. HarfBuzz shapes contextual text behind a replaceable interface, today only in a [separate diagnostic](../../../../tools/test_terminal_shaping.py) ([ADR 032](../../decisions.md#032--keep-text-layout-native-and-the-shaper-replaceable)).
+### Window management
 
-**Accelerated direction.** Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan (Venus), then a Radeon 780M and an RTX 5060 Ti. Vulkan 1.3 is the first accelerated baseline. Vulkan stays out of kernel calls and the window protocol, so a future Zosimos rendering API remains possible ([HW-11, HW-12, HW-13](../../hardware-profiles.md#graphics-and-display)).
+The normal desktop shows two terminals in fixed positions. The rules for a general desktop are accepted, and separate diagnostics exercise them, mostly with synthetic windows, input and display results:
+
+| Area | What runs today |
+|---|---|
+| Selecting a window | The two-window grid [selects by name](../../../../user/compositor/selection.odin). Pointer targeting runs only in the [routing diagnostic](../../../../user/compositor/routing_probe.odin). |
+| Final image | A [headless probe](../../../../user/init/render_probe.odin) combines separate images in an isolated renderer. The paired grid keeps its specialized display protocol. |
+| Buffer budgets | A [Q35 diagnostic](../../../../user/init/budget_probe.odin) reserves kernel objects and memory before use. The paired desktop still has one image object per sender. |
+| Moving and resizing | A [controller diagnostic](../../../../user/compositor/geometry.odin) tracks proposals, previews and confirmation. |
+| Closing | Ctrl+W [detaches a terminal](../../../../user/compositor/desktop.odin). Asking an application to close runs only in a [diagnostic](../../../../user/compositor/lifetime_probe.odin). |
+| Placement | A [controller model](../../../../user/compositor/placement.odin) keeps windows reachable on one screen area. |
+
+### Text
+
+Zosimos owns text layout. HarfBuzz shapes contextual text behind a replaceable interface, today only in a [separate diagnostic](../../../../tools/test_terminal_shaping.py) ([ADR 032](../../decisions.md#032--keep-text-layout-native-and-the-shaper-replaceable)).
+
+### Accelerated direction
+
+Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan (Venus), then a Radeon 780M and an RTX 5060 Ti. Vulkan 1.3 is the first accelerated baseline. Vulkan stays out of kernel calls and the window protocol, so a future Zosimos rendering API remains possible ([HW-11, HW-12, HW-13](../../hardware-profiles.md#graphics-and-display)).
 
 ## Design decisions
 
@@ -78,6 +95,12 @@ sequenceDiagram
 | [HW-15](../../hardware-profiles.md#hardware-acceleration) | Keep the desktop responsive during background GPU compute. Qualify media engines separately and require profiling and measured benefit for each optimization. |
 | [ADR 087](../../decisions.md#087--present-complete-images-through-virtio-gpu-2d), [088](../../decisions.md#088--transfer-window-damage-in-bulk), [090](../../decisions.md#090--keep-output-staging-and-commit-asynchronous) | Stage changed regions on a hidden resource and acknowledge the complete switch independently of buffer release. |
 | [ADR 089](../../decisions.md#089--verify-presentation-by-displayed-content), [103](../../decisions.md#103--integrate-the-host-window-with-the-guest-keyboard), [104](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows) | Qualify the interactive window by content. Ship one paired guest with two host window options. |
+| [ADR 105](../../decisions.md#105--select-windows-by-lifetime) | A window has its own identity, separate from its process, buffers and position. Keyboard and pointer selection are separate. |
+| [ADR 106](../../decisions.md#106--present-final-pixels-from-the-isolated-renderer), [110](../../decisions.md#110--grant-the-renderer-independent-read-access-to-surfaces) | An isolated renderer reads each source through its own grant and gives the display service only finished pixels. |
+| [ADR 107](../../decisions.md#107--budget-protected-window-buffers-on-demand), [109](../../decisions.md#109--bound-protected-allocation-and-recovery-work), [112](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations) | Reserve a whole change before showing any of it. Protect capacity for input, recovery and returning to a terminal. Bound each preparation step. |
+| [ADR 108](../../decisions.md#108--move-retained-images-and-adapt-resize-work) | Move the retained image. Allow one resize proposal in flight per window, with a clipped preview or an outline meanwhile. A preview grants no input. |
+| [ADR 111](../../decisions.md#111--close-a-window-independently-of-its-process) | Closing a window, detaching a session and quitting a program are separate operations. The application may ask to save or cancel. |
+| [ADR 113](../../decisions.md#113--keep-partially-visible-windows-reachable) | Keep a usable title grip visible and provide a trusted way to bring any window back. |
 | [Compositor recovery](../../hardware-profiles.md#compositor-failure-recovery) | Rebuild the scene from live clients and the last committed layout. |
 | [ADR 032](../../decisions.md#032--keep-text-layout-native-and-the-shaper-replaceable) | Zosimos owns text layout. HarfBuzz shapes text behind a replaceable interface. |
 | [ADR 036](../../decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions) | Redraw only changed regions, checked against the last presented frame. |
@@ -85,6 +108,7 @@ sequenceDiagram
 
 ## Missing and open
 
+- **Window management.** The normal desktop cannot move, resize, tile or overlap windows. Live applications, interactive controls and performance under load remain untested.
 - **Acceleration.** No guest GPU acceleration, guest Vulkan or shared client surfaces.
 - **Displays.** No multiple monitors or scaling.
 - **Text.** No production fonts or fallback. Shaped and flowing text still redraws fully.
@@ -97,6 +121,6 @@ sequenceDiagram
 
 ## Where to look
 
-- **Source.** [`user/display/`](../../../../user/display/), [`user/compositor/`](../../../../user/compositor/), [`shared/shape/`](../../../../shared/shape/).
+- **Source.** [`user/display/`](../../../../user/display/), [`user/compositor/`](../../../../user/compositor/), [`shared/render/`](../../../../shared/render/), [`shared/shape/`](../../../../shared/shape/).
 - **Tests.** [`tools/test_display.py`](../../../../tools/test_display.py), [`user/compositor/damage_test.odin`](../../../../user/compositor/damage_test.odin).
 - **Manual.** [Graphics and display](../../../manual/11-graphics-and-display.md), [The view](../../../manual/12-terminal-and-input.md#127-the-view).

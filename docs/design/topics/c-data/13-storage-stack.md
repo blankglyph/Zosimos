@@ -1,6 +1,6 @@
 # 13 · Storage stack
 
-[Design by topic](../README.md) › [C · Data](README.md) · Previous: [12 · Power and thermal](../b-hardware/12-power-and-thermal.md) · Next: [14 · File systems](14-file-systems.md)
+[Design by topic](../README.md) › [C · Data](README.md) · Previous: [41 · Hardware errors and device health](../b-hardware/41-hardware-errors-and-device-health.md) · Next: [14 · File systems](14-file-systems.md)
 
 **Status: Partial.** User-space block services drive virtio-blk, AHCI and NVMe with volume placement by media type. Requests are one at a time and volumes have no partition table.
 

@@ -1,0 +1,88 @@
+# 41 · Hardware errors and device health
+
+[Design by topic](../README.md) › [B · Hardware](README.md) · Previous: [40 · Processor features and topology](40-processor-features-and-topology.md) · Next: [13 · Storage stack](../c-data/13-storage-stack.md)
+
+**Status: Not started.** No policy covers errors reported by hardware. The kernel treats them like software faults.
+
+## Overview
+
+Hardware can fail without failing completely. Memory flips a bit, a drive wears out, a cable corrupts transfers or a device stops answering. A PC reports such problems in several ways:
+
+- **Machine check.** The processor reports an error in itself, its caches or memory.
+- **Non-maskable interrupt (NMI).** This interrupt arrives even when others are masked. Platforms use it for serious faults, watchdogs and debugging.
+- **PCIe error reporting.** Devices and links report corrected and uncorrected transfer errors.
+- **Drive health.** Drives report wear, temperature and failed sectors through SMART or an NVMe health log.
+- **Silence.** A device that is gone often reads as all ones or never completes a request.
+
+The useful response depends on whether the hardware corrected the error and how far the damage reached. This diagram is general background and not a Zosimos design:
+
+```mermaid
+flowchart TD
+    E["Hardware reports an error"] --> C{"Corrected<br/>by hardware?"}
+    C -->|"yes"| L["Record it<br/>and watch for a trend"]
+    C -->|"no"| K{"Is the damage<br/>known and contained?"}
+    K -->|"yes"| O["Fail only the affected<br/>memory, device or request"]
+    K -->|"no"| S["Stop before bad data<br/>spreads or is saved"]
+```
+
+An error of this kind is nobody's bug. If the OS blames whichever program was running, the user loses work and the real cause stays hidden.
+
+## How it works
+
+Nothing runs yet. Existing paths decide what happens by default ([manual 5.6](../../../manual/05-tasks-scheduling-interrupts.md#56-traps-and-interrupts)):
+
+| Event | CPU idle or in the kernel | A program is running |
+|---|---|---|
+| NMI (vector 2) | The kernel prints the vector and halts. | The kernel ends that program as faulted. |
+| Machine check (vector 18), if enabled | Same | Same |
+| Spurious interrupt from the local APIC (vector 255) or the PIC (vector 39) | Same | Same |
+
+If the running program is an [essential service](../../../manual/05-tasks-scheduling-interrupts.md#essential-tasks), the whole system halts. The kernel leaves the machine-check enable bit as firmware set it.
+
+**Stacks.** Only a double fault switches to a [separate emergency stack](../../../manual/03-boot.md#39-cpu-setup). An NMI or machine check that arrives inside the kernel uses the stack already in use.
+
+**Drives.** An AHCI or NVMe failure makes the block driver exit, which takes the volume out of service until reboot. A virtio driver tries up to two resets ([manual 10.10](../../../manual/10-devices-and-drivers.md#1010-block-drivers)). Damaged document data is [detected by checksum](../../decisions.md#076--verify-document-blocks-before-use) before use. No driver reads a health log.
+
+### What a design must decide
+
+These questions are open. No decision has been recorded.
+
+- **Attribution.** How does the kernel tell a hardware event from a program's fault, so an NMI or spurious interrupt never ends an unrelated program? What does it do with an NMI it cannot explain?
+- **Safe entry.** Which events need their own stacks? An NMI can arrive during another handler or, with a SYSCALL entry path, before the kernel stack is loaded.
+- **Containment.** When the processor identifies the damaged memory, can only its owner be stopped? What if it belongs to the kernel, a shared buffer or unsaved work?
+- **Stopping.** When is halting safer than continuing, and what must never be written to disk after an uncorrected error?
+- **Division of work.** What must the kernel do at once, and what belongs in a user-space health service? How does that service receive reports?
+- **PCIe errors.** Who receives them when a driver owns the device but not its bus? When is the device reset, and when is it treated as removed?
+- **Failing drives.** Who reads health data, and when is the user warned? Does a warning change where new work is saved?
+- **Corrected errors.** What rate or trend matters, and can polling or reporting it disturb interactive work?
+- **Explanation.** What does the user see, and how does the cause survive a restart when there is no [system log](../g-lifecycle/35-logging-tracing-and-debugging.md)?
+- **Testing.** Which errors can QEMU inject to test these paths before physical hardware is qualified?
+
+## Design decisions
+
+No hardware-error decision exists. These records already set boundaries:
+
+| Record | Boundary already set |
+|---|---|
+| [ADR 006](../../decisions.md#006--keep-recovery-observable) | A fault ends only the offender. A hardware error may have no offender. |
+| [ADR 012](../../decisions.md#012--separate-wait-errors-from-process-outcomes) | A fault becomes a tagged record for whoever waits on the program. The record keeps the vector but has no separate kind for a hardware error. |
+| [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Treat an uncertain save separately from a definite failure. |
+| [ADR 076](../../decisions.md#076--verify-document-blocks-before-use) | Verify document blocks before use. |
+| [Isolation](../../hardware-profiles.md#processor-and-platform-requirements) | Require fault reporting from DMA and interrupt isolation. |
+| [Driver exit](../../hardware-profiles.md#processor-and-platform-requirements) | Quiesce or contain the device, then quarantine anything that cannot be safely reclaimed. |
+
+## Missing and open
+
+- **Interrupt handling.** No separate path for NMIs, machine checks or spurious interrupts.
+- **Reporting.** No machine-check records, PCIe error reports, memory error counts or drive health.
+- **Recovery.** AHCI and NVMe volumes have no reset or retry after a failure.
+- **Tests.** No regression test injects a processor or PCIe error.
+
+## Related topics
+
+[3 · Interrupts, exceptions and system calls](../a-kernel-core/03-interrupts-exceptions-and-system-calls.md) · [10 · Device discovery and drivers](10-device-discovery-and-drivers.md) · [13 · Storage stack](../c-data/13-storage-stack.md) · [35 · Logging, tracing and debugging](../g-lifecycle/35-logging-tracing-and-debugging.md) · [36 · Reliability and recovery](../g-lifecycle/36-reliability-and-recovery.md)
+
+## Where to look
+
+- **Source.** `trap` in [`kernel/task.odin`](../../../../kernel/task.odin), the interrupt table in [`arch/x86_64/cpu.asm`](../../../../arch/x86_64/cpu.asm), error handling in [`user/block/main.odin`](../../../../user/block/main.odin).
+- **Manual.** [Traps and interrupts](../../../manual/05-tasks-scheduling-interrupts.md#56-traps-and-interrupts), [Faults](../../../manual/05-tasks-scheduling-interrupts.md#59-faults), [Block drivers](../../../manual/10-devices-and-drivers.md#1010-block-drivers).

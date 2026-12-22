@@ -8,13 +8,13 @@ Status reflects native ABI 22 and the [v0.1.0](https://github.com/blankglyph/Zos
 
 ## How the pages are organized
 
-Topics fall into seven lettered groups. Each group is a folder with its own index page. Topic numbers run from 1 to 38 across all groups and stay fixed, so "topic 14" always means file systems.
+Topics fall into seven lettered groups. Each group is a folder with its own index page. Topic numbers run from 1 to 41 across all groups and stay fixed, so "topic 14" always means file systems. A new topic takes the next free number, so numbers within a group can skip.
 
 ```text
 topics/
 ├── README.md                 this index
 ├── a-kernel-core/            topics 1–9
-├── b-hardware/               topics 10–12
+├── b-hardware/               topics 10–12 and 39–41
 ├── c-data/                   topics 13–15
 ├── d-security/               topics 16–21
 ├── e-programs/               topics 22–25
@@ -70,9 +70,9 @@ Most topics are partly built. Topic 30 counts as Partial here because its text d
 pie showData
     title Topics by status
     "Implemented" : 5
-    "Partial" : 24
+    "Partial" : 26
     "Accepted design" : 1
-    "Not started" : 8
+    "Not started" : 9
 ```
 
 The map below colors every topic by status. Each box also names its status, so the map reads the same without color.
@@ -101,7 +101,7 @@ flowchart TB
     end
     subgraph GB["B · Hardware"]
         direction TB
-        t10["10 · Devices and drivers<br/>Partial"]:::part ~~~ t11["11 · DMA and IOMMU<br/>Accepted design"]:::acc ~~~ t12["12 · Power and thermal<br/>Partial"]:::part
+        t10["10 · Devices and drivers<br/>Partial"]:::part ~~~ t11["11 · DMA and IOMMU<br/>Accepted design"]:::acc ~~~ t12["12 · Power and thermal<br/>Partial"]:::part ~~~ t39["39 · Firmware and tables<br/>Partial"]:::part ~~~ t40["40 · Processor features<br/>Partial"]:::part ~~~ t41["41 · Hardware errors<br/>Not started"]:::none
     end
     subgraph GA["A · Kernel core"]
         direction TB
@@ -125,12 +125,15 @@ flowchart TB
 | 5 | [CPU scheduling](a-kernel-core/05-cpu-scheduling.md) | Partial | Equal-priority round robin with careful accounting. No priorities or multicore. |
 | 6 | [Memory management](a-kernel-core/06-memory-management.md) | Partial | Eager private address spaces with W^X. No paging to disk, shared memory or heap. |
 | 7 | [Inter-process communication](a-kernel-core/07-inter-process-communication.md) | Implemented | Synchronous calls, readiness and revocable delegation. Async submission limited. |
-| 8 | [Synchronization and concurrency](a-kernel-core/08-synchronization-and-concurrency.md) | Partial | Single CPU masks interrupts. No SMP locking design. |
+| 8 | [Synchronization and concurrency](a-kernel-core/08-synchronization-and-concurrency.md) | Partial | Single CPU masks interrupts. Multicore locking rules accepted, not built. |
 | 9 | [Time](a-kernel-core/09-time.md) | Partial | Monotonic clock and absolute deadlines. No wall-clock time. |
 | | **[B · Hardware](b-hardware/README.md)** | | |
 | 10 | [Device discovery and drivers](b-hardware/10-device-discovery-and-drivers.md) | Partial | User-space drivers at fixed QEMU slots. No enumeration, USB or driver restart. |
 | 11 | [DMA and IOMMU](b-hardware/11-dma-and-iommu.md) | Accepted design | IOMMU isolation required by the target. Drivers fully trusted today. |
-| 12 | [Power and thermal](b-hardware/12-power-and-thermal.md) | Partial | Q35 guest power-off, reset and idle halt. |
+| 12 | [Power and thermal](b-hardware/12-power-and-thermal.md) | Partial | Q35 guest power-off, reset and idle halt. No sleep, battery or thermal handling. |
+| 39 | [Firmware and platform tables](b-hardware/39-firmware-and-platform-tables.md) | Partial | Static ACPI tables read at boot. No ACPI bytecode, microcode or device firmware. |
+| 40 | [Processor features and topology](b-hardware/40-processor-features-and-topology.md) | Partial | Required features accepted. Only NX is checked and one CPU runs. |
+| 41 | [Hardware errors and device health](b-hardware/41-hardware-errors-and-device-health.md) | Not started | No policy. Hardware errors are treated as software faults. |
 | | **[C · Data](c-data/README.md)** | | |
 | 13 | [Storage stack](c-data/13-storage-stack.md) | Partial | virtio-blk, AHCI and NVMe with placement policy. One request at a time, no partitions. |
 | 14 | [File systems](c-data/14-file-systems.md) | Partial | Crash-safe v1 in user-space providers. v2 is design and host codec only. |
@@ -149,8 +152,8 @@ flowchart TB
 | 25 | [Resource limits and accounting](e-programs/25-resource-limits-and-accounting.md) | Partial | Recovery and foreground reservations. No general quotas. |
 | | **[F · User-facing](f-user-facing/README.md)** | | |
 | 26 | [Console, terminal and shell](f-user-facing/26-console-terminal-and-shell.md) | Implemented | Two supervised graphical terminals. No scrollback or resizing. |
-| 27 | [Graphics stack](f-user-facing/27-graphics-stack.md) | Partial | Software compositor with two fixed windows. No GPU acceleration. |
-| 28 | [Input](f-user-facing/28-input.md) | Partial | Virtual keyboard through a dedicated input service. No pointer or other layouts. |
+| 27 | [Graphics stack](f-user-facing/27-graphics-stack.md) | Partial | Software compositor with two fixed windows. Window management in diagnostics only. No GPU acceleration. |
+| 28 | [Input](f-user-facing/28-input.md) | Partial | Virtual keyboard through a dedicated input service. Pointer in diagnostics only. US layout only. |
 | 29 | [Audio](f-user-facing/29-audio.md) | Not started | Nothing yet. |
 | 30 | [Accessibility and internationalization](f-user-facing/30-accessibility-and-internationalization.md) | Not started · Partial | No accessibility. Unicode text designed, ASCII in use. |
 | 31 | [Sessions and multi-user](f-user-facing/31-sessions-and-multi-user.md) | Not started | One user, one graphical session. |

@@ -13,5 +13,5 @@ What runs underneath every program: how the kernel is structured, how the machin
 | 5 | [CPU scheduling](05-cpu-scheduling.md) | Partial | Equal-priority round robin with careful accounting. No priorities or multicore. |
 | 6 | [Memory management](06-memory-management.md) | Partial | Eager private address spaces with W^X. No paging to disk, shared memory or heap. |
 | 7 | [Inter-process communication](07-inter-process-communication.md) | Implemented | Synchronous calls, readiness and revocable delegation. Async submission limited. |
-| 8 | [Synchronization and concurrency](08-synchronization-and-concurrency.md) | Partial | Single CPU masks interrupts. No SMP locking design. |
+| 8 | [Synchronization and concurrency](08-synchronization-and-concurrency.md) | Partial | Single CPU masks interrupts. Multicore locking rules accepted, not built. |
 | 9 | [Time](09-time.md) | Partial | Monotonic clock and absolute deadlines. No wall-clock time. |
