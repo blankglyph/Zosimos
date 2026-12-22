@@ -35,18 +35,14 @@ collect :: proc "contextless" (service: ^Monitor, events: int, op: u64) {
 	service.wait = 0
 	service.pending = {service.instance, result}
 	if rt.set_ready(op, true) != 0 { rt.exit(1) }
-	// The unsupervised keyboard driver can also end the stream. A
-	// control for an exited task cannot issue a new device endpoint.
-	if grid.keyboard > 0 && op == protocol.INPUT_EXIT {
-		h := rt.invoke(abi.SYS_CONTROL_ENDPOINT, grid.keyboard, protocol.KEY_READY)
-		if h > 0 { rt.close(h) }
-		else if h == abi.INVALID {
-			rt.close(grid.keyboard)
-			grid.keyboard = 0
-			retire(INPUT_KEY)
-			stop_grid(.Keyboard)
-			return
-		}
+	// Losing the input service can also mean the keyboard driver died.
+	// Recheck the exact grant without allocating another endpoint.
+	if grid.keyboard > 0 && op == protocol.INPUT_EXIT && !keyboard_active(grid.keyboard) {
+		rt.close(grid.keyboard)
+		grid.keyboard = 0
+		retire(INPUT_KEY)
+		stop_grid(.Keyboard)
+		return
 	}
 	// Closing the other roles for a clean takeover neither spends nor
 	// replenishes their automatic retry budgets. Instance IDs still grow.

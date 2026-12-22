@@ -13,6 +13,16 @@ Source: [`kernel/pci.odin`](../../kernel/pci.odin), [`kernel/device.odin`](../..
 - **The kernel owns interrupt and bus-master configuration.** Drivers program their device through its registers. The kernel writes the PCI command register and MSI or MSI-X configuration.
 - **Trusted DMA.** There is no IOMMU enforcement yet. A driver that programs its device to DMA can reach any physical memory. The release kit and diagnostic VMs both trust these drivers and their devices. The [hardware profiles](../design/hardware-profiles.md#processor-and-platform-requirements) require enforced DMA and interrupt remapping for development and production qualification.
 
+### Driver supervision
+
+[Desktop startup](../../user/init/desktop.odin) requires both the keyboard protocol reply and an active grant for that driver and device lifetime. If a driver answers while its grant is only prepared, the grid stays offline. The Bochs display can still mirror a serial shell. [On input service exit](../../user/init/reports.odin), init rechecks the keyboard grant without allocating a temporary endpoint. If the check fails, stop graphical input recovery. The check adds no work to individual key events.
+
+In the [supervision boot](../../tools/test_pci.py), critical init retains its driver controls and the only group claim. A separate [coordinator](../../user/hwcoord/main.odin) receives a snapshot with a session and request number. It has no archive, driver controls or device grants. [Init’s probe](../../user/init/driver_probe.odin) reserves restart capacity before starting the pointer and limits the coordinator to three starts.
+
+Init holds the first coordinator’s reply and terminates it before applying the result. The original tablet and keyboard must deliver input before a replacement starts. Init rejects the old reply and checks both healthy drivers. During a second outage init terminates the pointer driver and collects its one-use exit. It acknowledges the exit only after verifying quarantine and accepts a fresh assessment of the keyboard. The keyboard must deliver another key pair.
+
+[Reconciliation](../../shared/drivers/supervision.odin) compares each reply with the current binding, [kernel grant](07-system-call-reference.md#private-build-extensions), readiness and retained exit. An active grant alone cannot establish a working service. A quarantined grant still prevents reuse. The probe waits at test barriers. Normal boots do not launch this coordinator. [Independent ownership](../design/decisions.md#148--separate-driver-ownership-from-coordination) still needs hardware isolation and supervised owner replacement.
+
 ## 10.2 Device grants
 
 `ATTACH(control, slot, driver, lifetime)` requires a nonzero [lifetime](../design/topics/b-hardware/10-device-discovery-and-drivers.md#live-device-references) from init’s read-only boot view. The slot selects a permitted role. The lifetime names the observed function for this boot. The [kernel](../../kernel/device.odin) checks both before probing a BAR or granting access. A copied number cannot authorize a caller. An observed device outside the trusted set cannot be attached. A second direct role on the same child is refused.
@@ -133,7 +143,7 @@ The [keyboard driver](../../user/keyboard/main.odin) owns the Q35 `virtio-keyboa
 
 - **Setup.** Requires its MSI-X interrupt, queue 0 with 64 descriptors, and an input device whose EV_KEY bitmap includes Enter, A and Space. Each descriptor points at one 8-byte event buffer in DMA page 3.
 - **Events.** It reads completed events in order, reposts their buffers and keeps the first key event (type EV_KEY with value 0 release, 1 press or 2 repeat). Further events stay in the device ring until the consumer reads.
-- **Protocol.** Init uses KEY_READY (21) to check startup. An empty KEY_EVENT (20) request returns a packed 12-byte report containing the generation and Linux key code and value, or WOULD_BLOCK. The [expiry request](../code/abi.md#messages-and-services) sends byte `0x01` for one snapshot of the prefetched key plus completed events, at most 65 keys under one generation. KEY_RESET (22) discards the prefetched event and completed ring entries visible at the boundary, then returns the next generation.
+- **Protocol.** Init checks KEY_READY (21) and the [active keyboard grant](#driver-supervision) at startup. An empty KEY_EVENT (20) request returns a packed 12-byte report containing the generation and Linux key code and value, or WOULD_BLOCK. The [expiry request](../code/abi.md#messages-and-services) sends byte `0x01` for one snapshot of the prefetched key plus completed events, at most 65 keys under one generation. KEY_RESET (22) discards the prefetched event and completed ring entries visible at the boundary, then returns the next generation.
 
 On the desktop only the input service holds KEY_EVENT and KEY_RESET. No window receives the device or a raw keyboard grant.
 

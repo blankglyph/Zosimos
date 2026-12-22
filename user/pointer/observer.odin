@@ -1,6 +1,7 @@
 package pointer
 
 import "os:abi"
+import "os:drivers"
 import "os:protocol"
 import rt "os:native"
 import v "os:virtio"
@@ -166,6 +167,12 @@ observe_devices :: proc "contextless" () -> ! {
 			rt.close(pointer)
 			pointer = 0
 			write(port, "pointer lost\r\n")
+			when #config(SUPERVISION_TEST, false) {
+				h := rt.handle("recovered")
+				events, rc := rt.wait_events([]int{h}, 2000)
+				if rc != 0 || !rt.is_ready(&events, h) { rt.exit(1) }
+				write(port, "coordinator recovered\r\n")
+			}
 		}
 		now := rt.monotonic_ns()
 		key_ready := rt.is_ready(&events,kw) || key_read.request > 0 && now >= key_read.due
@@ -198,6 +205,11 @@ observe_devices :: proc "contextless" () -> ! {
 			word(port, u64(batch.keys[0].code))
 			word(port, u64(batch.keys[0].value))
 			write(port, "\r\n")
+			when #config(SUPERVISION_TEST, false) {
+				if batch.keys[0].code == 30 && batch.keys[0].value == 0 && aim.known[0] && aim.known[1] {
+					if rt.set_ready(drivers.PROBE_PROGRESS, true) != 0 { rt.exit(1) }
+				}
+			}
 		} else if pointer_ready {
 			prefer_keys = true
 			previous := aim

@@ -49,3 +49,8 @@ PCI_OFFER_OFFSET :: PAGE-size_of(PCI_Offer)
 PCI_LIFETIME_OFFSET :: PCI_OFFER_OFFSET-size_of(PCI_Lifetime)
 #assert(size_of(GPU_Info) <= PCI_LIFETIME_OFFSET && PCI_OFFER_OFFSET%align_of(PCI_Offer) == 0)
 #assert(PCI_LIFETIME_OFFSET%align_of(PCI_Lifetime) == 0)
+
+// Private owner query v1. A positive observation is never a grant or
+// evidence that a stopped device has drained DMA.
+PCI_GRANT_STATE :: 0x504303
+PCI_Grant_State :: enum int { Unknown, Prepared, Active, Quarantined }

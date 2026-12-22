@@ -399,6 +399,8 @@ build/blocks.so: tools/blocks.c | build
 
 .PHONY: test-pci
 test-pci: build/pci-budget.elf build/plan-pointer.elf
+test-pci: build/init.elf build/console.elf build/display.elf build/shell.elf build/grid.elf build/grid-view.elf build/echo.elf build/prepared-keyboard.elf
+test-pci: build/supervision-init.elf build/watch-observer.elf build/hwcoord.elf
 test-pci: build/claim-init.elf build/stale-matcher.elf build/pci-replace-pointer.elf build/pci-replace-other.elf
 test-pci: build/start-stall-pointer.elf build/match-init.elf build/matcher.elf build/ambiguous-matcher.elf build/stall-matcher.elf
 test-pci: build/BOOTX64.EFI build/pci-kernel.elf build/pointer-init.elf build/keyboard.elf build/pointer.elf
@@ -434,10 +436,23 @@ build/ambiguous-matcher.elf build/stall-matcher.elf build/stale-matcher.elf: $(w
 	$(ODIN) build user/matcher $(ELF) $(MATCH_TEST_FLAGS) -out:$(@:.elf=.o)
 	$(LINK_USER)
 
+build/prepared-keyboard.elf: $(wildcard user/lifecycle/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+	$(ODIN) build user/lifecycle $(ELF) -define:PREPARED_KEYBOARD_TEST=true -out:build/prepared-keyboard.o
+	$(LINK_USER)
+
+build/hwcoord.elf: $(wildcard user/hwcoord/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+	$(ODIN) build user/hwcoord $(ELF) -out:build/hwcoord.o
+	$(LINK_USER)
+
+build/watch-observer.elf: $(wildcard user/pointer/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+	$(ODIN) build user/pointer $(ELF) -define:SUPERVISION_TEST=true -out:build/watch-observer.o
+	$(LINK_USER)
+
+build/supervision-init.elf: private POINTER_TEST_FLAGS := -define:SUPERVISION_TEST=true
 build/match-init.elf: private POINTER_TEST_FLAGS := -define:PCI_MATCH_TEST=true
 build/claim-init.elf: private POINTER_TEST_FLAGS := -define:PCI_CLAIM_TEST=true
 build/pressure-pointer-init.elf: private POINTER_TEST_FLAGS := -define:POINTER_PRESSURE_TEST=true
-build/claim-init.elf build/match-init.elf build/pointer-init.elf build/pressure-pointer-init.elf: $(wildcard user/init/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+build/supervision-init.elf build/claim-init.elf build/match-init.elf build/pointer-init.elf build/pressure-pointer-init.elf: $(wildcard user/init/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
 	$(ODIN) build user/init $(ELF) -define:POINTER_TEST=true $(POINTER_TEST_FLAGS) -out:$(@:.elf=.o)
 	$(LINK_USER)
 

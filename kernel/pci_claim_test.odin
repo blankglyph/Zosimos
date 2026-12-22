@@ -174,3 +174,34 @@ pci_local_recovery_loses_permission_during_reset :: proc(t: ^testing.T) {
 	testing.expect(t, pci_check_local_reset(&inv, &claim, &grants, &driver, fixture_read) == abi.NOT_FOUND)
 	testing.expect(t, member.function.retired)
 }
+
+@(test)
+pci_owner_reconciles_only_its_exact_live_grant :: proc(t: ^testing.T) {
+	inv: PCI_Inventory
+	claim: PCI_Claim
+	owner, driver, other: Task
+	fixture_claim(t, &inv, &claim, &owner)
+	slot :: abi.POINTER_SLOT
+	member := &claim.slots[slot]
+	id := member.function.lifetime
+	dev: [len(DEVICE_SLOTS)]Device
+	d := &dev[device_index(slot)]
+	d^ = {member=member, lifetime=id}
+	testing.expect(t, pci_grant_state(&inv,&claim,&dev,&owner,nil,slot,id,fixture_read) == abi.NOT_FOUND)
+	member.driver = &driver
+	for caller in ([]^Task{nil, &driver, &other}) {
+		testing.expect(t, pci_grant_state(&inv,&claim,&dev,caller,&driver,slot,id,fixture_read) == abi.DENIED)
+	}
+	for target in ([]^Task{nil, &other}) {
+		testing.expect(t, pci_grant_state(&inv,&claim,&dev,&owner,target,slot,id,fixture_read) == abi.DENIED)
+	}
+	testing.expect(t, pci_grant_state(&inv,&claim,&dev,&owner,&driver,slot,id+1,fixture_read) == abi.NOT_FOUND)
+	testing.expect(t, pci_grant_state(&inv,&claim,&dev,&owner,&driver,slot,id,fixture_read) == int(abi.PCI_Grant_State.Prepared))
+	d.active = true
+	testing.expect(t, pci_grant_state(&inv,&claim,&dev,&owner,&driver,slot,id,fixture_read) == int(abi.PCI_Grant_State.Active))
+	pci_drop_driver(&claim, &driver)
+	testing.expect(t, pci_grant_state(&inv,&claim,&dev,&owner,&driver,slot,id,fixture_read) == abi.DENIED)
+	testing.expect(t, pci_grant_state(&inv,&claim,&dev,&owner,nil,slot,id,nil) == int(abi.PCI_Grant_State.Quarantined))
+	pci_retire(&inv, member.function)
+	testing.expect(t, pci_grant_state(&inv,&claim,&dev,&owner,nil,slot,id,nil) == abi.NOT_FOUND)
+}

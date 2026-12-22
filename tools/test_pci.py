@@ -2,7 +2,7 @@
 from bundle import BUILD, make_image
 from storage import GRID_DEVICES
 from test import boot
-from test_display import configure_q35, monitor
+from test_display import configure_q35, monitor, verify_screen
 from test_pointer import KEYBOARD, key
 
 
@@ -70,8 +70,51 @@ def check(image, twin, matcher=None, stall=False, replacement=None, claim=False,
             key(execute, serial, "a", 30, down)
 
 
+def premature_keyboard():
+    # Normal init and serial desktop fallback. The driver claims readiness
+    # without activating its grant. The shell must still own the screen.
+    image = BUILD / "pci-premature-keyboard.img"
+    programs = {p: p for p in ("init", "console", "display", "shell", "grid", "grid-view", "echo")}
+    make_image(image, dict(programs, keyboard="prepared-keyboard"), kernel="pci-kernel.elf")
+    with monitor() as (flags, execute), boot("pci-premature-keyboard", image, GRID_DEVICES + flags) as serial:
+        serial.expect("PCI keyboard only prepared\r\n")
+        serial.prompt()
+        serial.command("echo hello", "hello\r\n")
+        verify_screen(execute, "premature-keyboard", 1920, 1080)
+
+
+def supervision():
+    image = BUILD / "pci-supervision.img"
+    make_image(image, {"init": "supervision-init", "keyboard": "keyboard", "grid": "watch-observer",
+                       "pointer": "pointer", "hwcoord": "hwcoord"}, kernel="pci-kernel.elf")
+    devices = KEYBOARD + ["-device", "virtio-tablet-pci,disable-legacy=on,addr=0b.0"]
+    with monitor() as (flags, execute), boot("pci-supervision", image, devices + flags) as serial:
+        execute("qmp_capabilities")
+        before = serial.expect("pointer absolute\r\n")
+        assert before.count(b"PCI pointer requested\r\n") == 1
+        assert before.count(b"PCI pointer activated\r\n") == 1
+        # The coordinator is gone and cannot restart until both devices
+        # deliver input. No host sleeps determine the recovery order.
+        execute("input-send-event", events=[
+            dict(type="abs", data=dict(axis=axis, value=value))
+            for axis, value in (("x", 2000), ("y", 900))])
+        aim = serial.expect("\r\n", timeout=5)
+        assert aim.startswith(b"aim 00000000000007d0 0000000000000384 "), aim
+        for down in (True, False):
+            key(execute, serial, "a", 30, down)
+        # Another coordinator loss overlaps the pointer exit. Require
+        # independent keyboard progress after the final reconciliation.
+        gap = serial.expect("coordinator recovered\r\n", timeout=5)
+        assert gap.count(b"PCI pointer detached\r\n") == 1 and b"pointer lost\r\n" in gap, gap
+        assert b"PCI pointer requested" not in gap and b"PCI pointer activated" not in gap, gap
+        for down in (True, False):
+            key(execute, serial, "b", 48, down)
+
+
 if __name__ == "__main__":
     configure_q35(cpus=1)
+    premature_keyboard()
+    supervision()
     image = BUILD / "pci-claim.img"
     make_image(image, {"init": "claim-init", "keyboard": "keyboard", "grid": "pointer"},
                kernel="pci-kernel.elf")

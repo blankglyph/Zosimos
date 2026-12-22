@@ -1,4 +1,4 @@
-// Diagnostic boot roles for the two distinct missing-reply cases.
+// Diagnostic boot roles for missing replies and premature readiness.
 package lifecycle
 
 import "os:abi"
@@ -11,6 +11,7 @@ user_main :: proc "c" () -> ! {
 	case "display", "filesystem": // Never accept.
 	case "keyboard":
 		if rt.receive().op != protocol.KEY_READY { rt.exit(1) }
+		when #config(PREPARED_KEYBOARD_TEST, false) { rt.reply(0) }
 	case "temporary":
 		launcher := rt.handle(protocol.LAUNCHER)
 		if launcher > 0 {

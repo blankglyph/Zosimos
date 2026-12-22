@@ -37,7 +37,7 @@ read_entry :: proc "contextless" (data: ^[]u8) -> (string, Entry) {
 boot_role :: proc "contextless" (selector: string) -> bool {
 	switch selector {
 	case "init", "console", "display", "virtio-display", "shell", "filesystem", "block",
-	     "grid", "grid-view", "keyboard", "pointer", "appload", "boot-origin": return true
+	     "grid", "grid-view", "keyboard", "pointer", "appload", "boot-origin", "hwcoord": return true
 	}
 	return false
 }

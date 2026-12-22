@@ -157,6 +157,12 @@ A filesystem provider receives only the storage driver's exchange page, not its 
 
 A [storage command issuer](../c-data/13-storage-stack.md#boot-write-protection) binds the authorized data range to the current device lifetime. The provider cannot override the range or submit hardware descriptors. Restrict every alternate path to the same disk, including administrative queues and other functions of the controller.
 
+### Driver supervision
+
+[ADR 148](../../decisions.md#148--separate-driver-ownership-from-coordination) separates the service arranging hardware changes from the owners that keep drivers running. A coordinator crash while adding a USB audio interface should leave an existing display and keyboard working. If a controller owner fails, include every dependent device in containment. Check the [reset scope](../../decisions.md#138--coordinate-resets-across-affected-owners) before disturbing a controller shared with the keyboard.
+
+A replacement coordinator gets a fresh session. It can ask what happened to a particular driver. It cannot infer from a missing reply that launch failed. Compare the current grant, service readiness and any retained exit against the same device lifetime, group, owner and driver instance. Discard stale results. [The diagnostic](../../../manual/10-devices-and-drivers.md#driver-supervision) exercises these checks without changing hardware ownership.
+
 ### Driver lifecycle
 
 A slot with a DMA-capable device can be attached once per boot. When its driver exits, the kernel checks the recorded function before disabling the interrupt, bus mastering and decoding. A detected mismatch suppresses configuration writes to the changed function. DMA memory stays quarantined until reboot because the device might still have an outstanding transfer ([manual 10.6](../../../manual/10-devices-and-drivers.md#106-when-a-driver-exits)).
@@ -229,6 +235,7 @@ The authority boundary is settled. These questions remain open.
 | [ADR 138](../../decisions.md#138--coordinate-resets-across-affected-owners) | Use the narrowest safe reset. Coordinate shared effects across owners and require verified retirement. |
 | [ADR 142](../../decisions.md#142--reserve-device-resources-before-activation) | Reserve complete known device requirements and revalidate each stage of access. |
 | [ADR 146](../../decisions.md#146--protect-boot-storage-at-command-submission) | Keep final command construction and storage range enforcement together in trusted user space. |
+| [ADR 148](../../decisions.md#148--separate-driver-ownership-from-coordination) | Separate coordination of changes from ownership of running drivers. |
 | [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Support modern virtio-blk, AHCI for SATA drives and NVMe. Distinguish transport from media. |
 | [HW-01](../../hardware-profiles.md#accepted-choices) | Define hardware by discoverable capabilities. |
 | [HW-04](../../hardware-profiles.md#processor-and-platform-requirements) | Use PCIe ECAM, with MSI-X preferred or MSI for interrupt-driven PCI devices. |

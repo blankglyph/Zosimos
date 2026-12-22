@@ -235,6 +235,18 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 		return attach(task, cap.target, b, c, abi.PCI_Lifetime(d))
 	case abi.PCI_ACTIVATE:
 		return activate_device(task, a, b, c, d)
+	case abi.PCI_GRANT_STATE:
+		if d != 0 { return abi.INVALID }
+		driver: ^Task
+		if a != 0 {
+			if cap.kind != .Control || cap.target == nil { return abi.DENIED }
+			driver = cap.target
+		}
+		state := pci_grant_state(&pci_inventory, &pci_claim, &devices, task, driver, b, abi.PCI_Lifetime(c), pci_read)
+		when #config(TRACE_PCI, false) {
+			if b == abi.KEYBOARD_SLOT && state == int(abi.PCI_Grant_State.Prepared) { log("PCI keyboard only prepared\r\n") }
+		}
+		return state
 	case abi.PCI_CHECK_LOCAL_RESET:
 		if a != 0 || b != 0 || c != 0 || d != 0 { return abi.INVALID }
 		return pci_check_local_reset(&pci_inventory, &pci_claim, &devices, task, pci_read)

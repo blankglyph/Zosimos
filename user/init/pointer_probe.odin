@@ -1,6 +1,7 @@
 package init
 
 import "os:abi"
+import hw "os:drivers"
 import "os:image"
 import rt "os:native"
 import "os:protocol"
@@ -21,6 +22,9 @@ when #config(POINTER_TEST, false) {
 		if grid.display > 0 {
 			screen := []Grid_Grant{{protocol.DISPLAY, grid.display, protocol.PRESENT}}
 			if rc := grant_grid(start, child, screen); rc != 0 { return rc }
+		}
+		when #config(SUPERVISION_TEST, false) {
+			if rc := grant_grid(start, child, []Grid_Grant{{"recovered", abi.SELF, hw.PROBE_RECOVERED}}); rc != 0 { return rc }
 		}
 		if pointer <= 0 { return 0 }
 		rc := grant_grid(start, child, []Grid_Grant{
@@ -43,6 +47,7 @@ when #config(POINTER_TEST, false) {
 		if grid.keyboard <= 0 { rt.exit(1) }
 		// Reserve the observer before admitting the optional device.
 		reserve_window("grid", .Input_Probe, 0, INPUT_KEY)
+		when #config(SUPERVISION_TEST, false) { exercise_supervision() }
 		when #config(POINTER_PRESSURE_TEST, false) {
 			// Occupy all ordinary factory capacity. The observer still
 			// owns its reserved task slot, handle and image frames.
@@ -76,13 +81,17 @@ when #config(PCI_CLAIM_TEST, false) {
 	exercise_claim :: proc "contextless" () {
 		a := rt.invoke(abi.SYS_CREATE, abi.FACTORY)
 		b := rt.invoke(abi.SYS_CREATE, abi.FACTORY)
+		id := int(abi.pci_observation(rt.startup(), abi.POINTER_SLOT).lifetime)
 		if a <= 0 || b <= 0 ||
 		   rt.invoke(abi.SYS_DEVICE_IRQ) != abi.NOT_FOUND ||
 		   attach_device(a, abi.KEYBOARD_SLOT) != abi.BUSY ||
 		   attach_device(a, abi.POINTER_SLOT) != 0 ||
+		   rt.invoke(abi.PCI_GRANT_STATE, a, abi.POINTER_SLOT, id) != int(abi.PCI_Grant_State.Prepared) ||
+		   rt.invoke(abi.PCI_GRANT_STATE, b, abi.POINTER_SLOT, id) != abi.DENIED ||
 		   attach_device(a, abi.BOOT_DISPLAY_SLOT) != abi.DENIED ||
 		   attach_device(b, abi.POINTER_SLOT) != abi.BUSY ||
 		   rt.invoke(abi.SYS_ABORT, a) != 0 ||
+		   rt.invoke(abi.PCI_GRANT_STATE, 0, abi.POINTER_SLOT, id) != int(abi.PCI_Grant_State.Quarantined) ||
 		   attach_device(b, abi.POINTER_SLOT) != abi.BUSY ||
 		   attach_device(b, abi.BOOT_DISPLAY_SLOT) != 0 ||
 		   rt.invoke(abi.SYS_ABORT, b) != 0 { rt.exit(1) }

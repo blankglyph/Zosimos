@@ -86,3 +86,28 @@ pci_check_local_reset :: proc "contextless" (inv: ^PCI_Inventory, claim: ^PCI_Cl
 	}
 	return abi.DENIED
 }
+
+// Reconcile the owner's retained control with this exact DMA grant. An
+// exited child has no live control target. In that case only a quarantined
+// member may be observed and no hardware access is necessary.
+pci_grant_state :: proc "contextless" (inv: ^PCI_Inventory, claim: ^PCI_Claim, grants: ^[len(DEVICE_SLOTS)]Device,
+                                     caller, driver: ^Task, slot: u64, expected: abi.PCI_Lifetime, read: PCI_Read) -> int {
+	if caller == nil || caller != claim.owner { return abi.DENIED }
+	if slot >= len(claim.slots) || expected == 0 { return abi.INVALID }
+	member := &claim.slots[slot]
+	f := member.function
+	if f == nil || f.retired || f.lifetime != expected { return abi.NOT_FOUND }
+	if member.driver != driver { return abi.DENIED }
+	if driver == nil {
+		if member.quarantined { return int(abi.PCI_Grant_State.Quarantined) }
+		return abi.NOT_FOUND
+	}
+	if member.quarantined { return abi.DENIED }
+	for &d, i in grants^ {
+		if DEVICE_SLOTS[i] != slot { continue }
+		if d.member != member || d.lifetime != expected ||
+		   !pci_current(inv, f, expected, read) || !pci_route_current(inv, &d, read) { return abi.NOT_FOUND }
+		return int(abi.PCI_Grant_State.Active if d.active else abi.PCI_Grant_State.Prepared)
+	}
+	return abi.NOT_FOUND
+}

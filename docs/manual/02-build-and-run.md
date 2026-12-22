@@ -245,6 +245,10 @@ Several executables are built from the same package with `-define:NAME=true`. Te
 | `test-block.elf` | `user/block` | `RESET_TEST` | Block driver that drops its first read completion. |
 | `origin-init.elf` | `user/init` | `ORIGIN_TEST` | Send a limited boot record to the isolated resolver and report its result. |
 | `boot-origin.elf` | `user/origin` | Separate program | Check a direct Virtio boot path and return the candidate PCI lifetime. |
+| `supervision-init.elf` | `user/init` | `POINTER_TEST`, `SUPERVISION_TEST` | [Reconcile driver grants](10-devices-and-drivers.md#driver-supervision) after two coordinator failures. |
+| `prepared-keyboard.elf` | `user/lifecycle` | `PREPARED_KEYBOARD_TEST` | Answer KEY_READY without activating the keyboard grant. |
+| `hwcoord.elf` | `user/hwcoord` | Separate program | Assess one snapshot at a time without device access. |
+| `watch-observer.elf` | `user/pointer` | `SUPERVISION_TEST` | Signal input progress while the coordinator is down. |
 | `stale-grant-init.elf` | `user/init` | `STALE_BLOCK_TEST` | Supply an incorrect lifetime to the block driver while attaching the real device. |
 | `range-filesystem.elf` | `user/filesystem` | `BLOCK_RANGE_TEST` | Probe refusals and the final block of a disposable data range. |
 

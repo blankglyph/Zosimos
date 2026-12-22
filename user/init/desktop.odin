@@ -55,13 +55,22 @@ start_grid :: proc "contextless" (index: catalog.Index, display: int) -> ! {
 	else { supervise(index, grid.sessions[:]) }
 }
 
+// A readiness reply or a surviving task alone cannot establish that
+// the original keyboard grant is active. Check on admission and recovery.
+keyboard_active :: proc "contextless" (control: int) -> bool {
+	slot :: abi.KEYBOARD_SLOT
+	id := abi.pci_observation(rt.startup(), slot).lifetime
+	return control > 0 && id != 0 &&
+		   rt.invoke(abi.PCI_GRANT_STATE, control, slot, int(id)) == int(abi.PCI_Grant_State.Active)
+}
+
 start_keyboard :: proc "contextless" (index: catalog.Index) -> int {
 	owner := launch_role("keyboard", "keyboard", .Keyboard)
 	if owner <= 0 { return 0 }
 	check := rt.invoke(abi.SYS_CONTROL_ENDPOINT, owner, protocol.KEY_READY)
 	if check > 0 {
 		defer rt.close(check)
-		if probe(index, check, protocol.KEY_READY) && rt.message().length == 0 { return owner }
+		if probe(index, check, protocol.KEY_READY) && rt.message().length == 0 && keyboard_active(owner) { return owner }
 	}
 	rt.close(owner)
 	return 0

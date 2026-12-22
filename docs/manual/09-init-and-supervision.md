@@ -58,7 +58,7 @@ flowchart TD
     B -->|no| D["start display<br/>slot 8 on the paired grid, slot 4 on Bochs"]
     D --> S["start storage providers"]
     S --> E{"display started,<br/>grid and grid-view present,<br/>screen ≥ 660 × 344?"}
-    E -->|yes| KB{"keyboard starts and<br/>answers KEY_READY?"}
+    E -->|yes| KB{"active keyboard grant<br/>and KEY_READY reply?"}
     KB -->|yes| GRID["graphical boot:<br/>input, two sessions, desktop,<br/>supervise both shells"]
     KB -->|no| C
     E -->|no| C["start console (essential),<br/>mirror only on compatible displays"]
@@ -69,7 +69,7 @@ flowchart TD
 1. **Index.** Init checks `SYS_VERSION`, finds the `apps` member and validates the whole index. Any problem ends init, which halts the system.
 2. **Display.** The paired kit attaches `display` to GPU slot 8. The Bochs development image attaches it to slot 4. A separate `virtio-display` member selects the single-resource GPU diagnostic. On a machine without a matching device, ATTACH fails, the launch is aborted and the boot continues headless.
 3. **Storage.** [Providers](#910-storage-providers) start before display and keyboard queries so that independent storage work can proceed.
-4. **Graphical path.** With a grid display of at least 660 × 344, `grid` and `grid-view` in the bundle and a keyboard that answers KEY_READY, init starts one input service. It keeps display control, reserves the scene and two views and starts two protected terminal sessions. It watches the input and session controls for exit, issues fresh grants from live controls and supervises the desktop and both shells. Only the first view opens at boot. The second needs room for both grids side by side. This path skips the serial console.
+4. **Graphical path.** With a grid display of at least 660 × 344, `grid` and `grid-view` in the bundle and a keyboard that answers KEY_READY with an [active grant](10-devices-and-drivers.md#driver-supervision), init starts one input service. It keeps display control, reserves the scene and two views and starts two protected terminal sessions. It watches the input and session controls for exit, issues fresh grants from live controls and supervises the desktop and both shells. Only the first view opens at boot. The second needs room for both grids side by side. This path skips the serial console.
 5. **Serial path.** Otherwise init starts the essential console. A responsive Bochs or single-resource Virtio-GPU service can receive PRESENT calls from the console. [Paired output](../../user/init/main.odin#L597-L601) cannot mirror serial requests. The kit disconnects COM1, so it requires a working grid for interaction. On the serial Virtio-GPU image init closes the display's control handle. With the Bochs display it keeps a wait handle to restart it.
 6. **Console setup.** The console sends an empty CONSOLE_READY request without offers. Its diagnostics grant reads queued messages from init.
 7. **Supervision.** Init starts the shell and enters its supervision loop for the rest of the boot.
@@ -122,7 +122,7 @@ records         until the end of the member, each:
                   label     length byte + 1–32 bytes, no NUL
 ```
 
-Selectors must appear in strictly increasing byte order. This rules out duplicates and lets lookup stop early. The selectors `init`, `console`, `display`, `virtio-display`, `shell`, `grid`, `grid-view`, `keyboard`, `pointer`, `filesystem`, `block`, [`boot-origin`](03-boot.md#boot-origin-evidence) and `appload` are reserved. Init validates every record at boot, so one malformed record anywhere in the index stops the boot. The label is a diagnostic name: the builder uses the selector when it fits in 32 bytes, otherwise `app`, unless a test overrides it.
+Selectors must appear in strictly increasing byte order. This rules out duplicates and lets lookup stop early. The selectors `init`, `console`, `display`, `virtio-display`, `shell`, `grid`, `grid-view`, `keyboard`, `pointer`, `filesystem`, `block`, [`boot-origin`](03-boot.md#boot-origin-evidence), [`hwcoord`](10-devices-and-drivers.md#driver-supervision) and `appload` are reserved. Init validates every record at boot, so one malformed record anywhere in the index stops the boot. The label is a diagnostic name: the builder uses the selector when it fits in 32 bytes, otherwise `app`, unless a test overrides it.
 
 Keeping the selector separate from the archive key means a user cannot reach a boot role or an unlisted archive member by guessing its name. The isolation test launches two different programs whose 255-byte selectors share 254 leading bytes and the same diagnostic label, and checks each one sees its exact selector.
 
