@@ -27,6 +27,7 @@ For accepted design decisions, record the rule, its rationale, what the [current
 - **Require evidence for each optimization.** Profile a representative task to locate the bottleneck. Implement an optimization only when repeatable comparisons against a sound baseline show a meaningful end-to-end benefit with the required guarantees intact. Keep experiments separate until the evidence supports the change. Apply the [hardware acceleration criteria](hardware-profiles.md#evidence-for-each-optimization) when choosing where to run work.
 - **Consider who bears the cost.** A simpler implementation can shift work to users, administrators, application developers, maintainers or driver authors. For example, consider who must diagnose and recover a failed update.
 - **Consider maintenance costs.** Weigh how a design affects debugging, testing future changes and recovering from failures over its lifetime.
+- **Consider installation and updates.** When a change affects boot, stored data or application interfaces, ask what happens if someone [defers an OS release](#122--keep-system-updates-voluntary), loses network access or returns to the previous version. Check the effects on [apps installed from files and repositories](#application-sources) and on work saved after an upgrade.
 
 Discuss only differences that matter to the choice. Weigh performance, maintainability, portability and compatibility in context, without fixed scores or rankings. Prefer the simpler design when outcomes and lasting costs are otherwise comparable.
 
@@ -328,6 +329,16 @@ The index still needs a page encoding, balancing rules, reader lifetimes and fai
 **Accepted 2026-12-17 · Installation decisions 1–6 and 11A · M6 personal installation, execution and uninstall implemented**
 
 Give every installation source the same way to find, run, update, relocate and remove software. Keep registration, discovery and launch as separate user-space responsibilities. The filesystem supplies storage guarantees. The kernel enforces capabilities. The [first local installation](../manual/18-roadmap-and-limits.md#m6--local-applications) must survive reboot and allow removal without rebuilding the boot image or deleting user documents.
+
+### Application sources
+
+**Long-term requirement.** Let people install a native application from a single file without joining a repository or going online. Also let them search a repository, inspect a result and install it by name from the terminal. Both routes use the same personal installation, replacement and removal rules. A developer can distribute a build directly even if no catalog lists it.
+
+**Why.** Someone can bring an editor to an offline machine on a drive. Someone setting up a new machine can find that editor without tracking down a download page. Either user should be able to find the installed copy, see which build will launch and remove it without the original source.
+
+**Boundaries.** Treat a search result as a candidate. A matching name or application UUID cannot authorize replacement of a file installation. Apply the [publisher and identity rules](#1--identity), [pins](#3--bundles-and-versions) and [installation transaction](#11a--installation-transactions) regardless of source. Installing an app cannot authorize a [system update](#122--keep-system-updates-voluntary). If the app needs a newer OS, explain the requirement and leave the working installation available.
+
+**Status.** Only the local path below runs today. Repository trust, catalog hosting, how a local installation can follow a source and the production file format remain open. The file workflow does not require support for [foreign executables](#project-policy).
 
 ### Local package intake
 
@@ -1779,3 +1790,25 @@ Let the user split a chosen pane for a new launch or move an existing window int
 **Why.** A user can alternate between a game and notes on another screen without bringing hidden workspaces forward. A single-screen user who frequently visits hidden workspaces needs another command or a different preference. Revisit the default if users often change scope or select windows on the wrong screen.
 
 **Scope.** The [controller policy](../../user/compositor/switch_scope.odin) filters a bounded snapshot and supplies location identifiers. The [guest exercise](../../user/compositor/switch_scope_probe.odin) models output loss and workspace confirmation. The ordinary desktop has no live multi-monitor switcher, settings UI or all-workspaces key binding yet.
+
+## 121 · Maximize one tile and offer monocle separately
+
+**Rule.** Maximize one ordinary tiled window within its workspace. Explicit restore or deliberate activation of another ordinary tile there returns to the underlying layout. Opening a dialog, highlighting a switcher entry or working on another display leaves the window enlarged. Keep covered peers in the switcher and exclude them from drawing and pointer targeting. Closing the maximized window ends its maximization.
+
+**Monocle.** Offer a separate optional workspace layout. Selecting another tile shows that tile enlarged. Leave monocle through the layout selector, with the previous policy available for return. Keep the normal default of master and stack. A layout provider can retain its order, split tree, ratios and other settings independently of the single visible tile.
+
+**Geometry and authority.** Use the usable work area, preserve trusted controls and center a window limited by a maximum size. Neither operation grants fullscreen, capture or keyboard focus. Preserve independent floating bounds. Recompute with current members, constraints and work area on return. Reuse valid unchanged images within budget. Require a confirmed presentation before targeting newly revealed content. Keep the last usable scene on failure and keep cancellation available.
+
+**Why.** A brief inspection should take one maximize action and a switch back to comparison. Repeated single-window work benefits from a persistent layout, especially on small displays. Both can incur resize delays. Measure corrective commands, image retention and switch latency with slow clients before tuning either path.
+
+**Scope.** The [controller](../../user/compositor/maximize.odin) and [routing exercise](../../user/compositor/maximize_probe.odin) model placement and delayed selection with private scenes. The [host preview](../guides/window-layout.md#try-monocle) exercises the geometry. The paired desktop lacks live maximize controls, a layout picker and dynamic surface admission.
+
+## 122 · Keep system updates voluntary
+
+**Rule.** Make OS releases available over the network. The person authorized to manage the machine decides whether and when to apply one. They can decline indefinitely and change their mind later. Checking for an update or downloading it never authorizes installation. An ordinary restart or shutdown must remain available without applying a pending update. Never force a restart, close applications or block sign-in to meet an update deadline.
+
+**Why.** A person who postpones an urgent fix to finish work must be able to shut down, travel and boot offline on the same release. Explain the risk of waiting and any end of support. Neither warning grants permission. Users who defer may remain exposed to known problems.
+
+**Recovery.** Before switching, explain known application incompatibilities and any restart needed. Preserve the [working installation on failure](hardware-profiles.md#implications-for-implementation). Recovery must work offline and preserve saved work, including changes made since the upgrade. A repository or [personal app installation](#application-sources) has no authority to replace OS components.
+
+**Design only.** The [Q35 launcher](../../tools/mvp_vm.py) attaches a read-only boot image. The guest has no [network stack](topics/c-data/15-networking.md) or OS updater. Check and download defaults, optional automation, release authentication and the boot recovery mechanism remain open. These are outside the [v0.2.0 desktop](../manual/18-roadmap-and-limits.md#187-v020-windowing-desktop).

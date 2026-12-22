@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [G · Lifecycle and operations](README.md) · Previous: [33 · Configuration and settings](33-configuration-and-settings.md) · Next: [35 · Logging, tracing and debugging](35-logging-tracing-and-debugging.md)
 
-**Status: Partial.** A user can check, install, replace, run and remove a personal application. System updates, repositories, rollback and side-by-side versions are design only or missing.
+**Status: Partial.** A user can check, install, replace, run and remove a personal application from a local file. Repository installs and voluntary OS updates are long-term requirements. Neither runs in the guest yet.
 
 ## Overview
 
@@ -12,7 +12,13 @@ A package manager installs, updates and removes software. It tracks:
 - Where it came from, and who published it.
 - What it needs and what it may access.
 
-Updates must be *atomic*: an interrupted update leaves the old version or the new one, never a mix. Ideally they are reversible through *rollback*. OS updates face the same problem with higher stakes.
+An *atomic update* leaves either the old version or the new one after an interruption. *Rollback* lets someone return to an earlier version after a successful update. The current installer retains the previous build, but there is no rollback command yet.
+
+## Intended experience
+
+**Installing an editor.** Open a native package file offline, or search a repository and choose a publisher and build from the terminal. Both paths lead to a managed installation. Losing the file or access to the repository should leave the editor usable and removable. A repository listing an editor with the same name cannot take over an existing copy.
+
+**Postponing an OS update.** If a new editor version needs a newer OS, the user can keep the current editor and system. They can still shut down normally and reopen their work offline. Even an urgent security notice leaves the choice to the person responsible for the machine.
 
 ## How it works
 
@@ -74,18 +80,20 @@ flowchart TD
 | Record | Choice |
 |---|---|
 | [ADR 027](../../decisions.md#027--manage-installations-in-user-space) | Registration, discovery and launch are separate user-space responsibilities. |
+| [ADR 027 · Application sources](../../decisions.md#application-sources) | Support offline files and repository search and installation under the same rules. |
 | [ADR 027 · Staging](../../decisions.md#private-staging-and-sealing), [registration](../../decisions.md#durable-personal-registration) | Seal a verified private copy, then publish one complete registration in a single commit. |
 | [ADR 027 · Execution](../../decisions.md#installed-command-execution) | Look up personal commands only after shell commands and the boot index miss. Keep the running build. |
 | [ADR 027 · Uninstall](../../decisions.md#personal-uninstall) | Remove the registration and only its unreferenced builds. User documents survive. |
 | [ADR 075](../../decisions.md#075--bind-update-approval-to-the-exact-build) | Replacing a different build needs a fresh `yes`, bound to the exact package fingerprint, revision and installation. `--replace` grants no authority. |
 | [ADR 027 · Bundles and versions](../../decisions.md#3--bundles-and-versions), [placement](../../decisions.md#4--placement-and-relocation) | Immutable self-contained bundles, pins, channels, a retained rollback build, side-by-side installations and relocation. |
 | [ADR 027 · Transactions](../../decisions.md#11a--installation-transactions) | Recovery must expose a complete old or new installation, even across volumes. |
+| [ADR 122](../../decisions.md#122--keep-system-updates-voluntary) | Offer network updates without forcing installation or restart. Preserve offline recovery. |
 | [Update implications](../../hardware-profiles.md#implications-for-implementation) | Budget space for system and application rollback. Keep the working installation intact on failure. |
 
 ## Missing and open
 
-- **System updates.** No way to update the OS itself.
-- **Sources.** No repositories or automatic updates.
+- **System updates.** When should the system check or download by default? How will it authenticate a release and recover if the new system fails to boot?
+- **Sources.** Who hosts and verifies packages? How can a user choose a future update source for a local file installation?
 - **Versions.** No rollback command, side-by-side versions, relocation or machine-wide installations.
 - **Publishers.** No publisher verification ([20 · Trusted boot and integrity](../d-security/20-trusted-boot-and-integrity.md)).
 - **Profiles.** Private profiles are design only.

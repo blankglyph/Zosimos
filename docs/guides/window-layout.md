@@ -17,12 +17,18 @@ Change `"layout": "columns"` to `"layout": "master-left"` in your copy and rerun
 
 | Setting | Meaning |
 |---|---|
-| `layout` | The example adds `columns`. Built-ins are `master-left`, `master-right`, `master-top`, `master-bottom`, `grid-rows` and `grid-columns`. The `recursive` example also needs a root and split steps. |
+| `layout` | The example adds `columns`. Built-ins are `master-left`, `master-right`, `master-top`, `master-bottom`, `grid-rows`, `grid-columns` and `monocle`. The `recursive` example also needs a root and split steps. |
 | `masters` | Number of leading windows in the primary region, at least one for master layouts. |
 | `split` | Preferred primary share in thousandths from 1 to 999. Size limits may narrow the usable range. |
 | `gap` | Minimum separation between tiles in pixels. The work area already excludes reserved edges. |
 
 The rest of the file simulates a desktop snapshot. `work` is the usable rectangle in output pixels. Each entry in `windows` has a unique, nonzero opaque ID. Optional `minimum` and `maximum` pairs give **outer** width and height, including decorations. A zero maximum means unlimited on that axis. The diagnostic accepts up to 16 entries.
+
+## Try monocle
+
+Run `build/layout-preview examples/window-layout/monocle.json`. The [fixture](../../examples/window-layout/monocle.json) selects window 34. Its rectangle starts below the 32-pixel panel and fills the remaining 1920 × 1048 pixels. Change `selected` to 55 in a copy and rerun. Only window 55 appears. Try setting its `maximum` to `[1280, 0]` to center it horizontally.
+
+The example models controller selection with a window ID. Keep the full list and pass just the selected window to the geometry function. This leaves a custom layout free to retain its own state. Ordinary [maximization](../design/decisions.md#121--maximize-one-tile-and-offer-monocle-separately) ends when the user chooses another tile. Monocle remains selected.
 
 ## Try recursive splitting
 

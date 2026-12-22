@@ -8,7 +8,7 @@ Keeping a system running over time: supervising services, configuring the system
 |---|---|---|---|
 | 32 | [Service management](32-service-management.md) | Partial | Init and desktop supervision with retry budgets. No hang detection. |
 | 33 | [Configuration and settings](33-configuration-and-settings.md) | Not started | No settings service. App profile rules are design only. |
-| 34 | [Software installation and updates](34-software-installation-and-updates.md) | Partial | Personal install, approved replacement and uninstall. No system updates or rollback. |
+| 34 | [Software installation and updates](34-software-installation-and-updates.md) | Partial | Personal file installs, approved replacement and removal work. Repositories and voluntary OS updates are design only. |
 | 35 | [Logging, tracing and debugging](35-logging-tracing-and-debugging.md) | Partial | Serial diagnostics, fault records, host GDB. No system log. |
 | 36 | [Reliability and recovery](36-reliability-and-recovery.md) | Partial | Bounded graphical recovery under resource pressure. General hang detection and system repair remain open. |
 | 37 | [Virtualization and compatibility](37-virtualization-and-compatibility.md) | Not started | Optional isolated environments required. Mechanism undecided. |
