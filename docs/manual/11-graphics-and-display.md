@@ -175,6 +175,8 @@ On the [Q35 grid](12-terminal-and-input.md#128-recovery), the input service obse
 
 The [dynamic workspace exercise](../../user/compositor/layout_recovery_probe.odin) separates the common layout from [optional manager state](../design/decisions.md#125--recover-the-desktop-independently-of-its-layout-policy). It uses supervisor associations to translate old policy slots to new window names. A minimized client retains its place. A departed client's branch collapses. The [built-in provider](../../shared/tiling/recovery.odin) saves a preferred split independently of the final pixel widths. This exercise uses synthetic bindings and does not install a manager on the paired desktop.
 
+Under [ADR 129](../design/decisions.md#129--checkpoint-the-layout-that-reached-the-display), a submitted layout carries its own recovery data. The supervisor accepts a complete record after matching presentation. If the controller fails before that record arrives, the previous accepted layout can return. A late client must respect newer edits and stay covered until revealed. The dynamic exercise still lacks these guarantees.
+
 **Recovery procedure in the serial diagnostics**:
 
 1. Stop input: unfocus, tell the session to suspend input.

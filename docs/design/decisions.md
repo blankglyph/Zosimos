@@ -1837,7 +1837,7 @@ Let the user split a chosen pane for a new launch or move an existing window int
 
 ## 125 · Recover the desktop independently of its layout policy
 
-**Rule.** The [desktop supervisor](#035--separate-exit-monitoring-from-desktop-recovery-policy) keeps a bounded, session-local record of the last complete layout for each workspace. Bind placement, stacking, groups, minimized membership and normal floating bounds to surviving window associations. Replace the record atomically on confirmed layout changes. Never checkpoint previews, pending gestures, input, capture authority, application contents or pixels.
+**Rule.** The [desktop supervisor](#035--separate-exit-monitoring-from-desktop-recovery-policy) keeps a bounded, session-local record of the last complete layout for each workspace. Bind placement, stacking, groups, minimized membership and normal floating bounds to surviving window associations. Replace the record atomically with a [coherent confirmed layout](#129--checkpoint-the-layout-that-reached-the-display). Never checkpoint previews, pending gestures, input, capture authority, application contents or pixels.
 
 **Optional state.** A layout provider may supply a bounded, versioned record associated with the same session, workspace, provider and confirmed scene revision. Only a compatible provider interprets it. For example, preserve a recursive split's preferred ratio even when size limits force a different visible ratio. Drop missing, stale, oversized or invalid state independently. Keep policy work off the input and paint paths. A restored policy must submit a fresh proposal for validation.
 
@@ -1886,3 +1886,17 @@ Let the user split a chosen pane for a new launch or move an existing window int
 **Why.** A user can request a new arrangement and continue working in a visible editor while another client resizes. Cancelling every pending layout on selection makes the result depend on timing. Retaining compatible requests costs extra validation. Revisit cancellation if that work causes repeated corrections or material switching delays.
 
 **Scope.** The paired grid uses Ctrl+]. The [dynamic switcher](../../user/compositor/switcher.odin) can still wait for unapplied preferences, [tile restoration](../../user/compositor/minimize.odin) assumes tiling and the [scope filter](../../user/compositor/switch_scope.odin) collects all candidates before filtering. Live selection, cross-mode retrieval and accessibility checks remain open.
+
+## 129 · Checkpoint the layout that reached the display
+
+**Rule.** Freeze a bounded recovery candidate with each submitted layout change. Take window associations, workspace membership, logical order, stack, placement, effective visibility, groups, relationships and normal floating bounds from that same candidate. Keep later edits separate. Distinguish minimized windows from windows covered by maximization or monocle. Repainting unchanged geometry and visibility alone needs no checkpoint.
+
+**Confirmation.** Promote the candidate only on its matching display confirmation. Discard rejected candidates. [Reconcile late or uncertain presentations](#127--reconcile-presentation-after-window-closure) and recheck retired lifetimes. Never reconstruct a past revision by combining its rectangles with the current editable order. Keep [optional provider data](#125--recover-the-desktop-independently-of-its-layout-policy) separate and bound to the confirmed revision.
+
+**Publication.** Send complete records asynchronously. The supervisor validates the session, workspace, controller generation, revision and associations before replacing its record atomically. Reject stale publications. Input and paint never wait for supervisor acknowledgement. If the controller fails before publication, use the last complete validated record available to the supervisor. Recovery may lose the most recent arrangement in that interval.
+
+**Recovery.** Reconcile the saved arrangement with surviving clients, current outputs and constraints. Preserve effective visibility when possible. A late client must not uncover itself or undo a newer placement. Recheck its association and integrate it into the current scene. When the arrangement no longer fits or cannot be trusted, refit survivors or offer a recognizable built-in recovery view with [trusted retrieval](#128--keep-window-selection-independent-of-layout-progress). Use fresh names and grants and require deliberate refocus. Never restore input authority, gestures, client contents or pixels.
+
+**Why.** A rejected swap can otherwise reappear on the next tiling pass. Stacking alone can expose a previously covered window. Capturing metadata at submission costs transient storage but keeps recovery current even when the user continues editing the layout.
+
+**Scope.** The [workspace diagnostic](../../user/compositor/layout_recovery.odin) still reads mutable membership and omits effective coverage. The [paired grid](../../user/compositor/grid_layout.odin) has fixed placements. Dynamic capture, supervisor transport and late-client reconciliation remain open. This is session recovery only.
