@@ -9,7 +9,7 @@ GPU_TABLES :: abi.GPU_PAGES/len(Table)
 #assert(abi.GPU_PAGES%len(Table) == 0 && GPU_TABLES <= DISPLAY_TABLES)
 
 // Describe a snapshot of the free stack in virtual page order. A fragmented
-// stack may need too many runs. Fail before removing any pages in that case.
+// stack may need too many runs. Commit only after validating the ranges.
 gpu_ranges :: proc "contextless" (frames: []u32, info: ^abi.GPU_Info) -> bool {
 	info.count = 0
 	for frame in frames {
@@ -53,18 +53,20 @@ attach_gpu :: proc "contextless" (child: ^Task) -> int {
 	grant := alloc()
 	info := cast(^abi.GPU_Info)uintptr(grant)
 	frames := free_list[free_count-abi.GPU_PAGES:free_count]
+	// The free stack may contain whole retired leaf tables. Materialize
+	// frames in the vacated slots before inspecting physical runs.
+	for i := len(frames)-1; i >= 0; i -= 1 { frames[i] = u32(alloc()) }
 	if !gpu_ranges(frames, info) {
+		free_count += len(frames)
 		release(grant)
 		return abi.NO_SPACE
 	}
-	free_count -= abi.GPU_PAGES
 	// No fallible operations after reserving the whole allocation.
 	for i in 0..<GPU_TABLES {
 		pt := alloc()
 		pd[DISPLAY_PD+i] = pt|BRANCH
 		for &entry, j in table(pt)^ {
 			frame := u64(frames[i*len(Table)+j])
-			(cast(^Page)uintptr(frame))^ = {}
 			entry = frame|BRANCH|NX
 		}
 	}

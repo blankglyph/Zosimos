@@ -19,7 +19,15 @@ when abi.OBJECT_TEST {
 		} else if cap.kind != .Factory { return abi.DENIED }
 		switch op {
 		case abi.PROBE_CREATE:
-			return create_object(&probe_store, target, b)
+			if c == 0 { return reserve_object(&probe_store, target, b, false) }
+			o := object_ticket(&probe_store, target, int(c))
+			if o == nil || o.pending == 0 || u64(o.pages) != b { return abi.DENIED }
+			return prepare_object(o)
+		case abi.PROBE_CANCEL:
+			o := object_ticket(&probe_store, target, int(b))
+			if o == nil || o.pending == 0 { return abi.DENIED }
+			destroy_object(o)
+			return 0
 		case abi.PROBE_MAP:
 			return map_object(&probe_store, owner, int(b), target, c)
 		case abi.PROBE_WITHDRAW:

@@ -36,7 +36,7 @@ stack: resb 65536
 stack_top:
 
 section .text
-global setup_cpu, load_tables, flush_page, idle, resume, fault_address
+global setup_cpu, load_tables, flush_page, flush_context, idle, resume, fault_address
 extern trap
 
 setup_cpu:
@@ -105,6 +105,10 @@ setup_cpu:
 
 load_tables:
     mov cr3, rdi
+    ret
+flush_context:
+    mov rax, cr3
+    mov cr3, rax
     ret
 flush_page:
     invlpg [rdi]

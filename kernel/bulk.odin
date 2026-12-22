@@ -28,18 +28,28 @@ when abi.BULK {
 	loans: [OBJECT_SLOTS]Buffer_Loan
 
 	owned_buffer :: proc "contextless" (s: ^Space) -> ^Memory_Object {
-		for &o in bulk_store.objects { if o.owner == s { return &o } }
+		for &o in bulk_store.objects { if o.owner == s && o.pending == 0 { return &o } }
 		return nil
 	}
 
-	init_buffer :: proc "contextless" (task: ^Task, cap: Cap, pages: u64) -> int {
+	init_buffer :: proc "contextless" (task: ^Task, cap: Cap, pages, ticket: u64) -> int {
 		if task != &tasks[0] || cap.kind != .Control || cap.target.state != .Building { return abi.DENIED }
 		s := &cap.target.space
-		if owned_buffer(s) != nil { return abi.BUSY }
-		id := create_object(&bulk_store, s, pages)
-		if id < 0 { return id }
-		rc := map_object(&bulk_store, s, id, s, abi.R|abi.W)
-		if rc < 0 { destroy_object(owned_buffer(s)); return rc }
+		if ticket == 0 {
+			for &o in bulk_store.objects { if o.owner == s { return abi.BUSY } }
+			return reserve_object(&bulk_store, s, pages, true)
+		}
+		o := object_ticket(&bulk_store, s, int(ticket))
+		if o == nil || o.pending == 0 || u64(o.pages) != pages { return abi.DENIED }
+		if rc := prepare_object(o); rc != 0 { return rc }
+		// The unstarted child has no other buffer. Publish all entries
+		// and the pre-reserved writer grant in this final trap.
+		entries := table(s.user_pd)[o.first_pd:][:abi.private_tables(o.pages)]
+		for entry in entries {
+			if entry != 0 { destroy_object(o); return abi.BUSY }
+		}
+		for &entry, i in entries { entry = o.leaves[i]|BRANCH|NX }
+		o.mappings[0] = {s, o.id+1, true}
 		return 0
 	}
 

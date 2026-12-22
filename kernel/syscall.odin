@@ -305,6 +305,8 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 			return grant_copy(child, b, resolve(task, c))
 		case abi.SYS_START:
 			if d != 0 && task != &tasks[0] { return abi.DENIED }
+			when abi.BULK { if preparing(&bulk_store, &child.space) { return abi.BUSY } }
+			when abi.OBJECT_TEST { if preparing(&probe_store, &child.space) { return abi.BUSY } }
 			start := cast(^abi.Startup)uintptr(buffer(task))
 			return prepare(child, b, start, c != 0, d)
 		case abi.SYS_ABORT:
@@ -323,7 +325,7 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 	case abi.SYS_MONOTONIC_NS: return monotonic_ns()
 	case abi.SYS_SET_READY: return set_ready(task, cap, b, c)
 	case abi.SYS_STATS:
-		when MEMORY_TEST {
+		when MEMORY_TEST || abi.OBJECT_TEST {
 			if task == &tasks[0] && cap.kind == .Factory { return free_count-held_frames }
 		}
 		if a == 0 { return task.preemptions }
@@ -341,7 +343,7 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 	}
 	when abi.BULK {
 		switch f.rax {
-		case abi.BUFFER_INIT: return init_buffer(task, cap, b)
+		case abi.BUFFER_INIT: return init_buffer(task, cap, b, c)
 		case abi.BUFFER_SUBMIT: return submit_buffer(task, a)
 		case abi.BUFFER_SELF:
 			o := owned_buffer(&task.space)
@@ -352,7 +354,7 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 		}
 	}
 	when abi.OBJECT_TEST {
-		if f.rax >= abi.PROBE_CREATE && f.rax <= abi.PROBE_DONE {
+		if f.rax >= abi.PROBE_CREATE && f.rax <= abi.PROBE_CANCEL {
 			return object_probe(task, cap, f.rax, b, c)
 		}
 	}

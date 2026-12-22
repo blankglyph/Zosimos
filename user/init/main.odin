@@ -7,6 +7,19 @@ import fs "os:storage"
 import "os:protocol"
 import rt "os:native"
 
+when abi.BULK || abi.OBJECT_TEST {
+	// Each step returns to interruptible user mode through the scheduler.
+	build_object :: proc "contextless" (op, owner, pages: int) -> int {
+		id := rt.invoke(op, owner, pages)
+		if id <= 0 { return id }
+		for {
+			rc := rt.invoke(op, owner, pages, id)
+			if rc == 0 { return id }
+			if rc != abi.WOULD_BLOCK { return rc }
+		}
+	}
+}
+
 load :: proc "contextless" (child: int, elf: ^abi.Image) -> int {
 	// The staging page belongs to init. SYS_MAP takes a private copy.
 	page := cast(^[abi.PAGE]u8)uintptr(abi.BUFFER)
@@ -279,8 +292,8 @@ spawn :: proc "contextless" (entry: catalog.Entry, launch: []u8, role: Role, pee
 	if rc := load(child, &elf); rc != 0 { rt.invoke(abi.SYS_ABORT, child); return rc }
 	when abi.BULK {
 		if private_pages > 0 {
-			rc := rt.invoke(abi.BUFFER_INIT, child, private_pages)
-			if rc != 0 { rt.invoke(abi.SYS_ABORT, child); return rc }
+			rc := build_object(abi.BUFFER_INIT, child, private_pages)
+			if rc <= 0 { rt.invoke(abi.SYS_ABORT, child); return rc }
 			private_pages = 0 // Already charged to this child's reservation.
 		}
 	}

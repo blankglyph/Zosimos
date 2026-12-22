@@ -109,8 +109,8 @@ when abi.OBJECT_TEST {
 	// Exercise one protected source with two readers and a separate
 	// copied output. No device ownership or presentation is simulated.
 	check_frame_handoff :: proc "contextless" (elf: ^abi.Image) {
-		src := rt.invoke(abi.PROBE_CREATE, abi.FACTORY, FRAME_PAGES)
-		dst := rt.invoke(abi.PROBE_CREATE, abi.FACTORY, FRAME_PAGES)
+		src := build_object(abi.PROBE_CREATE, abi.FACTORY, FRAME_PAGES)
+		dst := build_object(abi.PROBE_CREATE, abi.FACTORY, FRAME_PAGES)
 		if src <= 0 || dst <= 0 { rt.exit(1) }
 		source, output: protocol.Frame_Lease
 		check_aborted_handoffs(elf, src, &source)

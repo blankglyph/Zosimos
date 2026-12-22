@@ -16,7 +16,7 @@ when abi.OBJECT_TEST {
 		if len(pages) > abi.PROBE_SLOTS || !render.can_allocate(b, accounts, owner, pages, class) { return abi.NO_SPACE }
 		fresh: [abi.PROBE_SLOTS]int
 		for n, i in pages {
-			id := rt.invoke(abi.PROBE_CREATE, abi.FACTORY, n)
+			id := build_object(abi.PROBE_CREATE, abi.FACTORY, n)
 			if id <= 0 {
 				for pending in fresh[:i] {
 					if rt.invoke(abi.PROBE_DESTROY, abi.FACTORY, pending) != 0 { rt.exit(1) }
@@ -100,7 +100,7 @@ when abi.OBJECT_TEST {
 		// and the second fails. Check both accounting and physical rollback.
 		pressure: [abi.PROBE_SLOTS-8]int
 		for &id in pressure {
-			id = rt.invoke(abi.PROBE_CREATE, abi.FACTORY, 1)
+			id = build_object(abi.PROBE_CREATE, abi.FACTORY, 1)
 			if id <= 0 { rt.exit(1) }
 		}
 		resize := []int{full,full}

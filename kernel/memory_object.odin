@@ -23,6 +23,7 @@ Object_Mapping :: struct {
 Memory_Object :: struct {
 	owner: ^Space,
 	id, pages, first_pd: int,
+	pending: int, // Unprepared data pages. A ticket grants no mapping rights.
 	leaves: [OBJECT_TABLES]u64,
 	mappings: [len(tasks)]Object_Mapping,
 }
@@ -38,7 +39,7 @@ object_cost :: proc "contextless" (pages: u64) -> int {
 	return int(pages)+abi.private_tables(int(pages))
 }
 
-object_by_id :: proc "contextless" (store: ^Object_Store, owner: ^Space, id: int) -> ^Memory_Object {
+object_ticket :: proc "contextless" (store: ^Object_Store, owner: ^Space, id: int) -> ^Memory_Object {
 	if owner == nil || id <= 0 { return nil }
 	for &o in store.objects {
 		if o.id == id && o.owner == owner { return &o }
@@ -46,32 +47,66 @@ object_by_id :: proc "contextless" (store: ^Object_Store, owner: ^Space, id: int
 	return nil
 }
 
-// Preflight the full charge with interrupts masked. The object owns the
-// leaf tables. Each recipient gets only a directory entry per 2 MiB.
-create_object :: proc "contextless" (store: ^Object_Store, owner: ^Space, pages: u64) -> int {
+object_by_id :: proc "contextless" (store: ^Object_Store, owner: ^Space, id: int) -> ^Memory_Object {
+	o := object_ticket(store, owner, id)
+	if o == nil || o.pending != 0 { return nil }
+	return o
+}
+
+preparing :: proc "contextless" (store: ^Object_Store, owner: ^Space) -> bool {
+	for &o in store.objects { if o.owner == owner && o.pending != 0 { return true } }
+	return false
+}
+
+// Hold the whole charge before touching memory. Move a reserved child's
+// credit to the ticket, or fence off the same number of ordinary frames.
+// In both cases only this operation can spend those held frames.
+reserve_object :: proc "contextless" (store: ^Object_Store, owner: ^Space, pages: u64, writer: bool) -> int {
 	cost := object_cost(pages)
 	if cost < 0 { return cost }
 	if owner == nil || owner.user_pd == 0 { return abi.DENIED }
-	if available_frames(owner) < cost || store.last_id == max(int) { return abi.NO_SPACE }
+	ids := 2 if writer else 1
+	if available_frames(owner) < cost || store.last_id > max(int)-ids { return abi.NO_SPACE }
 	for &o, slot in store.objects {
 		if o.owner != nil { continue }
-		store.last_id += 1
-		o.owner, o.id, o.pages = owner, store.last_id, int(pages)
-		o.first_pd = OBJECT_PD+slot*OBJECT_TABLES
-		for i in 0..<abi.private_tables(o.pages) {
-			pt := private_frame(owner)
-			o.leaves[i] = pt
-			for &entry in table(pt)[:min(len(Table),o.pages-i*len(Table))] {
-				page := private_frame(owner)
-				// Keep the supervisor identity alias read-only for the
-				// entire lifetime, including between user mappings.
-				protect_alias(page, false)
-				entry = page|BRANCH|NX
+		first := OBJECT_PD+slot*OBJECT_TABLES
+		if writer {
+			for entry in table(owner.user_pd)[first:][:abi.private_tables(int(pages))] {
+				if entry != 0 { return abi.BUSY }
 			}
 		}
+		if r := owner.reservation; r != nil { r.held -= cost } else { held_frames += cost }
+		o = {owner=owner, id=store.last_id+1, pages=int(pages), pending=int(pages), first_pd=first}
+		store.last_id += ids
 		return o.id
 	}
 	return abi.NO_SPACE
+}
+
+// Provisional work limits. The page cap also applies on a coarse clock.
+// The caller returns through normal dispatch between steps, so interrupts
+// and other tasks can run without a nested trap on the kernel stack.
+OBJECT_STEP_PAGES :: 64
+OBJECT_STEP_NS :: 50_000
+
+prepare_object :: proc "contextless" (o: ^Memory_Object) -> int {
+	start := monotonic_ns()
+	for n in 1..=OBJECT_STEP_PAGES {
+		index := o.pages-o.pending
+		leaf, offset := index/len(Table), index%len(Table)
+		if offset == 0 {
+			held_frames -= 1
+			o.leaves[leaf] = alloc()
+		}
+		held_frames -= 1
+		page := alloc()
+		protect_alias(page, false)
+		table(o.leaves[leaf])[offset] = page|BRANCH|NX
+		o.pending -= 1
+		if o.pending == 0 { return 0 }
+		if n%8 == 0 && monotonic_ns()-start >= OBJECT_STEP_NS { break }
+	}
+	return abi.WOULD_BLOCK
 }
 
 // Read grants can coexist. A writer must have exclusive access. The
@@ -111,8 +146,13 @@ remove_mapping :: proc "contextless" (o: ^Memory_Object, m: ^Object_Mapping) {
 	// running. A syscall returning to this same task may skip that reload.
 	when ODIN_OS == .Freestanding {
 		if m.space == &tasks[current].space {
-			base := u64(abi.USER_BASE)+(u64(o.first_pd)<<21)
-			for j in 0..<o.pages { flush_page(base+u64(j)*abi.PAGE) }
+			if o.pages == 1 {
+				flush_page(u64(abi.USER_BASE)+(u64(o.first_pd)<<21))
+			} else {
+				// No global user entries. Invalidate the current context
+				// even during exit, when the kernel root may be active.
+				flush_context()
+			}
 		}
 	}
 	m^ = {}
@@ -134,17 +174,16 @@ withdraw_mapping :: proc "contextless" (store: ^Object_Store, owner: ^Space, id,
 // zeroes all pages before exposing them, including to another role.
 destroy_object :: proc "contextless" (o: ^Memory_Object) {
 	for &m in o.mappings { if m.space != nil { remove_mapping(o, &m) } }
-	for pt in o.leaves[:abi.private_tables(o.pages)] {
-		for entry in table(pt)^ {
-			if entry&PRESENT == 0 { continue }
-			page := entry&ADDRESS
-			protect_alias(page, true)
-			release(page)
-		}
-		release(pt)
+	// Partial preparations own a dense prefix. Return each detached
+	// table as a unit. Its protected pages are recovered on demand.
+	prepared := o.pages-o.pending
+	tables := abi.private_tables(prepared)
+	for pt, i in o.leaves[:tables] {
+		release_leaf(pt, min(len(Table), prepared-i*len(Table)))
 	}
+	cost := object_cost(u64(o.pages))
+	held_frames -= cost-(prepared+tables)
 	if r := o.owner.reservation; r != nil {
-		cost := object_cost(u64(o.pages))
 		r.held += cost
 		held_frames += cost
 	}

@@ -52,8 +52,8 @@ when abi.OBJECT_TEST {
 	}
 
 	check_render_recovery :: proc "contextless" (elf: ^abi.Image) {
-		src := rt.invoke(abi.PROBE_CREATE, abi.FACTORY, 1)
-		dst := rt.invoke(abi.PROBE_CREATE, abi.FACTORY, 1)
+		src := build_object(abi.PROBE_CREATE, abi.FACTORY, 1)
+		dst := build_object(abi.PROBE_CREATE, abi.FACTORY, 1)
 		writer := rt.invoke(abi.PROBE_MAP, abi.FACTORY, src, abi.R|abi.W)
 		source, output: protocol.Frame_Lease
 		image, ok := protocol.begin_frame_write(&source, u64(writer), u64(src))

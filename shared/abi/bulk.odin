@@ -3,7 +3,9 @@ package abi
 // Private to the paired grid. One CPU-only object per authorized sender.
 // The CALL flag offers that object for the lifetime of this value call.
 BULK :: GPU_GRID && #config(BULK, true)
-BUFFER_INIT   :: 0x425501
+// (child, pages, 0) reserves a ticket. Repeat with that ticket until
+// the result is 0 or an error other than WOULD_BLOCK. Abort to cancel.
+BUFFER_INIT   :: 0x425507
 BUFFER_SELF   :: 0x425502
 BUFFER_READ   :: 0x425503
 CALL_BUFFER   :: 0x425504

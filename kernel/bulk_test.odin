@@ -77,9 +77,9 @@ when abi.BULK {
 			o := &bulk_store.objects[0]
 			o^ = {owner=&owner.space, id=1, pages=1, first_pd=OBJECT_PD, leaves={u64(uintptr(&leaves)),0,0,0}}
 			bulk_store.last_id = 1
-			old_free, old_held, old_entry := free_count, held_frames, free_list[2]
+			old_free, old_held, old_entry := free_count, held_frames, free_list[3]
 			defer {
-				free_count, held_frames, free_list[2] = old_free, old_held, old_entry
+				free_count, held_frames, free_list[3] = old_free, old_held, old_entry
 				loan_peers, bulk_store, loans = {}, {}, {}
 			}
 			free_count, held_frames = 2, 0
@@ -124,8 +124,8 @@ when abi.BULK {
 				testing.expect(t, owned_buffer(&owner.space) == nil && held_frames == 0 && reader_pd != {})
 				drop_request(owner, abi.slot_of(u64(h)))
 				testing.expect_value(t, reply(reader, 0, 0), abi.ABANDONED)
-				// The synthetic leaf table is empty. Only its frame returns.
-				testing.expect(t, reader_pd == {} && o.owner == nil && free_count == 3)
+				// The detached leaf returns both its frame and the data page.
+				testing.expect(t, reader_pd == {} && o.owner == nil && free_count == 4)
 				continue
 			}
 			testing.expect(t, owner_pd == before && reader_pd == {} && held_frames == 0)
@@ -138,9 +138,9 @@ when abi.BULK {
 			a, b, replacement, worker: Peer
 			owner, reader := request_pair(loan_peers[:], &a, &b)
 			old_pd, reader_pd, leaves, new_pd, worker_pd: Table
-			old_free, old_entry := free_count, free_list[0]
+			old_free, old_entry := free_count, free_list[1]
 			defer {
-				free_count, free_list[0] = old_free, old_entry
+				free_count, free_list[1] = old_free, old_entry
 				loan_peers, bulk_store, loans = {}, {}, {}
 			}
 			free_count = 0
@@ -154,8 +154,8 @@ when abi.BULK {
 			testing.expect(t, h > 0)
 			testing.expect_value(t, read_buffer(reader, 1), OBJECT_BASE)
 
-			// Follow retire_task ordering. Only the synthetic leaf table
-			// will be freed, and only after the old reader stops using it.
+			// Follow retire_task ordering. The whole leaf stays charged
+			// until the old reader stops using it.
 			detach_loans(owner)
 			detach_objects(&bulk_store, &owner.space)
 			drop_request(owner, abi.slot_of(u64(h)))
@@ -190,12 +190,12 @@ when abi.BULK {
 				testing.expect_value(t, reply(reader, 0, 0), abi.INVALID)
 			}
 			check_events(owner)
-			testing.expect(t, owner.state == .Watching && reader_pd == {} && free_count == 1)
+			testing.expect(t, owner.state == .Watching && reader_pd == {} && free_count == 2)
 			testing.expect(t, loans[0] == {} && old.owner == nil && new_pd == {} && worker_pd != {})
 			testing.expect_value(t, reply(server, 42, 0), 0)
 			check_events(owner)
 			testing.expect(t, owner.state == .Ready && wait_result(owner).ready == mask)
-			testing.expect(t, new_pd == before && worker_pd == {} && loans[1] == {} && free_count == 1)
+			testing.expect(t, new_pd == before && worker_pd == {} && loans[1] == {} && free_count == 2)
 			testing.expect_value(t, collect_request(owner, u64(h), 1), 0)
 			testing.expect(t, request_result(owner)^ == abi.Request_Result{.Replied, 42})
 			testing.expect_value(t, collect_request(owner, u64(h), 0), abi.DENIED)

@@ -4,6 +4,7 @@ import "os:abi"
 
 foreign {
 	load_tables :: proc "c" (root: u64) ---
+	flush_context :: proc "c" () ---
 	flush_page :: proc "c" (address: u64) ---
 }
 
@@ -36,10 +37,28 @@ table :: proc "contextless" (frame: u64) -> ^Table {
 	return cast(^Table)uintptr(frame)
 }
 
+// A detached object leaf represents its dense prefix of data frames
+// plus the table itself. Only the stack top of that group is valid.
+// Its low bits count remaining data pages. No task can map the table,
+// and each data alias stays read-only until that frame is popped.
+#assert(len(Table) < abi.PAGE && abi.RAM_LIMIT <= 1<<32)
+release_leaf :: proc "contextless" (pt: u64, count: int) {
+	free_count += count
+	release(pt|u64(count))
+}
+
 alloc :: proc "contextless" () -> u64 {
 	if free_count <= held_frames { return 0 }
 	free_count -= 1
 	frame := u64(free_list[free_count])
+	when abi.BULK || abi.OBJECT_TEST {
+		if count := frame&(abi.PAGE-1); count != 0 {
+			// Leave the plain table frame on top after the last page.
+			free_list[free_count-1] = u32(frame-1)
+			frame = table(frame&ADDRESS)[count-1]&ADDRESS
+			protect_alias(frame, true)
+		}
+	}
 	(cast(^Page)uintptr(frame))^ = {}
 	return frame
 }

@@ -16,7 +16,7 @@ when abi.OBJECT_TEST {
 	// children run the same code without any factory or statistics grant.
 	object_child :: proc "contextless" () -> ! {
 		mode := Probe_Mode(rt.startup().data[0])
-		if rt.invoke(abi.PROBE_CREATE, abi.FACTORY, 1) != abi.DENIED { rt.exit(1) }
+		if build_object(abi.PROBE_CREATE, abi.FACTORY, 1) != abi.DENIED { rt.exit(1) }
 		if mode == .Render || mode == .Render_Fault { render_child(mode) }
 		if mode == .Producer || mode == .Reader || mode == .Abandon { frame_child(mode) }
 		first := cast(^u8)uintptr(abi.PROBE_BASE)
@@ -73,19 +73,65 @@ when abi.OBJECT_TEST {
 		ids: [abi.PROBE_SLOTS]int
 		for &id, i in ids {
 			pages := abi.PROBE_STRIDE/abi.PAGE if i == 0 else 1
-			id = rt.invoke(abi.PROBE_CREATE, abi.FACTORY, pages)
+			id = build_object(abi.PROBE_CREATE, abi.FACTORY, pages)
 			if id <= 0 || rt.invoke(abi.PROBE_MAP, abi.FACTORY, id, abi.R|abi.W) <= 0 { rt.exit(1) }
 			at := cast(^u8)uintptr(abi.PROBE_BASE+i*abi.PROBE_STRIDE)
 			if intrinsics.volatile_load(at) != 0 { rt.exit(1) }
 			intrinsics.volatile_store(at, u8(i+1))
 		}
-		if rt.invoke(abi.PROBE_CREATE, abi.FACTORY, 1) != abi.NO_SPACE { rt.exit(1) }
+		if build_object(abi.PROBE_CREATE, abi.FACTORY, 1) != abi.NO_SPACE { rt.exit(1) }
 		intrinsics.volatile_store(cast(^u8)uintptr(abi.PROBE_BASE+abi.PROBE_STRIDE-1), u8(99))
 		for id, i in ids {
 			at := cast(^u8)uintptr(abi.PROBE_BASE+i*abi.PROBE_STRIDE)
 			if intrinsics.volatile_load(at) != u8(i+1) ||
 			   rt.invoke(abi.PROBE_DESTROY, abi.FACTORY, id) != 0 { rt.exit(1) }
 		}
+	}
+
+	// Check physical consumption separately from the full admission charge.
+	// Cancel before any work, during a leaf and after crossing into the next.
+	check_object_preparation :: proc "contextless" () {
+		pages :: 2*abi.LEAF_PAGES
+		cost :: pages+2
+		free := rt.invoke(abi.SYS_STATS, abi.FRAME_STATS)
+		available := rt.invoke(abi.SYS_STATS, abi.FACTORY)
+		for threshold in ([3]int{0, 1, abi.LEAF_PAGES+2}) {
+			id := rt.invoke(abi.PROBE_CREATE, abi.FACTORY, pages)
+			if id <= 0 || rt.invoke(abi.SYS_STATS, abi.FACTORY) != available-cost ||
+			   rt.invoke(abi.SYS_STATS, abi.FRAME_STATS) != free { rt.exit(1) }
+			used := 0
+			for used < threshold {
+				if rt.invoke(abi.PROBE_CREATE, abi.FACTORY, pages, id) != abi.WOULD_BLOCK { rt.exit(1) }
+				next := free-rt.invoke(abi.SYS_STATS, abi.FRAME_STATS)
+				if next <= used || next-used > 65 || rt.invoke(abi.SYS_STATS, abi.FACTORY) != available-cost { rt.exit(1) }
+				used = next
+			}
+			if rt.invoke(abi.PROBE_MAP, abi.FACTORY, id, abi.R) != abi.DENIED ||
+			   rt.invoke(abi.PROBE_DESTROY, abi.FACTORY, id) != abi.DENIED ||
+			   rt.invoke(abi.PROBE_CREATE, abi.FACTORY, pages-1, id) != abi.DENIED ||
+			   rt.invoke(abi.PROBE_CANCEL, abi.FACTORY, id) != 0 ||
+			   rt.invoke(abi.PROBE_CANCEL, abi.FACTORY, id) != abi.DENIED ||
+			   rt.invoke(abi.PROBE_CREATE, abi.FACTORY, pages, id) != abi.DENIED ||
+			   rt.invoke(abi.SYS_STATS, abi.FRAME_STATS) != free ||
+			   rt.invoke(abi.SYS_STATS, abi.FACTORY) != available { rt.exit(1) }
+		}
+		// Abort the unstarted owner with a live ticket. Reuse its exact
+		// reservation and task slot, then try to resume the old operation.
+		owner := rt.invoke(abi.SYS_CREATE_RESERVED, abi.FACTORY, 97, abi.SPACE_TABLES+cost)
+		old := rt.invoke(abi.PROBE_CREATE, owner, pages)
+		if owner <= 0 || old <= 0 || rt.invoke(abi.PROBE_CREATE, owner, 1) != abi.NO_SPACE ||
+		   rt.invoke(abi.PROBE_CREATE, owner, pages, old) != abi.WOULD_BLOCK ||
+		   rt.invoke(abi.PROBE_CREATE, abi.FACTORY, pages, old) != abi.DENIED ||
+		   rt.invoke(abi.SYS_START, owner) != abi.BUSY ||
+		   rt.invoke(abi.SYS_ABORT, owner) != 0 || rt.invoke(abi.SYS_STATS, abi.FRAME_STATS) != free { rt.exit(1) }
+		fresh := rt.invoke(abi.SYS_CREATE_RESERVED, abi.FACTORY, 97, abi.SPACE_TABLES+cost)
+		if fresh <= 0 || rt.invoke(abi.PROBE_CREATE, fresh, pages, old) != abi.DENIED ||
+		   build_object(abi.PROBE_CREATE, fresh, pages) <= old ||
+		   rt.invoke(abi.PROBE_CANCEL, fresh, old) != abi.DENIED ||
+		   rt.invoke(abi.SYS_ABORT, fresh) != 0 { rt.exit(1) }
+		retire(97)
+		if rt.invoke(abi.SYS_STATS, abi.FRAME_STATS) != free ||
+		   rt.invoke(abi.SYS_STATS, abi.FACTORY) != available { rt.exit(1) }
 	}
 
 	exercise_memory_objects :: proc "contextless" () -> ! {
@@ -98,21 +144,24 @@ when abi.OBJECT_TEST {
 		// Check exact admission and refund when the owner never starts.
 		for _ in 0..<2 {
 			owner := rt.invoke(abi.SYS_CREATE_RESERVED, abi.FACTORY, 97, abi.SPACE_TABLES+cost)
-			if owner <= 0 || rt.invoke(abi.PROBE_CREATE, owner, PROBE_PAGES+1) != abi.NO_SPACE ||
-			   rt.invoke(abi.PROBE_CREATE, owner, PROBE_PAGES) <= 0 ||
-			   rt.invoke(abi.PROBE_CREATE, owner, 1) != abi.NO_SPACE ||
+			if owner <= 0 || build_object(abi.PROBE_CREATE, owner, PROBE_PAGES+1) != abi.NO_SPACE ||
+			   build_object(abi.PROBE_CREATE, owner, PROBE_PAGES) <= 0 ||
+			   build_object(abi.PROBE_CREATE, owner, 1) != abi.NO_SPACE ||
 			   rt.invoke(abi.SYS_ABORT, owner) != 0 ||
 			   rt.invoke(abi.SYS_STATS, abi.FRAME_STATS) != baseline { rt.exit(1) }
 		}
 		retire(97)
+		check_object_preparation()
 		check_object_slots()
 		check_buffer_budget()
 		check_frame_handoff(&elf)
 		check_render_recovery(&elf)
 		if rt.invoke(abi.SYS_STATS, abi.FRAME_STATS) != baseline { rt.exit(1) }
-		id := rt.invoke(abi.PROBE_CREATE, abi.FACTORY, PROBE_PAGES)
+		id := build_object(abi.PROBE_CREATE, abi.FACTORY, PROBE_PAGES)
 		if id <= 0 || rt.invoke(abi.SYS_STATS, abi.FRAME_STATS) != baseline-cost { rt.exit(1) }
 		last :: abi.PROBE_BASE+PROBE_BYTES-1
+		if rt.invoke(abi.PROBE_CANCEL, abi.FACTORY, id) != abi.DENIED ||
+		   rt.invoke(abi.PROBE_CREATE, abi.FACTORY, PROBE_PAGES, id) != abi.DENIED { rt.exit(1) }
 		check_mapping(&elf, id, .Write, 0, 0)
 		check_mapping(&elf, id, .Absent, abi.PROBE_BASE, 4)
 		check_mapping(&elf, id, .Revoke, last, 6)
@@ -127,7 +176,7 @@ when abi.OBJECT_TEST {
 		bytes := cast(^[PROBE_BYTES]u8)uintptr(abi.PROBE_BASE)
 		for &b in bytes[:] { b = 0xaa }
 		if rt.invoke(abi.PROBE_DESTROY, abi.FACTORY, id) != 0 { rt.exit(1) }
-		next := rt.invoke(abi.PROBE_CREATE, abi.FACTORY, PROBE_PAGES)
+		next := build_object(abi.PROBE_CREATE, abi.FACTORY, PROBE_PAGES)
 		if next <= 0 || rt.invoke(abi.PROBE_MAP, abi.FACTORY, id, abi.R) != abi.DENIED ||
 		   rt.invoke(abi.PROBE_MAP, abi.FACTORY, next, abi.R) <= 0 { rt.exit(1) }
 		for &b in bytes[:] { if intrinsics.volatile_load(&b) != 0 { rt.exit(1) } }
