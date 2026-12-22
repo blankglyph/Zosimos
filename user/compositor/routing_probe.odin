@@ -53,14 +53,14 @@ when ROUTING_TEST {
 		smaller := original
 		smaller.width -= 16
 		require(ok && preview_geometry(&g, smaller, false))
-		first, offered := next_geometry(&g, true)
+		first, offered := next_geometry(&g, {1,true,true})
 		smaller.width -= 16
 		require(offered && preview_geometry(&g, smaller, true))
 		require(pointer_hit(scene, nil, edge).window == g.window)
 		ticket := render.Output_Ticket{1,1,{1,2,1}}
 		require(!stage_geometry(&g, first, {first.area.width,first.area.height}, ticket))
 		require(reject_geometry(&g, first))
-		final, ready := next_geometry(&g, false)
+		final, ready := next_geometry(&g, {2,true,false})
 		require(ready && stage_geometry(&g, final, {smaller.width,smaller.height}, ticket))
 
 		surfaces: [protocol.GRID_WINDOWS]Surface
@@ -71,6 +71,22 @@ when ROUTING_TEST {
 		require(pointer_hit(scene, &pending, {original.x+1,edge[1]}).window == g.window)
 		require(finish_geometry(&g, ticket, true) && g.confirmed == smaller)
 		require(pointer_hit(&pending, nil, edge).window == 0)
+
+		// Widen continuously. A compatible in-flight layout remains
+		// useful, but Escape during its switch requests the drag origin.
+		wider := smaller
+		wider.width += 8
+		require(preview_geometry(&g, wider, false))
+		live, sent := next_geometry(&g, {3,true,true})
+		require(sent && preview_geometry(&g, original, false))
+		ticket.sequence += 1
+		require(stage_geometry(&g, live, {wider.width,wider.height}, ticket))
+		require(escape_geometry(&g) && g.desired == smaller)
+		require(finish_geometry(&g, ticket, true) && g.confirmed == wider)
+		restore, retry := next_geometry(&g, {4,true,false})
+		ticket.sequence += 1
+		require(retry && stage_geometry(&g, restore, {smaller.width,smaller.height}, ticket))
+		require(finish_geometry(&g, ticket, true) && g.confirmed == smaller)
 	}
 
 	// Stand in for a single client control. Time and distances are test
