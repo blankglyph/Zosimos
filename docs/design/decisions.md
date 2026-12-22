@@ -1824,3 +1824,13 @@ Let the user split a chosen pane for a new launch or move an existing window int
 **Why.** Temporarily hiding a terminal above a log should release its space without losing the arrangement. Restoring an old snapshot could undo later edits or revive closed windows. Retaining the logical place lets the policy adapt to those changes and to the current display.
 
 **Scope.** The [controller](../../user/compositor/minimize.odin) and [routing exercise](../../user/compositor/minimize_probe.odin) use private scene and lifetime records. They separate withdrawal from reflow and check restoration against the current workspace. The paired desktop still needs live controls, client negotiation and real output integration.
+
+## 124 · Adjust windows from the keyboard
+
+**Rule.** Offer Move and Resize in the trusted window menu and through remappable actions. Show the target and active edge, slot or divider. Use arrows to adjust, allow fine steps, commit with Enter and cancel with Escape. Allow bindings for individual steps, promotion and swaps through the same checks. Preserve [authorized focus](#105--select-windows-by-lifetime) and independent system escape. Keep layout programs outside the input path.
+
+**Behavior.** Move retained floating content and hold the opposite edge fixed during resize. Adjust a linked pair together. Move a tile by changing its slot. Resize at the affected divider, skipping temporarily collapsed branches. Never silently detach a tile. Preserve the starting arrangement, coalesce feedback and prioritize the final requested geometry. Apply [ordinary preview and cancellation rules](#114--adapt-resize-feedback-while-waiting-for-content) even when clients stall. Drop stale commands on focus or input loss, stop repeat and never forward intercepted keys or their releases to an application.
+
+**Why.** An explicit adjustment allows sequential keyboard use and reversal without holding a chord. A single correction takes extra actions, so expose direct steps to users and replacement managers. Bindings are user preferences. A named command confers no authority over the selected window.
+
+**Scope.** The [input fixture](../../user/compositor/adjust_keys.odin) and [layout adapter](../../user/compositor/adjust_layout.odin) exercise floating frames, paired dividers, tiled order, master settings and recursive drafts. The [routing exercise](../../user/compositor/adjust_probe.odin) uses synthetic keys and a private scene. The ordinary paired desktop still lacks live adjustment controls, menu feedback and configurable bindings.

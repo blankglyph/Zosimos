@@ -250,3 +250,28 @@ suggest_split :: proc "contextless" (state: ^Split_State, input: Input, target, 
 	}
 	return {},err
 }
+
+// Find the nearest divider still separating visible panes. A minimized
+// sibling can leave one or more dormant branches on the path to the root.
+visible_divider :: proc "contextless" (state: ^Split_State, input: Input, target: u64) -> (Split_Edit, bool) {
+	if !present(input,target) { return {},false }
+	tree := &state.current
+	child := leaf(tree,target)
+	for levels := 0; child > 0; levels += 1 {
+		p := parent(tree,child)
+		if p < 0 { break }
+		for w in input.windows {
+			other := leaf(tree,w.id)
+			for other > p {
+				above := parent(tree,other)
+				if above == p && other != child {
+					n := tree.nodes[p]
+					return {action=.Resize,target=target,share=n.share,axis=n.axis,levels=u8(levels)},true
+				}
+				other = above
+			}
+		}
+		child = p
+	}
+	return {},false
+}

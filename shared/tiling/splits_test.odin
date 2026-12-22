@@ -121,3 +121,17 @@ split_limits_clamp_without_forgetting_the_preference :: proc(t: ^testing.T) {
 	input.windows[1].minimum[0] = max(u32)
 	testing.expect(t, plan_split(&s,input,{},out[:]) == .No_Fit && out == original)
 }
+
+@(test)
+keyboard_divider_skips_collapsed_branches :: proc(t: ^testing.T) {
+	s, _ := comparison(t)
+	input := Input{windows=[]Window{{id=1},{id=3}}}
+	edit, ok := visible_divider(&s,input,3)
+	testing.expect(t,ok && edit.levels == 2 && edit.axis == .Right && edit.share == 600)
+	input.windows = []Window{{id=2},{id=3}}
+	edit, ok = visible_divider(&s,input,3)
+	testing.expect(t,ok && edit.levels == 1 && edit.axis == .Below && edit.share == 500)
+	input.windows = input.windows[:1]
+	_, ok = visible_divider(&s,input,2)
+	testing.expect(t,!ok)
+}
