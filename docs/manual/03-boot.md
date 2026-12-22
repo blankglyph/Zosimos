@@ -187,7 +187,7 @@ The kernel sets up its clock before building init. PC uses 10 ms turns. Q35 with
 
 1. Maps the APIC registers uncached at `0x30000000` (supervisor only).
 2. Enables the APIC with spurious vector `0xff`, sets LINT0 to ExtINT so the PIC can still deliver COM1, and selects divide-by-16.
-3. Measures changes in local timer counts and timestamp counter cycles across at least 35,795 PM timer ticks (about 10 ms). Each pair of counter reads sits between two PM readings. The kernel uses the midpoint and retries an individual sample if the gap exceeds 50 µs. If the interval between accepted samples exceeds 100 ms, the kernel abandons calibration. A long host pause between samples can trigger this on QEMU.
+3. Measures changes in local timer counts and timestamp counter cycles across at least 35,795 PM timer ticks (about 10 ms). Each pair of counter reads sits between two PM readings. The kernel uses the midpoint and retries an individual sample if the gap exceeds 50 µs. A host pause can stretch the interval between two otherwise valid samples beyond 100 ms. In that case the kernel discards both and tries one fresh pair within the original polling budget. A second interval over 100 ms ends calibration.
 4. Masks all PIC lines, including IRQ0, and configures the APIC timer in one-shot mode on vector 32. It stays disarmed until the scheduler needs it.
 5. Logs `Zosimos kernel: Q35 local timer`.
 

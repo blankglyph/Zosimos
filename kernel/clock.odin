@@ -49,7 +49,7 @@ local_timer :: proc "contextless" (boot: ^abi.Boot) {
 	lapic(0x380, max(u32))
 	start, initial: u32
 	base: u64
-	started: bool
+	started, retried: bool
 	for _ in 0..<1000000 {
 		before := read_clock(boot.pm_timer)
 		if started && (before-start)&PM_MASK < CALIBRATION_TICKS { continue }
@@ -62,6 +62,12 @@ local_timer :: proc "contextless" (boot: ^abi.Boot) {
 			continue
 		}
 		elapsed := (point-start)&PM_MASK
+		// A host pause can span the interval even with two narrow samples.
+		// Discard both endpoints once, keeping the same total polling budget.
+		if elapsed > PM_HZ/10 && !retried {
+			started, retried = false, true
+			continue
+		}
 		// One active CPU on diagnostic Q35. Calibrate a free-running clock
 		// separately from the one-shot timer so indefinite idle needs no IRQ.
 		if elapsed < CALIBRATION_TICKS || elapsed > PM_HZ/10 { break }
