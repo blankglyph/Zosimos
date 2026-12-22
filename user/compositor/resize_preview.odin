@@ -29,7 +29,7 @@ resize_preview :: proc "contextless" (scene: ^Frame_Scene, g: ^Window_Geometry,
 	i := layout.count-1
 	w, v := layout.windows[i], scene.views[i]
 	old, target := g.confirmed, g.desired
-	if Window_Id(w.key) != g.window || old != v.content.area || !fits(target,g.extent) ||
+	if v.covered || Window_Id(w.key) != g.window || old != v.content.area || !fits(target,g.extent) ||
 	   old.width == target.width && old.height == target.height { return {}, false }
 
 	edge := v.menu.x-w.area.x

@@ -27,6 +27,7 @@ Frame_View :: struct {
 	image: protocol.Extent,
 	menu: protocol.Rect,
 	content: render.Layer,
+	covered: bool, // Retained binding, excluded from presentation and targeting.
 }
 Frame_Scene :: struct {
 	layout: Layout,
@@ -81,7 +82,7 @@ project_frame :: proc "contextless" (work: protocol.Rect, metrics: Frame_Metrics
 	button := protocol.Rect{u32(vx+edge),u32(y+edge),u32(menu),u32(title)}
 	dst := protocol.Rect{button.x,button.y+button.height,u32(cw),u32(ch)}
 	layer := render.Layer{dst,u32(sy*w+sx),b.source,u16(w)}
-	return area, {origin,b.mapping,b.image,button,layer}, true
+	return area, {origin,b.mapping,b.image,button,layer,false}, true
 }
 
 // Stage the whole candidate against an exact base. The caller keeps the
@@ -100,6 +101,14 @@ arrange_frames :: proc "contextless" (candidate: ^Frame_Scene, generation, base:
 			r, view, ok := project_frame(work,metrics,b,p.origin)
 			if !ok { return false }
 			placements[i] = {u64(p.window),workspace,0,r}
+			// Reordering or recomputing the work area alone cannot expose
+			// a covered peer. Only carry this over for the same lifetime.
+			for old, j in candidate.layout.windows[:candidate.layout.count] {
+				if old.workspace == workspace && old.key == u64(p.window) {
+					view.covered = candidate.views[j].covered
+					break
+				}
+			}
 			views[i] = view
 			break
 		}
@@ -130,9 +139,21 @@ Frame_Hit :: struct {
 	edges: bit_set[Frame_Edge],
 }
 
+// Collect only visible content in stacking order. Binding the sources
+// and drawing trusted decorations remain separate controller operations.
+frame_layers :: proc "contextless" (scene: ^Frame_Scene, layers: ^[len(Layout{}.windows)]render.Layer) -> int {
+	count := 0
+	for v in scene.views[:scene.layout.count] {
+		if v.covered { continue }
+		layers[count] = v.content
+		count += 1
+	}
+	return count
+}
+
 // Use the same translation in both directions, including viewport pan.
 frame_damage :: proc "contextless" (view: Frame_View, dirty: protocol.Rect) -> (protocol.Rect, bool) {
-	if !fits(dirty,view.image) { return {}, false }
+	if view.covered || !fits(dirty,view.image) { return {}, false }
 	layer := view.content
 	r := layer.area
 	sx, sy := layer.offset%u32(layer.stride), layer.offset/u32(layer.stride)
@@ -145,6 +166,7 @@ frame_damage :: proc "contextless" (view: Frame_View, dirty: protocol.Rect) -> (
 frame_hit :: proc "contextless" (scene: ^Frame_Scene, pixel: Point) -> Frame_Hit {
 	x, y := pixel[0], pixel[1]
 	#reverse for w, i in scene.layout.windows[:scene.layout.count] {
+		if scene.views[i].covered { continue }
 		a := w.area
 		if x < a.x || x-a.x >= a.width || y < a.y || y-a.y >= a.height { continue }
 		v := scene.views[i]
@@ -205,7 +227,12 @@ remember_frame :: proc "contextless" (history: ^Frame_History, confirmed: ^Frame
 		if id == 0 || live(layout,id) { return false }
 		for prior in minimized[:i] { if prior == id { return false } }
 	}
-	if activated != 0 && !live(layout,activated) { return false }
+	if activated != 0 {
+		if !live(layout,activated) { return false }
+		for w, i in layout.windows[:layout.count] {
+			if Window_Id(w.key) == activated && confirmed.views[i].covered { return false }
+		}
+	}
 	ids: [len(history.recent)]Window_Id
 	for w, i in layout.windows[:layout.count] { ids[i] = Window_Id(w.key) }
 	copy(ids[layout.count:],minimized)

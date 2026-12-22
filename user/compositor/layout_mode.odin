@@ -59,6 +59,8 @@ Mode_Request :: struct {
 	workspace: u32,
 	scene, base, settings, output: u64,
 	preference: Tile_Preference,
+	only: Window_Id,
+	maximizing: bool,
 	count: int,
 	work: protocol.Rect,
 	windows: [len(Layout{}.windows)]tiling.Window,
@@ -70,7 +72,8 @@ Mode_Workspace :: struct {
 	metrics: Frame_Metrics,
 	applied: Layout_Mode,
 	visibility: enum { Hidden, Visible, Fullscreen },
-	preference: Tile_Preference,
+	preference, before_monocle: Tile_Preference,
+	only: Window_Id, // Desired single tile. Zero for an ordinary arrangement.
 	count: int,
 	members: [len(Layout{}.windows)]Mode_Member,
 	floating: [len(Layout{}.windows)]Mode_Box,
@@ -91,7 +94,13 @@ choose_tiles :: proc "contextless" (ws: ^Mode_Workspace, preference: Tile_Prefer
 	if preference == ws.preference { return true }
 	if ws.settings == max(u64) { return false }
 	ws.settings += 1
+	if preference.layout == tiling.MONOCLE && ws.preference.layout != tiling.MONOCLE {
+		ws.before_monocle = ws.preference
+		if ws.before_monocle == {} { ws.before_monocle = tiling.defaults() }
+	}
+	if preference.layout != tiling.MONOCLE { ws.only, ws.before_monocle = 0,{} }
 	ws.preference = preference
+	reconcile_single_tile(ws)
 	return true
 }
 
@@ -158,6 +167,7 @@ remember_layout :: proc "contextless" (ws: ^Mode_Workspace, confirmed: ^Frame_Sc
 	}
 	ws.base, ws.work, ws.metrics = layout.revision, confirmed.work, confirmed.metrics
 	ws.members, ws.count, ws.floating = members, len(live), saved
+	reconcile_single_tile(ws)
 	return true
 }
 
@@ -172,8 +182,13 @@ mode_request :: proc "contextless" (ws: ^Mode_Workspace, scene: ^Frame_Scene, in
 	req := Mode_Request{intent=intent,workspace=ws.id,scene=ws.scene,base=scene.layout.revision,
 	                    settings=ws.settings,output=ws.output,preference=ws.preference,work=scene.work}
 	if req.preference == {} { req.preference = tiling.defaults() }
+	if intent.mode == .Tiling && ws.only != 0 {
+		req.only = ws.only
+		req.maximizing = ws.preference.layout != tiling.MONOCLE
+		req.preference = {layout=tiling.MONOCLE}
+	}
 	for m in ws.members[:ws.count] {
-		if !tile_participant(m) { continue }
+		if !tile_participant(m) || req.only != 0 && m.window != req.only { continue }
 		window := tiling.Window{id=u64(m.window)}
 		if intent.mode == .Tiling {
 			ok: bool
@@ -183,6 +198,7 @@ mode_request :: proc "contextless" (ws: ^Mode_Workspace, scene: ^Frame_Scene, in
 		req.windows[req.count] = window
 		req.count += 1
 	}
+	if req.only != 0 && req.count != 1 { return {},false }
 	return req, true
 }
 
@@ -190,24 +206,28 @@ mode_request :: proc "contextless" (ws: ^Mode_Workspace, scene: ^Frame_Scene, in
 // The caller only passes a scratch scene and publishes the whole result.
 @(private)
 place_ready :: proc "contextless" (next: ^Frame_Scene, id: Window_Id, target: Mode_Box,
-                                  ready: []Frame_Binding, exact: tiling.Rect) -> bool {
+                                  ready: []Frame_Binding, exact: tiling.Rect, reuse := false) -> bool {
 	for &place, slot in next.layout.windows[:next.layout.count] {
 		if place.key != u64(id) || place.workspace != next.workspace { continue }
 		old := next.views[slot]
 		box := target
 		if box == {} { box = {old.origin,old.image} }
-		for b in ready {
-			if b.window != id { continue }
-			if b.image != box.image || b.image != old.image && b.mapping == old.mapping { return false }
-			binding := b
-			binding.park, binding.pan = false, {}
-			r, v, valid := project_frame(next.work,next.metrics,binding,box.origin)
-			if !valid || exact != {} && (tiling.Rect(r) != exact || v.image != {v.content.area.width,v.content.area.height}) {
-				return false
-			}
-			place.area, next.views[slot] = r,v
-			return true
+		// A controller-confirmed source can be reused at the same image
+		// size. A changed size always needs a freshly admitted binding.
+		binding: Frame_Binding
+		if reuse && box.image == old.image {
+			binding = {window=id,mapping=old.mapping,image=old.image,source=old.content.source}
 		}
+		for b in ready { if b.window == id { binding = b; break } }
+		if binding.window == 0 || binding.image != box.image ||
+		   binding.image != old.image && binding.mapping == old.mapping { return false }
+		binding.park, binding.pan = false, {}
+		r, v, valid := project_frame(next.work,next.metrics,binding,box.origin)
+		if !valid || exact != {} && (tiling.Rect(r) != exact || v.image != {v.content.area.width,v.content.area.height}) {
+			return false
+		}
+		place.area, next.views[slot] = r,v
+		return true
 	}
 	return false
 }
@@ -223,14 +243,30 @@ stage_mode :: proc "contextless" (ws: ^Mode_Workspace, confirmed: ^Frame_Scene, 
 	tiled := intent.mode == .Tiling
 	if !ok || current != req^ || ticket.generation == 0 || ticket.generation != ws.output ||
 	   ticket.sequence <= ws.last || !render.valid_frame(ticket.frame) ||
-	   len(tiles) != (req.count if tiled else 0) || len(ready) != req.count || req.base == max(u64) { return false }
+	   len(tiles) != (req.count if tiled else 0) || len(ready) > req.count || req.base == max(u64) { return false }
 	if tiled && tiling.validate(tile_input(&current),tiles) != .Ok { return false }
+	if req.only != 0 {
+		expected: [1]tiling.Rect
+		if tiling.builtin(tile_input(&current),current.preference,expected[:]) != .Ok ||
+		   tiles[0] != expected[0] { return false }
+	}
+	for b, i in ready {
+		found := false
+		for w in req.windows[:req.count] { if w.id == u64(b.window) { found = true; break } }
+		if !found { return false }
+		for prior in ready[:i] { if prior.window == b.window { return false } }
+	}
 	// Keep the confirmed stacking order and copy auxiliary windows intact.
 	// They owe no response just because the ordinary layout changed.
 	next := confirmed^
+	for &v in next.views[:next.layout.count] { v.covered = false }
 	n := 0
 	for m, i in ws.members[:ws.count] {
 		if !tile_participant(m) { continue }
+		if req.only != 0 && m.window != req.only {
+			if !cover_tile(&next,m.window) { return false }
+			continue
+		}
 		box: Mode_Box
 		exact: tiling.Rect
 		if tiled {
@@ -244,7 +280,7 @@ stage_mode :: proc "contextless" (ws: ^Mode_Workspace, confirmed: ^Frame_Scene, 
 			if exact != {} && !linked { return false }
 			box = restored
 		}
-		if !place_ready(&next,m.window,box,ready,exact) { return false }
+		if !place_ready(&next,m.window,box,ready,exact,reuse=true) { return false }
 		n += 1
 	}
 	if !commit_layout(&next.layout,ws.scene,req.base+1,next.extent,next.layout.windows[:next.layout.count]) {
@@ -269,10 +305,16 @@ finish_mode :: proc "contextless" (ws: ^Mode_Workspace, confirmed: ^Frame_Scene,
 		}
 		confirmed^ = ws.candidate
 		ws.base = confirmed.layout.revision
+		was_tiled := ws.applied == .Tiling
 		ws.applied = ws.submitted.intent.mode
 		if ws.divider != {} { ws.pairs[ws.divider.slot] = ws.divider.pair }
 		if ws.applied == .Tiling {
 			ws.tiled_settings = ws.submitted.settings
+			for &m in ws.members[:ws.count] {
+				if tile_participant(m) { m.maximized = ws.submitted.maximizing && m.window == ws.submitted.only }
+			}
+		} else if was_tiled {
+			if ws.preference.layout != tiling.MONOCLE { ws.only = 0 }
 			for &m in ws.members[:ws.count] { if tile_participant(m) { m.maximized = false } }
 		}
 	}

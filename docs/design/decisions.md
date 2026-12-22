@@ -1618,6 +1618,8 @@ The [desktop](../../user/compositor/session_recovery.odin) retires the old view 
 
 **Scope.** The [admission check](../../shared/render/budget.odin) counts CPU object slots, data pages and leaf tables. The [Q35 diagnostic](../../user/init/budget_probe.odin) exercises rollback and replacement with protected mappings. The paired desktop still provisions [one object per sender](../../kernel/bulk.odin). General admission also needs simultaneous task, grant, request, device and replacement capacity. Keep desktop policy outside the kernel.
 
+**Hardware dependency.** Keep accounting and quotas provisional until the [boot and physical memory review (H2)](../manual/04-memory.md#boot-and-physical-memory-review-h2) establishes usable capacity. Count shared physical storage once and include fragmentation, pinned pages, staging and recovery while old reads remain live.
+
 ## 108 · Move retained images and adapt resize work
 
 **Accepted · Controller-owned geometry.** Move a window by changing the placement of its retained content. Preserve keyboard focus during an ordinary move. Let the controller track the latest pointer position and show a trusted outline or clipped preview while client work is pending. Keep navigation, cancellation and escape independent of repaint.
@@ -1644,6 +1646,8 @@ The [desktop](../../user/compositor/session_recovery.odin) retires the old view 
 
 **Scope.** The [object diagnostic](../../user/init/object_probe.odin) and [paired grid](../../kernel/bulk.odin) use [staged CPU object construction](../../kernel/memory_object.odin). Only init can drive it. The single active CPU invalidates local mappings and the [allocator](../../kernel/memory.odin) reclaims detached leaves on demand. This does not bound every launch, device or exit path. Multiple active CPUs require coordinated invalidation. The step limits are tuning parameters, with no guaranteed latency.
 
+**Hardware dependency.** The allocator, alias handling and step limits remain provisional pending [H2](../manual/04-memory.md#boot-and-physical-memory-review-h2). The current free stack requires addresses below 4 GiB. Recheck rollback, invalidation, zeroed reuse and time spent reclaiming pages on later allocations with fragmented high memory.
+
 ## 110 · Grant the renderer independent read access to surfaces
 
 **Accepted.** The trusted scene controller selects complete immutable images for a particular worker and scene revision. Prefer a separate read-only grant for each eligible allocation. Validate all layers, spans, grants and the distinct writable output before drawing. A job identifier confers no access. Withhold unused surfaces. If the worker may see only a subset of an allocation, supply a bounded protected copy containing only authorized pixels. Keep transport selection private to the system.
@@ -1653,6 +1657,8 @@ The [desktop](../../user/compositor/session_recovery.odin) retires the old view 
 **Why.** Independent grants avoid copying all inputs into a combined image before composition. A slow worker can delay buffer reuse and a whole-object read can reveal covered pixels. Compare protected copies for small updates or prolonged retention under equal memory limits. Require measured improvement to justify automatic switching. Fullscreen presentation remains subject to the same overlay and recovery requirements.
 
 **Scope.** The [private job format](../../shared/render/job.odin) supports eight read grants and sixteen layers in one message. The [headless CPU diagnostic](../../user/init/render_probe.odin) exercises independent images and a packed snapshot with one worker per job. These limits describe the fixture. The [paired desktop](../../kernel/bulk.odin) still provisions one object per sender. Persistent workers, live clients, device completion and latency qualification remain separate.
+
+**Hardware dependency.** Keep the mapping implementation, grant limits and retained byte budgets provisional pending [H2](../manual/04-memory.md#boot-and-physical-memory-review-h2). Measure mapping and copy costs during renderer replacement while a reader retains an old image. CPU read access conveys no device access.
 
 ## 111 · Close a window independently of its process
 

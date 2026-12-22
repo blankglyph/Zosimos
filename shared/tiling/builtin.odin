@@ -6,6 +6,7 @@ MASTER_TOP   :: 3
 MASTER_BOTTOM :: 4
 GRID_ROWS    :: 5
 GRID_COLUMNS :: 6
+MONOCLE      :: 8 // Recursive splits use 7.
 
 Settings :: struct {
 	layout: u32, // A different provider can use its own layout identifiers.
@@ -60,6 +61,18 @@ divide :: proc "contextless" (space: i64, limits: []Range, sizes: []i64) -> bool
 @(private)
 arrange :: proc "contextless" (input: Input, settings: Settings, result: []Rect) -> Error {
 	n := len(input.windows)
+	// The controller chooses the visible lifetime. No other window is
+	// resized, and the normal non-overlap validator stays in force.
+	if settings.layout == MONOCLE {
+		if n == 0 { return .Ok }
+		if n != 1 { return .Wrong_Count }
+		r := input.work
+		x, y := bounds(input.windows[0],0), bounds(input.windows[0],1)
+		if x.lo > i64(r.width) || y.lo > i64(r.height) { return .No_Fit }
+		w, h := min(r.width,u32(x.hi)), min(r.height,u32(y.hi))
+		result[0] = {r.x+(r.width-w)/2,r.y+(r.height-h)/2,w,h}
+		return .Ok
+	}
 	grid := settings.layout == GRID_ROWS || settings.layout == GRID_COLUMNS
 	if settings.layout < MASTER_LEFT || settings.layout > GRID_COLUMNS { return .Unknown_Layout }
 	if !grid && (settings.split == 0 || settings.split >= 1000 || settings.masters == 0) { return .Invalid_Input }

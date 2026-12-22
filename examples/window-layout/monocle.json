@@ -1,0 +1,10 @@
+{
+  "layout": "monocle",
+  "selected": 34,
+  "work": {"x": 0, "y": 32, "width": 1920, "height": 1048},
+  "windows": [
+    {"id": 21, "minimum": [480, 240]},
+    {"id": 34, "minimum": [360, 240]},
+    {"id": 55, "minimum": [360, 240]}
+  ]
+}

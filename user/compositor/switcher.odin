@@ -170,7 +170,8 @@ finish_switch :: proc "contextless" (s: ^Window_Switch, view: Switch_Context, ac
 // Recheck after any asynchronous restore. A later gesture supersedes a
 // pending choice even if it picks the very same window. The existing
 // selection path checks the live source grant and waits for confirmed focus.
-switch_selection :: proc "contextless" (s: ^Window_Switch, choice: Switch_Choice, view: Switch_Context) -> (Selection, bool) {
+switch_selection :: proc "contextless" (s: ^Window_Switch, choice: Switch_Choice, view: Switch_Context,
+                                         workspace: ^Mode_Workspace = nil) -> (Selection, bool) {
 	if choice == {} || choice != s.pending { return {},false }
 	if !valid_switch_context(view) || choice.scene != view.scene || choice.input != view.input ||
 	   choice.origin != view.focused || choice.filter != view.filter || choice.item.id == view.focused {
@@ -187,6 +188,26 @@ switch_selection :: proc "contextless" (s: ^Window_Switch, choice: Switch_Choice
 		return {},false
 	}
 	if item.display == 0 || item.minimized { return {},false }
+	// The fixed routing fixture has no dynamic layout. A tiled workspace
+	// must first confirm the chosen pane, even after an earlier submission.
+	if workspace != nil {
+		ws := workspace
+		if ws.scene != view.scene || ws.id != item.workspace || ws.output != item.display ||
+		   ws.visibility == .Hidden {
+			s.pending = {}
+			return {},false
+		}
+		live := false
+		for m in ws.members[:ws.count] {
+			if m.window == item.id && !m.minimized { live = true; break }
+		}
+		if !live { s.pending = {}; return {},false }
+		if ws.applied == .Tiling && ws.visibility == .Visible && eligible_tile(ws,item.id) {
+			select_tile(ws,item.workspace,item.id)
+			if ws.ticket != {} || ws.tiled_settings != ws.settings ||
+			   ws.only != 0 && ws.only != item.id { return {},false }
+		}
+	}
 	s.pending = {}
 	return {version=SELECTION_VERSION,kind=.Window,window=item.id},true
 }

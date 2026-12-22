@@ -29,3 +29,18 @@ recursive_preview_requires_explicit_placement_and_preserves_input_order :: proc(
 	e.splits = e.splits[:1]
 	testing.expect(t, preview(e,out[:]) == .Unassigned && out == before)
 }
+
+@(test)
+monocle_previews_one_unambiguous_selection :: proc(t: ^testing.T) {
+	e := Example{layout="monocle",selected=2,work={5,8,100,50},windows=[]tiling.Window{{id=1},{id=2,maximum={80,0}}}}
+	v, err := visible_example(e)
+	out: [1]tiling.Rect
+	testing.expect(t, err == .Ok && len(v.windows) == 1 && v.windows[0].id == 2 && len(e.windows) == 2)
+	testing.expect(t, preview(v,out[:]) == .Ok && out[0] == {15,8,80,50})
+	e.selected = 3
+	_, err = visible_example(e)
+	testing.expect(t, err == .Unassigned)
+	e.selected, e.windows[0].id = 2,2
+	_, err = visible_example(e)
+	testing.expect(t, err == .Invalid_Input)
+}
