@@ -1987,4 +1987,30 @@ Let the user split a chosen pane for a new launch or move an existing window int
 
 **Trade-off.** Tracking which channels and settings can change independently complicates admission and recovery. Reconsider whole-device exclusivity if supported hardware rarely permits useful independent operation or the driver cannot establish it safely.
 
-**Scope.** This policy remains open to revision. No audio support is implemented or required for v0.2.0. The request format, negotiation steps, protection rules for each stream, cancellation and device replacement during a change remain [open](topics/f-user-facing/29-audio.md#what-a-design-must-decide).
+**Scope.** This policy remains open to revision. No audio support is implemented or required for v0.2.0. See the tentative [stream negotiation model](#137--negotiate-audio-streams-through-one-native-interface). Protection for each stream, cancellation and device replacement during a change remain [open](topics/f-user-facing/29-audio.md#what-a-design-must-decide).
+
+## 137 · Negotiate audio streams through one native interface
+
+**Tentative direction.** Offer simple playback, optional purpose and preferences, and precise requirements through one native audio contract. The standard library handles ordinary setup. A purpose such as gaming supplies defaults. It confers no permissions or scheduling privileges.
+
+**Alternatives.** Let an application supply a bounded, ordered list of acceptable configurations. Apply common requirements to every alternative. Choose the first alternative that satisfies all requirements under the [sharing policy](#136--share-audio-devices-while-protecting-active-streams). Honor preferences within those limits. Keep related settings together. If a recorder accepts eight channels at 96 kHz or sixteen at 48 kHz, combining eight channels with 48 kHz could lose half the intended tracks.
+
+**Activation.** Ordinary callers can open a stream in one operation. Advanced callers can preview available choices and conflicts without disturbing active streams or reserving resources. At activation, recheck the live device, permissions, capacity and conflicts. Report the actual active settings and available timing information or return a structured reason for refusal. Provide standard explanations and recovery actions. Release reservations when the stream ends.
+
+**Why.** Purpose alone cannot express exact capture requirements. Requiring every application to try configurations in turn duplicates fallback logic and makes device behavior vary by application. A short list handles linked settings without a general constraint solver. It adds work to validation and error reporting. Reconsider one configuration per request with library-managed retries if applications rarely need alternatives.
+
+**Scope.** Tentative and unimplemented. Audio remains outside v0.2.0. The API syntax, configuration limits, cancellation protocol and [routing of active streams](topics/f-user-facing/29-audio.md#what-a-design-must-decide) remain open.
+
+## 138 · Coordinate resets across affected owners
+
+**Rule.** Use the narrowest recovery method with verified effects. Permit local protocol recovery within a proven boundary. A [direct function grant](#134--keep-one-security-owner-per-isolation-group) conveys no authority to disrupt another owner. Account for every function, controller, downstream client and outstanding operation a reset can affect. Isolation groups alone cannot establish this set. If writable controls can cause wider effects, mediate them through a trusted owner or withhold direct access.
+
+**Preparation.** For a deliberate shared reset, the kernel establishes the affected hardware and checks authority. A supervised user-space service coordinates the work. Bind one attempt to the method, target, [device lifetimes](#133--identify-live-pci-functions-by-lifetime), owners and grants. Block new conflicting work. Each affected healthy service must confirm a safe stopping point and hold it. Require independent containment of a failed participant. A timeout, silence or crash supplies no evidence of safety. Never infer that a pending write reached storage or replay an uncertain write.
+
+**Execution.** Bound preparation by elapsed time. Revalidate the complete scope, authorizations and holds at the point of execution. Consume permission once. On a veto, timeout or stale dependency before execution, cancel preparation and release healthy participants safely. A wider method requires a new decision. After issuance, a missing completion leaves the outcome unknown. Contain affected access, establish retirement and revalidate before resuming. Do not reuse uncertain resources. Limit retries across the affected scope so repeated failures cannot continually interrupt healthy peers.
+
+**Failure.** Keep unrelated input, presentation and I/O running. Leave a failing optional device offline when safe recovery cannot be established. Emergency isolation of unsafe hardware must remain possible without waiting for recovery consent. Containment alone does not authorize restart, prove durability or release memory.
+
+**Why.** A network device and an SSD may share a reset boundary. Waiting for the storage service to reach a safe point can restore connectivity without a reboot. The cost is maintaining consistent holds across several lifetimes through partial failure. Restrict recovery to fixed boundaries wherever effects or coordination cannot be verified.
+
+**Scope.** The trusted fixtures support bounded in-process recovery for [Virtio block](../../user/block/main.odin) and the [paired display](../../user/display/scanout_pair.odin). No driver can request a shared PCI reset. Physical reset discovery, independent containment and live cross-owner execution remain open.

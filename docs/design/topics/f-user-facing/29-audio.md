@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [F · User-facing](README.md) · Previous: [28 · Input](28-input.md) · Next: [30 · Accessibility and internationalization](30-accessibility-and-internationalization.md)
 
-**Status: Tentative.** The graph and device sharing policy remain open to revision. No implementation.
+**Status: Tentative.** The graph, device sharing policy and stream interface remain open to revision. No implementation.
 
 ## Overview
 
@@ -35,10 +35,16 @@ Nothing runs yet. The proposed design connects applications, processors and devi
 
 Suppose a podcast is recording at 48 kHz and a second application asks for 96 kHz on the same interface. If the interface has one clock and switching it would interrupt the podcast, the proposed policy protects the recording. The second application could accept 48 kHz if it only prefers 96 kHz. If it requires 96 kHz at the device, Zosimos would explain the conflict. The user could choose another suitable device or wait until the recording ends.
 
+### Opening a stream
+
+Under the proposal, a browser could open playback with defaults. A game could request low latency. A recorder could list acceptable combinations of channel count and sample rate in order of preference. All three would use the same interface and learn which settings are active.
+
+A recorder could preview the choices before the user presses Record. A call might start on the same device in the meantime. Zosimos would check again at activation, select an acceptable configuration that protects the call or explain why recording cannot start. A preview holds no resources.
+
 ### What a design must decide
 
-- **Negotiation.** How do applications express acceptable configurations and learn which one they received? What happens if the user cancels or the device changes during negotiation?
-- **Routing.** Which streams need protection and who may change their connections? How should Zosimos restore routes after exclusive use?
+- **Routing.** Which streams follow a changed default? What happens when a headset disconnects, returns or is replaced? How should routes recover after exclusive use?
+- **Negotiation.** How are requests bounded and encoded? What happens if cancellation or device loss races with activation?
 - **Timing and transport.** How do processing groups exchange samples and meet deadlines? The [scheduler](../a-kernel-core/05-cpu-scheduling.md) is best effort and [message payloads](../../../../shared/abi/abi.odin) hold 512 bytes.
 - **Authority.** How does the user grant, see and revoke microphone or application capture?
 - **Isolation and recovery.** Where do mixing, effects and device control run? What keeps unrelated streams playing when a participant stalls, exits or loses its device?
@@ -47,6 +53,7 @@ Suppose a podcast is recording at 48 kHz and a second application asks for 96 kH
 
 - [ADR 135 · Shared audio graph](../../decisions.md#135--share-one-audio-graph-across-desktop-and-professional-workloads) proposes one graph for desktop and professional use.
 - [ADR 136 · Device sharing](../../decisions.md#136--share-audio-devices-while-protecting-active-streams) proposes sharing by default and reserving only the resources that need exclusive use.
+- [ADR 137 · Stream negotiation](../../decisions.md#137--negotiate-audio-streams-through-one-native-interface) proposes one interface for simple playback, purpose-based defaults and ordered configurations.
 
 ## Missing and open
 
