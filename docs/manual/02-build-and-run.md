@@ -94,11 +94,13 @@ The archive holds one regular file per member, with flat names (no directories).
 
 | Member | Meaning |
 |---|---|
-| **Boot roles**: `init`, `console`, `display`, `virtio-display`, `shell`, `filesystem`, `block`, `grid`, `grid-view`, `keyboard`, `appload` | Stored under their own name. Init loads them by fixed key for specific roles. They are never launchable by a user. |
+| **Boot roles** include `init`, `console`, `display`, `virtio-display`, `shell`, `filesystem`, `block`, `grid`, `grid-view`, `keyboard`, `pointer`, `appload`, `matcher`, `boot-origin` and `hwcoord` | The builder stores these under fixed keys outside the application index. Some appear only in diagnostic images. |
 | **Applications**: every other program, for example `echo`, `files`, `workspace`, `appcheck`, `appstage` | Stored under a private key `app.N` and listed in the `apps` index. The public selector is independent of the key. |
 | **Data**: `apps`, optional `mounts`, `font-license.txt`, optional `notices.txt` | The application index (see [9.6](09-init-and-supervision.md#96-the-application-index)), the persistent volume bindings (see [14.8](14-storage.md#148-placement-and-host-tools)), the font licence, and third-party notices for the shaping image. |
 
-The builder refuses to publish a boot role or a test init as an application, rejects duplicate selectors and rejects a bundle larger than 4 MiB. When the program set contains `filesystem`, it adds `workspace` automatically.
+The [builder](../../tools/bundle.py) refuses to publish binaries named for boot roles as applications. It also rejects four test binaries by name, `test-init`, `stress-init`, `scene-init` and `recovery-init`. Other `*-init` names receive no automatic protection. The builder uses `matcher` as a fixed key for PCI tests. The [guest's reserved selector list](09-init-and-supervision.md#96-the-application-index) omits that name.
+
+The command line rejects duplicate selectors. When the program set contains `filesystem`, the builder adds `workspace` unless one is already specified. It checks the complete archive, including tar padding, against the 4 MiB limit before opening the destination for writing.
 
 The [base image](../../Makefile) contains the programs in `PROGRAMS` plus `workspace` and the font licence. Its [version 2 index](09-init-and-supervision.md#96-the-application-index) lists `appcheck`, `appstage`, `echo`, `files` and `workspace`. Without `mounts`, storage is volatile. The [persistent grid](../../tools/storage.py) adds `block` and `mounts`. The [MVP builder](../../tools/mvp.py) puts `greet.pkg` on the data disk for the user to install.
 

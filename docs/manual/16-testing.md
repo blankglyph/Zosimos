@@ -54,7 +54,9 @@ The [release checks](18-roadmap-and-limits.md#185-acceptance-test) require `make
 
 ## 16.2 Host tests
 
-Host tests live next to the code in `*_test.odin` files and are marked `@(test)`. They exercise contextless procedures used by the guest and isolated models such as shared reset preparation.
+The six [boot bundle tests](../../tools/test_bundle.py) run under `make test` and `make test-q35`. Run `python3 tools/test_bundle.py` alone to check aliases, boot roles, automatic workspace inclusion and the 4 MiB archive limit without building a guest. The tests use synthetic programs and intercept calls to mtools.
+
+Odin host tests live next to the code in `*_test.odin` files and are marked `@(test)`. They exercise contextless procedures used by the guest and isolated models such as shared reset preparation.
 
 | Package | Tests | Covers |
 |---|---:|---|

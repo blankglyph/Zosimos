@@ -69,6 +69,7 @@ test: test-store-v2 test-block image build/fault.elf build/probe.elf build/alter
 	$(ODIN) test shared/drivers -collection:os=shared -out:build/driver-tests
 	$(ODIN) test shared/image -collection:os=shared -out:build/image-tests
 	$(ODIN) test shared/catalog -collection:os=shared -out:build/catalog-tests
+	python3 tools/test_bundle.py
 	$(ODIN) test shared/protocol -collection:os=shared -out:build/launch-tests
 	$(ODIN) test shared/gesture -collection:os=shared -out:build/gesture-tests
 	$(ODIN) test shared/render -collection:os=shared -out:build/render-tests
