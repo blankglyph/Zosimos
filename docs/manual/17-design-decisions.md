@@ -120,6 +120,12 @@ Status labels: **Implemented** (tested in the indicated configuration), **Partia
 | [103](../design/decisions.md#103--integrate-the-host-window-with-the-guest-keyboard) | Forward focused key edges and reconnect a lost window to the same VM. | [16](16-testing.md#testing-the-interactive-vulkan-window) | [Interactive session controller](../../tools/interactive.py) and [keyboard](../../tools/present_input.h). Software qualification passed on the tested KVM host. |
 | [104](../design/decisions.md#104--ship-one-paired-kit-with-two-host-windows) | Default to Vulkan on KVM and provide GTK compatibility on the same paired guest. | [Getting started](../guides/getting-started.md#choose-a-window) | [Kit builder](../../tools/mvp.py) and [launcher](../../tools/mvp_vm.py). |
 | [105](../design/decisions.md#105--select-windows-by-lifetime) | Separate window identity, authority and focus selection. | [11](11-graphics-and-display.md#input-routing) | [Fixed grid and routing diagnostic](../../user/compositor/routing_probe.odin). |
+| [106](../design/decisions.md#106--present-final-pixels-from-the-isolated-renderer) | Present final pixels from an isolated renderer. | [4](04-memory.md#protected-cpu-objects) | [CPU staging and confirmation](../../shared/render/output.odin). |
+| [107](../design/decisions.md#107--budget-protected-window-buffers-on-demand) | Reserve recovery and charge live buffers. | [4](04-memory.md#protected-cpu-objects) | [Admission and rollback](../../user/init/budget_probe.odin). |
+| [108](../design/decisions.md#108--move-retained-images-and-adapt-resize-work) | Move retained images and adapt resize offers. | [16](16-testing.md#162-host-tests) | [Controller diagnostic](../../user/compositor/geometry.odin). |
+| [109](../design/decisions.md#109--bound-protected-allocation-and-recovery-work) | Bound protected allocation and recovery work. | [4](04-memory.md#protected-cpu-objects) | [Staged construction](../../kernel/memory_object.odin). |
+| [110](../design/decisions.md#110--grant-the-renderer-independent-read-access-to-surfaces) | Bind independent read grants to a renderer. | [4](04-memory.md#protected-cpu-objects) | [Headless worker](../../user/init/render_probe.odin). |
+| [111](../design/decisions.md#111--close-a-window-independently-of-its-process) | Separate document close, session detach and process exit. | [16](16-testing.md#162-host-tests) | [Routing diagnostic](../../user/compositor/lifetime_probe.odin) and paired terminal detachment. |
 
 ## 17.3 Hardware decisions
 

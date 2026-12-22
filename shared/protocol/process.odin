@@ -11,6 +11,10 @@ INSPECT_COMMANDS :: 54
 STOP_COMMAND :: 55
 DISARM :: 56
 EXECUTE_FIRST :: 57 // 57, 58
+// Each detachable terminal retains its own command and cancel methods.
+// A larger window budget must not silently overlap these capabilities.
+#assert(COMMAND_FIRST+GRID_WINDOWS <= CANCEL_FIRST)
+#assert(CANCEL_FIRST+GRID_WINDOWS <= INSPECT_COMMANDS)
 PROCESS_VERSION :: 2
 PREPARING :: 3
 

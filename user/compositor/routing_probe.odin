@@ -42,6 +42,7 @@ when ROUTING_TEST {
 		require(pointer_hit(&scene, nil, across).window != route.window)
 		probe_gestures(&scene, hit, route, across)
 		require(probe_reflow(route))
+		require(probe_close(route))
 		probe_resize(&scene, k.target-1)
 	}
 

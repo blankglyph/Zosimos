@@ -57,7 +57,8 @@ INPUT_STATUS :: 26 // terminal, including when the text queue is full
 
 Input_Route :: struct { read, status, target: u64 }
 input_route :: proc "contextless" (slot: int) -> Input_Route {
-	routes := [2]Input_Route{{INPUT_READ, INPUT_STATUS, INPUT_TARGET}, {32, 33, 34}}
+	routes := [?]Input_Route{{INPUT_READ, INPUT_STATUS, INPUT_TARGET}, {32, 33, 34}}
+	#assert(len(routes) == GRID_WINDOWS)
 	return routes[slot]
 }
 

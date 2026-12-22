@@ -54,7 +54,9 @@ REBOOT :: POWER_SLOTS+1
 
 // Independent readiness and consumption. A log request carries no slot.
 session_log :: proc "contextless" (slot: int) -> u64 {
-	return INIT_LOG if slot == 0 else SECOND_LOG
+	logs := [?]u64{INIT_LOG, SECOND_LOG}
+	#assert(len(logs) == GRID_WINDOWS)
+	return logs[slot]
 }
 
 Exit_Report :: struct {

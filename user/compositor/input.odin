@@ -35,14 +35,16 @@ Keyboard :: struct {
 // layout or paint binding invalidates even a half-painted focus frame.
 // Ordinary in-progress writes on moving windows can still finish.
 cancel_selection :: proc "contextless" (frames: []Copy_Frame) {
-	for &frame in frames {
-		frame.focus_request = 0
-		if frame.activation == 0 { continue }
-		// An accepted frame must still drain. Withdraw only its right
-		// to activate input if display completion is outstanding.
-		if frame.phase == .Presenting { frame.activation = 0 }
-		else { cancel_frame(&frame, frame.sequence) }
-	}
+	for &frame in frames { cancel_activation(&frame) }
+}
+
+cancel_activation :: proc "contextless" (frame: ^Copy_Frame) {
+	frame.focus_request = 0
+	if frame.activation == 0 { return }
+	// An accepted frame must still drain. Withdraw only its right
+	// to activate input if display completion is outstanding.
+	if frame.phase == .Presenting { frame.activation = 0 }
+	else { cancel_frame(frame, frame.sequence) }
 }
 
 prepare_selection :: proc "contextless" (k: ^Keyboard, frames: []Copy_Frame, target: int) -> int {
