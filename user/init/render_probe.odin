@@ -44,7 +44,7 @@ when abi.OBJECT_TEST {
 		dst := render_pixels(b.dst, b.capacity)
 		m := rt.receive()
 		job, ok := render.decode(m)
-		stack: [len(render.Job{}.layers)]render.Surface
+		stack: [len(render.Job{}.layers)]render.Bound_Layer
 		if !ok || job.id != b.id || !render.bind_layers(&job, sources[:b.count], dst, &stack) { rt.exit(1) }
 		w := int(job.extent[0])
 		fault_row := 1 if b.count == 1 else int(job.extent[1])/2
@@ -159,9 +159,12 @@ when abi.OBJECT_TEST {
 		inputs := [3]Render_Input{{&ledger[7],7,w*h}, {&ledger[1],1,tw*th}, {&ledger[3],3,tw*th}}
 		dst := &ledger[9]
 		job := render.Job{version=render.VERSION, extent={w,h}, count=3, id={scene=2,revision=1}}
-		job.layers[0] = {{0,0,w,h},0,0}
-		job.layers[1] = {{0,0,tw,th},0,1}
-		job.layers[2] = {{320,120,tw,th},0,2}
+		job.layers[0] = {{0,0,w,h},0,0,0}
+		// Park part of the left window beyond the output. Its source
+		// still has full-width rows across fault and retry.
+		crop :: 93
+		job.layers[1] = {{0,0,tw-crop,th},crop,1,tw}
+		job.layers[2] = {{320,120,tw,th},0,2,0}
 		for input, i in inputs {
 			a := input.account
 			writer := rt.invoke(abi.PROBE_MAP, abi.FACTORY, a.object, abi.R|abi.W)
@@ -200,7 +203,7 @@ when abi.OBJECT_TEST {
 		for p, i in render_pixels(9, w*h) {
 			x, y := i%w, i/w
 			tag, index := 1, i
-			if x < tw && y < th { tag, index = 2, y*tw+x }
+			if x < tw-crop && y < th { tag, index = 2, y*tw+x+crop }
 			if x >= 320 && x < 320+tw && y >= 120 && y < 120+th {
 				tag, index = 3, (y-120)*tw+x-320
 			}
@@ -240,8 +243,8 @@ when abi.OBJECT_TEST {
 
 		job := render.Job{version=render.VERSION, extent={7,5}, count=2}
 		job.id = {scene=1, revision=1}
-		job.layers[0] = {{0,0,4,3}, 0, 0}
-		job.layers[1] = {{3,2,4,3}, 12, 0}
+		job.layers[0] = {{0,0,4,3},0,0,0}
+		job.layers[1] = {{3,2,4,3},12,0,0}
 		a, b: [35]protocol.RGB
 		pair, ready := render.start_output(1, job.extent, a[:], b[:])
 		if !ready { rt.exit(1) }

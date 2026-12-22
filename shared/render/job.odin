@@ -7,11 +7,12 @@ import "os:protocol"
 // order. Only the controller knows window identities, focus and clients.
 // Each allocation is bound separately by the controller. IDs confer no access.
 COMPOSE :: 0x524e4401
-VERSION :: 2
+VERSION :: 3
 Layer :: struct {
 	area: protocol.Rect,
 	offset: u32, // Pixel offset within this source, including packed snapshots.
-	source: u32,
+	source: u16,
+	stride: u16, // Pixels between source rows. Zero selects tightly packed rows.
 }
 
 Job_Id :: struct {
@@ -76,6 +77,14 @@ overlap :: proc "contextless" (a, b: []protocol.RGB) -> bool {
 	return x-y < uintptr(len(b))*size_of(protocol.RGB)
 }
 
+// Each row can start inside a wider retained image. The slice ends at
+// the last visible pixel, so the final row needs no trailing padding.
+layer_span :: proc "contextless" (layer: Layer) -> (stride: u32, span: u64) {
+	stride = layer.area.width if layer.stride == 0 else u32(layer.stride)
+	span = u64(layer.area.height-1)*u64(stride)+u64(layer.area.width)
+	return
+}
+
 // Before lending any object the controller checks that every source is
 // required and every layer fits. Repeat with the worker's actual lengths.
 valid_layout :: proc "contextless" (job: ^Job, lengths: []int, capacity: int) -> bool {
@@ -90,7 +99,8 @@ valid_layout :: proc "contextless" (job: ^Job, lengths: []int, capacity: int) ->
 		   r.width > w-r.x || r.height > h-r.y { return false }
 		length := lengths[layer.source]
 		at := u64(layer.offset)
-		if length <= 0 || at > u64(length) || u64(r.width)*u64(r.height) > u64(length)-at { return false }
+		stride, span := layer_span(layer)
+		if stride < r.width || length <= 0 || at > u64(length) || span > u64(length)-at { return false }
 		used[layer.source] = true
 	}
 	for live in used[:len(lengths)] { if !live { return false } }
@@ -100,7 +110,7 @@ valid_layout :: proc "contextless" (job: ^Job, lengths: []int, capacity: int) ->
 // Validate the entire grant set and all spans before publishing even the
 // first layer. CPU mappings enforce access rights and physical isolation.
 bind_layers :: proc "contextless" (job: ^Job, sources: []Source, dst: []protocol.RGB,
-                                  stack: ^[len(Job{}.layers)]Surface) -> bool {
+                                  stack: ^[len(Job{}.layers)]Bound_Layer) -> bool {
 	id := job.id
 	lengths: [len(id.reads)]int
 	if len(sources) > len(lengths) || !valid_frame(id.output) { return false }
@@ -119,8 +129,8 @@ bind_layers :: proc "contextless" (job: ^Job, sources: []Source, dst: []protocol
 	for layer, i in job.layers[:job.count] {
 		r := layer.area
 		at := int(layer.offset)
-		n := int(r.width)*int(r.height)
-		stack[i] = {r, sources[layer.source].pixels[at:at+n], true}
+		stride, span := layer_span(layer)
+		stack[i] = {{r, sources[layer.source].pixels[at:at+int(span)], true}, stride}
 	}
 	return true
 }

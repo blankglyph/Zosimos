@@ -126,6 +126,8 @@ Status labels: **Implemented** (tested in the indicated configuration), **Partia
 | [109](../design/decisions.md#109--bound-protected-allocation-and-recovery-work) | Bound protected allocation and recovery work. | [4](04-memory.md#protected-cpu-objects) | [Staged construction](../../kernel/memory_object.odin). |
 | [110](../design/decisions.md#110--grant-the-renderer-independent-read-access-to-surfaces) | Bind independent read grants to a renderer. | [4](04-memory.md#protected-cpu-objects) | [Headless worker](../../user/init/render_probe.odin). |
 | [111](../design/decisions.md#111--close-a-window-independently-of-its-process) | Separate document close, session detach and process exit. | [16](16-testing.md#162-host-tests) | [Routing diagnostic](../../user/compositor/lifetime_probe.odin) and paired terminal detachment. |
+| [112](../design/decisions.md#112--share-desktop-capacity-and-protect-essential-operations) | Share desktop capacity while protecting control, terminal return and recovery. | [16](16-testing.md#162-host-tests) | [Private accounting model](../../shared/render/budget.odin) and [Q35 object diagnostic](../../user/init/budget_probe.odin). |
+| [113](../design/decisions.md#113--keep-partially-visible-windows-reachable) | Keep parked windows reachable and input aligned with visible content. | [16](16-testing.md#162-host-tests) | [Placement model](../../user/compositor/placement.odin) and [cropped renderer layers](../../shared/render/job.odin). |
 
 ## 17.3 Hardware decisions
 

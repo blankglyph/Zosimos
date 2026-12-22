@@ -8,8 +8,8 @@ import "os:protocol"
 example_job :: proc() -> Job {
 	job := Job{version=VERSION, extent={3,2}, count=2, id={scene=1,revision=4,output={10,11,12}}}
 	job.id.reads[0] = 17
-	job.layers[0] = {{0,0,2,2},0,0}
-	job.layers[1] = {{1,1,2,1},4,0}
+	job.layers[0] = {{0,0,2,2},0,0,0}
+	job.layers[1] = {{1,1,2,1},4,0,0}
 	return job
 }
 
@@ -52,7 +52,7 @@ composition_uses_ordered_source_spans :: proc(t: ^testing.T) {
 	job := example_job()
 	src := [6]protocol.RGB{{1,0,0},{2,0,0},{3,0,0},{4,0,0},{5,0,0},{6,0,0}}
 	dst: [6]protocol.RGB
-	stack: [len(Job{}.layers)]Surface
+	stack: [len(Job{}.layers)]Bound_Layer
 	for back_first in ([2]bool{true,false}) {
 		testing.expect(t, bind_layers(&job, []Source{{17,{7,8,9},src[:]}}, dst[:], &stack))
 		for y in 0..<2 { compose_row(stack[:job.count], 0, u32(y), dst[y*3:][:3], {}) }
@@ -67,12 +67,12 @@ composition_uses_ordered_source_spans :: proc(t: ^testing.T) {
 reject_invalid_spans_before_composition :: proc(t: ^testing.T) {
 	job := example_job()
 	src, dst: [6]protocol.RGB
-	stack: [len(Job{}.layers)]Surface
+	stack: [len(Job{}.layers)]Bound_Layer
 	testing.expect(t, !bind_layers(&job, []Source{{17,{7,8,9},src[:5]}}, dst[:], &stack))
 	testing.expect(t, !bind_layers(&job, []Source{{17,{7,8,9},src[:]}}, dst[:5], &stack))
 	for bad in ([]Layer{
-		{{1,1,2,1},max(u32),0}, {{2,1,2,1},0,0}, {{max(u32),0,2,1},0,0},
-		{{0,0,0,1},0,0}, {{0,0,1,max(u32)},0,0},
+		{{1,1,2,1},max(u32),0,0}, {{2,1,2,1},0,0,0}, {{max(u32),0,2,1},0,0,0},
+		{{0,0,0,1},0,0,0}, {{0,0,1,max(u32)},0,0,0},
 	}) {
 		job.layers[1] = bad
 		testing.expect(t, !bind_layers(&job, []Source{{17,{7,8,9},src[:]}}, dst[:], &stack))
@@ -92,12 +92,12 @@ reject_invalid_spans_before_composition :: proc(t: ^testing.T) {
 independent_sources_require_exact_grants :: proc(t: ^testing.T) {
 	job := example_job()
 	job.id.reads[1] = 21
-	job.layers[1] = {{1,1,2,1},0,1}
+	job.layers[1] = {{1,1,2,1},0,1,0}
 	a := [4]protocol.RGB{{1,0,0},{2,0,0},{3,0,0},{4,0,0}}
 	b := [2]protocol.RGB{{5,0,0},{6,0,0}}
 	sources := [2]Source{{17,{7,8,9},a[:]},{21,{3,4,5},b[:]}}
 	dst: [6]protocol.RGB
-	stack: [len(job.layers)]Surface
+	stack: [len(job.layers)]Bound_Layer
 	testing.expect(t, bind_layers(&job, sources[:], dst[:], &stack))
 	for y in 0..<2 { compose_row(stack[:job.count], 0, u32(y), dst[y*3:][:3], {}) }
 	testing.expect(t, dst == {a[0],a[1],{},a[2],b[0],b[1]})
@@ -117,11 +117,30 @@ independent_sources_require_exact_grants :: proc(t: ^testing.T) {
 		testing.expect(t, !bind_layers(&job, wrong[:], dst[:], &stack))
 		testing.expect(t, !stack[0].visible && !stack[1].visible)
 	}
-	for index in ([]u32{0,2,max(u32)}) {
+	for index in ([]u16{0,2,max(u16)}) {
 		job.layers[1].source = index
 		testing.expect(t, !bind_layers(&job, sources[:], dst[:], &stack))
 	}
 	job.layers[1].source = 1
 	job.id.reads[1], sources[1].grant = 17, 17
 	testing.expect(t, !bind_layers(&job, sources[:], dst[:], &stack))
+}
+
+@(test)
+cropped_layers_validate_the_last_row_before_binding :: proc(t: ^testing.T) {
+	job := example_job()
+	job.count = 1
+	job.layers[0] = {{1,0,2,2},1,0,4}
+	src: [7]protocol.RGB
+	for &p, i in src { p[0] = u8(i+1) }
+	sources := []Source{{17,{7,8,9},src[:]}}
+	dst: [6]protocol.RGB
+	stack: [len(Job{}.layers)]Bound_Layer
+	testing.expect(t, bind_layers(&job,sources,dst[:],&stack))
+	for y in 0..<2 { compose_row(stack[:1],0,u32(y),dst[3*y:][:3],{}) }
+	testing.expect(t, dst == {{},src[1],src[2],{},src[5],src[6]})
+	for stride in ([]u16{1,5,max(u16)}) {
+		job.layers[0].stride = stride
+		testing.expect(t, !bind_layers(&job,sources,dst[:],&stack))
+	}
 }
