@@ -8,7 +8,11 @@ The firmware loader lands in `_start` in `arch/x86_64/cpu.asm`. Once the kernel 
 
 After setting up the CPU, the kernel [checks](../../kernel/main.odin#L54) the magic and ABI version before inspecting the rest of the handoff. The optional display must be entirely zero or pass the same range and layout checks used by the loader. Invalid records halt startup.
 
-[`memory_init`](memory.md#memory_init) reserves any RAM occupied by the framebuffer and switches to kernel mappings. [`log_display`](../../kernel/main.odin#L33) reports the copied dimensions, stride and format or the absence of a direct display. It never dereferences the framebuffer. The kernel then prepares `init`, initializes timers and dispatches the first task.
+[`memory_init`](memory.md#memory_init) reserves any RAM occupied by the framebuffer and switches to kernel mappings. [`log_display`](../../kernel/main.odin#L33) reports the copied dimensions, stride and format or the absence of a direct display. It never dereferences the framebuffer. The kernel walks PCI, initializes timers, prepares `init` and dispatches the first task.
+
+### [Diagnostic PCI inventory](../../kernel/pci.odin)
+
+`discover_pci` runs once on the bootstrap CPU. Each `pci_step` reads one conventional configuration address and at most eight additional words. A fixed queue follows configured bridges. Only a complete walk makes records available to [attachment](../../kernel/device.odin). `pci_current` checks ancestors before the endpoint and permanently retires a changed record. An active grant retains its record for interrupt setup and teardown. See the [ownership boundary](../design/decisions.md#131--keep-pci-ownership-checks-in-the-kernel) and [fixture limits](../manual/10-devices-and-drivers.md#101-the-device-model).
 
 ### [Diagnostic display grant](../../kernel/display.odin)
 
@@ -16,7 +20,7 @@ When init requests slot 4 for a building child, the kernel checks the Q35 device
 
 ### [Virtio-GPU grant](../../kernel/virtio_gpu.odin)
 
-Only init can request the slot 8 grant for a building child. The [versioned descriptor](../../shared/abi/virtio_gpu.odin) at `DEVICE_INFO` supplies PCI configuration, queue page addresses and coalesced backing ranges. The kernel maps BAR4 at `DEVICE_BASE`, queue pages at `DEVICE_DMA` and one or two 8 MiB allocations of pinned guest RAM at `DISPLAY_BASE`. It disables PCI memory decoding and bus mastering on exit. Both the paired release grid and the single-resource serial diagnostic keep DMA targets quarantined until reboot. See [the Virtio-GPU grant](../manual/10-devices-and-drivers.md#104-the-virtio-gpu-grant).
+Only init can request the slot 8 grant for a building child. The [versioned descriptor](../../shared/abi/virtio_gpu.odin) at `DEVICE_INFO` supplies PCI configuration, queue page addresses and coalesced backing ranges. The kernel maps BAR4 at `DEVICE_BASE`, queue pages at `DEVICE_DMA` and one or two 8 MiB allocations of pinned guest RAM at `DISPLAY_BASE`. It rechecks the boot record before disabling PCI memory decoding and bus mastering on exit. Both the paired release grid and the single-resource serial diagnostic keep DMA targets quarantined until reboot. See [the Virtio-GPU grant](../manual/10-devices-and-drivers.md#104-the-virtio-gpu-grant).
 
 ### [`log`](../../kernel/main.odin#L11)
 

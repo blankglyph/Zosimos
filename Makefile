@@ -383,6 +383,14 @@ profile: image build/block.elf build/blocks.so
 build/blocks.so: tools/blocks.c | build
 	$(CC) -O2 -fPIC -shared $$(pkg-config --cflags glib-2.0) -o $@ $<
 
+.PHONY: test-pci
+test-pci: build/BOOTX64.EFI build/pci-kernel.elf build/pointer-init.elf build/keyboard.elf build/pointer.elf
+	python3 tools/test_pci.py
+
+build/pci-kernel.elf: $(wildcard kernel/*.odin) $(CORE) Makefile $(KERNEL_OBJECTS) arch/x86_64/kernel.ld | build
+	$(ODIN) build kernel $(ELF) -define:TRACE_PCI=true -out:build/pci-kernel.o
+	$(LINK_ELF) -T arch/x86_64/kernel.ld -o $@ build/pci-kernel.o $(KERNEL_OBJECTS)
+
 .PHONY: test-pointer
 test-pointer: build/display.elf build/BOOTX64.EFI build/kernel.elf build/pointer-init.elf build/keyboard.elf build/pointer.elf build/fault-pointer.elf build/pressure-pointer-init.elf build/stall-keyboard.elf
 	$(ODIN) test user/pointer -collection:os=shared -out:build/pointer-tests

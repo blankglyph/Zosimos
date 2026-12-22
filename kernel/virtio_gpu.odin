@@ -4,7 +4,6 @@ import "os:abi"
 
 // As for the trusted diagnostic storage drivers, keep DMA frames out of
 // circulation for the rest of this boot, even after failure or task exit.
-GPU_PCI :: u32(0x80000000 | abi.GPU_SLOT<<11)
 GPU_TABLES :: abi.GPU_PAGES/len(Table)
 #assert(abi.GPU_PAGES%len(Table) == 0 && GPU_TABLES <= DISPLAY_TABLES)
 
@@ -29,14 +28,15 @@ gpu_ranges :: proc "contextless" (frames: []u32, info: ^abi.GPU_Info) -> bool {
 
 attach_gpu :: proc "contextless" (child: ^Task) -> int {
 	if devices[GPU_INDEX].info != 0 || display_owner != nil { return abi.BUSY }
-	addr :: GPU_PCI
-	if pci_read(addr) != 0x10501af4 || pci_read(addr+8)>>16 != 0x0380 { return abi.NOT_FOUND }
+	f := pci_root_function(abi.GPU_SLOT)
+	if f == nil || f.header.id != 0x10501af4 || f.header.class_revision>>16 != 0x0380 { return abi.NOT_FOUND }
+	addr := f.address
 	// Map only the modern Virtio capability BAR, excluding the MSI-X BAR.
-	reg :: addr+16+4*4
-	lo := pci_read(reg)
+	reg := addr+16+4*4
+	lo := f.header.bars[4]
 	command := u16(pci_read(addr+4))
 	if lo&7 != 4 || command&2 == 0 { return abi.INVALID }
-	base := u64(lo&0xfffffff0) | u64(pci_read(reg+4))<<32
+	base := u64(lo&0xfffffff0) | u64(f.header.bars[5])<<32
 	size := pci_bar_size(addr, reg, lo, command)
 	if size != 0x4000 || base < 2<<30 || base > ADDRESS-size || base%size != 0 { return abi.INVALID }
 	for other in devices {
@@ -83,7 +83,7 @@ attach_gpu :: proc "contextless" (child: ^Task) -> int {
 		table(io_pt)[16+i] = frame|BRANCH|NX
 	}
 	table(io_pt)[32] = grant|PRESENT|USER|NX
-	devices[GPU_INDEX] = {owner=child, info=grant, base=base, end=base+size}
+	devices[GPU_INDEX] = {owner=child, function=f, info=grant, base=base, end=base+size}
 	when abi.GPU_TIMING {
 		if attach_timing(table(io_pt)) { info.version = abi.GPU_TIMING_VERSION }
 	}
@@ -98,13 +98,14 @@ when abi.GPU_TIMING {
 	// Optional plain shared RAM, no interrupts, register BAR or DMA.
 	// Restrict the first page to reads and the second to this driver.
 	attach_timing :: proc "contextless" (pt: ^Table) -> bool {
-		addr :: u32(0x80000000 | 10<<11)
-		reg :: addr+24
-		if pci_read(addr) != 0x11101af4 || pci_read(addr+8)&0xffff00ff != 0x05000001 { return false }
-		lo := pci_read(reg)
+		f := pci_root_function(10)
+		if f == nil || f.header.id != 0x11101af4 || f.header.class_revision&0xffff00ff != 0x05000001 { return false }
+		addr := f.address
+		reg := addr+24
+		lo := f.header.bars[2]
 		command := u16(pci_read(addr+4))
 		if lo&7 != 4 || command&2 == 0 { return false }
-		base := u64(lo&0xfffffff0) | u64(pci_read(reg+4))<<32
+		base := u64(lo&0xfffffff0) | u64(f.header.bars[3])<<32
 		size := pci_bar_size(addr, reg, lo, command)
 		if size != 2*abi.PAGE || base < 2<<30 || base > ADDRESS-size || base%size != 0 { return false }
 		for other in devices {

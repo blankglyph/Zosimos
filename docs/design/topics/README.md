@@ -4,7 +4,7 @@ This section documents the design of Zosimos by what an operating system does, f
 
 The [decision records](../decisions.md) and [hardware profiles](../hardware-profiles.md) are authoritative. These pages explain and link to them. If a page disagrees with a record, the record is right. For the same decisions listed by number, see the [decision index](../../manual/17-design-decisions.md).
 
-Status reflects native ABI 22 and the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) release. See [the tested configuration and limits](../../manual/18-roadmap-and-limits.md).
+Status uses native ABI 22 and the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) baseline. The [diagnostic PCI walk](b-hardware/10-device-discovery-and-drivers.md#diagnostic-boot-walk) describes subsequent development. See [the tested configuration and limits](../../manual/18-roadmap-and-limits.md).
 
 ## How the pages are organized
 
@@ -128,7 +128,7 @@ flowchart TB
 | 8 | [Synchronization and concurrency](a-kernel-core/08-synchronization-and-concurrency.md) | Partial | Single CPU masks interrupts. Multicore locking rules accepted, not built. |
 | 9 | [Time](a-kernel-core/09-time.md) | Partial | Monotonic clock and absolute deadlines. No wall-clock time. |
 | | **[B · Hardware](b-hardware/README.md)** | | |
-| 10 | [Device discovery and drivers](b-hardware/10-device-discovery-and-drivers.md) | Partial | User-space drivers at fixed QEMU slots. No enumeration, USB or driver restart. |
+| 10 | [Device discovery and drivers](b-hardware/10-device-discovery-and-drivers.md) | Partial | Diagnostic PCI boot walk through bridges. User-space drivers still require fixed QEMU slots. |
 | 11 | [DMA and IOMMU](b-hardware/11-dma-and-iommu.md) | Accepted design | IOMMU isolation required by the target. Drivers fully trusted today. |
 | 12 | [Power and thermal](b-hardware/12-power-and-thermal.md) | Partial | Q35 guest power-off, reset and idle halt. No sleep, battery or thermal handling. |
 | 39 | [Firmware and platform tables](b-hardware/39-firmware-and-platform-tables.md) | Partial | Static ACPI tables read at boot. No ACPI bytecode, microcode or device firmware. |

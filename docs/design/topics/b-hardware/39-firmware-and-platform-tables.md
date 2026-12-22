@@ -65,7 +65,7 @@ The `Boot` record carries these values and no pointer to the tables. Nothing aft
 These questions are open. No decision has been recorded.
 
 - **Bytecode.** Does the first physical target run AML? If not, which machines and functions does that rule out, and what does the user see? If so, which functions need it first?
-- **Bytecode authority.** Where does an interpreter run, and who checks each memory, port and PCI access it requests? What happens when a method asks for memory that belongs to the kernel, a driver or an application?
+- **Bytecode authority.** What narrow operations can a user-space interpreter request, and how can the kernel check each against current memory, port and PCI ownership? What happens when a method asks for memory that belongs to the kernel, a driver or an application?
 - **Interpreter source.** Adapt an existing interpreter or write one? How is it tested against tables from real machines?
 - **Access to tables.** Should the loader keep extracting fields, or pass validated tables to a user-space platform service? Who may read them?
 - **Runtime services.** Should Zosimos call them at all? They run firmware code with kernel privilege. What replaces them for boot entries, the clock and firmware updates?
@@ -82,6 +82,7 @@ No record covers bytecode, runtime services, microcode or firmware files. These 
 
 | Record | Choice |
 |---|---|
+| [ADR 131](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel) | The kernel validates the PCI roots and ownership facts it relies on. Firmware bytecode stays in user space. |
 | [HW-01](../../hardware-profiles.md#accepted-choices) | Define hardware by discoverable capabilities. |
 | [Boot and discovery](../../hardware-profiles.md#processor-and-platform-requirements) | Require 64-bit UEFI, a usable memory map, the ACPI XSDT, MADT, FADT, MCFG and the applicable DMAR or IVRS. |
 | [I/O](../../hardware-profiles.md#processor-and-platform-requirements) | Use PCIe ECAM. |

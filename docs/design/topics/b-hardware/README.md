@@ -6,7 +6,7 @@ How Zosimos finds and controls devices, protects memory from them, manages power
 
 | # | Topic | Status | In brief |
 |---|---|---|---|
-| 10 | [Device discovery and drivers](10-device-discovery-and-drivers.md) | Partial | User-space drivers at fixed QEMU slots. No enumeration, USB or driver restart. |
+| 10 | [Device discovery and drivers](10-device-discovery-and-drivers.md) | Partial | Diagnostic PCI boot walk through bridges. User-space drivers still require fixed QEMU slots. |
 | 11 | [DMA and IOMMU](11-dma-and-iommu.md) | Accepted design | IOMMU isolation required by the target. Drivers fully trusted today. |
 | 12 | [Power and thermal](12-power-and-thermal.md) | Partial | Q35 guest power-off, reset and idle halt. No sleep, battery or thermal handling. |
 | 39 | [Firmware and platform tables](39-firmware-and-platform-tables.md) | Partial | Static ACPI tables read at boot. No ACPI bytecode, microcode or device firmware. |

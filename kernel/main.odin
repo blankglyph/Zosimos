@@ -64,6 +64,7 @@ kernel_main :: proc "c" (boot: ^abi.Boot) -> ! {
 	memory_init(boot)
 	boot_display = boot.display
 	log_display(boot.display)
+	discover_pci()
 	init_timer()
 	local_timer(boot)
 	bootstrap(boot)

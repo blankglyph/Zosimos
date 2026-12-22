@@ -71,6 +71,8 @@ These mechanisms apply to the x86-64 PC. Future SoCs need equivalent protection 
 
 **CPU eligibility.** Validate the complete baseline on every CPU eligible to run applications. Expose optional extensions only where the OS can preserve their state across scheduling and migration. Keep the loader and early diagnostics usable before feature enablement. A required processor capability does not by itself select a syscall entry path or page size.
 
+**PCI discovery.** Under [ADR 131](decisions.md#131--keep-pci-ownership-checks-in-the-kernel), the kernel establishes the roots, paths, resource conflicts and isolation boundaries needed for grants. Retain unsupported functions where they affect ownership. Match and manage drivers in user space. The diagnostic [boot walk](../../kernel/pci.odin) uses legacy configuration ports on one known root and checks bridge bus ranges. It cannot establish isolation groups, prove boot origin or qualify the ECAM requirement.
+
 **Device ownership.** Fail normal startup with a diagnostic when a mandatory feature is unavailable. Leave an unsafe device unavailable if the rest of the system can still be protected. Give each independently isolatable group one security owner. Start with DMA denied, map only explicitly granted buffers through the IOMMU and keep interrupt routing and source checks in the kernel. Drivers receive notification capabilities.
 
 **Driver exit.** Quiesce or contain the device, stop interrupt delivery, revoke DMA mappings, complete translation and interrupt-cache invalidations and account for outstanding transactions before reuse. Quarantine resources if safe reclamation cannot be established.

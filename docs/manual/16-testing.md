@@ -20,6 +20,7 @@ Run the suites one after another from the repository root. They share `build/` a
 | `make test-q35` | The same suite with `-machine q35,pit=off,hpet=off` | QEMU Q35 |
 | `make test-storage` | `test-block`, **15** guest scenarios and offline checks for provisioning, placement, integrity, legacy upgrade, migration and export | Host, QEMU PC and Q35 |
 | `make test-memory-objects` | [Protected CPU mappings](04-memory.md#protected-cpu-objects), [partial allocation, cancellation and owner reuse](../../user/init/object_probe.odin), exclusive writes, revocation, capacity, [waitable release after the last reader](../../user/init/frame_probe.odin), [three-source composition, grant rollback and renderer recovery with a retained output](../../user/init/render_probe.odin), [whole-set reservation, rollback and protected capacity under pressure](../../user/init/budget_probe.odin) and cleanup | QEMU Q35, one CPU |
+| `make test-pci` | [Two guest PCI inventories](../../tools/test_pci.py) compared with QMP, downstream and identical tablets, fixed grant limits and keyboard input | QEMU Q35, one CPU, TCG |
 | `make test-pointer` | Five [report tests](../../user/pointer/report_test.odin) and ten [virtual pointer boots](#virtual-pointer) | QEMU Q35, one CPU, TCG |
 | `make test-frame-schedule` | [Estimated 60 Hz redraw deadlines](../../tools/test_frame_schedule.py), burst edits, scrolls, two windows, replacement and explicit refocus | QEMU Q35, one CPU, headless |
 | `make test-display` | **16** display scenarios with QMP screen capture | QEMU Q35 |
@@ -56,7 +57,7 @@ Host tests live next to the code in `*_test.odin` files and are marked `@(test)`
 
 | Package | Tests | Covers |
 |---|---:|---|
-| `kernel` | 64 | [Concurrent requests, pool limits and wait cycles](../../kernel/concurrent_request_test.odin), [Memory object rights and costs](../../kernel/memory_object_test.odin), watched controls, local offer authentication, waitable requests and protected replies, Task rights, interrupted IPC, handoff limits, private page limits and overlap, role admission, wait snapshots, deadlines, one-shot alarms, CPU accounting, IPC delivery, ticket lifetime and circular waits, capability transfer and cleanup, lifetime and revocation, readiness, completion records, boot display page bounds, Virtio-GPU range packing |
+| `kernel` | 70 | [PCI topology, limits and stale paths](../../kernel/pci_test.odin), [Concurrent requests, pool limits and wait cycles](../../kernel/concurrent_request_test.odin), [Memory object rights and costs](../../kernel/memory_object_test.odin), watched controls, local offer authentication, waitable requests and protected replies, Task rights, interrupted IPC, handoff limits, private page limits and overlap, role admission, wait snapshots, deadlines, one-shot alarms, CPU accounting, IPC delivery, ticket lifetime and circular waits, capability transfer and cleanup, lifetime and revocation, readiness, completion records, boot display page bounds, Virtio-GPU range packing |
 | `loader` | 3 | GOP mode validation: padding, colour orders, addresses above 4 GiB, invalid modes |
 | `shared/image` | 3 | ELF load-region rules, tar names and lengths |
 | `shared/catalog` | 3 | Index validation, exact lookup and action matching |

@@ -127,6 +127,7 @@ These questions are open. The accepted target above says what must hold, not how
 | Record | Choice |
 |---|---|
 | [HW-05](../../hardware-profiles.md#accepted-choices) | Require hardware-enforced DMA and interrupt isolation in production and standard development. Allow explicit diagnostic fixtures for bring-up. |
+| [ADR 131](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel) | The kernel establishes group membership and conflicting claims before granting access. The boot walk alone cannot establish isolation. |
 | [Device ownership](../../hardware-profiles.md#processor-and-platform-requirements) | Start with DMA denied and map only explicitly granted buffers through the IOMMU. |
 | [Diagnostic mode](../../hardware-profiles.md#processor-and-platform-requirements) | Enter it only when explicitly selected. Never give untrusted drivers unrestricted DMA. Advertising IOMMU capabilities in QEMU alone cannot qualify a configuration. |
 | [HW-07](../../hardware-profiles.md#accepted-choices) | Share authorized buffers when suitable and account for physical allocations once. |

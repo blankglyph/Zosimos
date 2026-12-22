@@ -14,6 +14,7 @@ foreign {
 // after exit while a bus master might still have an outstanding operation.
 Device :: struct {
 	owner: ^Task,
+	function: ^PCI_Function,
 	info, exchange: u64,
 	base, end: u64,
 	irq_reg, irq_enable: u32,
@@ -58,7 +59,8 @@ attach :: proc "contextless" (child: ^Task, slot, source: u64) -> int {
 	dev := &devices[index]
 	if source != 0 {
 		driver := lookup(&tasks[0], source)
-		if driver.kind != .Control || dev.owner == nil || driver.target != dev.owner { return abi.DENIED }
+		if driver.kind != .Control || dev.owner == nil || driver.target != dev.owner ||
+		   !pci_current(dev.function, pci_read) { return abi.DENIED }
 		pt := private_frame(&child.space)
 		if pt == 0 { return abi.NO_SPACE }
 		pde^=pt|BRANCH
@@ -67,9 +69,12 @@ attach :: proc "contextless" (child: ^Task, slot, source: u64) -> int {
 	}
 	if dev.info != 0 { return abi.BUSY }
 	if free_count-held_frames < 11 { return abi.NO_SPACE }
-	addr := u32(0x80000000 | (slot<<11))
-	id := pci_read(addr)
-	if (id == abi.VIRTIO_INPUT) != input { return abi.NOT_FOUND }
+	f := pci_root_function(slot)
+	if f == nil { return abi.NOT_FOUND }
+	addr, id := f.address, f.header.id
+	if (id == abi.VIRTIO_INPUT) != input || input && !input_class(slot, f.header.class_revision>>16) {
+		return abi.NOT_FOUND
+	}
 	bar: u32
 	switch id {
 	case 0x10421af4, abi.VIRTIO_INPUT: bar = 4
@@ -78,18 +83,18 @@ attach :: proc "contextless" (child: ^Task, slot, source: u64) -> int {
 	case: return abi.NOT_FOUND
 	}
 	reg := addr+16+bar*4
-	lo := pci_read(reg)
+	lo := f.header.bars[bar]
 	if lo&1 != 0 || lo&6 == 2 || lo&6 == 6 { return abi.INVALID }
 	base := u64(lo&0xfffffff0)
 	if lo&4 != 0 {
 		if bar == 5 { return abi.INVALID }
-		base |= u64(pci_read(reg+4))<<32
+		base |= u64(f.header.bars[bar+1])<<32
 	}
 	command := u16(pci_read(addr+4))
 	size := pci_bar_size(addr, reg, lo, command)
 	if size < 4096 || size > 65536 || size&(size-1) != 0 || base < abi.RAM_LIMIT ||
 	   base > ADDRESS-size || base%size != 0 { return abi.INVALID }
-	if input && (size != 0x4000 || !input_class(slot, pci_read(addr+8)>>16)) { return abi.NOT_FOUND }
+	if input && size != 0x4000 { return abi.NOT_FOUND }
 	for other in devices {
 		if base < other.end && base+size > other.base { return abi.DENIED }
 	}
@@ -98,7 +103,7 @@ attach :: proc "contextless" (child: ^Task, slot, source: u64) -> int {
 	}
 	pt := alloc()
 	pde^=pt|BRANCH
-	dev^={owner = child, info = alloc(), base = base, end = base+size}
+	dev^={owner = child, function = f, info = alloc(), base = base, end = base+size}
 	if !input { dev.exchange = alloc() }
 	info := cast(^abi.Device_Info)uintptr(dev.info)
 	info.bar, info.bytes = u64(bar), size
@@ -119,9 +124,13 @@ detach :: proc "contextless" (task: ^Task) {
 	if task == display_owner { display_owner = nil }
 	for &dev, i in devices {
 		if dev.owner != task { continue }
-		addr := u32(0x80000004 | (DEVICE_SLOTS[i]<<11))
-		pci_command(addr, u16(pci_read(addr))&~6)
 		disable_irq(&dev)
+		if pci_current(dev.function, pci_read) {
+			addr := dev.function.address+4
+			pci_command(addr, u16(pci_read(addr))&~6)
+		} else {
+			log("Zosimos kernel: PCI path changed, grant retired\r\n")
+		}
 		dev.owner = nil
 		if i == GPU_INDEX { log("Zosimos kernel: trusted virtio GPU detached\r\n") }
 	}
@@ -131,7 +140,9 @@ detach :: proc "contextless" (task: ^Task) {
 // The kernel owns the PCI interrupt configuration and table mappings.
 disable_irq :: proc "contextless" (d: ^Device) {
 	if d.irq_reg != 0 {
-		pci_write(d.irq_reg, pci_read(d.irq_reg)&~d.irq_enable)
+		if pci_current(d.function, pci_read) {
+			pci_write(d.irq_reg, pci_read(d.irq_reg)&~d.irq_enable)
+		}
 		d.irq_reg = 0
 		d.pending = false
 	}
@@ -145,7 +156,8 @@ acquire_irq :: proc "contextless" (task: ^Task) -> int {
 		if dev.irq_reg != 0 { return abi.BUSY }
 		slot := empty_slot(task)
 		if slot < 0 { return slot }
-		base := u32(0x80000000 | (DEVICE_SLOTS[i]<<11))
+		if !pci_current(dev.function, pci_read) { return abi.NOT_FOUND }
+		base := dev.function.address
 		at := pci_read(base+52)&255
 		vector := u32(48+i)
 		for _ in 0..<48 {
@@ -156,10 +168,10 @@ acquire_irq :: proc "contextless" (task: ^Task) -> int {
 				table_reg := pci_read(reg+4)
 				bar := table_reg&7
 				if bar > 5 { return abi.INVALID }
-				lo := pci_read(base+16+4*bar)
+				lo := dev.function.header.bars[bar]
 				addr := u64(lo&0xfffffff0)
 				if lo&1 != 0 || bar == 5 && lo&4 != 0 { return abi.INVALID }
-				if lo&4 != 0 { addr |= u64(pci_read(base+20+4*bar))<<32 }
+				if lo&4 != 0 { addr |= u64(dev.function.header.bars[bar+1])<<32 }
 				addr += u64(table_reg&~7)
 				if addr < abi.RAM_LIMIT || addr > ADDRESS || addr%4096 > 4080 { return abi.INVALID }
 				// One supervisor-only mapping per device.
@@ -179,7 +191,7 @@ acquire_irq :: proc "contextless" (task: ^Task) -> int {
 				intrinsics.volatile_store(&entry[3], u32(0))
 				dev.irq_enable = 1<<31
 				pci_write(reg, (cap&~u32(1<<30))|dev.irq_enable)
-			} else if cap&255 == 5 && pci_read(base) == 0x29228086 && at <= 240 {
+			} else if cap&255 == 5 && dev.function.header.id == 0x29228086 && at <= 240 {
 				pci_write(reg+4, 0xfee00000)
 				data := reg+8
 				if cap&(1<<23) != 0 {

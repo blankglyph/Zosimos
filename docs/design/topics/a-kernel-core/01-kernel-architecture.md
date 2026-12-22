@@ -49,7 +49,7 @@ Zosimos is also *capability-based*. A program's authority is the set of unforgea
 | Saved execution state and scheduling | Interrupt a program even in an infinite loop | The shell chooses which foreground child to wait for |
 | Deadline waits | Check readiness and time as a task parks or wakes | Callers choose deadlines |
 | Endpoint checks and message copies | Stop a caller from impersonating a peer or forging a handle | Services define message meanings |
-| Interrupts, exceptions and device grants | Enforce port access, register mappings and interrupt ownership | Drivers operate their assigned devices |
+| Interrupts, exceptions and device grants | Establish [PCI ownership facts](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel) and enforce port access, register mappings and interrupt ownership | Services choose drivers and drivers operate their assigned devices |
 | Task lifetime and exit status | Reclaim memory and invalidate references even after a fault | Init starts services and the shell reports errors |
 | Diagnostic serial writer | Report boot and fatal errors when nothing else can | Ordinary output goes through user-space services |
 

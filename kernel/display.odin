@@ -21,11 +21,12 @@ display_pages :: proc "contextless" (fb: abi.Framebuffer, bar: u32, size: u64) -
 
 attach_display :: proc "contextless" (child: ^Task) -> int {
 	if display_owner != nil || devices[GPU_INDEX].info != 0 { return abi.BUSY }
-	addr :: u32(0x80000000 | (abi.BOOT_DISPLAY_SLOT<<11))
-	if boot_display == {} || pci_read(addr) != 0x11111234 || pci_read(addr+8)>>16 != 0x0380 {
+	f := pci_root_function(abi.BOOT_DISPLAY_SLOT)
+	if boot_display == {} || f == nil || f.header.id != 0x11111234 || f.header.class_revision>>16 != 0x0380 {
 		return abi.NOT_FOUND
 	}
-	bar := pci_read(addr+16)
+	addr := f.address
+	bar := f.header.bars[0]
 	command := u16(pci_read(addr+4))
 	if command&2 == 0 || bar&15 != 8 { return abi.NOT_FOUND }
 	size := pci_bar_size(addr, addr+16, bar, command)

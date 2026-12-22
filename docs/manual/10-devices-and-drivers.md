@@ -2,12 +2,13 @@
 
 All device drivers run in user space. The kernel's job is narrow: decide which task may own which device, map exactly that device's registers and a few DMA pages into it, route its interrupt, and cut it off when the task exits. This chapter describes those grants and each driver.
 
-Source: [`kernel/device.odin`](../../kernel/device.odin), [`kernel/display.odin`](../../kernel/display.odin), [`kernel/virtio_gpu.odin`](../../kernel/virtio_gpu.odin), [`user/console`](../../user/console/main.odin), [`user/keyboard`](../../user/keyboard/main.odin), [`user/block`](../../user/block/), [`user/display`](../../user/display/), [`shared/virtio/pci.odin`](../../shared/virtio/pci.odin).
+Source: [`kernel/pci.odin`](../../kernel/pci.odin), [`kernel/device.odin`](../../kernel/device.odin), [`kernel/display.odin`](../../kernel/display.odin), [`kernel/virtio_gpu.odin`](../../kernel/virtio_gpu.odin), [`user/console`](../../user/console/main.odin), [`user/keyboard`](../../user/keyboard/main.odin), [`user/block`](../../user/block/), [`user/display`](../../user/display/), [`shared/virtio/pci.odin`](../../shared/virtio/pci.odin).
 
 ## 10.1 The device model
 
 - **One owner per device.** Only init can ATTACH a device, and only to a child that is still being built. Each assignable PCI function can be owned by one task at a time.
-- **Known functions at known places.** The prototype has no general PCI manager. The kernel accepts only specific QEMU devices at fixed bus 0 slots and checks their vendor and device IDs, class and BAR layout before mapping anything. The read-only boot disk is never eligible.
+- **Boot discovery.** The [diagnostic walk](../design/topics/b-hardware/10-device-discovery-and-drivers.md#diagnostic-boot-walk) reads conventional PCI configuration on a single PC or Q35 root, including configured bridges. It supports at most 32 buses and 128 functions. Invalid or incomplete topology disables PCI grants. Run `make test-pci` to compare two guest inventories with QEMU.
+- **Fixed grants.** [Discovery](../design/decisions.md#131--keep-pci-ownership-checks-in-the-kernel) does not expand ATTACH. Only specific QEMU functions on bus 0 are eligible. Supported fixtures keep the read-only boot disk outside the data slots. The kernel cannot independently identify a relocated boot disk yet.
 - **The kernel owns interrupt and bus-master configuration.** Drivers program their device through its registers. The kernel writes the PCI command register and MSI or MSI-X configuration.
 - **Trusted DMA.** There is no IOMMU enforcement yet. A driver that programs its device to DMA can reach any physical memory. The release kit and diagnostic VMs both trust these drivers and their devices. The [hardware profiles](../design/hardware-profiles.md#processor-and-platform-requirements) require enforced DMA and interrupt remapping for development and production qualification.
 
@@ -24,7 +25,7 @@ Source: [`kernel/device.odin`](../../kernel/device.odin), [`kernel/display.odin`
 | 9 | 0 | Modern virtio-input (`1af4:1052`, class `0900`, 16 KiB BAR4) | Keyboard driver grant, no exchange page |
 | 11 | 0 | Modern virtio-input (`1af4:1052`, class `0902` or `0980`, 16 KiB BAR4) | Pointer driver grant, no exchange page |
 
-**Checks for slots 5–7, 9 and 11.** The register BAR must be a memory BAR (not I/O), 4–64 KiB and a power of two, located above 256 MiB, aligned to its size, and not overlapping any other granted device. The AHCI BAR must be 32-bit. The kernel sizes the BAR by writing all ones and restoring it, with decoding disabled. At least 11 [unreserved frames](../../kernel/device.odin#L62) must be free. A slot can be attached once per boot. If its driver exits, the slot stays quarantined.
+**Checks for slots 5–7, 9 and 11.** The register BAR must be a memory BAR (not I/O), 4–64 KiB and a power of two, located above 256 MiB, aligned to its size, and not overlapping any other granted device. The AHCI BAR must be 32-bit. The kernel sizes the BAR by writing all ones and restoring it, with decoding disabled. At least 11 [unreserved frames](../../kernel/device.odin#L71) must be free. A slot can be attached once per boot. If its driver exits, the slot stays quarantined.
 
 **Driver mapping** at `0x48000000` (see [Memory](04-memory.md#47-special-windows)):
 
@@ -78,7 +79,7 @@ The driver waits on that handle with WAIT_ANY and calls `DEVICE_IRQ(handle)` to 
 
 ## 10.6 When a driver exits
 
-On exit or fault the kernel detaches every device the task owned: it disables memory decoding and bus mastering, disables the device's interrupt and clears ownership. The register mapping disappears with the address space. **DMA frames, the info page and the exchange page are quarantined until reboot**, because the device might still complete a transfer into them. For the same reason the slot cannot be attached again during this boot.
+On exit or fault the kernel detaches the task's devices. Interrupt setup and teardown recheck the same boot record used for the grant. On a match the kernel disables the interrupt, memory decoding and bus mastering during teardown. On a detected mismatch it skips writes to the changed function. Either way it clears ownership. A matching record cannot prove continuity after an unnoticed replacement. Hotplug is unsupported. The register mapping disappears with the address space. **DMA frames, the info page and the exchange page are quarantined until reboot**, because the device might still complete a transfer into them. For the same reason the slot cannot be attached again during this boot.
 
 ## 10.7 Serial console
 
