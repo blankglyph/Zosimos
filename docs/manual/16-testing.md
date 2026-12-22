@@ -87,7 +87,7 @@ Host tests live next to the code in `*_test.odin` files and are marked `@(test)`
 
 ### Paired kernel tests
 
-The table counts the ordinary `kernel` tests. Fourteen more need the paired configuration, and ten of those run only on Linux. `make test-virtio-grid` runs them before its guest scenarios. To run them alone, create `build/` and use:
+The table counts the ordinary `kernel` tests. Sixteen more need the paired configuration, and twelve of those run only on Linux. `make test-virtio-grid` runs them before its guest scenarios. To run them alone, create `build/` and use:
 
 ```sh
 odin test kernel -collection:os=shared -define:GPU_GRID=true -define:ODIN_TEST_THREADS=1 -out:build/bulk-kernel-tests
@@ -97,6 +97,7 @@ odin test kernel -collection:os=shared -define:GPU_GRID=true -define:ODIN_TEST_T
 - **[Frame reuse](../../kernel/bulk_reuse_test.odin), five tests, Linux only.** Cancel a 600-page buffer at several points or complete it, then require exactly its frames back, zeroed.
 - **[Orphaned reads](../../kernel/bulk_reuse_test.odin), two tests, Linux only.** End an owner while a reader still holds its 600-page buffer, then take every other free frame. Require the reader's bytes to stay intact until it replies late or exits, then exactly the buffer's frames back, zeroed.
 - **[Loan capacity](../../kernel/bulk_reuse_test.odin), two tests, Linux only.** Lend a reserved owner's 323-page buffer with one frame too few, then with exactly enough. Require the refusal to change nothing, and a reply or reader exit to return the extra capacity once and restore the living owner's write access.
+- **[Reserved orphans](../../kernel/bulk_reuse_test.odin), two tests, Linux only.** End a reserved owner, with its own address space, while a reader still holds its 323-page buffer. Require its whole credit to be available to a replacement at once, without touching the frames still being read, then exactly the buffer's frames back when the reader replies late or exits.
 - **[Refused publication](../../kernel/bulk_reuse_test.odin), one test, Linux only.** Inject a conflicting directory entry just before the last step. Require a complete rollback, then a working retry.
 
 These tests replace kernel globals such as the free list, so keep `ODIN_TEST_THREADS=1`. Each Linux-only case maps its own frame pool at an unused host address between 16 MiB and 256 MiB. If none is free, the case fails and says that it did not run. Page tables here are ordinary host data. The tests check the entries that the kernel writes. They cannot show that a CPU enforces them.

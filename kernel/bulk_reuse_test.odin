@@ -21,6 +21,11 @@ when abi.BULK {
 	LOAN_CREDIT :: 376 // What stays with the owner.
 	LOAN_FREE :: 700
 	#assert(LOAN_COST+LOAN_CREDIT == REUSE_LIMIT && LOAN_COST+LOAN_FREE == REUSE_POOL && LOAN_FREE-LOAN_CREDIT == LOAN_COST)
+	// The same loan from an owner that also pays for its own address space.
+	SPACE_COST :: 5 // Four tables and the page that holds its message.
+	SPACE_CREDIT :: 371 // What stays with that owner.
+	SPACE_FREE :: 695
+	#assert(SPACE_COST+SPACE_CREDIT == LOAN_CREDIT && SPACE_COST+SPACE_FREE == LOAN_FREE)
 	REUSE_PATTERN :: u64(0xa5a5a5a5_a5a5a5a5)
 	READ_PATTERN :: u64(0x0ead_0000) // Plus the page index, so that no two pages of a buffer match.
 	TAKEN_PATTERN :: u64(0x7a7a7a7a_7a7a7a7a)
@@ -51,7 +56,7 @@ when abi.BULK {
 	#assert(size_of(Reuse_Fixture) <= REUSE_REGIONS*REGION && REUSE_COST <= REUSE_LIMIT && REUSE_LIMIT < REUSE_POOL)
 
 	Reuse_Stop :: enum { Unprepared, First_Step, Leaf_Full, Leaf_Crossed, Complete }
-	Reuse_Role :: enum { Unknown, Untouched, Taken, Data, Leaf, Reused }
+	Reuse_Role :: enum { Unknown, Untouched, Taken, Space, Data, Leaf, Reused }
 
 	// Ask for unused low addresses only. Older kernels ignore the flag and
 	// may map elsewhere, so give such a mapping back.
@@ -342,9 +347,9 @@ when abi.BULK {
 	}
 
 	// Record every frame through the owner's mapping and write its pages.
-	record_buffer :: proc(t: ^testing.T, f: ^Reuse_Fixture, first: int, leaves, pages: []u64, roles: ^[REUSE_POOL]Reuse_Role, loc := #caller_location) -> bool {
+	record_buffer :: proc(t: ^testing.T, f: ^Reuse_Fixture, owner_pd: ^Table, first: int, leaves, pages: []u64, roles: ^[REUSE_POOL]Reuse_Role, loc := #caller_location) -> bool {
 		for &frame, i in leaves {
-			entry := f.peer_pds[0][first+i]
+			entry := owner_pd[first+i]
 			frame = entry&ADDRESS
 			at := pool_index(f, frame)
 			if !testing.expectf(t, at >= 0 && roles[at] == .Unknown && entry == frame|BRANCH|NX, "owner directory entry %v: %x", first+i, entry, loc=loc) { return false }
@@ -390,12 +395,12 @@ when abi.BULK {
 
 	// The reader's mapping and the loan are gone. The buffer's frames, and no
 	// others, are free again.
-	expect_read_retired :: proc(t: ^testing.T, f: ^Reuse_Fixture, loc := #caller_location) -> bool {
+	expect_read_retired :: proc(t: ^testing.T, f: ^Reuse_Fixture, count := REUSE_COST, loc := #caller_location) -> bool {
 		testing.expect(t, f.peer_pds[1] == {}, "the reader still has a mapping", loc=loc)
 		testing.expect(t, loans == {}, "a loan is still active", loc=loc)
 		testing.expect(t, bulk_store.objects == {}, "the buffer or a grant is still active", loc=loc)
 		testing.expect_value(t, held_frames, 0, loc=loc)
-		testing.expect_value(t, free_count, REUSE_COST, loc=loc)
+		testing.expect_value(t, free_count, count, loc=loc)
 		return !testing.failed(t)
 	}
 
@@ -423,7 +428,7 @@ when abi.BULK {
 		leaves: [REUSE_COST-REUSE_PAGES]u64
 		pages: [REUSE_PAGES]u64
 		roles: [REUSE_POOL]Reuse_Role
-		if !record_buffer(t, f, first, leaves[:], pages[:], &roles) { return }
+		if !record_buffer(t, f, owner_pd, first, leaves[:], pages[:], &roles) { return }
 		testing.expect_value(t, free_count, REUSE_POOL-REUSE_COST)
 
 		// The waiting reader accepts at once and maps the buffer.
@@ -526,7 +531,7 @@ when abi.BULK {
 		leaves: [LOAN_COST-LOAN_PAGES]u64
 		pages: [LOAN_PAGES]u64
 		roles: [REUSE_POOL]Reuse_Role
-		if !record_buffer(t, f, first, leaves[:], pages[:], &roles) { return }
+		if !record_buffer(t, f, owner_pd, first, leaves[:], pages[:], &roles) { return }
 		writer, reading: [len(o.mappings)]Object_Mapping
 		writer[0] = {&owner.space, ticket+1, true}
 		reading[0] = {&reader.space, ticket+2, false}
@@ -612,6 +617,152 @@ when abi.BULK {
 		if testing.failed(t) || !check_reused_frames(t, f, &owner.space, &roles, LOAN_COST) { return }
 		expect_frames(t, credit, LOAN_FREE, LOAN_CREDIT, LOAN_CREDIT)
 	}
+
+	// End a reserved owner, address space included, while its reader holds the
+	// buffer. Its whole credit must serve a replacement at once, without the
+	// frames still being read. The expected counts are literals.
+	check_reserved_orphan :: proc(t: ^testing.T, replies: bool) {
+		f := start_reuse(t)
+		if f == nil { return }
+		bulk_store, loans = {}, {}
+		owner, reader := request_pair(f.peers[:], &f.peer_pages[0], &f.peer_pages[1])
+		credit := &f.child_credit
+		reader.space.user_pd = u64(uintptr(&f.peer_pds[1]))
+		credit^ = {limit=REUSE_LIMIT, held=REUSE_LIMIT}
+		held_frames = REUSE_LIMIT
+
+		// Give the owner real tables and a real message page from the pool. They
+		// replace the fixture's, which destroy_space must never release.
+		request := message(owner)^
+		owner.space = {reservation=credit}
+		if !testing.expect(t, new_space(&owner.space, false), "no address space for the owner") { return }
+		roles: [REUSE_POOL]Reuse_Role
+		tables := [4]u64{owner.space.root, owner.space.directory, owner.space.user_pd, owner.space.leaves}
+		for frame in tables {
+			at := pool_index(f, frame)
+			if !testing.expectf(t, at >= 0 && roles[at] == .Unknown, "owner table at %x", frame) { return }
+			roles[at] = .Space
+		}
+		if !testing.expect(t, map_page(&owner.space, abi.BUFFER, abi.R|abi.W, 0, 0), "no message page for the owner") { return }
+		at := pool_index(f, buffer(owner))
+		if !testing.expectf(t, at >= 0 && roles[at] == .Unknown, "owner message page at %x", buffer(owner)) { return }
+		roles[at] = .Space
+		entry := table(owner.space.leaves)[(abi.BUFFER-abi.USER_BASE)>>12]
+		testing.expectf(t, entry == buffer(owner)|BRANCH|NX, "owner message entry: %x", entry)
+		message(owner)^ = request
+		if !expect_frames(t, credit, REUSE_POOL-SPACE_COST, REUSE_LIMIT-SPACE_COST, REUSE_LIMIT-SPACE_COST) { return }
+
+		owner.state = .Building
+		control := Cap{kind=.Control, target=owner}
+		ticket := init_buffer(&tasks[0], control, LOAN_PAGES, 0)
+		o := object_ticket(&bulk_store, &owner.space, ticket)
+		if !testing.expectf(t, o != nil, "reservation failed: %v", ticket) { return }
+		rc, ok := step_buffer(t, control, o, ticket, 0, LOAN_PAGES)
+		if !ok || !testing.expect_value(t, rc, 0) { return }
+		owner.state = .Ready
+		if !expect_frames(t, credit, SPACE_FREE, SPACE_CREDIT, SPACE_CREDIT) { return }
+
+		first, owner_pd := o.first_pd, table(owner.space.user_pd)
+		leaves: [LOAN_COST-LOAN_PAGES]u64
+		pages: [LOAN_PAGES]u64
+		if !record_buffer(t, f, owner_pd, first, leaves[:], pages[:], &roles) { return }
+		writer, reading: [len(o.mappings)]Object_Mapping
+		writer[0] = {&owner.space, ticket+1, true}
+		reading[0] = {&reader.space, ticket+2, false}
+		if !testing.expect(t, o.mappings == writer) { return }
+
+		// The read holds the last 324 frames outside the owner's credit.
+		reader.state = .Receiving
+		h := submit_buffer(owner, 4)
+		if !testing.expectf(t, h > 0 && reader.caller == owner, "submission was not accepted: %v", h) { return }
+		testing.expect(t, message(reader)^ == request, "the reader received another message")
+		testing.expect_value(t, read_buffer(reader, LOAN_PAGES), buffer_address(o))
+		loan := &loans[buffer_slot(o)]
+		testing.expect(t, loan^ == Buffer_Loan{writer=writer[0], request=&owner.request, reader=reader, reserve=LOAN_COST}, "unexpected loan record")
+		testing.expect(t, o.owner == &owner.space && o.mappings == reading, "expected only the reader's read-only grant")
+		for pd, i in owner_pd^ {
+			want := owner.space.leaves|BRANCH if i == 0 else 0
+			if !testing.expectf(t, pd == want, "owner directory entry %v during the read: %x", i, pd) { return }
+		}
+		expect_frames(t, credit, SPACE_FREE, SPACE_FREE, SPACE_CREDIT)
+		ordinary: Space
+		testing.expect_value(t, private_frame(&ordinary), 0)
+		if testing.failed(t) || !check_live_read(t, f, first, leaves[:], pages[:]) { return }
+
+		// Lose the owner in retire_task's order. The buffer leaves its account
+		// before destroy_space restores the reservation.
+		orphaned :: proc(o: ^Memory_Object, loan: ^Buffer_Loan, reader: ^Task, reading: [len(o.mappings)]Object_Mapping) -> bool {
+			return o.owner == &loan.orphan && o.mappings == reading && loan^ == Buffer_Loan{reader=reader}
+		}
+		detach_loans(owner)
+		testing.expect(t, orphaned(o, loan, reader, reading), "the loan still names its old owner")
+		if !expect_frames(t, credit, SPACE_FREE, SPACE_CREDIT, SPACE_CREDIT) { return }
+		destroy_space(&owner.space)
+		testing.expect(t, owner.space == {}, "the owner kept its address space")
+		if !expect_frames(t, credit, REUSE_LIMIT, REUSE_LIMIT, REUSE_LIMIT) { return }
+		drop_request(owner, abi.slot_of(u64(h)))
+		notify_exit(owner, {kind=.Faulted}, f.peers[:])
+		testing.expect(t, owner.state == .Free && owner.request == {}, "the owner's request survived it")
+		testing.expect(t, reader.abandoned && reader.caller == nil)
+		testing.expect(t, orphaned(o, loan, reader, reading), "a writer or request survived its owner")
+		testing.expect_value(t, read_buffer(reader, LOAN_PAGES), abi.DENIED)
+		testing.expect_value(t, private_frame(&ordinary), 0)
+		expect_frames(t, credit, REUSE_LIMIT, REUSE_LIMIT, REUSE_LIMIT)
+		if testing.failed(t) || !check_live_read(t, f, first, leaves[:], pages[:]) { return }
+
+		// A replacement with the same reservation can spend all of it now. That
+		// takes every frame except the buffer's, the old owner's five included.
+		replacement := Space{reservation=credit}
+		for n in 0..<REUSE_LIMIT {
+			frame := private_frame(&replacement)
+			at = pool_index(f, frame)
+			if !testing.expectf(t, at >= 0, "replacement allocation %v returned %x", n, frame) { return }
+			role := roles[at]
+			if !testing.expectf(t, role == .Unknown || role == .Space, "replacement allocation %v took %v frame %x", n, role, frame) { return }
+			if !testing.expectf(t, page_holds(&f.pool[at], 0), "%v frame %x not zeroed for the replacement", role, frame) { return }
+			if !testing.expectf(t, direct_entry(frame)^ == frame|PRESENT|WRITABLE|NX, "alias of %v frame %x: %x", role, frame, direct_entry(frame)^) { return }
+			roles[at] = .Taken
+			fill_page(&f.pool[at], TAKEN_PATTERN)
+		}
+		testing.expect_value(t, private_frame(&replacement), 0)
+		testing.expect_value(t, private_frame(&ordinary), 0)
+		expect_frames(t, credit, 0, 0, 0)
+		testing.expect(t, orphaned(o, loan, reader, reading), "the replacement changed the read")
+		if testing.failed(t) || !check_live_read(t, f, first, leaves[:], pages[:]) { return }
+
+		// Finish the read with the replacement still using its whole credit. A
+		// reader that has replied exits later, which must refund nothing more.
+		for exits in ([2]bool{false, true}) {
+			if exits {
+				detach_loans(reader)
+				detach_objects(&bulk_store, &reader.space)
+				notify_exit(reader, {kind=.Faulted}, f.peers[:])
+				testing.expect(t, reader.state == .Free)
+			} else if replies {
+				testing.expect_value(t, reply(reader, 0, 0), abi.ABANDONED)
+				testing.expect_value(t, reply(reader, 0, 0), abi.INVALID)
+			} else { continue }
+			testing.expect_value(t, credit.held, 0)
+			if !expect_read_retired(t, f, LOAN_COST) { return }
+		}
+
+		// Exactly the buffer's frames came back, for anyone. None of them
+		// belongs to the replacement, whose own frames nobody has touched.
+		testing.expect_value(t, private_frame(&replacement), 0)
+		if !check_reused_frames(t, f, &ordinary, &roles, LOAN_COST) { return }
+		testing.expect_value(t, private_frame(&ordinary), 0)
+		expect_frames(t, credit, 0, 0, 0)
+		for role, i in roles {
+			if role != .Taken { continue }
+			if !testing.expectf(t, page_holds(&f.pool[i], TAKEN_PATTERN), "replacement frame %v changed", i) { return }
+		}
+	}
+
+	@(test)
+	late_reply_returns_a_reserved_orphan :: proc(t: ^testing.T) { check_reserved_orphan(t, true) }
+
+	@(test)
+	reader_exit_returns_a_reserved_orphan :: proc(t: ^testing.T) { check_reserved_orphan(t, false) }
 
 	@(test)
 	reply_returns_an_exact_loan_hold :: proc(t: ^testing.T) { check_exact_loan(t, true) }
