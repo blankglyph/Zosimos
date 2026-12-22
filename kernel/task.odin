@@ -81,7 +81,7 @@ prepare :: proc "contextless" (task: ^Task, entry: u64, start: ^abi.Startup, cri
 	if rc := check_private(table(task.space.user_pd), pages, available_frames(&task.space)); rc != 0 { return rc }
 	start.private_pages = pages
 	start.display = {}
-	if task == display_owner {
+	if task == pci_claim.slots[abi.BOOT_DISPLAY_SLOT].driver {
 		fb := boot_display
 		start.display = {fb.width, fb.height, fb.stride, fb.format}
 	}
@@ -121,6 +121,7 @@ bootstrap :: proc "contextless" (boot: ^abi.Boot) {
 	root.caps[abi.FRAME_STATS].kind = .Frame_Stats
 	start := abi.Startup{version=abi.VERSION, bundle_size=boot.bundle_size, label_len=4}
 	copy(start.label[:], transmute([]u8)string("init"))
+	pci_claim_boot(&pci_claim, &pci_inventory, root)
 	pci_boot_view(&pci_inventory, &start)
 	if prepare(root, boot.init.entry, &start, true) != 0 { panic_kernel("init entry") }
 }
@@ -449,7 +450,7 @@ serial_pending: bool
 service_interrupt :: proc "contextless" (vector: u64) {
 	when TRACE_SCHEDULER { trace_irq(vector) }
 	if vector >= 48 && vector < 48+len(devices) {
-		devices[vector-48].pending = true
+		device_signal(&devices[vector-48])
 		lapic(0xb0, 0)
 		return
 	}

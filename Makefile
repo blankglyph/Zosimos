@@ -385,7 +385,7 @@ build/blocks.so: tools/blocks.c | build
 	$(CC) -O2 -fPIC -shared $$(pkg-config --cflags glib-2.0) -o $@ $<
 
 .PHONY: test-pci
-test-pci: build/stale-matcher.elf build/pci-replace-pointer.elf build/pci-replace-other.elf
+test-pci: build/claim-init.elf build/stale-matcher.elf build/pci-replace-pointer.elf build/pci-replace-other.elf
 test-pci: build/start-stall-pointer.elf build/match-init.elf build/matcher.elf build/ambiguous-matcher.elf build/stall-matcher.elf
 test-pci: build/BOOTX64.EFI build/pci-kernel.elf build/pointer-init.elf build/keyboard.elf build/pointer.elf
 	python3 tools/test_pci.py
@@ -419,8 +419,9 @@ build/ambiguous-matcher.elf build/stall-matcher.elf build/stale-matcher.elf: $(w
 	$(LINK_USER)
 
 build/match-init.elf: private POINTER_TEST_FLAGS := -define:PCI_MATCH_TEST=true
+build/claim-init.elf: private POINTER_TEST_FLAGS := -define:PCI_CLAIM_TEST=true
 build/pressure-pointer-init.elf: private POINTER_TEST_FLAGS := -define:POINTER_PRESSURE_TEST=true
-build/match-init.elf build/pointer-init.elf build/pressure-pointer-init.elf: $(wildcard user/init/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+build/claim-init.elf build/match-init.elf build/pointer-init.elf build/pressure-pointer-init.elf: $(wildcard user/init/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
 	$(ODIN) build user/init $(ELF) -define:POINTER_TEST=true $(POINTER_TEST_FLAGS) -out:$(@:.elf=.o)
 	$(LINK_USER)
 

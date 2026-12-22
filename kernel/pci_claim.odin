@@ -1,0 +1,69 @@
+package kernel
+
+import "os:abi"
+
+// PC and Q35 have no remapping here. The entire trusted fixture has one
+// security owner, pinned to critical init for the boot. These are the
+// functions it may assign, not a hardware-derived IOMMU group.
+PCI_Claim :: struct {
+	owner: ^Task,
+	slots: [abi.POINTER_SLOT+1]PCI_Member,
+	timing: ^PCI_Function, // Internal GPU companion, never an ATTACH role.
+}
+PCI_Member :: struct {
+	function: ^PCI_Function, // Inventory entries are never reused.
+	driver: ^Task,
+	quarantined: bool,
+}
+pci_claim: PCI_Claim
+
+// Keep inventory visibility separate from eligibility for direct access.
+pci_fixture_role :: proc "contextless" (slot: u64, h: PCI_Header) -> bool {
+	if h.kind&0x7f != 0 { return false }
+	switch slot {
+	case abi.BOOT_DISPLAY_SLOT: return h.id == 0x11111234 && h.class_revision>>16 == 0x0380
+	case abi.GPU_SLOT: return h.id == 0x10501af4 && h.class_revision>>16 == 0x0380
+	case abi.KEYBOARD_SLOT, abi.POINTER_SLOT:
+		return h.id == abi.VIRTIO_INPUT && input_class(slot, h.class_revision>>16)
+	case 5, 6, 7: return h.id == 0x10421af4 || h.id == 0x29228086 || h.id == 0x00101b36
+	}
+	return false
+}
+
+pci_claim_boot :: proc "contextless" (claim: ^PCI_Claim, inv: ^PCI_Inventory, owner: ^Task) -> bool {
+	if claim.owner != nil || owner == nil || inv.state != .Ready { return false }
+	for &member, slot in claim.slots {
+		f := pci_find(inv, 0x80000000 | u32(slot)<<11)
+		if f != nil && pci_fixture_role(u64(slot), f.header) { member.function = f }
+	}
+	when abi.GPU_TIMING { claim.timing = pci_find(inv, 0x80000000 | 10<<11) }
+	claim.owner = owner
+	return true
+}
+
+// Check the original set and the building child before any hardware probe.
+// Commit the driver only after its grant succeeds on the one active CPU.
+pci_direct_member :: proc "contextless" (claim: ^PCI_Claim, caller, child: ^Task, slot: u64, expected: abi.PCI_Lifetime) -> (^PCI_Member, int) {
+	if caller == nil || caller != claim.owner || child == nil || child == caller || child.state != .Building {
+		return nil, abi.DENIED
+	}
+	if slot >= len(claim.slots) { return nil, abi.INVALID }
+	member := &claim.slots[slot]
+	f := member.function
+	if f == nil || f.retired || expected == 0 || expected != f.lifetime { return nil, abi.NOT_FOUND }
+	if member.driver != nil || member.quarantined { return nil, abi.BUSY }
+	// No combined driver is provisioned in the diagnostic boot set.
+	for other in claim.slots { if other.driver == child { return nil, abi.DENIED } }
+	return member, 0
+}
+
+// The function remains in the claim after its driver exits. No reset or
+// transfer is implied. Only the pixel-only display can be handed out again.
+pci_drop_driver :: proc "contextless" (claim: ^PCI_Claim, task: ^Task) {
+	if task == nil { return }
+	for &member, slot in claim.slots {
+		if member.driver != task { continue }
+		member.driver = nil
+		member.quarantined = slot != abi.BOOT_DISPLAY_SLOT
+	}
+}

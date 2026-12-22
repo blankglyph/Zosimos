@@ -13,8 +13,7 @@ foreign {
 // The separate boot device is never eligible. Never recycle device pages
 // after exit while a bus master might still have an outstanding operation.
 Device :: struct {
-	owner: ^Task,
-	function: ^PCI_Function,
+	member: ^PCI_Member,
 	lifetime: abi.PCI_Lifetime,
 	info, exchange: u64,
 	base, end: u64,
@@ -49,43 +48,62 @@ pci_bar_size :: proc "contextless" (addr, reg, lo: u32, command: u16) -> u64 {
 }
 
 device_current :: proc "contextless" (dev: ^Device) -> bool {
-	return pci_current(&pci_inventory, dev.function, dev.lifetime, pci_read)
+	return dev.member != nil && dev.member.driver != nil &&
+	       pci_current(&pci_inventory, dev.member.function, dev.lifetime, pci_read)
 }
 
-attach :: proc "contextless" (child: ^Task, slot, source: u64, expected: abi.PCI_Lifetime) -> int {
+// A queued vector may arrive after the route was disabled. No bus reads
+// or group walk on the interrupt path.
+device_signal :: proc "contextless" (dev: ^Device) {
+	if dev.irq_reg != 0 && dev.member != nil && dev.member.driver != nil && !dev.member.function.retired {
+		dev.pending = true
+	}
+}
+
+attach :: proc "contextless" (caller, child: ^Task, slot, source: u64, expected: abi.PCI_Lifetime) -> int {
+	if caller != pci_claim.owner { return abi.DENIED }
 	when #config(TRACE_PCI, false) {
 		if slot == abi.POINTER_SLOT && source == 0 {
 			log("PCI pointer requested\r\n")
 			when #config(PCI_CHANGE_SLOT, 0) != 0 { pci_simulate_replacement() }
 		}
 	}
-	if slot == abi.GPU_SLOT && source == 0 { return attach_gpu(child, expected) }
-	if slot == abi.BOOT_DISPLAY_SLOT && source == 0 { return attach_display(child, expected) }
-	index := device_index(slot)
-	if index < 0 { return abi.INVALID }
-	input := slot == abi.KEYBOARD_SLOT || slot == abi.POINTER_SLOT
-	if input && source != 0 { return abi.DENIED }
 	pde := &table(child.space.user_pd)[(abi.DEVICE_BASE-abi.USER_BASE)>>21]
-	if pde^ != 0 { return abi.BUSY }
-	dev := &devices[index]
 	if source != 0 {
-		driver := lookup(&tasks[0], source)
-		if driver.kind != .Control || dev.owner == nil || driver.target != dev.owner ||
+		// The provider gets no membership, IRQ or direct hardware role.
+		if slot < 5 || slot > 7 || pci_claim.slots[abi.BOOT_DISPLAY_SLOT].driver == child { return abi.DENIED }
+		dev := &devices[device_index(slot)]
+		driver := lookup(caller, source)
+		if driver.kind != .Control || dev.member == nil || driver.target != dev.member.driver ||
 		   expected != dev.lifetime || !device_current(dev) { return abi.DENIED }
+		if pde^ != 0 { return abi.BUSY }
 		pt := private_frame(&child.space)
 		if pt == 0 { return abi.NO_SPACE }
 		pde^=pt|BRANCH
 		table(pt)[33] = dev.exchange|BRANCH|NX
 		return 0
 	}
-	if dev.info != 0 { return abi.BUSY }
-	if free_count-held_frames < 11 { return abi.NO_SPACE }
-	f := pci_root_function(slot, expected)
-	if f == nil { return abi.NOT_FOUND }
-	addr, id := f.address, f.header.id
-	if (id == abi.VIRTIO_INPUT) != input || input && !input_class(slot, f.header.class_revision>>16) {
-		return abi.NOT_FOUND
+	member, rc := pci_direct_member(&pci_claim, caller, child, slot, expected)
+	if rc != 0 { return rc }
+	if pde^ != 0 { return abi.BUSY }
+	if !pci_current(&pci_inventory, member.function, expected, pci_read) { return abi.NOT_FOUND }
+	switch slot {
+	case abi.GPU_SLOT: rc = attach_gpu(child, member)
+	case abi.BOOT_DISPLAY_SLOT: rc = attach_display(child, member.function)
+	case: rc = attach_device(slot, member, pde)
 	}
+	if rc == 0 { member.driver = child }
+	return rc
+}
+
+attach_device :: proc "contextless" (slot: u64, member: ^PCI_Member, pde: ^u64) -> int {
+	index := device_index(slot)
+	if index < 0 { return abi.INVALID }
+	dev := &devices[index]
+	if free_count-held_frames < 11 { return abi.NO_SPACE }
+	f := member.function
+	addr, id := f.address, f.header.id
+	input := id == abi.VIRTIO_INPUT
 	bar: u32
 	switch id {
 	case 0x10421af4, abi.VIRTIO_INPUT: bar = 4
@@ -114,7 +132,7 @@ attach :: proc "contextless" (child: ^Task, slot, source: u64, expected: abi.PCI
 	}
 	pt := alloc()
 	pde^=pt|BRANCH
-	dev^={owner = child, function = f, lifetime = expected, info = alloc(), base = base, end = base+size}
+	dev^={member = member, lifetime = f.lifetime, info = alloc(), base = base, end = base+size}
 	if !input { dev.exchange = alloc() }
 	info := cast(^abi.Device_Info)uintptr(dev.info)
 	info.bar, info.bytes = u64(bar), size
@@ -132,22 +150,21 @@ attach :: proc "contextless" (child: ^Task, slot, source: u64, expected: abi.PCI
 }
 
 detach :: proc "contextless" (task: ^Task) {
-	if task == display_owner { display_owner = nil }
 	for &dev, i in devices {
-		if dev.owner != task { continue }
+		if dev.member == nil || dev.member.driver != task { continue }
 		disable_irq(&dev)
 		if device_current(&dev) {
-			addr := dev.function.address+4
+			addr := dev.member.function.address+4
 			pci_command(addr, u16(pci_read(addr))&~6)
 		} else {
 			log("Zosimos kernel: PCI path changed, grant retired\r\n")
 		}
-		dev.owner = nil
 		when #config(TRACE_PCI, false) {
 			if DEVICE_SLOTS[i] == abi.POINTER_SLOT { log("PCI pointer detached\r\n") }
 		}
 		if i == GPU_INDEX { log("Zosimos kernel: trusted virtio GPU detached\r\n") }
 	}
+	pci_drop_driver(&pci_claim, task)
 }
 
 // Route one MSI-X vector per virtio or NVMe function, or an AHCI MSI.
@@ -165,13 +182,13 @@ disable_irq :: proc "contextless" (d: ^Device) {
 acquire_irq :: proc "contextless" (task: ^Task) -> int {
 	if ticks_per_slice == 0 { return abi.NOT_FOUND }
 	for &dev, i in devices {
-		if dev.owner != task { continue }
+		if dev.member == nil || dev.member.driver != task { continue }
 		if i == GPU_INDEX && !abi.GPU_GRID { return abi.NOT_FOUND }
 		if dev.irq_reg != 0 { return abi.BUSY }
 		slot := empty_slot(task)
 		if slot < 0 { return slot }
 		if !device_current(&dev) { return abi.NOT_FOUND }
-		base := dev.function.address
+		base := dev.member.function.address
 		at := pci_read(base+52)&255
 		vector := u32(48+i)
 		for _ in 0..<48 {
@@ -182,10 +199,10 @@ acquire_irq :: proc "contextless" (task: ^Task) -> int {
 				table_reg := pci_read(reg+4)
 				bar := table_reg&7
 				if bar > 5 { return abi.INVALID }
-				lo := dev.function.header.bars[bar]
+				lo := dev.member.function.header.bars[bar]
 				addr := u64(lo&0xfffffff0)
 				if lo&1 != 0 || bar == 5 && lo&4 != 0 { return abi.INVALID }
-				if lo&4 != 0 { addr |= u64(dev.function.header.bars[bar+1])<<32 }
+				if lo&4 != 0 { addr |= u64(dev.member.function.header.bars[bar+1])<<32 }
 				addr += u64(table_reg&~7)
 				if addr < abi.RAM_LIMIT || addr > ADDRESS || addr%4096 > 4080 { return abi.INVALID }
 				// One supervisor-only mapping per device.
@@ -205,7 +222,7 @@ acquire_irq :: proc "contextless" (task: ^Task) -> int {
 				intrinsics.volatile_store(&entry[3], u32(0))
 				dev.irq_enable = 1<<31
 				pci_write(reg, (cap&~u32(1<<30))|dev.irq_enable)
-			} else if cap&255 == 5 && dev.function.header.id == 0x29228086 && at <= 240 {
+			} else if cap&255 == 5 && dev.member.function.header.id == 0x29228086 && at <= 240 {
 				pci_write(reg+4, 0xfee00000)
 				data := reg+8
 				if cap&(1<<23) != 0 {

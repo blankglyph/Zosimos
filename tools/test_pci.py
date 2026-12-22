@@ -1,5 +1,6 @@
 """Compare the guest's read-only PCI walk with QMP, independently of grants."""
 from bundle import BUILD, make_image
+from storage import GRID_DEVICES
 from test import boot
 from test_display import configure_q35, monitor
 from test_pointer import KEYBOARD, key
@@ -14,7 +15,7 @@ def inventory(devices, parent=0):
             yield from inventory(dev["pci_bridge"].get("devices", []), address)
 
 
-def check(image, twin, matcher=None, stall=False, replacement=None):
+def check(image, twin, matcher=None, stall=False, replacement=None, claim=False):
     devices = KEYBOARD + [
         "-device", "pcie-root-port,id=p1,chassis=1,slot=3,addr=03.0",
         "-device", "virtio-tablet-pci,disable-legacy=on,bus=p1,addr=00.0",
@@ -27,6 +28,9 @@ def check(image, twin, matcher=None, stall=False, replacement=None):
         name = "pci-stalled-activation" if stall else f"pci-{matcher}"
     if replacement:
         name = f"pci-replace-{replacement}"
+    if claim:
+        name = "pci-claim"
+        devices += GRID_DEVICES[:2]  # Pixel-only Bochs display.
     with monitor() as (flags, execute), boot(name, image, devices + flags) as serial:
         execute("qmp_capabilities")
         serial.expect("Zosimos kernel: firmware exited")
@@ -43,13 +47,15 @@ def check(image, twin, matcher=None, stall=False, replacement=None):
         # A missing observation, tie, wrong reply or timeout must prevent
         # even the request. A later lifetime change is the kernel's check.
         selected = twin and matcher in (None, "matcher")
-        live = selected and not stall and replacement != "pointer"
+        live = selected and not stall and not claim and replacement != "pointer"
         before = serial.expect("pointer absolute\r\n" if live else "pointer absent\r\n")
-        if before.count(b"PCI pointer requested\r\n") != int(selected):
+        if claim and before.count(b"boot display attached\r\n") != 2:
+            raise AssertionError(f"expected two pixel grants in {name}: {before!r}")
+        if before.count(b"PCI pointer requested\r\n") != (3 if claim else int(selected)):
             raise AssertionError(f"unexpected pointer launch in {name}: {before!r}")
         if before.count(b"PCI lifetime changed\r\n") != int(replacement is not None):
             raise AssertionError(f"unexpected lifetime change in {name}: {before!r}")
-        if before.count(b"PCI pointer detached\r\n") != int(stall):
+        if before.count(b"PCI pointer detached\r\n") != int(stall or claim):
             raise AssertionError(f"unexpected pointer retirement in {name}: {before!r}")
         for down in (True, False):
             key(execute, serial, "a", 30, down)
@@ -57,6 +63,11 @@ def check(image, twin, matcher=None, stall=False, replacement=None):
 
 if __name__ == "__main__":
     configure_q35(cpus=1)
+    image = BUILD / "pci-claim.img"
+    make_image(image, {"init": "claim-init", "keyboard": "keyboard", "grid": "pointer"},
+               kernel="pci-kernel.elf")
+    check(image, True, claim=True)
+
     image = BUILD / "pci.img"
     make_image(image, {"init": "pointer-init", "keyboard": "keyboard", "grid": "pointer",
                        "pointer": "pointer"}, kernel="pci-kernel.elf")

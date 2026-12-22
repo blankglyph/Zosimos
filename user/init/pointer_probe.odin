@@ -53,7 +53,9 @@ when #config(POINTER_TEST, false) {
 			}
 		}
 		pointer := 0
-		when #config(PCI_MATCH_TEST, false) {
+		when #config(PCI_CLAIM_TEST, false) {
+			exercise_claim()
+		} else when #config(PCI_MATCH_TEST, false) {
 			if selected := selected_pointer(); selected != 0 { pointer = validated_pointer(selected) }
 		} else {
 			pointer = launch_role("pointer", "pointer", .Pointer)
@@ -65,6 +67,28 @@ when #config(POINTER_TEST, false) {
 		observer := launch_role("grid", "input", .Input_Probe, INPUT_KEY, pointer)
 		if observer > 0 { rt.wait(rt.invoke(abi.SYS_MAKE_WAIT, observer)) }
 		rt.exit(1)
+	}
+}
+
+when #config(PCI_CLAIM_TEST, false) {
+	// Leave the keyboard running under the same owner throughout. Abort a
+	// building DMA driver and compare the pixel-only display's retirement.
+	exercise_claim :: proc "contextless" () {
+		a := rt.invoke(abi.SYS_CREATE, abi.FACTORY)
+		b := rt.invoke(abi.SYS_CREATE, abi.FACTORY)
+		if a <= 0 || b <= 0 ||
+		   rt.invoke(abi.SYS_DEVICE_IRQ) != abi.NOT_FOUND ||
+		   attach_device(a, abi.KEYBOARD_SLOT) != abi.BUSY ||
+		   attach_device(a, abi.POINTER_SLOT) != 0 ||
+		   attach_device(a, abi.BOOT_DISPLAY_SLOT) != abi.DENIED ||
+		   attach_device(b, abi.POINTER_SLOT) != abi.BUSY ||
+		   rt.invoke(abi.SYS_ABORT, a) != 0 ||
+		   attach_device(b, abi.POINTER_SLOT) != abi.BUSY ||
+		   attach_device(b, abi.BOOT_DISPLAY_SLOT) != 0 ||
+		   rt.invoke(abi.SYS_ABORT, b) != 0 { rt.exit(1) }
+		replacement := rt.invoke(abi.SYS_CREATE, abi.FACTORY)
+		if replacement <= 0 || attach_device(replacement, abi.BOOT_DISPLAY_SLOT) != 0 ||
+		   rt.invoke(abi.SYS_ABORT, replacement) != 0 { rt.exit(1) }
 	}
 }
 

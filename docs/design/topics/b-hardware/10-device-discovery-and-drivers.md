@@ -92,6 +92,14 @@ The [selector](../../../../shared/drivers/match.odin) evaluates at most 16 build
 
 **Current boot.** The [compiled declarations](../../../../shared/drivers/boot.odin) also run inside the block, keyboard, pointer and Virtio GPU drivers. Each checks the read-only grant before requesting interrupts or programming hardware. The normal boot still launches known roles directly and relies on trusted DMA. The optional selection worker and bounded waits run only in the test image.
 
+### Shared hardware ownership
+
+[ADR 134](../../decisions.md#134--keep-one-security-owner-per-isolation-group) separates the security owner from the processes doing the work. A graphics driver and an HDMI audio driver can run separately even when both functions belong to one [isolation group](11-dma-and-iommu.md#isolation-groups). Both must be trusted for the group. The kernel gives each driver only its own register windows, notifications and buffers. The owner coordinates changes to access. It need not forward each audio buffer or frame.
+
+If the audio driver exits, its clients lose that route. Whether graphics can continue depends on what the audio hardware can still reach and which functions a recovery action would disturb. Never infer the scope of a reset from process boundaries or group membership. A component lacking group trust can use a narrow service offered by a trusted driver where one exists.
+
+**Current boot.** Without remapping, all the fixture's DMA drivers already share trust. The [boot claim](../../../../kernel/pci_claim.odin) pins the permitted roles to the actual inventory entries and gives critical init sole authority to assign them. Each direct grant goes to a distinct building task. The kernel checks the role and original lifetime again at attachment. A driver cannot reassign a peer. The diagnostic relies on init and the boot archive for driver selection. The kernel has no evidence of independently isolatable groups on this path.
+
 ### Device grants
 
 Only init can attach a device, and only to a child it is still building. `ATTACH(control, slot, driver, lifetime)` accepts specific QEMU devices at fixed PCI bus 0 slots ([manual 10.2](../../../manual/10-devices-and-drivers.md#102-device-grants)):
@@ -179,7 +187,7 @@ The authority boundary is settled. These questions remain open.
 - **Declaration format.** Which additional fields do real drivers need, and how are declarations authenticated and bound to installed builds?
 - **Resources.** Does the kernel accept only addresses assigned by firmware, or can it assign them, including the address windows of bridges?
 - **Boot order.** Which drivers must be available before the first volume can be read, and where are they loaded from?
-- **Shared parents.** Who owns a bridge, multifunction device or controller whose reset affects other drivers?
+- **Shared resets.** When may a recovery operation disturb other functions, groups or downstream clients, and who coordinates it?
 - **Restart.** What proves that a device is safe to hand to a new driver without a reboot? What do its clients see meanwhile?
 - **Removal.** How do planned ejection and surprise removal differ for the driver, its clients and the user?
 - **New USB devices.** Does a newly connected keyboard or drive need approval? What about a device that claims to be both?
@@ -194,6 +202,7 @@ The authority boundary is settled. These questions remain open.
 | [ADR 131](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel) | Establish PCI ownership facts in the kernel. Match, name and supervise drivers in user space. |
 | [ADR 132](../../decisions.md#132--select-drivers-from-approved-declarations) | Filter approved builds by compatibility, resolve preferences and defaults in user space and verify activation before publication. |
 | [ADR 133](../../decisions.md#133--identify-live-pci-functions-by-lifetime) | Use a fresh name per observed function lifetime and verify authority independently. |
+| [ADR 134](../../decisions.md#134--keep-one-security-owner-per-isolation-group) | Permit several jointly trusted direct drivers under one kernel-enforced group claim. |
 | [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Support modern virtio-blk, AHCI for SATA drives and NVMe. Distinguish transport from media. |
 | [HW-01](../../hardware-profiles.md#accepted-choices) | Define hardware by discoverable capabilities. |
 | [HW-04](../../hardware-profiles.md#processor-and-platform-requirements) | Use PCIe ECAM, with MSI-X preferred or MSI for interrupt-driven PCI devices. |
@@ -218,6 +227,6 @@ The authority boundary is settled. These questions remain open.
 
 ## Where to look
 
-- **Source.** [`kernel/pci.odin`](../../../../kernel/pci.odin), [`kernel/device.odin`](../../../../kernel/device.odin), [`kernel/virtio_gpu.odin`](../../../../kernel/virtio_gpu.odin), [`shared/virtio/`](../../../../shared/virtio/), drivers under [`user/`](../../../../user/).
-- **Tests.** [`shared/drivers/match_test.odin`](../../../../shared/drivers/match_test.odin), [`kernel/pci_test.odin`](../../../../kernel/pci_test.odin), [`tools/test_pci.py`](../../../../tools/test_pci.py), [`tools/test_storage.py`](../../../../tools/test_storage.py), [`tools/test_pointer.py`](../../../../tools/test_pointer.py), [`kernel/boot_test.odin`](../../../../kernel/boot_test.odin).
+- **Source.** [`kernel/pci_claim.odin`](../../../../kernel/pci_claim.odin), [`kernel/pci.odin`](../../../../kernel/pci.odin), [`kernel/device.odin`](../../../../kernel/device.odin), [`kernel/virtio_gpu.odin`](../../../../kernel/virtio_gpu.odin), [`shared/virtio/`](../../../../shared/virtio/), drivers under [`user/`](../../../../user/).
+- **Tests.** [`kernel/pci_claim_test.odin`](../../../../kernel/pci_claim_test.odin), [`shared/drivers/match_test.odin`](../../../../shared/drivers/match_test.odin), [`kernel/pci_test.odin`](../../../../kernel/pci_test.odin), [`tools/test_pci.py`](../../../../tools/test_pci.py), [`tools/test_storage.py`](../../../../tools/test_storage.py), [`tools/test_pointer.py`](../../../../tools/test_pointer.py), [`kernel/boot_test.odin`](../../../../kernel/boot_test.odin).
 - **Manual.** [Devices and drivers](../../../manual/10-devices-and-drivers.md), [What is not supervised yet](../../../manual/09-init-and-supervision.md#912-what-is-not-supervised-yet).

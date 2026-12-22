@@ -6,7 +6,7 @@ Source: [`kernel/pci.odin`](../../kernel/pci.odin), [`kernel/device.odin`](../..
 
 ## 10.1 The device model
 
-- **One owner per device.** Only init can ATTACH a device, and only to a child that is still being built. Each assignable PCI function can be owned by one task at a time.
+- **One trusted boot owner.** The [kernel](../../kernel/pci_claim.odin) pins the eligible functions to critical init. Only init can ATTACH to a building child. Each function has at most one direct driver. The fixture uses a separate task for each role. See [shared hardware ownership](../design/topics/b-hardware/10-device-discovery-and-drivers.md#shared-hardware-ownership).
 - **Boot discovery.** The [diagnostic walk](../design/topics/b-hardware/10-device-discovery-and-drivers.md#diagnostic-boot-walk) reads conventional PCI configuration on a single PC or Q35 root, including configured bridges. It supports at most 32 buses and 128 functions. Invalid or incomplete topology disables PCI grants. Run `make test-pci` to compare guest inventories with QEMU.
 - **Driver matching.** The [selection diagnostic](../design/topics/b-hardware/10-device-discovery-and-drivers.md#choosing-a-driver) runs a separate matcher before requesting a pointer and checks readiness before giving the observer access. On normal boots, the block, keyboard, pointer and Virtio GPU drivers check [compiled compatibility rules](../../shared/drivers/boot.odin) against their fixed grants before programming hardware.
 - **Fixed grants.** [Discovery](../design/decisions.md#131--keep-pci-ownership-checks-in-the-kernel) does not expand ATTACH. Only specific QEMU functions on bus 0 are eligible. Supported fixtures keep the read-only boot disk outside the data slots. The kernel cannot independently identify a relocated boot disk yet.
@@ -15,7 +15,7 @@ Source: [`kernel/pci.odin`](../../kernel/pci.odin), [`kernel/device.odin`](../..
 
 ## 10.2 Device grants
 
-`ATTACH(control, slot, driver, lifetime)` requires a nonzero [lifetime](../design/topics/b-hardware/10-device-discovery-and-drivers.md#live-device-references) from init’s read-only boot view. The slot selects a permitted role. The lifetime names the observed function for this boot. The [kernel](../../kernel/device.odin) checks both before probing a BAR or granting access. A copied number cannot authorize a caller.
+`ATTACH(control, slot, driver, lifetime)` requires a nonzero [lifetime](../design/topics/b-hardware/10-device-discovery-and-drivers.md#live-device-references) from init’s read-only boot view. The slot selects a permitted role. The lifetime names the observed function for this boot. The [kernel](../../kernel/device.odin) checks both before probing a BAR or granting access. A copied number cannot authorize a caller. An observed device outside the trusted set cannot be attached. A second direct role on the same child is refused.
 
 | Slot (`00:SS.0`) | `driver` | Device accepted | Result |
 |---|---|---|---|
@@ -26,7 +26,7 @@ Source: [`kernel/pci.odin`](../../kernel/pci.odin), [`kernel/device.odin`](../..
 | 9 | 0 | Modern virtio-input (`1af4:1052`, class `0900`, 16 KiB BAR4) | Keyboard driver grant, no exchange page |
 | 11 | 0 | Modern virtio-input (`1af4:1052`, class `0902` or `0980`, 16 KiB BAR4) | Pointer driver grant, no exchange page |
 
-**Checks for slots 5–7, 9 and 11.** The register BAR must be a memory BAR (not I/O), 4–64 KiB and a power of two, located above 256 MiB, aligned to its size, and not overlapping any other granted device. The AHCI BAR must be 32-bit. The kernel sizes the BAR by writing all ones and restoring it, with decoding disabled. At least 11 [unreserved frames](../../kernel/device.odin#L82) must be free. A slot can be attached once per boot. If its driver exits, the slot stays quarantined.
+**Checks for slots 5–7, 9 and 11.** The register BAR must be a memory BAR (not I/O), 4–64 KiB and a power of two, located above 256 MiB, aligned to its size, and not overlapping any other granted device. The AHCI BAR must be 32-bit. The kernel sizes the BAR by writing all ones and restoring it, with decoding disabled. At least 11 [unreserved frames](../../kernel/device.odin#L103) must be free. A slot can be attached once per boot. If its driver exits, the slot stays quarantined.
 
 **Driver mapping** at `0x48000000` (see [Memory](04-memory.md#47-special-windows)):
 
@@ -39,7 +39,7 @@ Source: [`kernel/pci.odin`](../../kernel/pci.odin), [`kernel/device.odin`](../..
 
 The kernel then enables memory decoding and bus mastering and disables legacy INTx.
 
-**Provider mapping.** `ATTACH(provider, slot, driver_control, lifetime)` verifies the live owner and the same lifetime as the storage grant, then maps **only** the same exchange frame at `0x48021000` into the provider. The provider can exchange one block at a time with its driver but cannot touch registers or DMA pages.
+**Provider mapping.** `ATTACH(provider, slot, driver_control, lifetime)` verifies the current storage driver and the same lifetime as the storage grant, then maps **only** the same exchange frame at `0x48021000` into the provider. The provider can exchange one block at a time with its driver but cannot touch registers or DMA pages.
 
 ## 10.3 The boot display grant
 
@@ -72,15 +72,15 @@ The backing and DMA pages are never returned to the allocator, and init never re
 
 **MSI and MSI-X (Q35 only).** A driver calls `DEVICE_IRQ(0)` after start. The kernel:
 
-1. Requires the calibrated local APIC timer (so the PC profile returns NOT_FOUND) and a device owned by the caller.
+1. Requires the calibrated local APIC timer (so the PC profile returns NOT_FOUND) and a direct grant to the calling driver. The boot owner receives no driver interrupt handle.
 2. Walks the PCI capability list. For an MSI-X capability it maps the MSI-X table page supervisor-only, programs entry 0 to deliver vector `48 + device index` to the local APIC, and enables MSI-X. For AHCI it may use plain MSI instead.
 3. Returns a Device_IRQ handle.
 
-The driver waits on that handle with WAIT_ANY and calls `DEVICE_IRQ(handle)` to clear the pending flag. The paired GPU requires MSI-X on vector 52. The serial GPU diagnostic uses bounded polling.
+The kernel ignores late vectors for disabled routes or detached drivers. The driver waits on that handle with WAIT_ANY and calls `DEVICE_IRQ(handle)` to clear the pending flag. The paired GPU requires MSI-X on vector 52. The serial GPU diagnostic uses bounded polling.
 
 ## 10.6 When a driver exits
 
-On exit or fault the kernel detaches the task's devices. Interrupt setup and teardown recheck the same boot record used for the grant. On a match the kernel disables the interrupt, memory decoding and bus mastering during teardown. On a detected mismatch it skips writes to the changed function. Either way it clears ownership. A matching record cannot prove continuity after an unnoticed replacement. Hotplug is unsupported. The register mapping disappears with the address space. **DMA frames, the info page and the exchange page are quarantined until reboot**, because the device might still complete a transfer into them. For the same reason the slot cannot be attached again during this boot.
+When a driver exits or faults, or init aborts its launch after attachment, the kernel detaches that driver. Interrupt setup and teardown recheck the same boot record used for the grant. On a match the kernel disables the interrupt, memory decoding and bus mastering during teardown. On a detected mismatch it skips writes to the changed function. Either way it clears the direct driver assignment. Init retains the boot claim. A matching record cannot prove continuity after an unnoticed replacement. Hotplug is unsupported. The register mapping disappears with the address space. **DMA frames, the info page and the exchange page are quarantined until reboot**, because the device might still complete a transfer into them. For the same reason a DMA role cannot be attached again during this boot. The [Bochs display](#103-the-boot-display-grant) uses a pixel-only mapping and can be reassigned after teardown.
 
 ## 10.7 Serial console
 

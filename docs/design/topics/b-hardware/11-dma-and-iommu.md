@@ -15,7 +15,7 @@ flowchart TB
     subgraph TARGET["Target design: IOMMU enforced"]
         direction TB
         d2["Device"] --> io{"IOMMU domain<br/>for this device group"}
-        io -->|"allowed"| g2["Buffers explicitly<br/>granted to this device"]:::ok
+        io -->|"allowed"| g2["Buffers granted within<br/>this group"]:::ok
         io -.->|"blocked, fault reported"| o2["All other memory"]:::safe
     end
     subgraph TODAY["Zosimos today: no IOMMU"]
@@ -94,7 +94,9 @@ flowchart TD
     IO --> M["Memory"]
 ```
 
-The accepted rule gives each group one security owner. Two drivers that do not trust each other therefore cannot split a group, even when each controls a different device in it.
+[One security owner](../../decisions.md#134--keep-one-security-owner-per-isolation-group) can use multiple direct drivers. Their CPU mappings and interrupt handles are separate. Within a group, a device may still reach another function's resources. Every directly participating driver therefore needs approval for the group's trust boundary. An application or a driver extension outside that boundary can use a checked service without receiving raw device access.
+
+The [boot claim](../../../../kernel/pci_claim.odin) applies this ownership rule to a single trusted fixture. It selects eligible functions from the boot inventory and cannot partition DMA access. Physical group discovery and containment of other peers still require hardware evidence.
 
 ### Device addresses
 
@@ -110,7 +112,7 @@ A PCI device raises an MSI or MSI-X interrupt by writing to a special address. A
 
 These questions are open. The accepted target above says what must hold, not how.
 
-- **Groups.** How does the kernel work out isolation groups, and what happens when two needed devices share one?
+- **Groups.** How does the kernel establish group membership, including peer routes and aliases, and contain unused functions?
 - **Address choice.** Does the kernel assign device addresses, or may a driver choose them inside its own domain?
 - **Driver interface.** Does a driver keep a fixed pool, or map and unmap buffers as it works? Who is charged for the memory and the mapping tables?
 - **Client memory.** When may a device read or write a client's buffer directly instead of a copy? What stops the client from changing it during the transfer?
@@ -128,6 +130,7 @@ These questions are open. The accepted target above says what must hold, not how
 |---|---|
 | [HW-05](../../hardware-profiles.md#accepted-choices) | Require hardware-enforced DMA and interrupt isolation in production and standard development. Allow explicit diagnostic fixtures for bring-up. |
 | [ADR 131](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel) | The kernel establishes group membership and conflicting claims before granting access. The boot walk alone cannot establish isolation. |
+| [ADR 134](../../decisions.md#134--keep-one-security-owner-per-isolation-group) | Admit jointly trusted drivers under a single owner. Check reset effects independently. |
 | [Device ownership](../../hardware-profiles.md#processor-and-platform-requirements) | Start with DMA denied and map only explicitly granted buffers through the IOMMU. |
 | [Diagnostic mode](../../hardware-profiles.md#processor-and-platform-requirements) | Enter it only when explicitly selected. Never give untrusted drivers unrestricted DMA. Advertising IOMMU capabilities in QEMU alone cannot qualify a configuration. |
 | [HW-07](../../hardware-profiles.md#accepted-choices) | Share authorized buffers when suitable and account for physical allocations once. |

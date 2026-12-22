@@ -79,6 +79,8 @@ These mechanisms apply to the x86-64 PC. Future SoCs need equivalent protection 
 
 **Device ownership.** Fail normal startup with a diagnostic when a mandatory feature is unavailable. Leave an unsafe device unavailable if the rest of the system can still be protected. Give each independently isolatable group one security owner. Start with DMA denied, map only explicitly granted buffers through the IOMMU and keep interrupt routing and source checks in the kernel. Drivers receive notification capabilities.
 
+**[Shared hardware](decisions.md#134--keep-one-security-owner-per-isolation-group).** Allow separate user-space drivers under the same claim only when every direct driver is trusted for the whole group. Restrict each driver to its own function grants. Account for unclaimed peers and check reset effects independently of group membership. On another machine, establish the actual isolation boundaries again before restoring any driver selection. The [diagnostic claim](../../kernel/pci_claim.odin) binds eligible functions to init for a single boot and assumes a trusted fixture. It provides no evidence of hardware isolation.
+
 **Driver exit.** Quiesce or contain the device, stop interrupt delivery, revoke DMA mappings, complete translation and interrupt-cache invalidations and account for outstanding transactions before reuse. Quarantine resources if safe reclamation cannot be established.
 
 **Diagnostic mode** is explicitly selected. Keep x64 UEFI, ACPI and PCIe discovery on the PC target. The small serial VM and trusted devices without remapping remain useful as bring-up fixtures. Never silently enter diagnostic mode or give untrusted drivers unrestricted DMA. Advertising IOMMU capabilities in QEMU alone cannot qualify a configuration.

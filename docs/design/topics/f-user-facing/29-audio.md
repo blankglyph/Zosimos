@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [F · User-facing](README.md) · Previous: [28 · Input](28-input.md) · Next: [30 · Accessibility and internationalization](30-accessibility-and-internationalization.md)
 
-**Status: Not started.** No decision and no implementation.
+**Status: Tentative.** The graph and device sharing policy remain open to revision. No implementation.
 
 ## Overview
 
@@ -29,24 +29,28 @@ flowchart LR
 
 ## How it works
 
-Nothing runs yet.
+Nothing runs yet. The proposed design connects applications, processors and devices in one graph. For example, a browser could submit audio in large blocks while a guitar effect processes smaller blocks for live monitoring. Both feed the same headphones. The output needs samples from both paths on time, even if the browser wakes less often.
+
+### Sharing a device
+
+Suppose a podcast is recording at 48 kHz and a second application asks for 96 kHz on the same interface. If the interface has one clock and switching it would interrupt the podcast, the proposed policy protects the recording. The second application could accept 48 kHz if it only prefers 96 kHz. If it requires 96 kHz at the device, Zosimos would explain the conflict. The user could choose another suitable device or wait until the recording ends.
 
 ### What a design must decide
 
-These questions are open. No decision has been recorded.
-
-- **Mixing and routing.** Where they run, and how a stalled application is kept from glitching others.
-- **Data transport.** How audio buffers move between applications, the mixer and the driver, since messages are copied and limited to 512 bytes.
-- **Latency.** What timing guarantees audio needs from the scheduler, which today is best-effort round robin ([5 · CPU scheduling](../a-kernel-core/05-cpu-scheduling.md)).
-- **Recording.** How microphone and capture permission is granted, shown and revoked.
+- **Negotiation.** How do applications express acceptable configurations and learn which one they received? What happens if the user cancels or the device changes during negotiation?
+- **Routing.** Which streams need protection and who may change their connections? How should Zosimos restore routes after exclusive use?
+- **Timing and transport.** How do processing groups exchange samples and meet deadlines? The [scheduler](../a-kernel-core/05-cpu-scheduling.md) is best effort and [message payloads](../../../../shared/abi/abi.odin) hold 512 bytes.
+- **Authority.** How does the user grant, see and revoke microphone or application capture?
+- **Isolation and recovery.** Where do mixing, effects and device control run? What keeps unrelated streams playing when a participant stalls, exits or loses its device?
 
 ## Design decisions
 
-No audio decision exists. Audio is outside v0.1.0 ([manual 18.6](../../../manual/18-roadmap-and-limits.md#186-outside-the-release-scope)).
+- [ADR 135 · Shared audio graph](../../decisions.md#135--share-one-audio-graph-across-desktop-and-professional-workloads) proposes one graph for desktop and professional use.
+- [ADR 136 · Device sharing](../../decisions.md#136--share-audio-devices-while-protecting-active-streams) proposes sharing by default and reserving only the resources that need exclusive use.
 
 ## Missing and open
 
-- **Everything.** Drivers, mixing, routing and an application interface.
+Drivers, mixing, routing, capture and application support are all unimplemented. Audio is [outside the released system](../../../manual/18-roadmap-and-limits.md#186-outside-the-release-scope) and the v0.2.0 milestone.
 
 ## Related topics
 

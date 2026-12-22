@@ -24,7 +24,7 @@ Subsystem policy belongs elsewhere: the desktop supervisor decides graphical rec
 | Delegate_Port | 3 | Grant the console COM1 port access and the COM1 interrupt |
 | Frame_Stats | 4 | Read the free-frame count (test builds grant it onward) |
 | Bundle mapping | — | Read the boot archive at `0x50000000` |
-| ATTACH | — | Only init may attach devices to a building child. It supplies the [observed lifetime](10-devices-and-drivers.md#102-device-grants) for each fixed role. |
+| ATTACH | — | Init holds the [trusted boot claim](../design/topics/b-hardware/10-device-discovery-and-drivers.md#shared-hardware-ownership). Only init may attach devices to a building child. It supplies the [observed lifetime](10-devices-and-drivers.md#102-device-grants) for each fixed role. |
 
 ## 9.3 Boot roles
 

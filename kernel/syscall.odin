@@ -232,7 +232,7 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 		return guest_power(b)
 	case abi.SYS_ATTACH:
 		if task != &tasks[0] || cap.kind != .Control || cap.target.state != .Building { return abi.DENIED }
-		return attach(cap.target, b, c, abi.PCI_Lifetime(d))
+		return attach(task, cap.target, b, c, abi.PCI_Lifetime(d))
 	case abi.SYS_CONTROL_ENDPOINT:
 		if cap.kind != .Control || c > 1 { return abi.DENIED }
 		slot := empty_slot(task)

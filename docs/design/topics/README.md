@@ -57,6 +57,7 @@ flowchart BT
 | **Partial** | Work in progress. Some accepted rules run and others are still open. |
 | **Diagnostic** | Runs only in a separate test image or host tool. |
 | **Accepted design** | A decision record selects the rule, but nothing implements it yet. |
+| **Tentative** | A working direction is under consideration. Nothing implements it yet. |
 | **Not started** | No decision record and no implementation. Other records may already set boundaries for it. |
 
 The guest runs on the diagnostic x86-64 QEMU machines with one active CPU ([ADR 002](../decisions.md#002--one-reproducible-machine-shape)). No topic is qualified on physical hardware.
@@ -66,13 +67,14 @@ The guest runs on the diagnostic x86-64 QEMU machines with one active CPU ([ADR 
 Most topics are partly built. Topic 30 counts as Partial here because its text design is partly in place even though accessibility has not started.
 
 ```mermaid
-%%{init: {"themeVariables": {"pie1": "#ffca28", "pie2": "#eeeeee", "pie3": "#66bb6a", "pie4": "#64b5f6", "pieSectionTextColor": "#000000", "pieStrokeColor": "#555555"}}}%%
+%%{init: {"themeVariables": {"pie1": "#ffca28", "pie2": "#eeeeee", "pie3": "#66bb6a", "pie4": "#64b5f6", "pie5": "#ceaff5", "pieSectionTextColor": "#000000", "pieStrokeColor": "#555555"}}}%%
 pie showData
     title Topics by status
     "Implemented" : 5
     "Partial" : 26
     "Accepted design" : 1
-    "Not started" : 9
+    "Not started" : 8
+    "Tentative" : 1
 ```
 
 The map below colors every topic by status. Each box also names its status, so the map reads the same without color.
@@ -85,7 +87,7 @@ flowchart TB
     end
     subgraph GF["F · User-facing"]
         direction TB
-        t26["26 · Terminal and shell<br/>Implemented"]:::impl ~~~ t27["27 · Graphics<br/>Partial"]:::part ~~~ t28["28 · Input<br/>Partial"]:::part ~~~ t29["29 · Audio<br/>Not started"]:::none ~~~ t30["30 · Accessibility and i18n<br/>Not started · Partial"]:::part ~~~ t31["31 · Sessions<br/>Not started"]:::none
+        t26["26 · Terminal and shell<br/>Implemented"]:::impl ~~~ t27["27 · Graphics<br/>Partial"]:::part ~~~ t28["28 · Input<br/>Partial"]:::part ~~~ t29["29 · Audio<br/>Tentative"]:::tent ~~~ t30["30 · Accessibility and i18n<br/>Not started · Partial"]:::part ~~~ t31["31 · Sessions<br/>Not started"]:::none
     end
     subgraph GE["E · Running programs"]
         direction TB
@@ -110,6 +112,7 @@ flowchart TB
     classDef impl fill:#66bb6a,color:#000000,stroke:#2e7d32
     classDef part fill:#ffca28,color:#000000,stroke:#c79100
     classDef acc fill:#64b5f6,color:#000000,stroke:#1565c0
+    classDef tent fill:#ceaff5,color:#000000,stroke:#69439a
     classDef none fill:#eeeeee,color:#000000,stroke:#757575,stroke-dasharray:4 3
 ```
 
@@ -128,7 +131,7 @@ flowchart TB
 | 8 | [Synchronization and concurrency](a-kernel-core/08-synchronization-and-concurrency.md) | Partial | Single CPU masks interrupts. Multicore locking rules accepted, not built. |
 | 9 | [Time](a-kernel-core/09-time.md) | Partial | Monotonic clock and absolute deadlines. No wall-clock time. |
 | | **[B · Hardware](b-hardware/README.md)** | | |
-| 10 | [Device discovery and drivers](b-hardware/10-device-discovery-and-drivers.md) | Partial | PCI boot inventory, lifetime checks on fixed QEMU grants and diagnostic driver matching. |
+| 10 | [Device discovery and drivers](b-hardware/10-device-discovery-and-drivers.md) | Partial | PCI boot inventory, one trusted owner with per-function grants and diagnostic driver matching. |
 | 11 | [DMA and IOMMU](b-hardware/11-dma-and-iommu.md) | Accepted design | IOMMU isolation required by the target. Drivers fully trusted today. |
 | 12 | [Power and thermal](b-hardware/12-power-and-thermal.md) | Partial | Q35 guest power-off, reset and idle halt. No sleep, battery or thermal handling. |
 | 39 | [Firmware and platform tables](b-hardware/39-firmware-and-platform-tables.md) | Partial | Static ACPI tables read at boot. No ACPI bytecode, microcode or device firmware. |
@@ -154,7 +157,7 @@ flowchart TB
 | 26 | [Console, terminal and shell](f-user-facing/26-console-terminal-and-shell.md) | Implemented | Two supervised graphical terminals. No scrollback or resizing. |
 | 27 | [Graphics stack](f-user-facing/27-graphics-stack.md) | Partial | Software compositor with two fixed windows. Window management in diagnostics only. No GPU acceleration. |
 | 28 | [Input](f-user-facing/28-input.md) | Partial | Virtual keyboard through a dedicated input service. Pointer in diagnostics only. US layout only. |
-| 29 | [Audio](f-user-facing/29-audio.md) | Not started | Nothing yet. |
+| 29 | [Audio](f-user-facing/29-audio.md) | Tentative | Shared graph and device sharing with protection for active streams. Nothing runs yet. |
 | 30 | [Accessibility and internationalization](f-user-facing/30-accessibility-and-internationalization.md) | Not started · Partial | No accessibility. Unicode text designed, ASCII in use. |
 | 31 | [Sessions and multi-user](f-user-facing/31-sessions-and-multi-user.md) | Not started | One user, one graphical session. |
 | | **[G · Lifecycle and operations](g-lifecycle/README.md)** | | |
@@ -195,7 +198,7 @@ Every topic page uses the same outline so readers know where to look and pages c
 Diagram conventions:
 
 - **Name states in text.** A box that shows a status also names it, so the diagram reads the same without color.
-- **Shared palette.** Implemented `#66bb6a`, Partial `#ffca28`, Accepted design `#64b5f6` and Not started `#eeeeee` with a dashed border. Use black text on all of them so they read in light and dark themes.
+- **Shared palette.** Implemented `#66bb6a`, Partial `#ffca28`, Accepted design `#64b5f6`, Tentative `#ceaff5` and Not started `#eeeeee` with a dashed border. Use black text on all of them so they read in light and dark themes.
 - **Say what arrows mean** when it is not obvious: who calls whom, or which way data flows.
 - **Label background.** Mark general background diagrams as such, so nobody mistakes them for a Zosimos design.
 - **Order side by side.** In a top-to-bottom flowchart, unconnected subgraphs render right to left in declaration order. Declare the right-hand one first.

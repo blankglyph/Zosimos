@@ -1,0 +1,123 @@
+#+build !freestanding
+package kernel
+
+import "core:testing"
+import "os:abi"
+
+fixture_claim :: proc(t: ^testing.T, inv: ^PCI_Inventory, claim: ^PCI_Claim, owner: ^Task) {
+	fixture_root()
+	fixture_add(ROOT+0x2000, {id=0x11111234, class_revision=0x03800000})
+	fixture_add(ROOT+0x4800, {id=abi.VIRTIO_INPUT, class_revision=0x09000000})
+	fixture_add(ROOT+0x5800, {id=abi.VIRTIO_INPUT, class_revision=0x09800000})
+	testing.expect(t, fixture_scan(t, inv) == .Ready)
+	testing.expect(t, pci_claim_boot(claim, inv, owner))
+}
+
+@(test)
+pci_claim_pins_one_owner_and_distinct_direct_drivers :: proc(t: ^testing.T) {
+	inv: PCI_Inventory
+	claim: PCI_Claim
+	owner, other: Task
+	keys, pointer := Task{state=.Building}, Task{state=.Building}
+	testing.expect(t, !pci_claim_boot(&claim, &inv, &owner) && claim.owner == nil)
+	fixture_claim(t, &inv, &claim, &owner)
+	testing.expect(t, !pci_claim_boot(&claim, &inv, &other) && claim.owner == &owner)
+	k := claim.slots[abi.KEYBOARD_SLOT].function.lifetime
+	p := claim.slots[abi.POINTER_SLOT].function.lifetime
+	key_member, rc := pci_direct_member(&claim, &owner, &keys, abi.KEYBOARD_SLOT, k)
+	testing.expect(t, rc == 0 && key_member.driver == nil)
+	key_member.driver = &keys
+	for caller in ([]^Task{nil, &other, &keys}) {
+		_, denial := pci_direct_member(&claim, caller, &pointer, abi.POINTER_SLOT, p)
+		testing.expect(t, denial == abi.DENIED)
+	}
+	_, combined := pci_direct_member(&claim, &owner, &keys, abi.POINTER_SLOT, p)
+	_, duplicate := pci_direct_member(&claim, &owner, &pointer, abi.KEYBOARD_SLOT, k)
+	testing.expect(t, combined == abi.DENIED && duplicate == abi.BUSY)
+	ptr_member, result := pci_direct_member(&claim, &owner, &pointer, abi.POINTER_SLOT, p)
+	testing.expect(t, result == 0 && ptr_member != key_member)
+	ptr_member.driver = &pointer
+	pci_drop_driver(&claim, &pointer)
+	testing.expect(t, ptr_member.driver == nil && ptr_member.quarantined)
+	testing.expect(t, key_member.driver == &keys && !key_member.quarantined && claim.owner == &owner)
+	_, retry := pci_direct_member(&claim, &owner, &pointer, abi.POINTER_SLOT, p)
+	testing.expect(t, retry == abi.BUSY)
+}
+
+@(test)
+pci_claim_excludes_unapproved_roles_and_later_occupants :: proc(t: ^testing.T) {
+	fixture_root()
+	tablet := PCI_Header{id=abi.VIRTIO_INPUT, class_revision=0x09800000}
+	for slot in ([]u32{3, 4, 5, 8, 9, 10, 11, 12}) { fixture_add(ROOT+slot*0x800, tablet) }
+	inv: PCI_Inventory
+	claim: PCI_Claim
+	owner: Task
+	child := Task{state=.Building}
+	testing.expect(t, fixture_scan(t, &inv) == .Ready)
+	testing.expect(t, !pci_claim_boot(&claim, &inv, nil) && pci_claim_boot(&claim, &inv, &owner))
+	for slot in ([]u64{3, 4, 5, 8, 9, 10, 12}) {
+		f := pci_find(&inv, ROOT+u32(slot)*0x800)
+		member, rc := pci_direct_member(&claim, &owner, &child, slot, f.lifetime)
+		testing.expect(t, member == nil && rc < 0)
+	}
+	f := pci_find(&inv, ROOT+0x5800)
+	for stale in ([]abi.PCI_Lifetime{0, f.lifetime-1}) {
+		_, rc := pci_direct_member(&claim, &owner, &child, abi.POINTER_SLOT, stale)
+		testing.expect(t, rc == abi.NOT_FOUND)
+	}
+	pci_retire(&inv, f)
+	next := pci_append(&inv, f.address, f.header, nil)
+	testing.expect(t, pci_find(&inv, f.address) == next && pci_current(&inv, next, next.lifetime, fixture_read))
+	for lifetime in ([]abi.PCI_Lifetime{f.lifetime, next.lifetime}) {
+		member, rc := pci_direct_member(&claim, &owner, &child, abi.POINTER_SLOT, lifetime)
+		testing.expect(t, member == nil && rc == abi.NOT_FOUND)
+	}
+}
+
+@(test)
+pci_claim_allows_pixel_replacement_only_with_fresh_authorization :: proc(t: ^testing.T) {
+	inv: PCI_Inventory
+	claim: PCI_Claim
+	owner, first, second: Task
+	fixture_claim(t, &inv, &claim, &owner)
+	id := claim.slots[abi.BOOT_DISPLAY_SLOT].function.lifetime
+	first.state = .Building
+	pixels, rc := pci_direct_member(&claim, &owner, &first, abi.BOOT_DISPLAY_SLOT, id)
+	testing.expect(t, rc == 0)
+	pixels.driver = &first
+	pci_drop_driver(&claim, &first)
+	_, invalid := pci_direct_member(&claim, &owner, &second, abi.BOOT_DISPLAY_SLOT, id)
+	testing.expect(t, invalid == abi.DENIED)
+	second.state = .Building
+	new_grant, result := pci_direct_member(&claim, &owner, &second, abi.BOOT_DISPLAY_SLOT, id)
+	testing.expect(t, result == 0 && new_grant == pixels)
+	new_grant.driver = &second
+	pci_drop_driver(&claim, &first)
+	testing.expect(t, pixels.driver == &second)
+}
+
+@(test)
+pci_claim_drops_late_vectors_without_disturbing_peers :: proc(t: ^testing.T) {
+	inv: PCI_Inventory
+	claim: PCI_Claim
+	owner, keys, pointer: Task
+	fixture_claim(t, &inv, &claim, &owner)
+	key := Device{member=&claim.slots[abi.KEYBOARD_SLOT], irq_reg=1}
+	ptr := Device{member=&claim.slots[abi.POINTER_SLOT]}
+	key.member.driver, ptr.member.driver = &keys, &pointer
+	before := fixture.reads
+	device_signal(&ptr)
+	testing.expect(t, !ptr.pending)
+	ptr.irq_reg = 2
+	device_signal(&ptr)
+	testing.expect(t, ptr.pending && !key.pending)
+	ptr.pending = false
+	pci_drop_driver(&claim, &pointer)
+	device_signal(&ptr)
+	device_signal(&key)
+	testing.expect(t, !ptr.pending && key.pending)
+	key.pending = false
+	pci_retire(&inv, key.member.function)
+	device_signal(&key)
+	testing.expect(t, !key.pending && fixture.reads == before)
+}

@@ -3,7 +3,6 @@ package kernel
 import "os:abi"
 
 boot_display: abi.Framebuffer
-display_owner: ^Task
 DISPLAY_PD :: (abi.DISPLAY_BASE-abi.USER_BASE)>>21
 DISPLAY_TABLES :: abi.DISPLAY_LIMIT>>21
 #assert(abi.DISPLAY_BASE%(2<<20) == 0 && DISPLAY_PD+DISPLAY_TABLES <= len(Table))
@@ -19,12 +18,9 @@ display_pages :: proc "contextless" (fb: abi.Framebuffer, bar: u32, size: u64) -
 	return int((bytes+abi.PAGE-1)/abi.PAGE)
 }
 
-attach_display :: proc "contextless" (child: ^Task, expected: abi.PCI_Lifetime) -> int {
-	if display_owner != nil || devices[GPU_INDEX].info != 0 { return abi.BUSY }
-	f := pci_root_function(abi.BOOT_DISPLAY_SLOT, expected)
-	if boot_display == {} || f == nil || f.header.id != 0x11111234 || f.header.class_revision>>16 != 0x0380 {
-		return abi.NOT_FOUND
-	}
+attach_display :: proc "contextless" (child: ^Task, f: ^PCI_Function) -> int {
+	if devices[GPU_INDEX].member != nil { return abi.BUSY }
+	if boot_display == {} { return abi.NOT_FOUND }
 	addr := f.address
 	bar := f.header.bars[0]
 	command := u16(pci_read(addr+4))
@@ -47,7 +43,6 @@ attach_display :: proc "contextless" (child: ^Task, expected: abi.PCI_Lifetime) 
 			table(pt)[j] = frame|BRANCH|NX|0x18 // Uncached, non-executable.
 		}
 	}
-	display_owner = child
 	log("Zosimos kernel: boot display attached\r\n")
 	return 0
 }

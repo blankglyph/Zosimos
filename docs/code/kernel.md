@@ -14,6 +14,12 @@ After setting up the CPU, the kernel [checks](../../kernel/main.odin#L54) the ma
 
 `discover_pci` runs once on the bootstrap CPU. Each `pci_step` reads one conventional configuration address and at most eight additional words. A fixed queue follows configured bridges. Only a complete walk makes records available to [attachment](../../kernel/device.odin). [`pci_boot_view`](../../kernel/pci.odin) publishes nonzero boot lifetimes for the fixed roles to init. `pci_current` rejects a wrong lifetime before configuration reads, then checks the root and ancestors before the endpoint. `pci_retire` invalidates the failed path and descendants in one pass over the parent-first inventory. A DMA grant retains its record and lifetime for exchange mappings, interrupt setup and teardown. See the [ownership boundary](../design/decisions.md#131--keep-pci-ownership-checks-in-the-kernel) and [fixture limits](../manual/10-devices-and-drivers.md#101-the-device-model).
 
+### [Diagnostic PCI claim](../../kernel/pci_claim.odin)
+
+`pci_claim_boot` records the single critical owner and the original functions that match supported fixture roles. The [boot view](../../shared/abi/pci.odin) describes observations separately. `pci_direct_member` checks the owner, building child, lifetime, exclusive assignment and quarantine before revalidating the hardware. [Attachment](../../kernel/device.odin) records the driver only once its mapping succeeds. The filesystem provider receives an exchange mapping without becoming a direct driver.
+
+The interrupt path checks the route and driver in memory. It ignores disabled routes, retired functions and detached drivers. Teardown disables the matching device before `pci_drop_driver` clears the driver and quarantines the DMA role. Aborting a building task uses the same teardown. The boot owner stays fixed. The [pixel grant](../../kernel/display.odin) can be issued again because it gives no DMA access.
+
 ### [Diagnostic display grant](../../kernel/display.odin)
 
 When init requests slot 4 for a building child, the kernel checks the Q35 device identity, PCI class, memory decoding and dedicated pixel BAR against the saved handoff. Only the attached child gets the display layout. See [display tests](../manual/16-testing.md#165-display-and-graphical-scenarios).

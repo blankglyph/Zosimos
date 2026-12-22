@@ -149,7 +149,7 @@ when #config(TRACE_PCI, false) {
 			inv := &pci_inventory
 			old := pci_find(inv, 0x80000000 | slot<<11)
 			if old == nil || old.parent != nil || old.header.kind&0x7f != 0 { return }
-			for dev in devices { if dev.function == old { return } }
+			for dev in devices { if dev.member != nil && dev.member.function == old { return } }
 			pci_retire(inv, old)
 			if pci_append(inv, old.address, old.header, nil) != nil { log("PCI lifetime changed\r\n") }
 		}
@@ -198,15 +198,6 @@ pci_boot_view :: proc "contextless" (inv: ^PCI_Inventory, start: ^abi.Startup) {
 		if f == nil || f.header.kind&0x7f != 0 { continue }
 		observation = {f.lifetime, f.header.id, f.header.class_revision}
 	}
-}
-
-// Both the authorized role and the original observation must still agree.
-// A stale name never redirects a request to another slot or its new occupant.
-pci_root_function :: proc "contextless" (slot: u64, expected: abi.PCI_Lifetime) -> ^PCI_Function {
-	if slot >= 32 { return nil }
-	f := pci_find(&pci_inventory, 0x80000000 | u32(slot)<<11)
-	if f == nil || f.header.kind&0x7f != 0 || !pci_current(&pci_inventory, f, expected, pci_read) { return nil }
-	return f
 }
 
 discover_pci :: proc "contextless" () {
