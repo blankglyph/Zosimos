@@ -102,7 +102,9 @@ App removed. Documents kept.
 
 Use the command name shown by `apps`. Tab completes installed names after `apps --remove `. If the listing hides a long or special name, use the displayed number with `apps --remove-id ID`. The number identifies that installation on this home volume. Reinstallation assigns a new number.
 
-The personal command disappears from `apps`, Tab completion and new launches, including after restart. The original package and all user documents stay in place, even a document named `greet`. **Keep `remove PATH` for deleting a document or empty directory.** It cannot uninstall an app.
+The personal command disappears from `apps`, Tab completion and new launches on this home volume, including after restart. The original package and all user documents stay in place, even a document named `greet`. **Keep `remove PATH` for deleting a document or empty directory.** It cannot uninstall an app.
+
+**A copy made before removal still has the app.** If the command reappears after moving or restoring a workspace, check which data image is attached before running it or removing it again. The QEMU kit can use a [clone in the original slot](../manual/14-storage.md#148-placement-and-host-tools) even when both disks are attached. Keep the other copy offline. Use `apps` to check the package digest on the intended volume.
 
 Running copies can finish. Use `ps` to check them. Uninstall frees any unused active and rollback builds immediately. After remaining copies exit, `apps --prune` can reclaim their builds. That command also removes unused standalone stages.
 

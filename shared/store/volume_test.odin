@@ -58,8 +58,8 @@ fixture :: proc(t: ^testing.T, v: ^Volume, m: ^Medium) -> (Session, Session) {
 	testing.expect_value(t, status, 0)
 	return a, b
 }
-save :: proc(v: ^Volume, s: ^Session, text: string, rev: u64) -> int {
-	h := fs.Header{action = .Begin, length = u64(len(text)), revision = rev, token = 991}
+save :: proc(v: ^Volume, s: ^Session, text: string, rev: u64, token: u64 = 991) -> int {
+	h := fs.Header{action = .Begin, length = u64(len(text)), revision = rev, token = token}
 	_, rc := request(v, s, &h, "")
 	if rc != 0 { return rc }
 	h.action = .Write
@@ -78,9 +78,9 @@ interrupted_publication :: proc(t: ^testing.T) {
 	m := new(Medium)
 	defer free(m)
 	a, b := fixture(t, &v, m)
-	testing.expect_value(t, save(&v, &a, "old", 1), 0)
+	testing.expect_value(t, save(&v, &a, "old", 1, 1001), 0)
 	testing.expect_value(t, save(&v, &b, "sibling", 1), 0)
-	initial := m.stable
+	initial, before := m.stable, v.root
 	replacement: [4609]u8
 	for &byte, i in replacement { byte = u8(i) }
 	d := v.device
@@ -90,20 +90,39 @@ interrupted_publication :: proc(t: ^testing.T) {
 			m.stable, m.cache = initial, initial
 			m.step, m.cut, m.tear, m.reorder = 0, cut, torn == 1, torn == 2
 			testing.expect_value(t, mount(&v, d), 0)
-			rc := save(&v, &a, string(replacement[:]), 2)
-			testing.expect(t, (rc == 0) == (cut == 27))
+			rc := save(&v, &a, string(replacement[:]), 2, 1002)
+			// Staging failures are definite. Once publication starts the
+			// provider must stop serving even if the new root reached disk.
+			testing.expect_value(t, rc, 0 if cut == 27 else (fs.IO if cut <= 2 else fs.UNCERTAIN))
+			testing.expect(t, v.offline == (rc == fs.UNCERTAIN) && v.pinned == {})
+			if rc == fs.UNCERTAIN {
+				_, status := request(&v, &b, &fs.Header{action=.Stat}, "")
+				testing.expect_value(t, status, fs.OFFLINE)
+			}
 			m.cache = m.stable
 			testing.expect_value(t, mount(&v, d), 0)
+			// Reconcile through a fresh grant using the original identity.
+			root := Session{kind=.Collection, id=1, write=true}
+			doc, opened := child(&v, &root, {action=.Reopen, volume=d.id, id=a.id, writable=1}, "")
+			testing.expect_value(t, opened, 0)
+			info := fs.Header{action=.Stat}
+			_, status := request(&v, &doc, &info, "")
+			testing.expect(t, status == 0 && info.volume == d.id && info.id == a.id)
 			f := &v.files[find(&v.files, 1, "A")]
 			sibling := &v.files[find(&v.files, 1, "B")]
+			testing.expect(t, f.id == info.id && f.token == info.token && f.revision == info.revision)
 			testing.expect(t, verify(&v, f) && verify(&v, sibling))
 			testing.expect_value(t, sibling.checksum, hash(transmute([]u8)string("sibling")))
 			if rc == 0 || cut >= 25 && m.reorder {
-				testing.expect(t, f.revision == 3 && f.token == 991 && f.checksum == hash(replacement[:]))
+				testing.expect(t, info.revision == 3 && info.token == 1002 && f.checksum == hash(replacement[:]))
+				testing.expect_value(t, v.root.generation, before.generation+1)
 				// Simulate loss of the successful reply and a stale retry.
-				testing.expect_value(t, save(&v, &a, "stale", 2), fs.CONFLICT)
+				step := m.step
+				testing.expect_value(t, save(&v, &doc, "stale", 2, 1003), fs.CONFLICT)
+				testing.expect_value(t, m.step, step)
 			} else {
-				testing.expect(t, f.revision == 2 && f.checksum == hash(transmute([]u8)string("old")))
+				testing.expect(t, info.revision == 2 && info.token == 1001 && f.checksum == hash(transmute([]u8)string("old")))
+				testing.expect(t, v.root == before)
 			}
 		}
 	}

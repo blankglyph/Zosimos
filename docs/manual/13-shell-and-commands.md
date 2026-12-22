@@ -153,9 +153,11 @@ Save results print `saved revision N (durable)` on a disk volume or `saved revis
 | `capacity exhausted` | No free slot, session, entry or contiguous space |
 | `revision conflict` | Someone saved first |
 | `damaged volume` | Checksums failed. The volume is read-only. |
-| `save uncertain, reopen before retry` | The reply was lost after durable publication began |
+| `save uncertain, reopen before retry` | The system could not confirm the outcome of the commit. The new revision may already be present. |
 | `busy` | A session is already in use |
 | `storage I/O error` | Device failure or another unexpected error |
+
+After an uncertain `write`, use `read NAME` and `info NAME` to check the contents and revision before deciding whether to write again. A second `write` can replace a newer edit. If the provider is unavailable, check `storage` and wait for access to return. Seeing the new text alone cannot confirm that the [final flush](14-storage.md#146-saving-durability-and-recovery) succeeded.
 
 ## 13.8 The editor
 

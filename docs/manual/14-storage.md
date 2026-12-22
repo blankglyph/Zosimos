@@ -184,7 +184,7 @@ The provider then checks document contents, the SHA-256 of each [private seal](.
 
 **Failure during publication.** If any write or flush in the publication sequence fails, the provider marks the volume offline and returns UNCERTAIN, then exits so that init restarts it with a fresh mount. Only a fresh mount may allocate again.
 
-The [host tests](../../shared/store/recovery_test.odin) exercise 26 interruption points and a clean run per model for two-page document writes, including reordered persistence and torn writes. A first save recovered absence or the complete new document. A replacement recovered the old or the new revision. The sibling stayed intact.
+The [publication tests](../../shared/store/volume_test.odin) exercise 26 interruption points and a clean run per model for two-page document writes, including reordered persistence and torn writes. A first save recovers absence or the complete new document. For a replacement, the tests reopen the original object after remount and check that its contents, revision and commit token agree. They also check that an uncertain provider refuses requests until remount and that a stale retry cannot write again. Separate [metadata recovery tests](../../shared/store/recovery_test.odin) cover damaged pages and conflicting commitments.
 
 ## 14.7 Lost replies and commit tokens
 
