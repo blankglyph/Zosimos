@@ -47,7 +47,7 @@ Terms as they are used in Zosimos. Where a word has a general meaning, the entry
 | **Launcher** | Init's LAUNCH service, reached through an `os.launcher` endpoint. |
 | **Method** | The 64-bit operation number stored in an endpoint and required in every call through it. |
 | **Milestone (M1–M8)** | The eight stages completed for v0.1.0. |
-| **Mount record** | The `mounts` member of a storage image: volume IDs per PCI slot and per collection. |
+| **Mount record** | The [private boot record](14-storage.md#148-placement-and-host-tools) with volume IDs, collection bindings and authorized data ranges. |
 | **NX, W^X** | No-execute pages, and the rule that no page is both writable and executable. |
 | **Offer** | An endpoint listed in a CALL for the server to accept. |
 | **OVMF** | UEFI firmware for virtual machines. |

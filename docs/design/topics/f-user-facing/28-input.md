@@ -79,6 +79,8 @@ The normal desktop is keyboard-only. Two separate diagnostics cover the pointer:
 - **A held press stays with its window** until it completes or is cancelled. Losing focus or the device cancels it.
 - **Uncertain presses are dropped.** If the window or control under the pointer is unclear during a screen change, nothing receives the press.
 
+**Aiming and simulation.** A [game developer](../e-programs/24-application-platform.md#game-developers) may need to know the aim at each simulation step. Suppose the player moves one unit before a step and three after it. Moving three before and one after gives the same total but a different aim at that step. The [diagnostic queue](../../../../user/compositor/event_queue.odin#L129) can combine adjacent compatible movements. It [preserves aim at a button press](../../../../user/compositor/event_queue_test.odin#L32), but a simulation step creates no button event. Which timestamped samples a client can request, and how it learns that detail was lost, remain open. [Raw input](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session) also requires separate authority and a verified source.
+
 ## Design decisions
 
 | Record | Choice |
@@ -95,7 +97,7 @@ The normal desktop is keyboard-only. Two separate diagnostics cover the pointer:
 ## Missing and open
 
 - **Pointer.** The normal desktop has no cursor or pointer delivery. The device path and the routing rules have not been joined.
-- **Devices.** No touch or USB HID.
+- **Devices.** No touch, USB HID or gamepad support. Player assignment, remapping, feedback and reconnection remain open.
 - **Text.** No other layouts, text composition or input methods.
 - **Shortcuts.** Not configurable.
 - **Driver recovery.** The keyboard driver is not supervised.

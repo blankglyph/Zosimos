@@ -22,7 +22,7 @@ The stack must also honor *flush*, the guarantee that written data has really re
 
 | Layer | Responsibility |
 |---|---|
-| [Block driver](../../../../user/block/) | Owns one controller. Moves 4 KiB blocks through one exchange page. Knows nothing about files. |
+| [Block driver](../../../../user/block/) | Owns a controller and its command queues. Checks relative requests against the granted range and copies data through one exchange page. |
 | [Filesystem provider](../../../../user/filesystem/main.odin) | Owns one volume: metadata, allocation, sessions, rights, durability and recovery. |
 | Init | Starts drivers and providers, binds collections to volumes and restarts providers. |
 
@@ -56,19 +56,30 @@ flowchart TD
     later -->|no| off["Report the collection offline.<br/>Never substitute another volume."]
 ```
 
+### Boot write protection
+
+A user should be able to move one drive to another supported PC, boot it and save a document without exposing boot files to an erroneous storage request. First [identify the selected installation](../../decisions.md#126--bind-storage-to-the-selected-installation). Then establish the writable range for a live controller and child. If either check is inconclusive, withhold writes.
+
+Under [ADR 146](../../decisions.md#146--protect-boot-storage-at-command-submission), the last component able to change a disk command is a small trusted user-space service. It controls hardware queues, register writes, command descriptors and maintenance access. Providers submit relative operations. They cannot change a checked address, select a different namespace or issue a raw administrative command. The kernel protects the resources and their lifetimes. The issuer checks storage-specific authority and builds the final command. This keeps filesystem policy out of the kernel and avoids adding a second process hop to every request.
+
+For example, a grant starting at block 3 and spanning 90 blocks maps relative block 89 to block 92. With eight 512-byte sectors per block the issuer accesses sectors 736 through 743. On a 4 KiB namespace it accesses sector 92. Relative block 90 fails before submission. A flush requires write authority and takes no address. It can flush a wider device cache and cannot settle an uncertain write by itself.
+
+**Limits.** The issuer itself can still make a mistake. Use independently verified protection below it when available. Require it when the profile must tolerate issuer faults, including after reset. The [current block service](../../../../user/block/range.odin) checks a trusted boot record for one fixed data device and child. It cannot establish boot origin, validate a partition map or safely revoke live hardware access. The boot image remains separate and read-only.
+
 ## Design decisions
 
 | Record | Choice |
 |---|---|
 | [ADR 020](../../decisions.md#020--use-independent-filesystem-services) | Block services and drivers handle device I/O separately from filesystem providers. |
-| [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Keep the boot medium read-only. Order placement by media type. Persist bindings by volume ID. Report a missing volume as offline. |
+| [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Keep the separate boot image read-only. Order placement by media type. Persist bindings by volume ID. Report a missing volume as offline. |
 | [ADR 126](../../decisions.md#126--bind-storage-to-the-selected-installation) | Establish which storage belongs to the selected installation before resolving bindings. The Q35 host still supplies the pairing. |
+| [ADR 146](../../decisions.md#146--protect-boot-storage-at-command-submission) | Enforce range and operation rights in the isolated service that constructs the final hardware command. |
 | [HW-09](../../hardware-profiles.md#accepted-choices) | Target 32 GiB available for a desktop. Support one HDD, SATA SSD or NVMe SSD and configurable mixed-drive placement. |
 | [Storage implications](../../hardware-profiles.md#implications-for-implementation) | Use GPT on PCs, 64-bit block addresses and 4 KiB filesystem blocks. Support 512e and native 4 KiB sectors. Require reliable flush. Plan for multiple outstanding requests in production. |
 
 ## Missing and open
 
-- **Partitions.** No GPT.
+- **Partitions.** No GPT parsing, boot-source proof or combined boot and data drive.
 - **Throughput.** No multiple outstanding requests, I/O scheduling or block cache.
 - **Not decided.** Encryption at rest.
 - **Recovery.** Drivers are not restarted. After driver loss, DMA mappings stay quarantined until reboot.
@@ -80,4 +91,5 @@ flowchart TD
 ## Where to look
 
 - **Source.** [`user/block/`](../../../../user/block/), [`tools/storage.py`](../../../../tools/storage.py), [`tools/volume.py`](../../../../tools/volume.py).
+- **Tests.** [Range and sector checks](../../../../user/block/range_test.odin) and [disposable guest disks](../../../../tools/test_storage.py).
 - **Manual.** [Block drivers](../../../manual/10-devices-and-drivers.md#1010-block-drivers), [Placement and host tools](../../../manual/14-storage.md#148-placement-and-host-tools), [Storage guide](../../../guides/storage.md).

@@ -119,10 +119,16 @@ def upgrade(folder, state, target):
         publish(target/"mounts.json", state)
 
 
+def encode_mounts(ids, bindings, regions):
+    # Private storage.Mounts v2, one range per data slot in 4 KiB blocks.
+    return struct.pack("<21Q", 2, *ids, *bindings, *(value for region in regions for value in region))
+
+
 def prepare(folder, state, image, programs=APPS, *, binaries=BUILD):
     """Rebuild the immutable boot image. Never initialize an unknown volume."""
     check("migration" not in state, "resume the offline migration first")
     ids, flags = [0, 0, 0], []
+    regions = [(0, 0, 0, 0)] * 3
     disks = state["disks"]
     check(1 <= len(disks) <= 3 and len(set(d["id"] for d in disks)) == len(disks),
           "invalid inventory")
@@ -134,6 +140,7 @@ def prepare(folder, state, image, programs=APPS, *, binaries=BUILD):
         volume = Volume(path)
         check(volume.identity == disk["id"], "volume identity mismatch")
         ids[i] = volume.identity
+        regions[i] = (volume.blocks, 0, volume.blocks, 3)  # Read and write the provisioned data image.
         device = f"data{i}"
         slot = f"addr={5+i:02x}.0"
         kind = disk["kind"]
@@ -150,7 +157,7 @@ def prepare(folder, state, image, programs=APPS, *, binaries=BUILD):
             raise ValueError("unknown transport")
     bindings = [state["bindings"][key] for key in NAMES]
     check(set(bindings) <= {d["id"] for d in disks}, "unknown binding")
-    make_image(image, programs, mounts=struct.pack("<8Q", *ids, *bindings), binaries=binaries)
+    make_image(image, programs, mounts=encode_mounts(ids, bindings, regions), binaries=binaries)
     return flags
 
 

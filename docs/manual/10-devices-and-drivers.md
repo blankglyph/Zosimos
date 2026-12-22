@@ -149,15 +149,21 @@ One [`block`](../../user/block/main.odin) process per data volume owns one contr
 | AHCI (SATA) | Port 0, command slot 0, one PRDT entry. IDENTIFY must report 48-bit LBA and FLUSH CACHE EXT. Logical sectors of 512 bytes (eight per block) or 4,096 bytes. Uses READ/WRITE DMA EXT and FLUSH CACHE EXT. The nominal rotation rate selects the media class. | 2 unknown, 3 HDD, 4 SSD |
 | NVMe | One admin and one I/O queue pair of eight entries. Identify namespace 1 and require a 512-byte or 4 KiB LBA format without metadata. Uses Read, Write and Flush. | 5 |
 
-Every volume uses 4 KiB filesystem blocks. A capacity above 16,384 blocks or at most 44 blocks is rejected, matching the [v1 volume format](14-storage.md#145-the-v1-disk-format).
+### Block command authority
+
+[Init](../../user/init/storage.odin) gives the issuer a private versioned startup grant for one current PCI lifetime, an expected medium capacity, a start block, a block count and access rights. Before activation the driver checks the lifetime against the kernel's read-only device page. The driver verifies the exact medium capacity after identification. The authorized range must fit the medium and contain 45 to 16,384 blocks of 4 KiB, matching the [v1 volume format](14-storage.md#145-the-v1-disk-format). A provider restart cannot change the range.
+
+The [issuer](../../user/block/range.odin) checks the operation, rights, relative index and request ID before releasing the caller. It translates each accepted request once into the final sector address and count. Virtio uses 512-byte sectors. SATA and NVMe use one or eight logical sectors per block. A changed capacity after Virtio reset stops the driver. The provider never owns the queues or command descriptors.
+
+Normal images continue to grant the whole of each separately provisioned data device. The boot medium stays read-only. This mechanism depends on the [trusted issuer](../design/decisions.md#146--protect-boot-storage-at-command-submission) and trusted boot configuration. It cannot yet identify the actual boot source or protect a combined system disk.
 
 **Block protocol** (method `BLOCK` = `0x424c4b`, value replies, 24-byte request of three 64-bit words `op`, `index`, `id`):
 
 | `op` | Meaning |
 |---|---|
-| 0, 1, 2 | Submit a read, write or flush of block `index`. `id` must be greater than every earlier request ID. For a write, the data is taken from the exchange page at submission. The driver replies 0 **before** touching the device, then performs the transfer. |
-| 3 | Reconnect after a provider restart. Replies with the capacity in blocks and rewrites the request to `{3, transport, last id}`. Any uncollected completion is discarded. |
-| 4 | Collect the completion for `id`. Replies 0 or the storage I/O error. For a read, the data is now in the exchange page. |
+| 0, 1, 2 | Submit a read or write relative to the granted range, or flush with index zero. Writes and flushes require write authority. `id` must be greater than every earlier request ID. For a write, the data is taken from the exchange page at submission. The driver replies 0 **before** touching the device, then performs the transfer. |
+| 3 | Reconnect with index zero after a provider restart. Replies with the granted block count and rewrites the request to `{rights, transport, last id}`. The provider reports a read-only volume for rights 1 and permits normal service for rights 3 if the data is healthy. Any uncollected completion is discarded. |
+| 4 | Collect the completion for `id` with index zero. Replies 0 or the storage I/O error. For a read, the data is now in the exchange page. |
 
 An error the driver cannot recover from (any AHCI or NVMe failure, or a virtio failure after two resets) makes it exit, which takes the volume out of service until reboot.
 

@@ -86,7 +86,7 @@ test: test-store-v2 test-block image build/fault.elf build/probe.elf build/alter
 	$(ODIN) test shared/shape -collection:os=shared -out:build/shape-tests
 	$(ODIN) test shared/terminal -collection:os=shared -out:build/terminal-tests
 	$(ODIN) test user/exercise -collection:os=shared -out:build/exercise-tests
-	python3 tools/test.py
+	python3 tools/test.py $(SERIAL_TEST_FLAGS)
 
 build build/mvp build/mvp-paired build/mvp-timing build/mvp-scheduled:
 	mkdir -p $@
@@ -198,15 +198,16 @@ storage-init:
 storage-run: image build/block.elf
 	python3 tools/storage.py --folder "$(STORAGE_FOLDER)" run
 
-test-storage: test-block image build/block.elf build/fsprobe.elf build/test-filesystem.elf build/test-block.elf
+test-storage: build/stale-grant-init.elf build/range-filesystem.elf test-block image build/block.elf build/fsprobe.elf build/test-filesystem.elf build/test-block.elf
 	python3 tools/test_storage.py
 
 .PHONY: test-uefi
 test-uefi: image
 	python3 tools/test_uefi.py
 
+# With the PIT and HPET off, only the local timer keeps time. Check its setup first.
 test-q35:
-	$(MAKE) test QEMU_FLAGS="$(subst -machine pc,-machine q35$(comma)pit=off$(comma)hpet=off,$(QEMU_FLAGS))"
+	$(MAKE) test SERIAL_TEST_FLAGS=--local-timer QEMU_FLAGS="$(subst -machine pc,-machine q35$(comma)pit=off$(comma)hpet=off,$(QEMU_FLAGS))"
 
 build/test-display.elf: $(wildcard user/display/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
 	$(ODIN) build user/display $(ELF) -define:DISPLAY_FAULT_TEST=true -out:build/test-display.o
@@ -467,6 +468,14 @@ comma := ,
 
 build/operation-filesystem.elf: $(wildcard user/filesystem/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
 	$(ODIN) build user/filesystem $(ELF) -define:OPERATION_TEST=true -out:build/operation-filesystem.o
+	$(LINK_USER)
+
+build/stale-grant-init.elf: $(wildcard user/init/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+	$(ODIN) build user/init $(ELF) -define:STALE_BLOCK_TEST=true -out:build/stale-grant-init.o
+	$(LINK_USER)
+
+build/range-filesystem.elf: $(wildcard user/filesystem/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+	$(ODIN) build user/filesystem $(ELF) -define:BLOCK_RANGE_TEST=true -out:build/range-filesystem.o
 	$(LINK_USER)
 
 build/test-filesystem.elf: $(wildcard user/filesystem/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build

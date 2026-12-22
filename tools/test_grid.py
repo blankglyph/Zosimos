@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 from bundle import make_image
-from storage import GRID_APPS, GRID_DEVICES as DEVICES, exclusive, prepare, prepare_display
+from storage import GRID_APPS, GRID_DEVICES as DEVICES, encode_mounts, exclusive, prepare, prepare_display
 from volume import DATA, NAMES, Volume, append, create
 from test_display import BUILD, boot, capture, configure_q35, monitor, terminal_grid
 
@@ -3015,6 +3015,25 @@ def check_verified_reads():
         assert after.generation == v.generation and after.read("home/draft.note") == b"total 100"
 
 
+def check_power_readonly():
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp, exclusive(Path(tmp)):
+        folder = Path(tmp)
+        image, disk = folder/"grid.img", folder/"volume-0.img"
+        devices = prepare_display(folder, image)
+        v = Volume(disk)
+        packet = encode_mounts([v.identity, 0, 0], [v.identity]*5,
+                               [(v.blocks, 0, v.blocks, 1), (0,)*4, (0,)*4])
+        make_image(image, GRID_APPS, mounts=packet)
+        original = disk.read_bytes()
+        name = "grid-power-readonly"
+        with monitor() as (flags, execute), boot(name, image, devices+flags) as vm:
+            g = Grid(execute, name)
+            g.submit("refused", "write note denied", "access denied", "Check access or choose another path.")
+            g.type("shutdown\n")
+            assert vm.process.wait(timeout=12) == 0
+        assert disk.read_bytes() == original
+
+
 if __name__ == "__main__":
     configure_q35(serial="none")
     check("grid", BUILD / "zosimos.img")
@@ -3061,6 +3080,7 @@ if __name__ == "__main__":
     check_lost_save_reply(scoped=True)
     check_guest_power()
     check_power_flush_failure()
+    check_power_readonly()
     check_power_timeout()
     check_interrupted_save(after_root=False)
     check_interrupted_save(after_root=True)

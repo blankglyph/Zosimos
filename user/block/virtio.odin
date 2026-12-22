@@ -54,15 +54,16 @@ virtio_start :: proc "contextless" (recovering := false) -> u64 {
 	} else { put(dma+4096, u16(1)) }
 	put(c+28, u16(1))
 	put(c+20, u8(15))
-	return (u64(get(device+4, u32))<<32|u64(get(device, u32)))/8
+	return u64(get(device+4, u32))<<32|u64(get(device, u32))
 }
 
 Descriptor :: struct { addr: u64, size: u32, flags, next: u16 }
-virtio :: proc "contextless" (op: store.Operation, index: u64) -> bool {
+virtio :: proc "contextless" (command: Command) -> bool {
+	op := command.op
 	descs := cast(^[8]Descriptor)dma
 	header := dma+3*4096
 	put(header, u32(4) if op == .Flush else u32(op))
-	put(header+8, index*8)
+	put(header+8, command.lba)
 	put(header+16, u8(255))
 	descs[0] = {info.dma[3], 16, 1, 2 if op == .Flush else 1}
 	descs[1] = {info.dma[7], 4096, 3 if op == .Read else 1, 2}

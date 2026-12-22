@@ -110,7 +110,7 @@ A storage command with the wrong number of arguments prints the same usage as `h
 | `stop ID` | Stop that exact command from a desktop shell | Nothing |
 | `ls @` | Lists collection names and local aliases side by side. A workspace lists only its own names. | — |
 | `collections` | Lists aliases and starting points. Unavailable ones show `offline`. | — |
-| `storage` | Same, plus `persistent` or `volatile`, transport, volume ID, free and total 4 KiB blocks, and `recovery read-only` for a damaged volume | — |
+| `storage` | Same, plus `persistent` or `volatile`, transport, volume ID, free and total 4 KiB blocks, and `read-only` for a read-only grant or a damaged volume | — |
 | `bind @NAME PATH` | Opens `PATH` and keeps it as alias `@NAME` | — |
 | `pwd` | Reads the current names up to the selected binding and prints the path | — |
 | `cd PATH` | Opens `PATH` and makes it current | — |

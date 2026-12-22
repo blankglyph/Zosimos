@@ -27,7 +27,8 @@ quiesce :: proc "contextless" (m: ^abi.Message) -> (int, int) {
 	if root <= 0 { return root, 0 }
 	offer := rt.duplicate(root)
 	if offer <= 0 { rt.close(root); return offer, 0 }
-	if volume.device.durable && !store.transfer(&volume, .Flush, 0, nil) {
+	// A writable grant still needs a flush after a volume enters recovery.
+	if volume.device.durable && !disk_read_only && !store.transfer(&volume, .Flush, 0, nil) {
 		rt.close(offer)
 		rt.close(root)
 		return fs.IO, 0

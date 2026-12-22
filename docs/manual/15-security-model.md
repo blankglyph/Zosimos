@@ -55,6 +55,8 @@ Everything else, including the shell, `files`, `echo` and any new application, i
 
 **Devices.** Only init holds the [trusted boot claim](10-devices-and-drivers.md#101-the-device-model). It may request distinct direct grants for the approved fixture roles. The kernel relies on init to launch the correct builds. ATTACH accepts only known QEMU devices at fixed PCI slots, checks IDs, class and BAR layout, refuses overlaps, maps only the register BAR (excluding the NVMe MSI-X table and display control registers), and owns interrupt configuration. [Staged activation](10-devices-and-drivers.md#102-device-grants) checks the prepared mode before enabling bus mastering. Drivers already have writable MMIO at that stage and remain trusted. On exit the kernel disables bus mastering and decoding if the function still matches. It quarantines the DMA grant in either case.
 
+**Disk writes.** [The trusted block issuer](10-devices-and-drivers.md#block-command-authority) constructs hardware commands privately and checks the authorized data range. A faulty provider cannot use its exchange page to change a sector address. The issuer, controller and boot configuration remain trusted. Protecting RAM through DMA isolation alone cannot restrict which sectors a controller writes. The diagnostic keeps the boot image separate and read-only.
+
 **Resources.** All kernel tables are fixed size (32 tasks × 32 slots, 32 readiness methods per task, 8 offers per call). Address spaces are built eagerly and fail cleanly when memory runs out.
 
 ## 15.4 How authority flows

@@ -1,4 +1,5 @@
 """Boot actual images, interact over COM1, and keep serial logs for diagnosis."""
+import argparse
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -67,12 +68,19 @@ def boot(name, image, devices=(), *, env=None, log_stderr=False):
     print(f"PASS {name}", flush=True)
 
 
-def main():
+def main(*, local_timer=False):
     if not os.environ.get("OVMF") or not Path(os.environ["OVMF"]).is_file():
         raise SystemExit("Set OVMF to a combined x64 firmware file")
     variant = BUILD / "test.img"
     with boot("normal", BUILD / "zosimos.img") as serial:
         serial.expect("Zosimos kernel: firmware exited")
+        if local_timer:
+            # Without this setup the prompt can still answer while the clock is
+            # stopped. The message confirms setup, not that time keeps advancing.
+            startup = serial.expect("Zosimos kernel: starting init\r\n")
+            if b"Zosimos kernel: Q35 local timer\r\n" not in startup:
+                raise AssertionError("local timer setup was not confirmed before init started, so timeouts and "
+                                     f"preemption may not work, see {serial.log.name}: {startup!r}")
         serial.prompt()
         serial.command("help", "help [command]   show usage\r\necho [words]     print words\r\n"
                        "ls @  collections  storage  bind  workspace\r\npwd  cd  ls  mkdir  info  read  write\r\n"
@@ -238,4 +246,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--local-timer", action="store_true",
+                        help="require the kernel to confirm its Q35 local timer on the first boot")
+    main(**vars(parser.parse_args()))

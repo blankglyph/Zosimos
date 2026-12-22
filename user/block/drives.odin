@@ -1,10 +1,8 @@
 package block
 
-import "os:store"
-
 // AHCI port 0, slot 0. 4 KiB requests use a single PRDT entry.
 sector_count: u32
-ata :: proc "contextless" (command: u8, index: u64, count: u32) -> bool {
+ata :: proc "contextless" (command: u8, lba: u64, count: u32) -> bool {
 	p := io+0x100
 	if !wait_reg(p+0x20, 0x88, 0) { return false }
 	put(p+0x10, u32(0xffffffff))
@@ -13,7 +11,6 @@ ata :: proc "contextless" (command: u8, index: u64, count: u32) -> bool {
 	put(dma+8, info.dma[2])
 	ct := dma+8192
 	put(ct, u32(0x8027)|(u32(command)<<16))
-	lba := index*u64(count)
 	put(ct+4, u32(lba&0xffffff)|0x40000000)
 	put(ct+8, u32(lba>>24))
 	put(ct+12, count)
@@ -52,11 +49,11 @@ sata_start :: proc "contextless" () -> u64 {
 		if words[117] != 2048 || words[118] != 0 { return 0 }
 		sector_count = 1
 	}
-	return get(uintptr(data)+200, u64)/u64(sector_count)
+	return get(uintptr(data)+200, u64)
 }
-sata :: proc "contextless" (op: store.Operation, index: u64) -> bool {
-	if op == .Flush { return ata(0xea, 0, 0) }
-	return ata(0x35 if op == .Write else 0x25, index, sector_count)
+sata :: proc "contextless" (command: Command) -> bool {
+	if command.op == .Flush { return ata(0xea, 0, 0) }
+	return ata(0x35 if command.op == .Write else 0x25, command.lba, command.count)
 }
 
 // NVMe queue pairs 0 (admin) and 1 (I/O), single outstanding command.
@@ -98,6 +95,20 @@ submit_nvme :: proc "contextless" (q: int, opcode, ns: u32, ptr: u64, a, b, c: u
 	}
 	return false
 }
+// Identify Namespace selects a zero-based format. The upper two
+// index bits are above the metadata placement bit in FLBAS.
+nvme_sectors_per_block :: proc "contextless" (ns: ^[4096]u8) -> u32 {
+	format := int(ns[26]&15 | (ns[26]&0x60)>>1)
+	if ns[26]&0x80 != 0 || ns[25] > 63 || format > int(ns[25]) || ns[29]&7 != 0 { return 0 }
+	at := 128+4*format
+	if ns[at] != 0 || ns[at+1] != 0 { return 0 }
+	switch ns[at+2] {
+	case 9: return 8
+	case 12: return 1
+	}
+	return 0
+}
+
 nvme_start :: proc "contextless" () -> u64 {
 	stride = uintptr(4)<<(get(io+4, u32)&15)
 	if 4096+stride*4 > uintptr(info.bytes) || get(io, u16) < 7 { return 0 }
@@ -110,29 +121,20 @@ nvme_start :: proc "contextless" () -> u64 {
 	queues[0].phase, queues[1].phase = 1, 1
 	if !submit_nvme(0, 6, 1, info.dma[7], 0, 0, 0) { return 0 }
 	size := get(uintptr(data), u64)
-	fmt := 128+4*int(data[26]&15)
-	if data[fmt] != 0 || data[fmt+1] != 0 { return 0 }
-	switch data[fmt+2] {
-	case 9: sector_count = 8
-	case 12: sector_count = 1
-	case: return 0
-	}
+	sector_count = nvme_sectors_per_block(data)
+	if sector_count == 0 { return 0 }
 	if !submit_nvme(0, 5, 0, info.dma[3], 0x70001, 3 if irq > 0 else 1, 0) ||
 	   !submit_nvme(0, 1, 0, info.dma[2], 0x70001, 0x10001, 0) { return 0 }
-	return size/u64(sector_count)
+	return size
 }
 // One 4 KiB block spans one or eight logical sectors. CDW10 and CDW11
 // hold the starting LBA, and CDW12 holds the zero-based sector count.
-nvme_range :: proc "contextless" (index: u64, sectors: u32) -> ([3]u32, bool) {
-	if sectors != 1 && sectors != 8 { return {}, false }
-	if index > max(u64)/u64(sectors) { return {}, false }
-	lba := index*u64(sectors)
-	return {u32(lba), u32(lba>>32), sectors-1}, true
+nvme_words :: proc "contextless" (lba: u64, count: u32) -> [3]u32 {
+	return {u32(lba), u32(lba>>32), count-1}
 }
 
-nvme :: proc "contextless" (op: store.Operation, index: u64) -> bool {
-	if op == .Flush { return submit_nvme(1, 0, 1, 0, 0, 0, 0) }
-	words, ok := nvme_range(index, sector_count)
-	if !ok { return false }
-	return submit_nvme(1, 1 if op == .Write else 2, 1, info.dma[7], words[0], words[1], words[2])
+nvme :: proc "contextless" (command: Command) -> bool {
+	if command.op == .Flush { return submit_nvme(1, 0, 1, 0, 0, 0, 0) }
+	words := nvme_words(command.lba, command.count)
+	return submit_nvme(1, 1 if command.op == .Write else 2, 1, info.dma[7], words[0], words[1], words[2])
 }

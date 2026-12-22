@@ -138,7 +138,7 @@ flowchart TB
 | 40 | [Processor features and topology](b-hardware/40-processor-features-and-topology.md) | Partial | Required features accepted. Only NX is checked and one CPU runs. |
 | 41 | [Hardware errors and device health](b-hardware/41-hardware-errors-and-device-health.md) | Not started | No policy. Hardware errors are treated as software faults. |
 | | **[C · Data](c-data/README.md)** | | |
-| 13 | [Storage stack](c-data/13-storage-stack.md) | Partial | virtio-blk, AHCI and NVMe with placement policy. One request at a time, no partitions. |
+| 13 | [Storage stack](c-data/13-storage-stack.md) | Partial | Bounded Virtio, AHCI and NVMe requests with placement policy. Separate boot and data images, no GPT. |
 | 14 | [File systems](c-data/14-file-systems.md) | Partial | Crash-safe v1 in user-space providers. v2 is design and host codec only. |
 | 15 | [Networking](c-data/15-networking.md) | Not started | Nothing yet. |
 | | **[D · Security and isolation](d-security/README.md)** | | |
@@ -157,7 +157,7 @@ flowchart TB
 | 26 | [Console, terminal and shell](f-user-facing/26-console-terminal-and-shell.md) | Implemented | Two supervised graphical terminals. No scrollback or resizing. |
 | 27 | [Graphics stack](f-user-facing/27-graphics-stack.md) | Partial | Software compositor with two fixed windows. Window management in diagnostics only. No GPU acceleration. |
 | 28 | [Input](f-user-facing/28-input.md) | Partial | Virtual keyboard through a dedicated input service. Pointer in diagnostics only. US layout only. |
-| 29 | [Audio](f-user-facing/29-audio.md) | Tentative | Shared graph, scoped capture, isolated effects and one stream interface across buffer transports. Nothing runs yet. |
+| 29 | [Audio](f-user-facing/29-audio.md) | Tentative | Shared graph, scoped capture, isolated effects and synchronization across independent devices. Nothing runs yet. |
 | 30 | [Accessibility and internationalization](f-user-facing/30-accessibility-and-internationalization.md) | Not started · Partial | No accessibility. Unicode text designed, ASCII in use. |
 | 31 | [Sessions and multi-user](f-user-facing/31-sessions-and-multi-user.md) | Not started | One user, one graphical session. |
 | | **[G · Lifecycle and operations](g-lifecycle/README.md)** | | |

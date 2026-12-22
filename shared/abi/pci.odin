@@ -43,4 +43,8 @@ PCI_Offer :: struct {
 	version, dma_pages, vectors: u64,
 }
 PCI_OFFER_OFFSET :: PAGE-size_of(PCI_Offer)
-#assert(size_of(GPU_Info) <= PCI_OFFER_OFFSET && PCI_OFFER_OFFSET%align_of(PCI_Offer) == 0)
+// The issuer compares its private startup grant to this kernel-supplied
+// lifetime. Only the existing function identity crosses this boundary.
+PCI_LIFETIME_OFFSET :: PCI_OFFER_OFFSET-size_of(PCI_Lifetime)
+#assert(size_of(GPU_Info) <= PCI_LIFETIME_OFFSET && PCI_OFFER_OFFSET%align_of(PCI_Offer) == 0)
+#assert(PCI_LIFETIME_OFFSET%align_of(PCI_Lifetime) == 0)

@@ -29,20 +29,25 @@ wait_reg :: proc "contextless" (addr: uintptr, mask, want: u32) -> bool {
 	}
 	return false
 }
-Transfer :: #type proc "contextless" (op: store.Operation, index: u64) -> bool
+Transfer :: #type proc "contextless" (command: Command) -> bool
 @(export=ODIN_OS == .Freestanding)
 user_main :: proc "c" () -> ! {
-	if !drivers.accepts(info, drivers.block[:]) { rt.exit(1) }
+	start := rt.startup()
+	if start.data_len != size_of(fs.Block_Grant) { rt.exit(1) }
+	grant := (cast(^fs.Block_Grant)&start.data[0])^
+	lifetime := (cast(^abi.PCI_Lifetime)uintptr(abi.DEVICE_INFO+abi.PCI_LIFETIME_OFFSET))^
+	if !valid_grant(grant, lifetime) || !drivers.accepts(info, drivers.block[:]) { rt.exit(1) }
 	irq = drivers.activate(info)
 	if irq < 0 { rt.exit(1) }
 	xfer: Transfer
-	capacity: u64
+	sectors: u64
 	switch info.config[0] {
-	case 0x10421af4: capacity = virtio_start(); xfer = virtio
-	case 0x29228086: capacity = sata_start(); xfer = sata
-	case 0x00101b36: capacity = nvme_start(); xfer = nvme
+	case 0x10421af4: sectors = virtio_start(); sector_count = 8; xfer = virtio
+	case 0x29228086: sectors = sata_start(); xfer = sata
+	case 0x00101b36: sectors = nvme_start(); xfer = nvme
 	}
-	if capacity <= store.DATA || capacity > store.MAX_BLOCKS { rt.exit(1) }
+	window, bound := bind_window(grant.region, sectors, sector_count, info.config[0] == 0x29228086)
+	if !bound { rt.exit(1) }
 	transport: u64 = 1
 	if info.config[0] == 0x00101b36 { transport = 5 }
 	if info.config[0] == 0x29228086 {
@@ -62,12 +67,16 @@ user_main :: proc "c" () -> ! {
 			continue
 		}
 		r := (cast(^fs.Block_Request)&m.bytes[0])^
+		if (r.op == 3 || r.op == 4) && r.index != 0 {
+			rt.reply(abi.INVALID)
+			continue
+		}
 		if r.op == 3 {
 			// Exclusive peer reconnect after a provider restart.
 			rt.set_ready(fs.BLOCK, false)
 			done = false
-			(cast(^fs.Block_Request)&m.bytes[0])^ = {3, transport, last}
-			rt.reply(int(capacity))
+			(cast(^fs.Block_Info)&m.bytes[0])^ = {window.region.rights, transport, last}
+			rt.reply(int(window.region.blocks))
 			continue
 		}
 		if r.op == 4 {
@@ -84,17 +93,18 @@ user_main :: proc "c" () -> ! {
 			rt.reply(abi.BUSY)
 			continue
 		}
-		if r.op > 2 || r.index >= capacity || r.id <= last {
+		command, allowed := plan_command(window, r, last)
+		if !allowed {
 			rt.reply(abi.INVALID)
 			continue
 		}
 		last = r.id
-		op := store.Operation(r.op)
+		op := command.op
 		if op == .Write { data^=transfer_page^ }
 		// Release the caller before touching the queue. One exchange
 		// buffer bounds this driver to one uncollected command.
 		rt.reply(0)
-		success := xfer(op, r.index)
+		success := xfer(command)
 		when #config(POWER_TEST, false) {
 			// A clean image can bypass host flush fault injection. Fail
 			// the first actual device flush completion deterministically.
@@ -107,9 +117,9 @@ user_main :: proc "c" () -> ! {
 		if !success {
 			if transport != 1 || resets >= 2 { rt.exit(2) }
 			resets += 1
-			if virtio_start(recovering=true) != capacity { rt.exit(2) }
+			if virtio_start(recovering=true) != sectors { rt.exit(2) }
 			// A failed write may have landed. Only reads can be retried here.
-			if op == .Read { success = xfer(op, r.index) }
+			if op == .Read { success = xfer(command) }
 		}
 		completion = 0 if success else fs.IO
 		if success && op == .Read { transfer_page^ = data^ }

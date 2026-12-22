@@ -9,7 +9,7 @@ import time
 
 from test import boot, BUILD, make_image
 from volume import BANK, ENTRY, PAGE, SECOND, Volume, append, check, create, digest
-from storage import provision, prepare, migrate, disk_path, import_tree, export_tree, place, upgrade
+from storage import APPS, encode_mounts, provision, prepare, migrate, disk_path, import_tree, export_tree, place, upgrade
 
 
 def expect_error(function):
@@ -372,6 +372,71 @@ def exercise(folder, profiles, name, large=False):
             s.command("ls @projects","provider unavailable\r\nCheck available volumes with storage.\r\n")
 
 
+def bounded_disk(base, name, profile, *, native_4k=False):
+    """Exercise a data range on a disposable disk. The boot image stays separate."""
+    folder = base/name
+    folder.mkdir()
+    state = provision(folder, [profile])
+    image, path = folder/"boot.img", folder/"volume-0.img"
+    flags = prepare(folder, state, image)
+    if native_4k:
+        flags[-1] += ",logical_block_size=4096,physical_block_size=4096"
+    volume = Volume(path)
+    prefix, suffix = bytes([0x53])*3*PAGE, bytes([0x97])*5*PAGE
+    path.write_bytes(prefix + path.read_bytes() + suffix)
+    ids, bindings = [volume.identity, 0, 0], [volume.identity]*5
+    medium = volume.blocks + 8
+    region = (medium, 3, volume.blocks, 3)
+    packet = encode_mounts(ids, bindings, [region, (0,)*4, (0,)*4])
+    programs = dict(APPS, filesystem="range-filesystem")
+    if profile == "virtio":
+        programs["block"] = "test-block"  # Recover a lost read on the nonzero range.
+    make_image(image, programs, mounts=packet)
+    original = sha256(image.read_bytes()).digest()
+    with boot(name, image, flags) as serial:
+        serial.prompt()
+        serial.command("write @documents/note bounded", "saved revision 1 (durable)\r\n")
+        serial.command("read @documents/note", "bounded\r\n")
+    check(sha256(image.read_bytes()).digest() == original, "boot image changed")
+    raw = path.read_bytes()
+    check(len(raw) == medium*PAGE and raw.startswith(prefix) and raw.endswith(suffix),
+          "write escaped the approved range")
+    body = raw[len(prefix):-len(suffix)]
+    check(body[-PAGE:] == b"\xab" + bytes(PAGE-2) + b"\xcd", "wrong final block")
+    copy = folder/"inside.img"
+    copy.write_bytes(body)
+    saved = Volume(copy)
+    saved.verify()
+    check(saved.read("documents/note") == b"bounded", "bounded save missing")
+
+    if profile == "virtio":
+        for fault, grant in (("capacity", (medium+1, 3, volume.blocks, 3)),
+                             ("overrun", (medium, 9, volume.blocks, 3)),
+                             ("stale", region)):
+            packet = encode_mounts(ids, bindings, [grant, (0,)*4, (0,)*4])
+            build = dict(APPS, init="stale-grant-init") if fault == "stale" else APPS
+            make_image(image, build, mounts=packet)
+            with boot("range-"+fault, image, flags) as serial:
+                serial.prompt()
+                serial.command("ls @documents", "provider unavailable\r\nCheck available volumes with storage.\r\n")
+                serial.command("write @temporary/ok live", "saved revision 1 (volatile)\r\n")
+            check(raw == path.read_bytes(), "invalid grant changed the device")
+
+        readonly = (medium, 3, volume.blocks, 1)
+        packet = encode_mounts(ids, bindings, [readonly, (0,)*4, (0,)*4])
+        make_image(image, dict(APPS, filesystem="range-filesystem"), mounts=packet)
+        with boot("range-readonly", image, flags) as serial:
+            serial.prompt()
+            serial.process.stdin.write(b"storage\r")
+            serial.process.stdin.flush()
+            status = serial.expect("zosimos> ")
+            check(any(b"@documents" in line and b" read-only" in line for line in status.splitlines()), status)
+            serial.command("read @documents/note", "bounded\r\n")
+            serial.command("write @documents/note denied", "access denied\r\nCheck access or choose another path.\r\n")
+            serial.command("read @documents/note", "bounded\r\n")
+        check(raw == path.read_bytes(), "read-only medium changed")
+
+
 def migration_stages(base):
     # Lose the process at each logical checkpoint. Only the manifest on
     # disk survives. A published job must already be complete.
@@ -443,8 +508,12 @@ if __name__ == "__main__":
             s.expect("lost reply recovered")
             s.expect("independent read passed")
             s.expect("provider recovery passed")
+        bounded_disk(base, "range-virtio", "virtio")
         exercise(base/"virtio",["virtio"],"virtio")
         os.environ["QEMU_FLAGS"]=os.environ["QEMU_FLAGS"].replace("-machine pc","-machine q35")
+        bounded_disk(base, "range-sata", "hdd")
+        bounded_disk(base, "range-nvme", "nvme-ssd")
+        bounded_disk(base, "range-nvme-4k", "nvme-ssd", native_4k=True)
         exercise(base/"sata",["hdd"],"sata")
         exercise(base/"ssd",["ssd"],"ssd")
         exercise(base/"mixed",["hdd","ssd","nvme-ssd"],"mixed",True)

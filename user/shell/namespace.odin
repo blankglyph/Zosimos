@@ -33,7 +33,7 @@ show_volume :: proc "contextless" (root: int) {
 	print("/")
 	print_number(h.length)
 	print(" blocks")
-	if h.writable == 0 { print(" recovery read-only") }
+	if h.writable == 0 { print(" read-only") }
 }
 
 WORKSPACE_NAMES := [4]string{"project", "source", "output", "temporary"}

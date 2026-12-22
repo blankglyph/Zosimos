@@ -27,6 +27,21 @@ flowchart LR
     drv2 -.->|"only with explicit permission"| a2
 ```
 
+## Audio stakeholders
+
+The [design priorities](../../decisions.md#design-priorities) apply to everyday listening, calls and professional audio production. Consider a band recording a second take over existing tracks. The guitarist hears a live effect, the engineer records the clean inputs and sends a separate mix to the musicians, and a digital audio workstation (DAW) places the new take on the timeline. Halfway through, the guitarist's headphone device disconnects.
+
+| Stakeholder | What matters in this session |
+|---|---|
+| Musicians and live performers | Can they play in time with the backing track as effects and CPU load change? Can they hear themselves without a distracting second copy or repeated setup between takes? Can they tell immediately when monitoring stops? |
+| Recording, mixing and live sound engineers | Can they verify which physical inputs feed each track, isolate headphone and audience mixes, keep alerts out of the show and preserve channel alignment? Can they distinguish a lost monitor from lost recording data and restore the intended routes safely? |
+| DAW developers | Can they place an overdub correctly, account for latency once and tell measured timing from estimates? Can they identify which stream changed, mark real gaps and keep recording unaffected tracks without writing a separate backend for each interface? |
+| Plugin and virtual instrument developers | Can they align notes and automation to samples, report processing delay and test a missed deadline or restart? Can a failed monitor effect leave the clean recording intact? |
+| Audio driver developers | Can they report clock relationships, channel layout, position and uncertainty accurately, including a reset or an unavailable timestamp? Can they test device replacement without an entire studio setup? |
+| Everyday listeners and callers | Do ordinary applications still work without configuration? Can a call stay private and a tutorial continue playing on an independent route? |
+
+These are design questions. A take can sound right in the headphones yet land late on the DAW timeline. Compare the monitored sound, recorded samples and the information available to diagnose a fault.
+
 ## How it works
 
 Nothing runs yet. The proposed design connects applications, processors and devices in one graph. For example, a browser could submit audio in large blocks while a guitar effect processes smaller blocks for live monitoring. Both feed the same headphones. The output needs samples from both paths on time, even if the browser wakes less often.
@@ -71,12 +86,16 @@ Suppose a game sends audio to headphones and a recorder. If the recorder stops r
 
 The first transport to evaluate is a bounded copy into storage prepared for each stream. The same application interface could later support handing off completed blocks or using a circular buffer dedicated to a stream. The [current mapping rules](../../../../kernel/memory_object_test.odin) prevent a reader and writer from mapping one object at the same time. A continuously shared ring would need additional protection.
 
+### Synchronizing devices
+
+Two devices set to 48 kHz can advance at slightly different rates. The proposed system would relate both sample counters to monotonic time. In the [recording session above](#audio-stakeholders), it could adapt playback to the headphones while keeping the recorded samples unchanged. Losing only the headphones should interrupt monitoring and leave independent capture running. Losing the recording interface could leave a gap that the DAW needs to identify.
+
 ### What a design must decide
 
 - **Routing.** How do conflicting preferences resolve? How does the system recognize a returning device and prevent unintended playback during a switch?
 - **Negotiation.** How are requests bounded and encoded? What happens if cancellation or device loss races with activation?
 - **Transport.** Which bulk transfer mechanism should accompany the current 512-byte [message payloads](../../../../shared/abi/abi.odin)? When do handoffs or rings justify their complexity?
-- **Clocks.** How should streams stay aligned when devices run at slightly different rates? What happens if conversion is forbidden or a reference clock disappears?
+- **Clocks.** How should the system estimate drift from noisy timestamps, communicate uncertainty and establish alignment again after a reset?
 - **Timing.** How should the scheduler account for dependencies and changing costs? Which hardware and workloads can sustain a verified timing bound?
 - **Authority.** How does the system enforce session boundaries and prevent new samples reaching a revoked client through effects, pending transfers or shared buffers? When does an application update require fresh approval?
 - **Isolation and recovery.** What does a separate worker cost under load? How does the engine reject late results and resume after a processor or device fails?
@@ -91,6 +110,7 @@ The first transport to evaluate is a bounded copy into storage prepared for each
 - [ADR 141 · Processing and failures](../../decisions.md#141--isolate-audio-processing-by-authority-and-failure-impact) proposes isolating effects according to their access and the consequences of failure.
 - [ADR 143 · Scheduling](../../decisions.md#143--protect-time-sensitive-audio-with-bounded-cpu-reservations) proposes ordinary scheduling where sufficient and bounded CPU reservations for demanding paths.
 - [ADR 144 · Buffer transport](../../decisions.md#144--use-one-audio-buffer-lifecycle-across-transports) proposes one buffer lifecycle with bounded copies as the baseline.
+- [ADR 145 · Clock synchronization](../../decisions.md#145--relate-independent-audio-clocks-to-a-common-timeline) proposes relating independent audio clocks to monotonic time and correcting drift selectively.
 
 ## Missing and open
 

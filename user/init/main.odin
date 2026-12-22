@@ -89,7 +89,7 @@ configure :: proc "contextless" (start: ^abi.Startup, child, peer: int, role: Ro
 	when #config(POINTER_TEST, false) {
 		if role == .Input_Probe { return configure_pointer_probe(start, child, peer) }
 	}
-	if role == .Driver { return attach_device(child, 5+disk_index) }
+	if role == .Driver { return configure_driver(start, child) }
 	if role == .Loader { return configure_loader(start, child, peer) }
 	if role == .Disk { return configure_disk(start, child) }
 	if role == .Storage {

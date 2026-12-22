@@ -201,6 +201,7 @@ attach_device :: proc "contextless" (child: ^Task, slot: u64, member: ^PCI_Membe
 		child.irq_slot = irq
 		if d.irq_base != 0 { d.irq_page = alloc() }
 	}
+	(cast(^abi.PCI_Lifetime)uintptr(d.info+abi.PCI_LIFETIME_OFFSET))^ = d.lifetime
 	resource_offer(&d)^ = {abi.PCI_RESOURCE_VERSION, u64(pages), u64(use_irq)}
 	devices[index] = d
 	pci_command(addr+4, (command|0x402)&~4)

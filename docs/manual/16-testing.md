@@ -13,13 +13,13 @@ Run the suites one after another from the repository root. They share `build/` a
 | `make test-mvp-vulkan` | [Packaged interactive window](#testing-the-interactive-vulkan-window), focus, remap, reconnection and guest reboot | Linux X11, KVM, Vulkan, QEMU D-Bus display |
 | `make test-mvp-timing` | [Timing feedback](#testing-display-timing-feedback) with immediate and scheduled guests | Host and QEMU Q35 |
 | `make test-store-v2` | The v2 record codec host tests | Host |
-| `make test-block` | Three [NVMe command tests](../../user/block/drives_test.odin) | Host |
+| `make test-block` | Eight [command encoding](../../user/block/drives_test.odin) and [grant tests](../../user/block/range_test.odin) | Host |
 | `make test-hardware-move` | [Cold move and return](#moving-the-same-installation) with one installation and three cold boots | QEMU Q35, TCG |
 | `make test-hardware-move-matrix` | [One hardware change at a time](#moving-the-same-installation) with one installation and seven cold boots | QEMU Q35, TCG |
 | `make test-uefi` | [Direct boot and GRUB retry](../../tools/test_uefi.py) from read-only GPT images | QEMU PC, TCG |
 | `make test` | All [host test packages](#162-host-tests), including `test-store-v2` and `test-block`, then **15** guest scenarios | Host, then QEMU PC |
-| `make test-q35` | The same suite with `-machine q35,pit=off,hpet=off` | QEMU Q35 |
-| `make test-storage` | `test-block`, **15** guest scenarios and offline checks for provisioning, placement, integrity, legacy upgrade, migration and export | Host, QEMU PC and Q35 |
+| `make test-q35` | The same suite with `-machine q35,pit=off,hpet=off`, plus a [timer setup check](#163-the-guest-test-harness) on the first boot | QEMU Q35 |
+| `make test-storage` | `test-block`, **23** guest scenarios and offline checks for provisioning, placement, integrity, legacy upgrade, migration and export | Host, QEMU PC and Q35 |
 | `make test-memory-objects` | [Protected CPU mappings](04-memory.md#protected-cpu-objects), [partial allocation, cancellation and owner reuse](../../user/init/object_probe.odin), exclusive writes, revocation, capacity, [waitable release after the last reader](../../user/init/frame_probe.odin), [three-source composition, grant rollback and renderer recovery with a retained output](../../user/init/render_probe.odin), [whole-set reservation, rollback and protected capacity under pressure](../../user/init/budget_probe.odin) and cleanup | QEMU Q35, one CPU |
 | `make test-pci` | [Twelve guest boots](../../tools/test_pci.py) comparing PCI inventories with QMP, downstream and identical tablets, duplicate claims, abort, DMA quarantine, interrupt budget refusal, oversized and repeated activation, interrupt reopening, pixel reassignment, selection, ties, stalls, wrong replies, simulated replacement of the selected or an unrelated function and keyboard input | QEMU Q35, one CPU, TCG |
 | `make test-pointer` | Five [report tests](../../user/pointer/report_test.odin) and ten [virtual pointer boots](#virtual-pointer) | QEMU Q35, one CPU, TCG |
@@ -39,7 +39,7 @@ Run the suites one after another from the repository root. They share `build/` a
 | `make measure-host-gl` | [Compare GTK and SDL with host OpenGL](#comparing-host-opengl) | Linux X11, GTK 3, SDL2, host GL, Q35, one CPU |
 | `make test-virtio-grid` | [Paired kernel tests](#paired-kernel-tests) and **10** [paired grid scenarios](../../tools/virtio_grid.py) with delayed staging and commit, device timeouts, reset, withheld reset acknowledgement, detach, desktop retry, focus, concurrent scrolling and typing, renderer stalls, editing and session recovery | QEMU Q35, one CPU |
 | `make test-terminal-session` | Detachable session and view | QEMU Q35 |
-| `make test-grid` | **73** graphical scenarios without a serial port, driven by QMP key events | QEMU Q35 |
+| `make test-grid` | **74** graphical scenarios without a serial port, driven by QMP key events | QEMU Q35 |
 | `make test-lifecycle` | **24** [guest scenarios](../../tools/test_lifecycle.py) covering stalled peers, partial allocation, service and input recovery, exhausted resources and installed application faults | QEMU Q35 |
 | `make test-local-app` | [Package checks](../../tools/test_application.py) and 53 guest scenarios including [metadata recovery](../../tools/test_storage.py) | Host, then QEMU Q35 |
 | `make test-terminal-shaping` | Optional HarfBuzz view | QEMU Q35 |
@@ -74,7 +74,7 @@ Host tests live next to the code in `*_test.odin` files and are marked `@(test)`
 | `shared/shape` | 3 | Shaping interface with a test backend |
 | `user/shell` | 14 | Escaped update names, Save As suggestions, relative and explicit path parsing, command ID parsing, history, draft restoration, quoting, parse and launch diagnostics, help scope, grid width, completion context, ambiguity, suffix preservation and line limits |
 | `user/init` | 13 | Session start offers, installed image plans, packet offsets and zero-fill, ticket and image size checks, independent deadlines, active waits, exact service instances, exhausted retry budgets and explicit shell and desktop recovery |
-| `user/block` | 3 | [NVMe command encoding](../../user/block/drives_test.odin) for 64-bit sector and DMA addresses, boundary values and overflow rejection |
+| `user/block` | 8 | [Grant bounds, permissions, sector formats](../../user/block/range_test.odin) and [NVMe command encoding](../../user/block/drives_test.odin) for 64-bit sector and DMA addresses, boundary values and overflow rejection |
 | `user/keyboard` | 3 | Bounded ring reads, wraparound, discard, invalid completions and a fresh F12 gesture |
 | `user/pointer` | 5 | [Absolute axes, signed reversals, click ordering and malformed or overflowing reports](../../user/pointer/report_test.odin) |
 | `user/files` | 6 | Continued editing during saves, line navigation, splitting, joining, clipping, byte preservation and input limits |
@@ -86,7 +86,7 @@ Host tests live next to the code in `*_test.odin` files and are marked `@(test)`
 
 ### Paired kernel tests
 
-The table counts the ordinary `kernel` tests. Ten more need the paired configuration. `make test-virtio-grid` runs them before its guest scenarios. To run them alone, create `build/` and use:
+The table counts the ordinary `kernel` tests. Twelve more need the paired configuration, and eight of those run only on Linux. `make test-virtio-grid` runs them before its guest scenarios. To run them alone, create `build/` and use:
 
 ```sh
 odin test kernel -collection:os=shared -define:GPU_GRID=true -define:ODIN_TEST_THREADS=1 -out:build/bulk-kernel-tests
@@ -94,6 +94,7 @@ odin test kernel -collection:os=shared -define:GPU_GRID=true -define:ODIN_TEST_T
 
 - **[Loans](../../kernel/bulk_test.odin), four tests.** Withdrawal, cancellation, lost readers and owners, and task slot reuse during a live read.
 - **[Frame reuse](../../kernel/bulk_reuse_test.odin), five tests, Linux only.** Cancel a 600-page buffer at several points or complete it, then require exactly its frames back, zeroed.
+- **[Orphaned reads](../../kernel/bulk_reuse_test.odin), two tests, Linux only.** End an owner while a reader still holds its 600-page buffer, then take every other free frame. Require the reader's bytes to stay intact until it replies late or exits, then exactly the buffer's frames back, zeroed.
 - **[Refused publication](../../kernel/bulk_reuse_test.odin), one test, Linux only.** Inject a conflicting directory entry just before the last step. Require a complete rollback, then a working retry.
 
 These tests replace kernel globals such as the free list, so keep `ODIN_TEST_THREADS=1`. Each Linux-only case maps its own frame pool at an unused host address between 16 MiB and 256 MiB. If none is free, the case fails and says that it did not run. Page tables here are ordinary host data. The tests check the entries that the kernel writes. They cannot show that a CPU enforces them.
@@ -107,6 +108,8 @@ These tests replace kernel globals such as the free list, so keep `ODIN_TEST_THR
 - `Serial.command(line, expected)` sends a line and compares **everything** printed up to the next prompt, including the shell's own echo of the typed line, against the expected transcript.
 - `Serial.quiet()` asserts that nothing more is printed, for example after the shell restart budget is exhausted.
 - [`make_image`](../../tools/bundle.py) builds a variant image with any selection of programs, so a scenario can add probes, rename programs or substitute a test build for a boot role.
+
+`make test-q35` runs the harness with `--local-timer`. In the `normal` scenario it then reads the log up to `Zosimos kernel: starting init` and fails at once if `Zosimos kernel: Q35 local timer` is missing. Without this check, a guest with a stopped clock still answers at its prompt and fails later in `scheduler` with an unrelated timeout. The message [confirms setup only](03-boot.md#310-interrupt-controllers-and-timers). The `scheduler` and `events` scenarios check preemption and deadlines. `make test` does not pass the option, because the PC profile uses the PIT.
 
 The 15 guest scenarios in `make test` cover the following cases.
 
@@ -148,7 +151,7 @@ Only the first boot installs `greet`. Each boot saves a different note for the n
 
 ## 16.4 Storage scenarios
 
-Run `make test-block` to check [NVMe command encoding](../../user/block/drives.odin) without a VM. The tests cross the 2 TiB boundary for 512-byte sectors and the 16 TiB boundary for 4 KiB sectors. The [guest capacity limit](10-devices-and-drivers.md#1010-block-drivers) still applies.
+Run `make test-block` to check [grant validation](../../user/block/range_test.odin) and [NVMe command encoding](../../user/block/drives.odin) without a VM. The tests cross the 2 TiB boundary for 512-byte sectors and the 16 TiB boundary for 4 KiB sectors. The [guest capacity limit](10-devices-and-drivers.md#1010-block-drivers) still applies.
 
 [`tools/test_storage.py`](../../tools/test_storage.py) provisions disposable data images under `build/` and checks the guest's replies and the images from the host.
 
@@ -161,6 +164,9 @@ Run `make test-block` to check [NVMe command encoding](../../user/block/drives.o
 | `mixed-write`, `mixed-reopen` | Three drives, a 2 MiB binary and a source tree copied from NVMe to HDD and compared on the host, preference reversal and device reordering |
 | `fsprobe` | A delegated read-only document cannot reach siblings or devices. 24 sessions are filled, released and reopened. Scoped withdrawal closes ancestor grants and path cursors. A forged move destination with a matching method and reply kind fails. Temporary provider fault recovery. |
 | `lost-reply` | A provider faults after durable publication. A fresh client reopens by ID and checks revision, token and contents. The test driver drops a completion and resets the device. |
+| `range-virtio`, `range-sata`, `range-nvme`, `range-nvme-4k` | Reject malformed and out-of-range requests, write and read the final authorized block, save and verify a document and check the entire prefix, suffix and boot image. The Virtio case loses a read completion. |
+| `range-capacity`, `range-overrun`, `range-stale` | Refuse a wrong medium size, a range extending past the medium or a stale lifetime. Verify an unchanged disk and a usable temporary provider. |
+| `range-readonly` | Refuse direct writes and flushes, report a read-only grant, reject a save, reread the existing document and compare the whole disk. |
 | `missing-volume` | Unrelated collections stay available |
 | `damaged` | Corrupted document bytes deny reads and all writes on that volume while a healthy sibling stays readable |
 | `migrated` | Boot after an interrupted and resumed offline migration |
@@ -185,7 +191,7 @@ The [paged completion test](../../tools/test_grid.py#L709) checks ambiguity acro
 
 The [document action test](../../tools/test_grid.py#L2578) runs an independent reader. The [persistent grid tests](../../tools/test_grid.py#L1534) exercise saving and reopening through two terminals, missing drives and retry after a full disk. [`grid-directory`](../../tools/test_grid.py#L1730) covers rename and reuse across terminals, completion, transfers and recovery from deletion. [`grid-move`](../../tools/test_grid.py#L2433) moves an open document on a full volume. Two move fault cases and their cold boots cover interrupted publication. `grid-document-edits` checks byte preservation, unsupported files, discard, concurrent saves and reload. [Two QEMU block fault types](../../tools/test_grid.py#L2517) exercise failed publication and cold restart for both replacements and [first saves](../../tools/test_grid.py#L2348). [`grid-save-as` and `grid-workspace-save-as`](../../tools/test_grid.py#L1800) cover lost access, keyboard handoff, cancellation and workspace authority. [`grid-live-save`, `grid-live-copy`, `grid-save-stop` and `grid-live-save-fault`](../../tools/test_grid.py#L1900) exercise typing during delayed publication, stopping before and after commit acceptance and recovering a newer draft after an uncertain result. The serial harness also checks [editor limits](../../tools/test_storage.py) and Save As.
 
-[Lost replies](../../tools/test_grid.py#L2304) exercise continued typing during automatic recovery and a scoped editor with no fresh root. [Guest power](../../tools/test_grid.py#L2215) covers a busy editor in a second window, a reboot in one VM, durable and volatile data, guest shutdown, failed flush and a late reply while an independent command completes.
+[Lost replies](../../tools/test_grid.py#L2304) exercise continued typing during automatic recovery and a scoped editor with no fresh root. [Guest power](../../tools/test_grid.py#L2215) covers a busy editor in a second window, a reboot in one VM, durable and volatile data, guest shutdown, [a read-only data grant](../../tools/test_grid.py#L3018), failed flush and a late reply while an independent command completes.
 
 The [command output test](../../tools/test_grid.py#L1184) verifies that a surviving helper can no longer finish the parent’s line. The [history test](../../tools/test_grid.py#L822) compares recalled commands and draft carets against expected pixels.
 
@@ -492,6 +498,8 @@ Test builds use compile-time definitions (listed in [Building and running](02-bu
 | `fault-view` | Corrupt the first snapshot’s revision to force a full reread. On Ctrl+T, fault between frame acquisition and presentation. |
 | `test-filesystem` | `#slow` (50-tick delay) and `#fault` names in the temporary provider, and a lost acknowledgement after durable commit with token 991 |
 | `test-block` | Drops the first read completion to exercise device reset |
+| `stale-grant-init` | Give the issuer an invalid PCI lifetime |
+| `range-filesystem` | Probe malformed commands and the final block on disposable storage |
 | `fault` | Ring 3 faults in named regions |
 
 ## 16.7 Adding tests

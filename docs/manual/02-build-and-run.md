@@ -242,6 +242,8 @@ Several executables are built from the same package with `-define:NAME=true`. Te
 | `alternate-probe.elf` | `user/probe` | `ALTERNATE_PROBE` | Second image with the same 254-byte selector prefix. |
 | `test-filesystem.elf` | `user/filesystem` | `FAULT_TEST` | Provider with slow, fault and lost-acknowledgement triggers. |
 | `test-block.elf` | `user/block` | `RESET_TEST` | Block driver that drops its first read completion. |
+| `stale-grant-init.elf` | `user/init` | `STALE_BLOCK_TEST` | Supply an incorrect lifetime to the block driver while attaching the real device. |
+| `range-filesystem.elf` | `user/filesystem` | `BLOCK_RANGE_TEST` | Probe refusals and the final block of a disposable data range. |
 
 ## 2.8 Rebuilding after an ABI change
 

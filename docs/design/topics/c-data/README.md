@@ -6,6 +6,6 @@ How data reaches disks and other machines. Storage is one of the most developed 
 
 | # | Topic | Status | In brief |
 |---|---|---|---|
-| 13 | [Storage stack](13-storage-stack.md) | Partial | virtio-blk, AHCI and NVMe with placement policy. One request at a time, no partitions. |
+| 13 | [Storage stack](13-storage-stack.md) | Partial | Bounded Virtio, AHCI and NVMe requests with placement policy. Separate boot and data images, no GPT. |
 | 14 | [File systems](14-file-systems.md) | Partial | Crash-safe v1 in user-space providers. v2 is design and host codec only. |
 | 15 | [Networking](15-networking.md) | Not started | Nothing yet. |

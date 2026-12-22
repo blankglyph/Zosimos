@@ -86,6 +86,7 @@ gantt
 - **Timestamps.** The v1 disk format stores none.
 - **Alarms.** No general alarm or timer service.
 - **Production timers.** TSC-deadline mode and invariant-TSC validation are not implemented.
+- **Audio timing.** [ADR 145](../../decisions.md#145--relate-independent-audio-clocks-to-a-common-timeline) tentatively relates device sample positions to monotonic time. The existing clock does not establish synchronization between audio devices.
 
 ## Related topics
 

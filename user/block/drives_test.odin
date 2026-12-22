@@ -3,6 +3,13 @@ package block
 
 import "core:testing"
 
+// Exercise the shared translation followed by the actual NVMe encoder.
+nvme_range :: proc(index: u64, sectors: u32) -> ([3]u32, bool) {
+	lba, ok := sector_address(index, sectors)
+	if !ok { return {}, false }
+	return nvme_words(lba, sectors), true
+}
+
 @(test)
 nvme_keeps_device_and_disk_addresses_independent :: proc(t: ^testing.T) {
 	words, ok := nvme_range((3<<29)+1, 8)

@@ -71,15 +71,31 @@ start_storage :: proc "contextless" () {
 	if !persistent {
 		launch_provider(0)
 	} else if size == size_of(fs.Mounts) {
-		mounts = (cast(^fs.Mounts)uintptr(config))^
+		record := cast(^fs.Mounts)uintptr(config)
+		if record.version == fs.MOUNTS_VERSION { mounts = record^ }
 		for id, i in mounts.volumes {
-			if id == 0 { continue }
+			if id == 0 || !fs.valid_region(mounts.regions[i]) { continue }
 			disk_index = i
 			drivers[i] = launch_role("block", "block", .Driver)
 			if drivers[i] > 0 { launch_provider(i) }
 		}
 	}
 	launch_provider(protocol.TEMPORARY_SLOT)
+}
+
+// The same boot observation binds both the kernel attachment and the
+// issuer's read-only startup packet. Providers get neither authority.
+configure_driver :: proc "contextless" (start: ^abi.Startup, child: int) -> int {
+	slot := 5+disk_index
+	lifetime := abi.pci_observation(rt.startup(), slot).lifetime
+	if lifetime == 0 { return abi.NOT_FOUND }
+	when #config(STALE_BLOCK_TEST, false) {
+		// Leave the actual attachment intact and present a stale issuer packet.
+		lifetime += 1
+	}
+	start.data_len = size_of(fs.Block_Grant)
+	(cast(^fs.Block_Grant)&start.data[0])^ = {fs.BLOCK_GRANT_VERSION, lifetime, mounts.regions[disk_index]}
+	return attach_device(child, slot)
 }
 
 configure_disk :: proc "contextless" (start: ^abi.Startup, child: int) -> int {

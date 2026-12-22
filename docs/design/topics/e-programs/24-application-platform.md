@@ -66,7 +66,33 @@ sequenceDiagram
 
 **Packaging.** A local application is built on the host from an [`app.toml`](../../../../examples/greet/app.toml) manifest into package format v1: a 296-byte header followed by one static ELF. The header holds the application UUID, ABI, requested capabilities and one command name. See [34 · Software installation](../g-lifecycle/34-software-installation-and-updates.md) and the [local applications guide](../../../guides/local-applications.md).
 
-**Graphical direction.** The accepted design defines windows, surfaces, buffer access, presentation and completion in native terms. Ordinary apps would not need Vulkan ([HW-11](../../hardware-profiles.md#graphics-api-and-vulkan-baseline)). Essential desktop services stay the same when the user changes desktop shells ([HW-14](../../hardware-profiles.md#display-server-and-compositor)). None of this is implemented.
+**Graphical direction.** The accepted design defines windows, surfaces, buffer access, presentation and completion in native terms. Ordinary apps would not need Vulkan ([HW-11](../../hardware-profiles.md#graphics-api-and-vulkan-baseline)). Essential desktop services stay the same when the user changes desktop shells ([HW-14](../../hardware-profiles.md#display-server-and-compositor)). The [terminal grid and separate diagnostics](../f-user-facing/27-graphics-stack.md#window-management) exercise parts of this design. Installed apps still have no graphical interface.
+
+## Game developers
+
+**An independent developer cannot yet ship an interactive game through the installed application path.** A developer can build and install an [output-only command](../../../guides/local-applications.md). Both the [package reader](../../../../shared/application/package.odin#L28) and [launcher](../../../../user/init/main.odin#L501) enforce that limit. Even a small game that draws its own pixels and reads one key needs permissions that path cannot grant.
+
+Use this example when applying the [design priorities](../../decisions.md#design-priorities). A developer changes a level, runs it from an editor and exports a build. A player aims while the next area loads and the game saves a checkpoint. The player switches windows while holding fire, then returns. What does each person need to know if the game briefly freezes?
+
+| Who | Questions to ask |
+|---|---|
+| Player | Did the shot land where I aimed? Can I switch away immediately and return without firing? Is my checkpoint safe after a restart? |
+| Game creator or small team | Can I iterate on a scene, inputs and sound without rebuilding the OS? Can I ship the same assets I tested and reproduce a player's report with the right build and save? |
+| Engine, middleware and port developers | Can my own loop wait for input, work completion or the next simulation tick? Can I tell which devices and rendering features are available, detect loss and rebuild only what failed? |
+| Editor, build and test tool authors | Can I launch and debug just the test build, keep its saves apart from the player's, run automated tests without a display and match a slow frame to an asset request or a display delay? |
+
+### How the intended system fits
+
+| Area | Existing direction | What still needs a demonstration or decision |
+|---|---|---|
+| Simulation and controls | An engine could use [absolute deadlines](../a-kernel-core/09-time.md) for simulation and interpret [authorized input](../../decisions.md#105--select-windows-by-lifetime) without waiting for widget gestures. | The desktop uses the keyboard. Mouse aiming runs in a diagnostic. Can the engine distinguish [motion before and after a simulation tick](../f-user-facing/28-input.md#pointer-input)? How do two players reconnect controllers without exchanging assignments or inheriting a held button? |
+| Rendering | [HW-11](../../hardware-profiles.md#graphics-api-and-vulkan-baseline) allows software clients and direct Vulkan clients. [Buffer release](../../decisions.md#085--release-each-buffer-after-its-last-use) and presentation are separate events. | The guest uses software rendering. Vulkan in the release runs on the host. Can an engine pace frames, identify a dropped frame, handle a refused resize and rebuild after GPU loss through public calls? |
+| Streaming and parallel work | [Waitable operations and isolated workers](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations) provide a starting point for loading the next area. | One CPU, single-threaded tasks and [fixed limits](25-resource-limits-and-accounting.md) constrain the prototype. Can a real engine run its jobs, stream assets and save concurrently within memory and I/O budgets? |
+| Shipping and saves | [Immutable builds](../../decisions.md#3--bundles-and-versions) keep code and assets together. [Private profiles](../../decisions.md#5--private-profiles) distinguish persistent saves from rebuildable shader caches. | Packages contain a single executable. How does a patch migrate a save safely if an older build is still running or the player rolls back? |
+| Sound and online play | [Tentative audio](../f-user-facing/29-audio.md) covers timing, route changes and capture. [Networking](../c-data/15-networking.md) has no implementation or selected interface. | Can the player keep hearing effects when voice permission ends? Can a game handle delayed packets and reconnect without repeating an action? Can a dedicated server run without desktop grants? |
+| Development and support | [Host debugging](../g-lifecycle/35-logging-tracing-and-debugging.md) and an [experimental native runtime](23-system-libraries-and-abi.md) support prototype work. | Engine integration, project access, shader builds, profiling across services, crash diagnosis and supported deployment targets remain open. Test creating a game on Zosimos separately from exporting one to it. |
+
+These questions guide reviews across subsystems. The [v0.2.0 application exercise](../../../manual/18-roadmap-and-limits.md#release-exercise) remains native Notepad.
 
 ## Design decisions
 

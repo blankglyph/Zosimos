@@ -17,7 +17,7 @@ sequenceDiagram
     L->>L: read ACPI tables (MCFG, FADT, MADT)
     L->>FW: ExitBootServices(map key)
     L->>K: jump to kernel entry, RDI = Boot record
-    K->>K: CPU tables, memory, init address space, timers
+    K->>K: CPU tables, memory, PCI walk, timers, init address space
     K->>I: iretq into user_main
 ```
 
@@ -114,7 +114,11 @@ The kernel rejects a handoff whose descriptor is nonempty but invalid. A valid d
 4. **FACP**: record the PM timer port if it lies between 1 and 65535.
 5. **APIC (MADT)**: record the local APIC address and count enabled processor-local APIC entries. A malformed entry list clears `local_apic` and adds none of its processors to the count.
 
-Each handoff attempt calls `platform` with the same `Boot` record and the newest memory map. It first clears `ecam`, `local_apic`, `pm_timer` and `cpus`, then reads the tables again. Nothing found in an earlier attempt is kept. A missing or rejected MCFG, FADT or MADT leaves only its own fields at zero. Without a valid RSDP and XSDT all four stay zero.
+Each handoff attempt calls `platform` with the same `Boot` record and the newest memory map. It first clears `ecam`, `local_apic`, `pm_timer` and `cpus`, then reads the tables again. Nothing found in an earlier attempt is kept. With at most one table of each kind, a missing or rejected MCFG, FADT or MADT leaves only its own fields at zero. Without a valid RSDP and XSDT all four stay zero.
+
+**Duplicate tables.** There is no rule for these yet. Processor counts add up across every MADT, while each MADT that passes the table checks replaces the address. A malformed second MADT can therefore leave a zero address next to the first one's count. Do not rely on either value when a machine has more than one.
+
+The Q35 timer needs `ecam`, `local_apic` and `pm_timer`. [Section 3.10](#310-interrupt-controllers-and-timers) covers what happens without them and what its serial message shows.
 
 **Two different retries.** The loader repeats these steps itself when firmware rejects a map key. The GRUB case in [`make test-uefi`](16-testing.md#161-suites) never gets that far. Its first loader returns an error because the kernel file is missing, and GRUB then starts another copy with a new record. The [host tests](../../loader/acpi_test.odin) call `platform` repeatedly on one record with synthetic tables. No test makes firmware reject a map key.
 
@@ -127,10 +131,13 @@ The kernel is linked at 64 MiB. [`_start`](../../arch/x86_64/cpu.asm) disables i
 3. Validate the handoff: magic, version, and either an empty or a valid display descriptor. Otherwise `PANIC: bad handoff`.
 4. [`memory_init`](../../kernel/memory.odin): build the free-frame stack and the kernel page tables, then switch to them (see [Memory](04-memory.md)).
 5. Record and log the display descriptor.
-6. [`bootstrap`](../../kernel/task.odin): build `init`.
-7. `init_timer`: program the legacy interrupt controllers and the PIT.
-8. `local_timer`: on Q35, replace the PIT with a calibrated local APIC timer.
-9. Log `Zosimos kernel: starting init` and enter the scheduler.
+6. [`discover_pci`](../../kernel/pci.odin): walk PCI configuration space once and record each function. Nothing is activated.
+7. [`init_timer`](../../kernel/task.odin): program the legacy interrupt controllers and the PIT.
+8. [`local_timer`](../../kernel/clock.odin): on Q35, try to replace the PIT with a calibrated local APIC timer. Log `Zosimos kernel: Q35 local timer` on success.
+9. [`bootstrap`](../../kernel/task.odin): build `init` (see [3.11](#311-the-first-task)).
+10. Log `Zosimos kernel: starting init` and enter the scheduler with `dispatch`, which does not return.
+
+**What the PCI step prints.** Normally nothing. If the walk fails, the kernel logs `Zosimos kernel: PCI inventory full, grants disabled` or `Zosimos kernel: invalid PCI topology, grants disabled` and continues without device grants. Only the diagnostic kernels built for [`make test-pci`](16-testing.md#161-suites) list every function.
 
 ## 3.9 CPU setup
 
@@ -150,11 +157,18 @@ The kernel is linked at 64 MiB. [`_start`](../../arch/x86_64/cpu.asm) disables i
 
 **Interrupt table.** All 256 vectors are interrupt gates with privilege 0, so interrupts are masked on entry. Vector 128 (`int 0x80`) is callable from ring 3. The double fault (vector 8) switches to IST1. Each vector has a small stub that pushes a zero error code when the CPU does not supply one, pushes the vector number and jumps to the common [`trap_entry`](05-tasks-scheduling-interrupts.md#56-traps-and-interrupts).
 
-**Control registers.** EFER.NXE enables no-execute pages. CR0.WP makes the kernel honour read-only pages. CR0.MP is set and CR0.EM and CR0.TS are cleared. CR4.OSFXSR and CR4.OSXMMEXCPT enable `fxsave`/`fxrstor` and SSE exceptions. `fninit` resets the x87 unit. SMEP, SMAP, PCID and XSAVE are not enabled yet. The [hardware profiles](../design/hardware-profiles.md#processor-and-platform-requirements) require them for development and production qualification.
+**Control registers.** EFER.NXE enables no-execute pages. CR0.WP makes the kernel honour read-only pages. CR0.MP is set and CR0.EM and CR0.TS are cleared. CR4.OSFXSR and CR4.OSXMMEXCPT enable `fxsave`/`fxrstor` and SSE exceptions. `fninit` resets the x87 unit.
+
+These are the only control bits that `setup_cpu` changes. It keeps every other bit of EFER, CR0 and CR4 as the firmware left it, without checking or logging it. For example, it relies on the paging mode and long mode already in use.
+
+**Not enabled yet.** `setup_cpu` does not turn on SMEP, SMAP, PCID or XSAVE. The [hardware profiles](../design/hardware-profiles.md#processor-and-platform-requirements) set targets for later qualification. The serial test guests run with all four off:
+
+- SMEP, SMAP and XSAVE are required for both standard development and production.
+- PCID and INVPCID are required for production and optional for standard development.
 
 ## 3.10 Interrupt controllers and timers
 
-The kernel calibrates the clock before preparing init. PC uses 10 ms turns. Q35 uses 375 µs turns and a separate 1 ms limit for a synchronous chain. The legacy tick remains 10 ms.
+The kernel sets up its clock before building init. PC uses 10 ms turns. Q35 with its local timer uses 375 µs turns and a separate 1 ms limit for a synchronous chain. The legacy tick remains 10 ms.
 
 **PC (PIT).** `init_timer` remaps the two 8259 PICs to vectors 32–39 and 40–47, masks every line except IRQ0, and programs PIT channel 0 with divisor 11,932 (about 100 Hz). Each tick arrives as vector 32.
 
@@ -163,9 +177,12 @@ The kernel calibrates the clock before preparing init. PC uses 10 ms turns. Q35 
 1. Maps the APIC registers uncached at `0x30000000` (supervisor only).
 2. Enables the APIC with spurious vector `0xff`, sets LINT0 to ExtINT so the PIC can still deliver COM1, and selects divide-by-16.
 3. Measures changes in local timer counts and timestamp counter cycles across at least 35,795 PM timer ticks (about 10 ms). Each pair of counter reads sits between two PM readings. Use their midpoint and retry the sample if the gap exceeds 50 µs. This bounds the effect of a pause during calibration.
-4. Masks all PIC lines, including IRQ0, and configures the APIC timer in one-shot mode on vector 32.
+4. Masks all PIC lines, including IRQ0, and configures the APIC timer in one-shot mode on vector 32. It stays disarmed until the scheduler needs it.
+5. Logs `Zosimos kernel: Q35 local timer`.
 
-If a required value is missing or calibration fails, the PIT stays selected. A Q35 started with `pit=off` then has no tick. The shell can still answer, so a prompt alone does not show that the timer works. Look for `Zosimos kernel: Q35 local timer` on COM1.
+If a required value is missing or calibration fails, the PIT stays selected and nothing is logged. A Q35 started with `pit=off` then has no tick. The shell can still answer, so a prompt alone does not show that the timer works.
+
+**What the message shows.** `Zosimos kernel: Q35 local timer` on COM1 confirms that calibration finished and the kernel selected this timer. It does not show that time keeps advancing afterwards. [`make test-q35`](16-testing.md#163-the-guest-test-harness) requires the message on its first boot, and later scenarios exercise preemption and deadlines. The ordinary paired guest has no serial console, so neither the message nor its absence is visible there.
 
 The scheduler arms the timer for the earliest required wakeup or remaining quantum. It can reuse a suitable alarm. During indefinite idle it disarms the local timer while the timestamp counter keeps advancing. The PIT on PC keeps ticking.
 

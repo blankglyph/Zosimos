@@ -155,6 +155,8 @@ A driver receives its reserved interrupt handle at activation. The kernel progra
 
 A filesystem provider receives only the storage driver's exchange page, not its registers or DMA frames. It sends BLOCK requests on an endpoint and exchanges one block at a time. The serial console gets a Port capability limited to the eight COM1 registers and the COM1 interrupt.
 
+A [storage command issuer](../c-data/13-storage-stack.md#boot-write-protection) binds the authorized data range to the current device lifetime. The provider cannot override the range or submit hardware descriptors. Restrict every alternate path to the same disk, including administrative queues and other functions of the controller.
+
 ### Driver lifecycle
 
 A slot with a DMA-capable device can be attached once per boot. When its driver exits, the kernel checks the recorded function before disabling the interrupt, bus mastering and decoding. A detected mismatch suppresses configuration writes to the changed function. DMA memory stays quarantined until reboot because the device might still have an outstanding transfer ([manual 10.6](../../../manual/10-devices-and-drivers.md#106-when-a-driver-exits)).
@@ -226,6 +228,7 @@ The authority boundary is settled. These questions remain open.
 | [ADR 134](../../decisions.md#134--keep-one-security-owner-per-isolation-group) | Permit several jointly trusted direct drivers under one kernel-enforced group claim. |
 | [ADR 138](../../decisions.md#138--coordinate-resets-across-affected-owners) | Use the narrowest safe reset. Coordinate shared effects across owners and require verified retirement. |
 | [ADR 142](../../decisions.md#142--reserve-device-resources-before-activation) | Reserve complete known device requirements and revalidate each stage of access. |
+| [ADR 146](../../decisions.md#146--protect-boot-storage-at-command-submission) | Keep final command construction and storage range enforcement together in trusted user space. |
 | [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Support modern virtio-blk, AHCI for SATA drives and NVMe. Distinguish transport from media. |
 | [HW-01](../../hardware-profiles.md#accepted-choices) | Define hardware by discoverable capabilities. |
 | [HW-04](../../hardware-profiles.md#processor-and-platform-requirements) | Use PCIe ECAM, with MSI-X preferred or MSI for interrupt-driven PCI devices. |
