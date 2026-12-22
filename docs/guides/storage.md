@@ -75,9 +75,11 @@ A conflicting save leaves your draft open. If another terminal claimed a new nam
 
 If a save was uncertain and reopening the file gives `provider unavailable`, run `storage`. Check whether another writable collection is on a different volume. Keep your draft open and use **Ctrl+K** to save a new copy there if possible. The original save may already have succeeded. Check its contents before retrying.
 
+If `info` shows the expected revision but `read` reports `storage I/O error`, the file contents are still unconfirmed. Keep your draft and check the contents before retrying a save. If `shutdown` or `reboot` reports `Flush failed. Check storage and retry.`, the guest is still running.
+
 A failed mount can leave a volume offline for the rest of the session. If `shutdown` or `reboot` reports `Storage unavailable. Check and retry.`, the guest has refused the request. Retrying the power command does not remount the volume. A host reset loses drafts and temporary files.
 
-If you see `damaged volume`, the provider could not verify the data. Even a failed read during startup can cause this warning. It stops writes to that volume and keeps healthy documents readable. Use `storage` to check which bindings share the affected volume. If you have an open draft, press **Ctrl+K** and choose a location on another writable volume. Check the affected volume offline before using it again.
+If you see `damaged volume`, the provider could not verify the data. Even a failed read during startup can cause this warning. The volume becomes read-only. You can still open verified documents if the drive responds. Use `storage` to check which bindings share the affected volume. If you have an open draft, press **Ctrl+K** and choose a location on another writable volume. Check the affected volume offline before using it again.
 
 If the original folder is gone, type an explicit path you can write, such as `@projects/rescued.txt`. In a workspace use one of its own writable bindings. On the persistent grid `@temporary/rescued.txt` is a **volatile** copy. Move important work to durable storage before rebooting. If a save result is unknown, inspect that path separately. A successful copy elsewhere leaves the first outcome uncertain.
 

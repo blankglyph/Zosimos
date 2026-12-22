@@ -141,3 +141,40 @@ committed_seal_damage_blocks_launch_and_cleanup :: proc(t: ^testing.T) {
 	release(&v, &selection)
 	testing.expect(t, v.leases == {} && v.registrations[0] == r)
 }
+
+@(test)
+unreadable_last_page_during_mount :: proc(t: ^testing.T) {
+	v: Volume
+	m := new(Medium)
+	defer free(m)
+	a, b := fixture(t, &v, m)
+	payload: [len(Page)+1]u8
+	payload[0], payload[len(Page)] = 'a', 'z'
+	testing.expect_value(t, save(&v, &a, string(payload[:]), 1), 0)
+	testing.expect_value(t, save(&v, &b, "sibling", 1), 0)
+	d, root, writes := v.device, v.root, m.step
+	last := v.files[by_id(&v.files, a.id)].first+1
+
+	// The first page is readable, but the scan cannot finish. Restore
+	// the medium before opening either document to isolate mount state.
+	m.checkpoints, m.reads = {}, {}
+	m.unreadable[last] = true
+	testing.expect_value(t, mount(&v, d), 0)
+	m.unreadable[last] = false
+	testing.expect(t, m.reads[last-1] > 0 && m.reads[last] > 0)
+	testing.expect(t, v.read_only && !v.offline && !v.registry_bad)
+	testing.expect(t, v.damaged[by_id(&v.files, a.id)] && !v.damaged[by_id(&v.files, b.id)])
+	reader := Session{kind=.Document, id=a.id}
+	sibling := Session{kind=.Document, id=b.id, write=true}
+	expect_read(t, &v, &reader, 2, 0, "", fs.CORRUPT)
+	expect_read(t, &v, &sibling, 2, 0, "sibling")
+	testing.expect_value(t, save(&v, &sibling, "blocked", 2), abi.DENIED)
+	testing.expect(t, v.root == root && m.step == writes)
+
+	// A fresh scan can verify the original revision without any repair.
+	m.checkpoints = {}
+	testing.expect_value(t, mount(&v, d), 0)
+	testing.expect(t, !v.read_only && !v.offline && v.root == root && m.step == writes)
+	reader = Session{kind=.Document, id=a.id}
+	expect_read(t, &v, &reader, 2, len(Page), "z")
+}

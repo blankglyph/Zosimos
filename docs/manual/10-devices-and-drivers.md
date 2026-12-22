@@ -179,7 +179,9 @@ Normal images continue to grant the whole of each separately provisioned data de
 
 An error the driver cannot recover from (any AHCI or NVMe failure, or a virtio failure after two resets) makes it exit, which takes the volume out of service until reboot.
 
-The driver publishes readiness for `BLOCK` when a submitted request completes. The provider waits up to five seconds for it, then collects. There is one outstanding request per volume. A new submission while a completion is uncollected returns BUSY.
+The driver publishes readiness for `BLOCK` when a submitted request completes. The [provider](../../user/filesystem/disk.odin) waits for readiness with a five-second relative timeout, then collects the result. This timeout covers only the readiness wait. It cannot interrupt a synchronous call to the driver.
+
+There is one outstanding request per volume. A timeout leaves the command in the [driver](../../user/block/main.odin). If it completes later, the driver holds the result and refuses new submissions with BUSY until collection or reconnect. This can also block a flush during [shutdown](14-storage.md#149-failure-behaviour).
 
 ## 10.11 Display service
 
