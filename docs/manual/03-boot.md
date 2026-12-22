@@ -187,13 +187,13 @@ The kernel sets up its clock before building init. PC uses 10 ms turns. Q35 with
 
 1. Maps the APIC registers uncached at `0x30000000` (supervisor only).
 2. Enables the APIC with spurious vector `0xff`, sets LINT0 to ExtINT so the PIC can still deliver COM1, and selects divide-by-16.
-3. Measures changes in local timer counts and timestamp counter cycles across at least 35,795 PM timer ticks (about 10 ms). Each pair of counter reads sits between two PM readings. Use their midpoint and retry the sample if the gap exceeds 50 µs. This bounds the effect of a pause during calibration.
+3. Measures changes in local timer counts and timestamp counter cycles across at least 35,795 PM timer ticks (about 10 ms). Each pair of counter reads sits between two PM readings. The kernel uses the midpoint and retries an individual sample if the gap exceeds 50 µs. If the interval between accepted samples exceeds 100 ms, the kernel abandons calibration. A long host pause between samples can trigger this on QEMU.
 4. Masks all PIC lines, including IRQ0, and configures the APIC timer in one-shot mode on vector 32. It stays disarmed until the scheduler needs it.
 5. Logs `Zosimos kernel: Q35 local timer`.
 
-If a required value is missing or calibration fails, the PIT stays selected and nothing is logged. A Q35 started with `pit=off` then has no tick. The shell can still answer, so a prompt alone does not show that the timer works.
+If a required value is missing or calibration fails, the PIT stays selected and nothing is logged. A Q35 started with `pit=off` then has no tick. The serial shell can still answer. On the paired graphical image, startup can stall before the first terminal appears, with no visible error.
 
-**What the message shows.** `Zosimos kernel: Q35 local timer` on COM1 confirms that calibration finished and the kernel selected this timer. It does not show that time keeps advancing afterwards. [`make test-q35`](16-testing.md#163-the-guest-test-harness) requires the message on its first boot, and later scenarios exercise preemption and deadlines. The ordinary paired guest has no serial console, so neither the message nor its absence is visible there.
+**What the message shows.** `Zosimos kernel: Q35 local timer` on COM1 confirms that calibration finished and the kernel selected this timer. It cannot confirm that a later alarm will interrupt the CPU. [`make test-q35`](16-testing.md#163-the-guest-test-harness) requires the message on its first boot, then checks a blocking deadline and worker overlap in separate boots. The ordinary paired guest has no serial console, so neither the message nor its absence is visible there.
 
 The scheduler arms the timer for the earliest required wakeup or remaining quantum. It can reuse a suitable alarm. During indefinite idle it disarms the local timer while the timestamp counter keeps advancing. The PIT on PC keeps ticking.
 

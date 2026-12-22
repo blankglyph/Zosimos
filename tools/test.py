@@ -134,6 +134,21 @@ def main(*, local_timer=False):
             serial.command(f"fault {target}", "Command faulted. Check for changes.\r\n")
             serial.command("echo alive", "alive\r\n")
 
+    # Check the blocking deadline before scheduler stress. The spin workers
+    # can switch at system calls even if timer interrupts never arrive.
+    make_image(variant, dict(programs, shell="events", writer="events"))
+    with boot("events", variant) as serial:
+        serial.expect("wait snapshots and deadlines passed\r\nwaiting for input or exit\r\n")
+        serial.expect("delayed writer\r\nexit collected before input\r\n")
+        serial.expect("blocking read\r\ndelayed writer\r\n")
+        serial.process.stdin.write(b"x")
+        serial.process.stdin.flush()
+        serial.expect("one byte consumed\r\nwaiting without a deadline\r\n")
+        time.sleep(0.25)
+        serial.process.stdin.write(b"y")
+        serial.process.stdin.flush()
+        serial.expect("idle clock advanced\r\n")
+
     make_image(variant, dict(diagnostics, init="test-init", console="quiet-console", shell="exercise", worker="exercise"))
     with boot("scheduler", variant) as serial:
         serial.expect("Zosimos kernel: starting init\r\n")
@@ -166,19 +181,6 @@ def main(*, local_timer=False):
         if unexpected:
             raise AssertionError(f"unexpected output during object tests: {unexpected!r}")
         serial.expect("oldest pending call passed\r\n")
-
-    make_image(variant, dict(programs, shell="events", writer="events"))
-    with boot("events", variant) as serial:
-        serial.expect("wait snapshots and deadlines passed\r\nwaiting for input or exit\r\n")
-        serial.expect("delayed writer\r\nexit collected before input\r\n")
-        serial.expect("blocking read\r\ndelayed writer\r\n")
-        serial.process.stdin.write(b"x")
-        serial.process.stdin.flush()
-        serial.expect("one byte consumed\r\nwaiting without a deadline\r\n")
-        time.sleep(0.25)
-        serial.process.stdin.write(b"y")
-        serial.process.stdin.flush()
-        serial.expect("idle clock advanced\r\n")
 
     disabled = "init: shell restarts disabled\r\n"
     make_image(variant, dict(programs, init="recovery-init", shell="recovery-shell", survivor="recovery-shell"))
