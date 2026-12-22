@@ -57,6 +57,7 @@ when ROUTING_TEST {
 		require(probe_maximize(windows.ids[0],windows.ids[1]))
 		require(probe_minimize(windows.ids[0],windows.ids[1]))
 		require(probe_keyboard_adjust(windows.ids[0],windows.ids[1]))
+		require(probe_layout_recovery(windows.ids[0],windows.ids[1]))
 		probe_resize(&scene, k.target-1)
 	}
 

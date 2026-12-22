@@ -330,7 +330,10 @@ place_windows :: proc "contextless" (d: ^Grid_Desktop, extent: protocol.Extent, 
 	next := d.layout
 	if takeover { require(next_generation(&next)) }
 	proposal := Grid_Proposal{generation=next.generation, base=next.revision}
-	areas, ok := grid_areas(eligible, extent)
+	areas: Grid_Areas
+	ok: bool
+	if takeover { areas, ok = recover_grid(&d.layout,eligible,extent) }
+	if !ok { areas, ok = grid_areas(eligible,extent) }
 	proposal.areas = areas
 	require(ok && commit_grid(&next, proposal, eligible, extent))
 	source := send_layout(d.scene.route, areas[:], takeover)

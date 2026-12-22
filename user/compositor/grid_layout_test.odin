@@ -96,3 +96,29 @@ policy_cannot_replay_or_change_window_membership :: proc(t: ^testing.T) {
 	layout.revision = max(u64)
 	testing.expect(t, !commit_grid(&layout, {2,max(u64),areas}, open, extent))
 }
+
+@(test)
+grid_takeover_rechecks_the_surviving_supervisors_layout :: proc(t: ^testing.T) {
+	open := [protocol.GRID_WINDOWS]bool{true,true}
+	extent := protocol.Extent{1920,1080}
+	areas, _ := grid_areas(open,extent)
+	areas[0].y = 0
+	saved := Layout{generation=7}
+	testing.expect(t,commit_grid(&saved,{7,0,areas},open,extent))
+	next := saved
+	got, ok := recover_grid(&saved,open,extent)
+	testing.expect(t,ok && got == areas && next_generation(&next) && commit_grid(&next,{8,0,got},open,extent))
+	_, ok = recover_grid(&saved,{true,false},extent)
+	testing.expect(t,!ok)
+	_, ok = recover_grid(&saved,open,{1320,768})
+	testing.expect(t,!ok)
+	for corrupt in ([]int{-1,3,17}) {
+		bad := saved
+		bad.count = corrupt
+		_, ok = recover_grid(&bad,open,extent)
+		testing.expect(t,!ok)
+	}
+	saved.windows[1].key = 1
+	_, ok = recover_grid(&saved,open,extent)
+	testing.expect(t,!ok)
+}

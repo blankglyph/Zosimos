@@ -102,3 +102,24 @@ grid_content :: proc "contextless" (r: protocol.Rect) -> (protocol.Rect, bool) {
 	if r.height <= 64-r.y { return {}, false }
 	return {r.x,64,r.width,r.height-(64-r.y)}, true
 }
+
+// Only the surviving desktop can associate the fixed slots with their
+// terminal sessions. Recheck the complete placement against those slots
+// and the current output before issuing a fresh takeover transaction.
+recover_grid :: proc "contextless" (saved: ^Layout, eligible: [protocol.GRID_WINDOWS]bool,
+                                   extent: protocol.Extent) -> (Grid_Areas, bool) {
+	areas: Grid_Areas
+	if saved.generation == 0 || saved.revision == 0 || saved.count < 0 || saved.count > len(areas) {
+		return {},false
+	}
+	prev: u64
+	for p in saved.windows[:saved.count] {
+		if p.key <= prev || p.key > len(areas) || p.workspace != 1 || p.group != 0 || p.area == {} {
+			return {},false
+		}
+		areas[p.key-1], prev = p.area,p.key
+	}
+	for area, i in areas { if (area != {}) != eligible[i] { return {},false } }
+	if !valid_grid(areas,extent) { return {},false }
+	return areas,true
+}
