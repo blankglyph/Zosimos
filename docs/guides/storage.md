@@ -63,11 +63,17 @@ The editor opens at the start of `Day one`. Press **End**, type ` complete` and 
 
 **You can keep editing while a save runs.** The save includes the text you had when you requested it. If you keep editing, the editor stays open. After a successful Save As you’re editing the new copy. When you see `New edits unsaved`, press **Ctrl+S** again to save those changes. If you make no further edits, a successful save returns you to the shell.
 
-If the editor shows `Checking save...`, you can keep typing. It checks the original operation after a lost reply. `Not saved. ^S to retry.` means you can explicitly submit the current draft. If the result stays unknown, check the destination from another terminal and use **Ctrl+K** for a new copy.
+If the editor shows `Checking save...`, you can keep typing. It checks the original operation after a lost reply.
+
+- **`Not saved. ^S to retry.`** Press **Ctrl+S** to submit the current draft when you're ready.
+- **`Save unknown`** The original save may have succeeded. Check the destination from another terminal. **Ctrl+S** won't repeat that write. Use **Ctrl+K** to save a separate copy under a new name.
+- **`saved revision 2 (durable)`** confirms that revision. If a relative path then reports `Directory or provider unavailable`, the storage service may have restarted. The shell needs you to select the folder again. For example, use `read @projects/Zosimos/README.md` to check the file and `cd @projects/Zosimos` to resume working there.
 
 Wait for the save to finish before saving again, reloading or quitting. On the grid **Ctrl+C** stops the editor immediately. An accepted save may still finish.
 
-If the shell says `Draft kept`, type `edit` in that same shell. After a fault, press **Ctrl+]** first to restore focus. Check the prior save result separately from the recovered text. **Ctrl+S** asks for a new name, so you can keep both versions. To forget the draft without opening it, use `edit discard draft`.
+If the shell says `Draft kept`, type `edit` in that same shell. After a fault, press **Ctrl+]** first to restore focus. If storage is back, the shell can check an interrupted save again. `Prior save durable` confirms the earlier save. The recovered text may include later edits. **Ctrl+S** asks for a new name, so you can keep both versions.
+
+**Confirming Ctrl+Q discards the draft and its save information.** To forget a kept draft without opening it, use `edit discard draft`. Neither action undoes a save already on disk.
 
 The [recovery copy](../design/decisions.md#079--keep-a-private-recovery-copy-in-each-terminal) is in memory only. Resolve it before starting another editor in the same terminal, leaving its workspace or running `shutdown` or `reboot`. A host reset loses it.
 

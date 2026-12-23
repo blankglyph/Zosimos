@@ -2557,15 +2557,28 @@ def check_interrupted_save(after_root, creating=False):
                 g.lines[-2:] = ["Save As > @temporary/rescue", "saved revision 1 (volatile)", PROMPT]
                 g.verify("separate-outcome")
                 g.submit("read-back", "read @temporary/rescue", *changed.splitlines())
+            # Recovery can confirm the save without restoring the shell's
+            # directory grant. Reselect it before using relative paths.
+            g.submit("lost-directory", "read note", "Directory or provider unavailable.",
+                     "Use collections, then cd @name.")
+            g.submit("reselect", "cd @home")
+            g.submit("relative", "read sibling", "untouched")
         recovered = Volume(disk)
         recovered.verify()
         prior = None if creating else original
         expected = changed.replace("\n", "\r\n") if creating else changed
         saved = recovered.read("home/note").decode() if "home/note" in recovered.paths else None
         assert saved == (expected if after_root else prior)
-        assert recovered.generation == v.generation + (saved == expected)
-        if saved is not None:
-            assert recovered.entries[recovered.paths["home/note"]][7] == int(not creating) + (saved == expected)
+        assert recovered.identity == v.identity and recovered.generation == v.generation + after_root
+        if not creating:
+            assert recovered.paths["home/note"] == v.paths["home/note"]
+        if after_root:
+            # The editor's token and allocation counter share one root.
+            revision, token = recovered.entries[recovered.paths["home/note"]][7:9]
+            assert revision == (1 if creating else 2)
+            assert recovered.next_id > v.next_id and token == (1 << 63) | (recovered.next_id - 1)
+        else:
+            assert recovered.next_id == v.next_id and recovered.index == v.index
         assert recovered.read("home/sibling") == b"untouched"
         with monitor() as (flags, execute), boot(name+"-reboot", image, devices + flags):
             g = Grid(execute, name+"-reboot")
