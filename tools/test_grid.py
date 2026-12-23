@@ -2319,13 +2319,13 @@ def check_lost_save_reply(scoped=False):
             g.key("ctrl", "s")
             if scoped:
                 # No independent namespace authority survives this loss.
-                g.lines[-6:] = editor_rows("my old", column=3, status="Save unknown. ^S Check  ^K Save As")
+                g.lines[-6:] = editor_rows("my old", column=3, status="Save unknown. Use ^K Save As")
                 g.verify("unknown")
                 g.key("left")
-                g.lines[-6:] = editor_rows("my old", column=2, status="Save unknown. ^S Check  ^K Save As")
+                g.lines[-6:] = editor_rows("my old", column=2, status="Save unknown. Use ^K Save As")
                 g.verify("kept")
                 g.key("ctrl", "s")
-                g.lines[-6:] = editor_rows("my old", column=2, status="Save unknown. ^S Check  ^K Save As")
+                g.lines[-6:] = editor_rows("my old", column=2, status="Save unknown. Use ^K Save As")
                 g.verify("blocked")
             else:
                 progress = "Checking save... Keep editing."
@@ -2413,6 +2413,13 @@ def check_first_publication():
 
 def publication_fault(folder, devices, v, after_root, *, stage=False):
     disk = v.path
+    data = publication_medium(folder, v, after_root, stage=stage)
+    fault = [arg.replace(f"file={disk}", f"file={data}") for arg in devices]
+    assert fault != devices
+    return fault
+
+
+def publication_medium(folder, v, after_root, *, stage=False):
     config = folder/"fault.conf"
     sector = ((v.generation+1) % 2)*8
     rule = f'[inject-error]\nevent = "write_aio"\nsector = "{sector}"\n'
@@ -2425,9 +2432,7 @@ def publication_fault(folder, devices, v, after_root, *, stage=False):
                      f'new_state = "{state+1}"\n')
         rule += f'[inject-error]\nevent = "flush_to_disk"\nstate = "{final}"\n'
     config.write_text(rule + 'errno = "5"\nonce = "on"\nimmediately = "on"\n')
-    fault = [arg.replace(f"file={disk}", f"file=blkdebug:{config}:{disk}") for arg in devices]
-    assert fault != devices
-    return fault
+    return f"blkdebug:{config}:{v.path}"
 
 
 def check_atomic_move():

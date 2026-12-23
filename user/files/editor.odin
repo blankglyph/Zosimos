@@ -105,6 +105,7 @@ save_issue :: proc "contextless" (code: int, copy_to_new: bool) -> string {
 	case abi.NOT_FOUND: return "Folder missing. Ctrl+K Save As."
 	case abi.CLOSED, abi.CANCELLED, fs.OFFLINE:
 		return "Destination lost. Ctrl+K Save As." if copy_to_new else "Document lost. Ctrl+K Save As."
+	case protocol.SAVE_UNCHECKABLE: return "Copy unknown. Use ^K Save As" if copy_to_new else "Save unknown. Use ^K Save As"
 	case fs.UNCERTAIN: return "Copy unknown. ^S Check  ^K Save As" if copy_to_new else "Save unknown. ^S Check  ^K Save As"
 	}
 	return fs.error_text(code)
@@ -143,10 +144,11 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 	uncertain, copy_unknown := false, false
 	// Only the most recent unresolved publication has a recheckable
 	// receipt. Its snapshot must survive edits and cancelled pickers.
-	snapshot: Draft
+	snapshot, candidate: Draft
+	check_status := fs.UNCERTAIN
 	proof: enum { None, Original, Copy }
 	if doc == 0 && check {
-		_, code, _ := save_snapshot(&d, "", &doc, 0, 0, input, editor, false, first[:int(pending)])
+		_, code, _, _ := save_snapshot(&d, "", &doc, 0, 0, input, editor, false, first[:int(pending)])
 		pending = false
 		switch code {
 		case protocol.SAVE_CONFIRMED: status = "Prior save durable. ^S Save As"
@@ -160,7 +162,7 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 	redraw := true
 	for {
 		if status == "" {
-			if proof != .None { status = save_issue(fs.UNCERTAIN, proof == .Copy) }
+			if proof != .None { status = save_issue(check_status, proof == .Copy) }
 			else if uncertain { status = "Save unknown. ^K Save As  ^R Load" }
 			else if copy_unknown { status = "Copy unknown. Check the new path." }
 			else if doc == 0 {
@@ -213,6 +215,7 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 			copy_to_new := proof == .Copy if recheck else key == protocol.KEY_SAVE_AS || doc == 0
 			target, expected, destination := doc, revision, slot
 			defer { if copy_to_new && target > 0 && target != doc { rt.close(target) } }
+			if recheck && check_status == protocol.SAVE_UNCHECKABLE { continue }
 			if recheck {
 				// A copy's provisional grant was closed on the first
 				// failure. The shell alone can reacquire the target.
@@ -248,11 +251,18 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 				if rc := rt.fresh_input(input); rc != 0 { status = "Input unavailable. Draft kept."; continue }
 			}
 			seed(&d)
+			// A rescue can be refused while more keys arrive. Preserve
+			// both the old receipt's bytes and the proposed new version.
+			submitted := &snapshot
 			if !recheck {
-				copy_unknown, proof = copy_unknown || proof == .Copy, .None
-				snapshot = d
+				if proof != .None { submitted = &candidate }
+				submitted^ = d
 			}
-			result, code, continued := save_snapshot(&d, contents(&snapshot), &target, destination, expected, input, editor, copy_to_new, first[:int(pending)], recheck)
+			result, code, continued, started := save_snapshot(&d, contents(submitted), &target, destination, expected, input, editor, copy_to_new, first[:int(pending)], recheck)
+			if started && proof != .None {
+				snapshot = candidate
+				copy_unknown, proof = copy_unknown || proof == .Copy, .None
+			}
 			pending = false
 			if !copy_to_new { doc = target }
 			if recheck && (code == 0 || code == protocol.SAVE_ABSENT) {
@@ -281,10 +291,11 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 				if copy_unknown { rt.write("Earlier copy still uncertain.\r\n") }
 				return 0
 			}
-			if !recheck && d.synced && code != fs.UNCERTAIN && !uncertain && !copy_unknown && !original_unknown {
+			if started && d.synced && code != fs.UNCERTAIN && code != protocol.SAVE_UNCHECKABLE && !uncertain && !copy_unknown && !original_unknown {
 				checkpoint(&d, {action=.Resolved})
 			}
-			if code == fs.UNCERTAIN {
+			if (started || recheck) && (code == fs.UNCERTAIN || code == protocol.SAVE_UNCHECKABLE) {
+				check_status = code
 				proof = .Copy if copy_to_new else .Original
 				if !copy_to_new { uncertain = true }
 			}

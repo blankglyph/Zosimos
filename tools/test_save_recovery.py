@@ -1,0 +1,152 @@
+"""Paired OS storage checks on disposable Virtio media, followed by normal boots."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from mvp import PAIRED_BUILD
+from storage import GRID_APPS, prepare
+from test_grid import BANNER, PROMPT, editor_caret, editor_rows, picker_rows, publication_medium, terminal_grid
+from test_system import A, BUILD, guest
+from volume import DATA, NAMES, Volume, append, create
+
+
+def provision(folder, blocks, **overrides):
+    disk = folder/"volume-0.img"
+    identity = create(disk, blocks=blocks)
+    boot_image(folder, identity, overrides)
+    return Volume(disk)
+
+
+def boot_image(folder, identity, overrides):
+    state = dict(disks=[dict(id=identity, name="volume-0.img", kind="virtio")],
+                 bindings=dict.fromkeys(NAMES, identity))
+    prepare(folder, state, folder/"boot.img", {**GRID_APPS, **overrides}, binaries=PAIRED_BUILD)
+
+
+def cold_check(folder, name, before, changes, expected):
+    disk = before.path
+    saved = Volume(disk)
+    saved.verify()
+    assert saved.identity == before.identity and saved.generation == before.generation + changes
+    assert "home/rescue" not in saved.paths
+    for key, text in expected.items():
+        assert saved.read("home/"+key) == text.encode()
+    boot_image(folder, saved.identity, {})
+    with guest(folder, name+"-cold", A) as (g, vm):
+        for key, text in expected.items():
+            g.submit(key, "read "+key, text)
+        g.type("shutdown\n")
+        assert vm.wait(timeout=15) == 0
+    print("PASS", name, "cold restart and exact contents", flush=True)
+
+
+def media(folder, retry):
+    name = "retry" if retry else "sector"
+    v = provision(folder, DATA+10, **({"block": "retry-block"} if retry else {}))
+    v = append(v, "home/other", b"other bytes")
+    v = append(v, "home/note", b"old")
+    assert v.entries[v.paths["home/other"]][3] == DATA
+    config = folder/"media.conf"
+    if retry:
+        # Refuse the second publication's root after both resets. A remount
+        # must reconnect, establish absence and wait for explicit retry.
+        sector = ((v.generation+2) % 2)*8
+        config.write_text(f'[inject-error]\nevent = "write_aio"\nsector = "{sector}"\n'
+                          'errno = "5"\nonce = "on"\nimmediately = "on"\n')
+    else:
+        # Mount a healthy volume. Make one sector unreadable after the first write.
+        config.write_text('[set-state]\nevent = "write_aio"\nstate = "1"\nnew_state = "2"\n'
+                          f'[inject-error]\nevent = "read_aio"\nstate = "2"\nsector = "{DATA*8}"\n'
+                          'errno = "5"\nonce = "off"\nimmediately = "on"\n')
+    data = f"blkdebug:{config}:{v.path.name}"
+    with guest(folder, name, A, data=data) as (g, vm):
+        g.submit("arm", "write seed ready", "saved revision 1 (durable)")
+        g.edit("edit", "edit note", "old")
+        left, right = g.lines, [BANNER, PROMPT]
+        g.key("ctrl", "ret")
+        g.verify_pair("open", 1, left, right)
+        for i in range(1 if retry else 3):
+            g.type("read other\n")
+            right[-1] += "read other"
+            right[:] = (right + ["storage I/O error", "Check the volume before retrying.", PROMPT])[-8:]
+            if i == 0:
+                g.key("ctrl", "bracket_right")
+                g.verify_pixels("editing", terminal_grid(left, True, caret=editor_caret(left),
+                                                         area=(270, 368, 660, 344)))
+                g.type("my ")
+                left[-6:] = editor_rows("my old", column=3)
+                g.key("ctrl", "bracket_right")
+            g.verify_pair("error-"+str(i), 1, left, right)
+        g.key("ctrl", "bracket_right")
+        g.verify_pair("back", 0, left, right)
+        g.key("ctrl", "s")
+        if retry:
+            left[-6:] = editor_rows("my old", column=3, status="Not saved. ^S to retry.")
+            g.verify_pair("absent", 0, left, right)
+            g.key("ctrl", "s")
+        left[-6:] = ["saved revision 2 (durable)", PROMPT]
+        g.verify_pair("saved", 0, left, right)
+        g.type("shutdown\n")
+        assert vm.wait(timeout=15) == 0
+    cold_check(folder, name, v, 2, {"other": "other bytes", "note": "my old", "seed": "ready"})
+
+
+def delivery(folder, copy):
+    # One free page. The first publication consumes it, so the second
+    # picker succeeds but its Begin must refuse the nonempty rescue.
+    name = "delivery-copy" if copy else "delivery-save"
+    v = provision(folder, DATA+1, shell="scroll-shell")
+    v = append(v, "home/lost-delivery", b"")
+    data = publication_medium(folder, v, after_root=True)
+    with guest(folder, name, A, data=data) as (g, vm):
+        g.edit("edit", "edit lost-delivery", "")
+        g.type("mine")
+        if copy:
+            g.key("ctrl", "k")
+            g.lines[-6:] = picker_rows("lost-delivery-copy")
+            g.verify("copy")
+            g.type("copy\n")
+            g.lines[-2:] = ["Save As > copy"] + editor_rows("mine", column=4)
+            g.lines = g.lines[-8:]
+        else:
+            g.key("ctrl", "s")
+        kind = "Copy" if copy else "Save"
+        g.lines[-6:] = editor_rows("mine", column=4, status=kind+" unknown. ^S Check  ^K Save As")
+        g.verify("unknown")
+        g.type(" later")
+        g.key("ctrl", "k")
+        g.lines[-6:] = picker_rows("lost-delivery-copy")
+        g.verify("rescue")
+        g.type("@home/rescue\n")
+        g.lines[-2:] = ["Save As > @home/rescue"] + editor_rows(
+            "mine later", column=10, status="No space. Ctrl+K saves elsewhere.")
+        left, right = g.lines[-8:], [BANNER, PROMPT]
+        g.lines = left
+        g.verify("refused")
+        g.key("ctrl", "ret")
+        g.verify_pair("open", 1, left, right)
+        target = "copy" if copy else "lost-delivery"
+        g.type("read @home/"+target+"\n")
+        right[-1] += "read @home/"+target
+        right.extend(["mine", PROMPT])
+        g.verify_pair("sibling", 1, left, right)
+        g.key("ctrl", "bracket_right")
+        g.verify_pair("back", 0, left, right)
+        g.key("ctrl", "s")
+        status = ("Copy durable." if copy else "Saved (durable).")+" New edits unsaved."
+        left[-6:] = editor_rows("mine later", column=10, status=status)
+        g.verify_pair("confirmed", 0, left, right)
+        g.key("ctrl", "q")
+        g.key("ctrl", "q")
+        left[-6:] = ["Closed without saving.", PROMPT]
+        g.verify_pair("closed", 0, left, right)
+        g.type("shutdown\n")
+        assert vm.wait(timeout=15) == 0
+    assert not copy or Volume(v.path).read("home/lost-delivery") == b""
+    cold_check(folder, name, v, 1, {target: "mine"})
+
+
+if __name__ == "__main__":
+    for journey in (media, delivery):
+        for variant in (False, True):
+            with TemporaryDirectory(dir=BUILD) as tmp:
+                journey(Path(tmp), variant)

@@ -67,7 +67,7 @@ If the editor shows `Checking save...`, you can keep typing. It checks the origi
 
 - **`Not saved. ^S to retry.`** Press **Ctrl+S** to submit the current draft when you're ready.
 - **`Save unknown` or `Copy unknown`** The save may have succeeded. When you see `^S Check`, press **Ctrl+S** to check again without writing. You can keep typing. Each check takes up to three seconds while storage responds. A confirmed check leaves the editor open. Save any newer edits separately.
-- **`^K Save As`** Choose another working volume if storage stays unavailable. Saving a new copy can replace the evidence for the earlier check. Inspect the earlier destination separately.
+- **`^K Save As`** Choose another working volume if storage stays unavailable. If only Save As appears, this editor cannot check the result. A cancelled picker or a destination that refuses to start the save leaves an existing check available. Starting a new copy can replace the evidence for the earlier check. Inspect the earlier destination separately.
 - **`saved revision 2 (durable)`** confirms that revision. If a relative path then reports `Directory or provider unavailable`, the storage service may have restarted. The shell needs you to select the folder again. For example, use `read @projects/Zosimos/README.md` to check the file and `cd @projects/Zosimos` to resume working there.
 
 Wait for the save to finish before saving again, reloading or quitting. On the grid **Ctrl+C** stops the editor immediately. An accepted save may still finish.

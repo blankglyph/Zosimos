@@ -29,7 +29,6 @@ wait_reg :: proc "contextless" (addr: uintptr, mask, want: u32) -> bool {
 	}
 	return false
 }
-Transfer :: #type proc "contextless" (command: Command) -> bool
 @(export=ODIN_OS == .Freestanding)
 user_main :: proc "c" () -> ! {
 	start := rt.startup()
@@ -39,12 +38,11 @@ user_main :: proc "c" () -> ! {
 	if !valid_grant(grant, lifetime) || !drivers.accepts(info, drivers.block[:]) { rt.exit(1) }
 	irq = drivers.activate(info)
 	if irq < 0 { rt.exit(1) }
-	xfer: Transfer
 	sectors: u64
 	switch info.config[0] {
-	case 0x10421af4: sectors = virtio_start(); sector_count = 8; xfer = virtio
-	case 0x29228086: sectors = sata_start(); xfer = sata
-	case 0x00101b36: sectors = nvme_start(); xfer = nvme
+	case 0x10421af4: sectors = virtio_start(); sector_count = 8
+	case 0x29228086: sectors = sata_start()
+	case 0x00101b36: sectors = nvme_start()
 	}
 	window, bound := bind_window(grant.region, sectors, sector_count, info.config[0] == 0x29228086)
 	if !bound { rt.exit(1) }
@@ -104,22 +102,16 @@ user_main :: proc "c" () -> ! {
 		// Release the caller before touching the queue. One exchange
 		// buffer bounds this driver to one uncollected command.
 		rt.reply(0)
-		success := xfer(command)
-		when #config(POWER_TEST, false) {
-			// A clean image can bypass host flush fault injection. Fail
-			// the first actual device flush completion deterministically.
-			if resets == 0 && op == .Flush { success = false }
-		}
-		when #config(RESET_TEST, false) {
-			// Drop the first read completion and exercise the real reset path.
-			if resets == 0 && op == .Read { success = false }
-		}
-		if !success {
-			if transport != 1 || resets >= 2 { rt.exit(2) }
-			resets += 1
-			if virtio_start(recovering=true) != sectors { rt.exit(2) }
-			// A failed write may have landed. Only reads can be retried here.
-			if op == .Read { success = xfer(command) }
+		success := false
+		if transport == 1 {
+			result := virtio_transfer(command, sectors, &resets, virtio, virtio_start)
+			// Never advertise readiness or receive a reconnect while a
+			// device could still be using the command or its buffers.
+			if result == .Unresolved { rt.exit(2) }
+			success = result == .Success
+		} else {
+			success = nvme(command) if transport == 5 else sata(command)
+			if !success { rt.exit(2) }
 		}
 		completion = 0 if success else fs.IO
 		if success && op == .Read { transfer_page^ = data^ }

@@ -61,9 +61,10 @@ def edit_with_blocked_sibling(g):
 
 
 @contextmanager
-def guest(folder, name, machine, events=None):
+def guest(folder, name, machine, events=None, *, data="volume-0.img"):
     with monitor(events=events) as (qmp, execute), (BUILD/f"system-{name}.log").open("wb") as log:
-        cmd = [os.environ["QEMU"], *profile(machine), *qmp]
+        args = [arg.replace("file=volume-0.img", f"file={data}") for arg in profile(machine)]
+        cmd = [os.environ["QEMU"], *args, *qmp]
         with subprocess.Popen(cmd, cwd=folder, stdout=log, stderr=subprocess.STDOUT) as vm:
             try:
                 g = Grid(execute, f"system-{name}")

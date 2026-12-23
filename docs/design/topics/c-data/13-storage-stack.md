@@ -114,6 +114,7 @@ For example, a grant starting at block 3 and spanning 90 blocks maps relative bl
 - [022 · Store extents inline and grow into a tree](../../decisions.md#022--store-extents-inline-and-grow-into-a-tree)
 - [025 · Publish complete saves and preserve volume bindings](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings)
 - [077 · Reconcile interrupted editor saves](../../decisions.md#077--reconcile-interrupted-editor-saves)
+- [085 · Release each buffer after its last use](../../decisions.md#085--release-each-buffer-after-its-last-use)
 - [126 · Bind storage to the selected installation](../../decisions.md#126--bind-storage-to-the-selected-installation)
 - [146 · Protect boot storage at command submission](../../decisions.md#146--protect-boot-storage-at-command-submission)
 - [147 · Preserve the origin of the opened boot volume](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume)

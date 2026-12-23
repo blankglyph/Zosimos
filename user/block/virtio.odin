@@ -58,7 +58,50 @@ virtio_start :: proc "contextless" (recovering := false) -> u64 {
 }
 
 Descriptor :: struct { addr: u64, size: u32, flags, next: u16 }
-virtio :: proc "contextless" (command: Command) -> bool {
+Virtio_Result :: enum { Unresolved, Success, Device_Error }
+Virtio_Issue :: #type proc "contextless" (command: Command) -> Virtio_Result
+Virtio_Start :: #type proc "contextless" (recovering: bool) -> u64
+
+// Retire each attempt independently. A device error has a matching
+// completion and needs no reset. Only a read can be attempted twice.
+virtio_transfer :: proc "contextless" (command: Command, sectors: u64, resets: ^int, issue: Virtio_Issue, start: Virtio_Start) -> Virtio_Result {
+	retried := false
+	for {
+		result := issue(command)
+		when #config(POWER_TEST, false) {
+			if resets^ == 0 && command.op == .Flush { result = .Unresolved }
+		}
+		when #config(RESET_TEST, false) {
+			if resets^ == 0 && command.op == .Read { result = .Unresolved }
+		}
+		if result == .Success { return .Success }
+		if result == .Unresolved {
+			if resets^ >= 2 { return .Unresolved }
+			resets^ += 1
+			if start(true) != sectors { return .Unresolved }
+		}
+		if command.op != .Read || retried { return .Device_Error }
+		retried = true
+	}
+}
+
+virtio_result :: proc "contextless" (head: u32, status: u8) -> Virtio_Result {
+	if head != 0 { return .Unresolved }
+	switch status {
+	case 0: return .Success
+	case 1, 2: return .Device_Error
+	case: return .Unresolved
+	}
+}
+
+when #config(RETRY_TEST, false) {
+	// Paired diagnostic only. Ignore both completions of the first
+	// data-page read after a write, through the normal poll deadline.
+	retry_armed: bool
+	ignored: int
+}
+
+virtio :: proc "contextless" (command: Command) -> Virtio_Result {
 	op := command.op
 	descs := cast(^[8]Descriptor)dma
 	header := dma+3*4096
@@ -76,13 +119,21 @@ virtio :: proc "contextless" (command: Command) -> bool {
 	put(avail+2, sequence)
 	fence()
 	put(doorbell, u16(0))
+	when #config(RETRY_TEST, false) {
+		if op == .Write { retry_armed = true }
+		if retry_armed && op == .Read && command.lba == store.DATA*8 && ignored < 2 {
+			ignored += 1
+			for _ in 0..<200 { pause() }
+			return .Unresolved
+		}
+	}
 	if get(used+2, u16) != sequence { wait_device() }
 	for spin in 0..<20000000 {
 		if spin%100000 == 99999 { pause() }
 		if get(used+2, u16) == sequence {
 			fence()
-			return get(used+4+slot*8, u32) == 0 && get(header+16, u8) == 0
+			return virtio_result(get(used+4+slot*8, u32), get(header+16, u8))
 		}
 	}
-	return false
+	return .Unresolved
 }

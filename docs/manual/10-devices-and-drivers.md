@@ -98,7 +98,7 @@ When a driver exits or faults, or init aborts its launch after attachment, the k
 
 ### Local recovery before exit
 
-The [block driver](../../user/block/main.odin) may attempt two Virtio resets and only replays reads. The [paired GPU driver](../../user/display/scanout_pair.odin) may recover once and rebuild the image. Before resetting and again after acknowledgement, both ask the kernel to check the original grant. The [reset wait](../../shared/virtio/pci.odin) is bounded by elapsed time and poll count. The limits are two seconds for Virtio block and one second for the display. Failure leaves the old queue unavailable for reuse. Neither path can request a [shared PCI reset](../design/topics/b-hardware/10-device-discovery-and-drivers.md#reset-authority).
+The [block driver](../../user/block/main.odin) allows one retry per Virtio read. A matching error completion costs no reset. Each unresolved transfer, including a retry, must finish a checked local reset before the driver can reuse its buffers. A failed reset or a third unresolved transfer stops the driver. The [paired GPU driver](../../user/display/scanout_pair.odin) may recover once and rebuild the image. Before resetting and again after acknowledgement, both ask the kernel to check the original grant. The [reset wait](../../shared/virtio/pci.odin) is bounded by elapsed time and poll count. The limits are two seconds for Virtio block and one second for the display. Failure leaves the old queue unavailable for reuse. Neither path can request a [shared PCI reset](../design/topics/b-hardware/10-device-discovery-and-drivers.md#reset-authority).
 
 ## 10.7 Serial console
 
@@ -161,7 +161,7 @@ One [`block`](../../user/block/main.odin) process per data volume owns one contr
 
 | Controller | Details | Transport code |
 |---|---|---|
-| virtio-blk | Requires VERSION_1 and FLUSH, rejects read-only devices. One 8-entry queue. Each request is a three-descriptor chain: header, 4 KiB data page, status byte. Up to two device resets after a failure. Only reads are replayed, because a failed write may have landed. | 1 |
+| virtio-blk | Requires VERSION_1 and FLUSH, rejects read-only devices. One 8-entry queue. Each request is a three-descriptor chain: header, 4 KiB data page, status byte. Two resets per driver lifetime. A read may be retried once. Never repeat writes or flushes. | 1 |
 | AHCI (SATA) | Port 0, command slot 0, one PRDT entry. IDENTIFY must report 48-bit LBA and FLUSH CACHE EXT. Logical sectors of 512 bytes (eight per block) or 4,096 bytes. Uses READ/WRITE DMA EXT and FLUSH CACHE EXT. The nominal rotation rate selects the media class. | 2 unknown, 3 HDD, 4 SSD |
 | NVMe | One admin and one I/O queue pair of eight entries. Identify namespace 1 and require a 512-byte or 4 KiB LBA format without metadata. Uses Read, Write and Flush. | 5 |
 

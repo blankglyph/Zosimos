@@ -113,29 +113,56 @@ recover_once :: proc "contextless" (p: ^Picker, r: ^Save_Receipt, deadline: int)
 	return keep_selected(p, r.slot, grant)
 }
 
-save_request :: proc "contextless" (p: ^Picker, m: ^abi.Message) -> int {
-	h, data, ok := fs.decode(m)
-	if !ok || data != "" { return abi.INVALID }
-	if h.action == .Begin_Save { return start_save(p, h) }
+recover_save :: proc "contextless" (p: ^Picker, h: fs.Header) -> int {
 	if h != (fs.Header{version=fs.VERSION, action=.Recover_Save}) { return abi.INVALID }
 	r := p.save
 	// A late mount can outlast this check. Keep the same receipt until
 	// resolution or a new writer. A restored receipt stays verdict-only.
 	// A scoped workspace has no independent right to reacquire a root.
 	if workspace || namespace <= 0 || r.header.offset == 0 || r.header.offset > 5 ||
-	   r.size < 0 || r.size > len(r.leaf) || r.slot < 0 || r.slot >= len(p.docs) { return abi.DENIED }
+	   r.size < 0 || r.size > len(r.leaf) || r.slot < 0 || r.slot >= len(p.docs) { return protocol.SAVE_UNCHECKABLE }
 	r.header.action = .Recover_Save
 	deadline := rt.monotonic_ns()+3_000_000_000
 	for rt.monotonic_ns() < deadline {
 		result := recover_once(p, &r, deadline)
-		if result != fs.OFFLINE && result != abi.CLOSED {
-			if result > 0 || result == protocol.SAVE_CONFIRMED || result == protocol.SAVE_ABSENT {
-				p.save = {}
-			}
-			return result
-		}
+		if result != fs.OFFLINE && result != abi.CLOSED { return result }
 		events, rc := rt.wait_events([]int{p.child}, 20)
 		if rc != 0 || !events.expired { break }
 	}
 	return fs.OFFLINE
+}
+
+when #config(RECOVERY_TEST, false) { lost_delivery: bool }
+
+// Keep the previous receipt until the kernel actually delivers the
+// answer. A copied grant can close between duplication and REPLY.
+reply_save :: proc "contextless" (p: ^Picker, m: ^abi.Message) {
+	h, data, valid := fs.decode(m)
+	if !valid || data != "" { rt.reply(abi.INVALID); return }
+	begin := h.action == .Begin_Save
+	previous, restored := p.save, p.recovering
+	result := start_save(p, h) if begin else recover_save(p, h)
+	if result <= 0 {
+		if result == protocol.SAVE_CONFIRMED || result == protocol.SAVE_ABSENT {
+			if rt.try_reply(result) == 0 { p.save = {} }
+		} else { rt.reply(result) }
+		return
+	}
+	status := 0
+	when #config(RECOVERY_TEST, false) {
+		if !begin && p.source == "lost-delivery" && !lost_delivery {
+			lost_delivery, status = true, abi.CLOSED
+		}
+	}
+	if status == 0 { status = rt.try_reply(0, result) }
+	if status == 0 {
+		if !begin { p.save = {} }
+		return
+	}
+	rt.close(result)
+	if begin {
+		p.save, p.recovering = previous, restored
+		if p.control > 0 && previous.header.offset != 0 { draft_admin(p.control, .Proof, &previous) }
+	}
+	if status != abi.ABANDONED { rt.reply(status) }
 }

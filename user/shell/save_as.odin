@@ -171,7 +171,8 @@ serve_picker :: proc "contextless" (child, control: int, source: string, doc: in
 			}
 			m^ = {}
 		} else if m.op == protocol.SAVE_AS_METHOD && offers == 0 {
-			result = save_request(&p, m)
+			reply_save(&p, m)
+			continue
 		}
 		if result < 0 { rt.reply(result); continue }
 		// A provider can disappear between preparing the name and REPLY.

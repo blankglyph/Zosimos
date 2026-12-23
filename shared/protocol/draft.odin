@@ -14,6 +14,7 @@ DRAFT_BLOCKED :: -51
 DRAFT_ORPHAN :: -52
 SAVE_ABSENT :: -53
 SAVE_CONFIRMED :: -54
+SAVE_UNCHECKABLE :: -56 // This picker cannot reacquire the target.
 
 Draft_Action :: enum u8 { Seed, Change, Read, Clear, Resolved, Proof, Query, Drop }
 Draft_Header :: struct {

@@ -64,10 +64,20 @@ $(GUEST)/delay-display.elf $(GUEST)/flush-display.elf: $(wildcard user/display/*
 	$(ODIN) build user/display $(ELF) $(INJECT) -out:$(@:.elf=.o)
 	$(LINK_USER)
 
+$(GUEST)/retry-block.elf: $(wildcard user/block/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
+	$(ODIN) build user/block $(ELF) -define:RETRY_TEST=true -out:$(@:.elf=.o)
+	$(LINK_USER)
+
 $(GUEST)/scroll-shell.elf: $(wildcard user/shell/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
 	$(ODIN) build user/shell $(ELF) -define:RECOVERY_TEST=true -out:$(@:.elf=.o)
 	$(LINK_USER)
 endif
+
+# Paired storage regressions, including two controlled guest variants.
+.PHONY: test-save-recovery
+test-save-recovery: mvp-paired-programs
+	$(MAKE) MVP_BUILD=paired build/mvp-paired/retry-block.elf build/mvp-paired/scroll-shell.elf
+	python3 tools/test_save_recovery.py
 
 # One installation across an interrupted edit, guest reboot and cold moves.
 .PHONY: test-system

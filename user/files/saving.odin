@@ -38,16 +38,17 @@ submit_save :: proc "contextless" (picker: int, h: fs.Header) -> int {
 	return rt.submit(picker, abi.REPLY_HANDLE, picker)
 }
 
-collect_save :: proc "contextless" (tx: ^fs.Replacement, target: ^int, checking: bool) {
+collect_save :: proc "contextless" (tx: ^fs.Replacement, target: ^int, checking: bool, started: ^bool) {
 	result, rc := rt.collect(tx.request)
 	if rc != 0 { rt.close(tx.request) }
 	tx.request = 0
 	if rc == 0 { rc = result.value }
 	if rc <= 0 {
-		tx.status = fs.UNCERTAIN if checking else rc
+		tx.status = fs.UNCERTAIN if checking && rc != protocol.SAVE_UNCHECKABLE else rc
 		return
 	}
 	if !checking {
+		started^ = true
 		// The broker staged on our existing session. Write directly.
 		rt.close(rc)
 		if fs.next_part(tx, {}, 0) { fs.submit_part(tx) }
@@ -67,7 +68,7 @@ collect_save :: proc "contextless" (tx: ^fs.Replacement, target: ^int, checking:
 // The busy editor still owns its interactive pair. Work on at most one
 // batch of keys and one storage reply per turn. Capture the reply and
 // handle fresh input before deciding whether to return to the shell.
-save_snapshot :: proc "contextless" (d: ^Draft, snapshot: string, target: ^int, slot: int, revision: u64, input, line: int, copy_to_new: bool, first: []u8, recheck := false) -> (info: fs.Header, code: int, continued: bool) {
+save_snapshot :: proc "contextless" (d: ^Draft, snapshot: string, target: ^int, slot: int, revision: u64, input, line: int, copy_to_new: bool, first: []u8, recheck := false) -> (info: fs.Header, code: int, continued, started: bool) {
 	progress := "Saving copy... You can keep editing." if copy_to_new else "Saving... You can keep editing."
 	due := rt.monotonic_ns()+SHOW_SAVE_NS
 	picker := rt.handle(protocol.SAVE_AS)
@@ -85,8 +86,8 @@ save_snapshot :: proc "contextless" (d: ^Draft, snapshot: string, target: ^int, 
 		tx.request = submit_save(picker, {action=.Recover_Save})
 	} else if beginning {
 		tx.request = submit_save(picker, {action=.Begin_Save, offset=u64(slot), revision=revision, length=u64(len(snapshot))})
-		if tx.request < 0 { return {}, tx.request, false }
-	} else { fs.submit_part(&tx) }
+		if tx.request < 0 { return {}, tx.request, false, false }
+	} else { started = true; fs.submit_part(&tx) }
 	if len(first) > 0 { save_keys(d, first, line <= 0, &continued) }
 	for tx.request > 0 {
 		watches := [2]int{input, tx.request}
@@ -105,7 +106,7 @@ save_snapshot :: proc "contextless" (d: ^Draft, snapshot: string, target: ^int, 
 				else { tx.status = result.value }
 				tx.request = 0
 			} else if beginning || checking {
-				collect_save(&tx, target, checking)
+				collect_save(&tx, target, checking, &started)
 				beginning = false
 			} else {
 				fs.advance_replace(&tx)
@@ -134,7 +135,8 @@ save_snapshot :: proc "contextless" (d: ^Draft, snapshot: string, target: ^int, 
 			due = 0
 		}
 	}
-	return tx.info, tx.status, continued
+	if picker <= 0 && tx.status == fs.UNCERTAIN { tx.status = protocol.SAVE_UNCHECKABLE }
+	return tx.info, tx.status, continued, started
 }
 
 saved_status :: proc "contextless" (durable, copy_to_new, dirty: bool) -> string {
