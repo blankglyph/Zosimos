@@ -4,6 +4,7 @@ The driver and kernel are the shipped, stripped programs. Resolve breakpoints
 from the same objects, checking that relinking leaves loadable bytes intact.
 """
 from contextlib import contextmanager
+from dataclasses import dataclass
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -39,7 +40,7 @@ def symbols(folder, name):
             (line.split() for line in subprocess.check_output(["nm", elf], text=True).splitlines())}
 
 
-def inject(folder, name, kernel, display, init, keyboard, shell, grid):
+def inject(folder, name, kernel, display, init, keyboard, shell, grid, filesystem):
     # Hardware breakpoints only. Stop first at kernel handoff so no
     # firmware use of the same virtual addresses can trigger a fault.
     commands = ["set architecture i386:x86-64", "set confirm off", "set pagination off",
@@ -56,13 +57,13 @@ def inject(folder, name, kernel, display, init, keyboard, shell, grid):
         commands.append("set $pc = 0")
         stop(kernel["trap"], "*(long long*)($rdi+120) == 14 && *(long long*)($rdi+136) == 0")
 
-    def delay():
+    def delay(seconds=3):
         # Substitute SLEEP_TICK and extend the sleep before the scheduler
         # scans. A pending IRQ must not end it.
         commands.extend(["set $rdi = 13", f"set $task = {kernel['kernel::tasks']} + "
                          f"3424 * *(long long*){kernel['kernel::current']}"])
         stop(kernel["kernel::dispatch"], "*(long long*)($task+728) == 6")
-        commands.append("set {long long}($task+3408) += 3000000000")
+        commands.append(f"set {{long long}}($task+3408) += {seconds*1_000_000_000}")
 
     check("*(unsigned long long*)$rdi == 0x4f44494e4f533031")
     if name in ("missing", "frozen"):
@@ -77,6 +78,35 @@ def inject(folder, name, kernel, display, init, keyboard, shell, grid):
         (site, resume), = re.findall(r"([0-9a-f]+):\s+mov\s+DWORD PTR ds:0x30000320,0x20\n\s*([0-9a-f]+):", code)
         stop(int(site, 16))
         commands.append(f"set $pc = 0x{resume}")
+    elif name == "storage":
+        # Schedule both holds in either order. Let the original provider mount
+        # first so even a stalled recovery would have positive disk counters.
+        stop(kernel["kernel::bootstrap"])
+        reply = "(*(unsigned long long*)0x401ff020 == 0x79616c70736964 && $rdi == 4 && $rsi == 0)"
+        # Only the service loop waits forever. Disk I/O uses timed waits.
+        label = int.from_bytes(b"persiste", "little")
+        wait = f"(*(unsigned long long*)0x401ff020 == {label} && $rdi == 17 && $rdx == -1)"
+
+        def hold_provider():
+            delay(5)
+            # Exit on wake, after the display probe deadline. Init must
+            # collect and relaunch the provider through its ordinary path.
+            check("*(long long*)($task+656)%4 == 3")
+            commands.append("set {long long}($task+648) = 0")
+
+        commands.extend([f"hbreak *{display['invoke']} if {reply}", f"hbreak *{filesystem['invoke']} if {wait}",
+                         "continue", "delete breakpoints", f"if {reply}"])
+        check("*(unsigned short*)0x48012002 == 5")
+        delay()
+        stop(filesystem["invoke"], wait)
+        hold_provider()
+        commands.append("else")
+        check(wait)
+        hold_provider()
+        stop(display["invoke"], reply)
+        check("*(unsigned short*)0x48012002 == 5")
+        delay()
+        commands.append("end")
     elif name == "slow-reader":
         # Hold both shells after printing the prompt. Let the real scene
         # finish focus and scanout. Resume at the original READ on wake.
@@ -257,6 +287,66 @@ def worker_sample(g, read, kernel):
     raise AssertionError("no user-mode timer interrupt sampled in compute")
 
 
+def block_completions(read, devices):
+    block, = struct.unpack_from("<Q", devices, 16)
+    used, = struct.unpack("<Q", read(block+256+16, 8))
+    return struct.unpack("<H", read(used+2, 2))[0]
+
+
+@dataclass(frozen=True)
+class StorageSample:
+    generation: int
+    state: int
+    due_ns: int
+    completions: int
+    read_bytes: int
+
+    def recovered_since(self, old):
+        return (self.state == 7 and self.due_ns == -1 and self.generation > old.generation and
+                self.completions > old.completions and self.read_bytes > old.read_bytes)
+
+
+def check_storage_recovery(g, read, kernel):
+    # Init reuses both slots for persistent (PROVIDER_KEY + 0). Follow its
+    # handle generation across collection and replacement in that same slot.
+    def sample():
+        g.execute("stop")
+        try:
+            reservations = read(kernel["kernel::reservations"], 32*32)
+            (index, slot), = [(i, slot) for i, (key, _, _, slot) in
+                              enumerate(struct.iter_unpack("<4Q", reservations)) if key == 9]
+            assert 0 < slot < 32
+            root = kernel["kernel::tasks"]
+            generation, = struct.unpack("<Q", read(root+2016+8*slot, 8))
+            task = read(root+3424*index, 3424)
+            if task[728] in (6, 7):
+                assert task[3088:3120].rstrip(b"\0") == b"persistent"
+            count = block_completions(read, read(kernel["kernel::devices"], 104))
+            stats, = [d["stats"] for d in g.execute("query-blockstats") if d["device"] == "data0"]
+            assert stats["wr_bytes"] == 0, stats
+            due, = struct.unpack_from("<q", task, 3408)
+            return (index, slot), StorageSample(generation, task[728], due, count, stats["rd_bytes"])
+        finally:
+            g.execute("cont")
+
+    slots, before = sample()
+    assert before.state == 6 and before.completions > 0 and before.read_bytes > 0, before
+    g.type("\nwrite @projects/new.txt wrong\n")
+    same, held = sample()
+    assert same == slots and held == before and not held.recovered_since(before), (before, held)
+    print("Storage held at B8", slots, held, flush=True)
+    current = held
+    end = time.monotonic()+8
+    while time.monotonic() < end:
+        time.sleep(.15)
+        same, current = sample()
+        assert same == slots, (slots, same)
+        if current.recovered_since(before):
+            print("Storage replaced after B8", current, flush=True)
+            return
+    raise AssertionError(("no storage recovery after B8", before, current))
+
+
 def refused(g, read, kernel, code, name):
     # Give any pending probes or spurious input a chance to wake a task.
     if code in ("B1", "BC"):
@@ -286,10 +376,8 @@ def refused(g, read, kernel, code, name):
         driver, quarantined = struct.unpack_from("<QB", claim, 8+24*slot+8)
         assert driver == 0 and quarantined == (slot == 8 or held_keyboard), (slot, driver, quarantined)
     devices = read(kernel["kernel::devices"], 6*104)
-    # The running block driver must have received actual used entries.
-    block, = struct.unpack_from("<Q", devices, 16)
-    used, = struct.unpack("<Q", read(block+256+16, 8))
-    reads, = struct.unpack("<H", read(used+2, 2))
+    # Ordinary idle refusals may have completed all their I/O before refusal.
+    reads = block_completions(read, devices)
     assert reads > 0
     gpu = devices[4*104:5*104]
     assert not any(gpu[92:96]) and gpu[100] == 0
@@ -321,7 +409,7 @@ CASES = {**MASKS, "missing": "B4", "frozen": "B4", "masked": "B5",
          "late": "B8", "keyboard": "B9", "key-delay": "B9", "serial": "B9",
          "reply-crash": "B7", "serial-crash": "B7", "key-reply": "B9",
          "first-transfer": "BE", "key-crash": "BF", "desktop-stop": "C0",
-         "slow-reader": None, "lost": None}
+         "storage": "B8", "slow-reader": None, "lost": None}
 
 
 def main(names):
@@ -330,7 +418,8 @@ def main(names):
         before, package, boot_hash = prepare(folder)
         disk = folder/"volume-0.img"
         print(f"Kit boot {boot_hash.hex()}, prepared disk {sha256(disk.read_bytes()).hexdigest()}", flush=True)
-        images = [symbols(folder, name) for name in ("kernel", "display", "init", "keyboard", "shell", "grid")]
+        images = [symbols(folder, name) for name in
+                  ("kernel", "display", "init", "keyboard", "shell", "grid", "filesystem")]
         kernel = images[0]
         for name in names:
             code = CASES[name]
@@ -380,6 +469,8 @@ def main(names):
                         serial.command("echo serial", "serial\r\n")
                         serial.command("read @projects/note.txt", "base\r\n")
                     else:
+                        if name == "storage":
+                            check_storage_recovery(g, read, kernel)
                         refused(g, read, kernel, code, name)
             expected = [0xb0]
             if code not in ("B1", "BC"):
