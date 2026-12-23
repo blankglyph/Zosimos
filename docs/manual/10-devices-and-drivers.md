@@ -104,6 +104,10 @@ The [block driver](../../user/block/main.odin) may attempt two Virtio resets and
 
 The [console](../../user/console/main.odin) drives the 16550 UART at `0x3f8`. It is essential on serial boots.
 
+**When COM1 is absent.** The [paired launcher](../../tools/mvp_vm.py) disables serial hardware. If [graphical startup fails](03-boot.md#310-interrupt-controllers-and-timers), init can still start the serial console. On Q35 under TCG, reads from the empty port can return `0xff` for both status and data. The console sees the receive-ready bit and supplies a byte on every read. The [shell](../../user/shell/main.odin) rejects the first such byte and discards input until a line ending. With an endless stream of `0xff`, the two tasks keep the guest busy without a serial interrupt or a completed command.
+
+With a working UART, a line ending lets the shell report the error and accept the next command. The [serial test](../../tools/test.py) checks that neither part of a line containing raw `0xff` bytes executes and that the next line works.
+
 **Grants.** `os.serial` (Port), `os.com1_irq` (Interrupt), optionally `os.boot_display` (PRESENT on the display service), a `diagnostics` grant and, briefly, `os.console_setup` (CONSOLE_READY on init).
 
 **Setup.** 115,200 baud, 8 data bits, no parity, one stop bit, FIFOs enabled. It sends CONSOLE_READY without offers and closes setup. It watches INIT_LOG when its output queue can accept a complete diagnostic.

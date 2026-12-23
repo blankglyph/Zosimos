@@ -40,11 +40,12 @@ class Serial:
         self.expect("Zosimos v0.1\r\nzosimos> ")
 
     def command(self, line, expected, *, echoed=None):
-        self.process.stdin.write(line.encode() + b"\r")
+        raw = line if isinstance(line, bytes) else line.encode()
+        self.process.stdin.write(raw + b"\r")
         self.process.stdin.flush()
         got = self.expect("zosimos> ")
-        transcript = (line if echoed is None else echoed) + "\r\n" + expected
-        if got != transcript.encode():
+        transcript = (raw if echoed is None else echoed.encode()) + b"\r\n" + expected.encode()
+        if got != transcript:
             raise AssertionError(f"{line!r}: expected {transcript!r}, got {got!r}")
 
 
@@ -110,6 +111,9 @@ def main(*, local_timer=False):
         serial.command("clear", "Use clear in a graphical grid shell.\r\n")
         serial.command("echo " + "x"*252, "Line too long. Use up to 256 characters.\r\n", echoed="echo " + "x"*251)
         serial.command("echo x\ty", "Unsupported input. Use printable ASCII.\r\n", echoed="echo x")
+        # Send literal 0xff bytes. Neither the valid prefix nor the suffix may run.
+        serial.command(b"echo prefix\xff\xffecho suffix", "Unsupported input. Use printable ASCII.\r\n",
+                       echoed="echo prefix")
         serial.command("echo recovered", "recovered\r\n")
     programs = {name: name for name in ("init", "console", "shell", "echo")}
     diagnostics = dict(programs, probe="probe", fault="fault", spin="spin")
