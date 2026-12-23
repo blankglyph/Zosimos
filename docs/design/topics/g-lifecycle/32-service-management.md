@@ -91,3 +91,46 @@ stateDiagram-v2
 - **Source.** [`user/init/`](../../../../user/init/), [`user/compositor/desktop.odin`](../../../../user/compositor/desktop.odin).
 - **Tests.** [`tools/test.py`](../../../../tools/test.py), [`tools/test_grid.py`](../../../../tools/test_grid.py).
 - **Manual.** [Init and supervision](../../../manual/09-init-and-supervision.md).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:32` for the full list.
+
+**Live**
+
+- [003 · Separate mechanism from policy](../../decisions.md#003--separate-mechanism-from-policy)
+- [006 · Keep recovery observable](../../decisions.md#006--keep-recovery-observable)
+- [012 · Separate wait errors from process outcomes](../../decisions.md#012--separate-wait-errors-from-process-outcomes)
+- [017 · Supervise the shell in init](../../decisions.md#017--supervise-the-shell-in-init)
+- [035 · Separate exit monitoring from desktop recovery policy](../../decisions.md#035--separate-exit-monitoring-from-desktop-recovery-policy)
+- [054 · Construct related grants from one authorized session](../../decisions.md#054--construct-related-grants-from-one-authorized-session)
+- [056 · Reserve recovery capacity for each supervised role](../../decisions.md#056--reserve-recovery-capacity-for-each-supervised-role)
+- [061 · Contain repeated view failures](../../decisions.md#061--contain-repeated-view-failures)
+- [063 · Limit process control to authorized commands](../../decisions.md#063--limit-process-control-to-authorized-commands)
+- [080 · Allow guest power after confirmed temporary provider retirement](../../decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement)
+- [081 · Allow one user-requested shell retry in the original terminal](../../decisions.md#081--allow-one-user-requested-shell-retry-in-the-original-terminal)
+- [082 · Retry a stopped desktop through the boot devices](../../decisions.md#082--retry-a-stopped-desktop-through-the-boot-devices)
+- [083 · Contain session loss to one terminal](../../decisions.md#083--contain-session-loss-to-one-terminal)
+
+**Partial**
+
+- [020 · Use independent filesystem services](../../decisions.md#020--use-independent-filesystem-services)
+- [034 · Run a dedicated input service per graphical session](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session)
+- [037 · Keep init minimal and responsive](../../decisions.md#037--keep-init-minimal-and-responsive)
+- [052 · Combine synchronous calls with waitable operations](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations)
+- [111 · Close a window independently of its process](../../decisions.md#111--close-a-window-independently-of-its-process)
+- [125 · Recover the desktop independently of its layout policy](../../decisions.md#125--recover-the-desktop-independently-of-its-layout-policy)
+- [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [138 · Coordinate resets across affected owners](../../decisions.md#138--coordinate-resets-across-affected-owners)
+- [142 · Reserve device resources before activation](../../decisions.md#142--reserve-device-resources-before-activation)
+- [148 · Separate driver ownership from coordination](../../decisions.md#148--separate-driver-ownership-from-coordination)
+- [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [106 · Present final pixels from the isolated renderer](../../decisions.md#106--present-final-pixels-from-the-isolated-renderer)
+- [129 · Checkpoint the layout that reached the display](../../decisions.md#129--checkpoint-the-layout-that-reached-the-display)
+- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
+
+<!-- /decision-index -->

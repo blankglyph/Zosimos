@@ -76,3 +76,37 @@ These questions are open. No decision has been recorded.
 
 - **Source.** [`shared/shape/`](../../../../shared/shape/), [`user/harfbuzz/`](../../../../user/harfbuzz/), [`user/compositor/keymap.odin`](../../../../user/compositor/keymap.odin).
 - **Manual.** [The session's text model](../../../manual/12-terminal-and-input.md#123-the-sessions-text-model), [The terminal diagnostic](../../../manual/12-terminal-and-input.md#129-the-terminal-diagnostic).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:30` for the full list.
+
+**Live**
+
+- [021 · Resolve names from granted collections](../../decisions.md#021--resolve-names-from-granted-collections)
+- [073 · Page directory listings with optional literal filters](../../decisions.md#073--page-directory-listings-with-optional-literal-filters)
+
+**Partial**
+
+- [030 · Support grid and flowing terminal sessions](../../decisions.md#030--support-grid-and-flowing-terminal-sessions)
+- [034 · Run a dedicated input service per graphical session](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session)
+- [HW-10 · Graphics, resolution, memory](../../hardware-profiles.md#accepted-choices)
+- [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [032 · Keep text layout native and the shaper replaceable](../../decisions.md#032--keep-text-layout-native-and-the-shaper-replaceable)
+- [113 · Keep partially visible windows reachable](../../decisions.md#113--keep-partially-visible-windows-reachable)
+- [114 · Adapt resize feedback while waiting for content](../../decisions.md#114--adapt-resize-feedback-while-waiting-for-content)
+- [118 · Link floating windows only by request](../../decisions.md#118--link-floating-windows-only-by-request)
+- [119 · Switch individual windows in activation order](../../decisions.md#119--switch-individual-windows-in-activation-order)
+- [120 · Switch across displayed workspaces](../../decisions.md#120--switch-across-displayed-workspaces)
+- [124 · Adjust windows from the keyboard](../../decisions.md#124--adjust-windows-from-the-keyboard)
+- [128 · Keep window selection independent of layout progress](../../decisions.md#128--keep-window-selection-independent-of-layout-progress)
+
+**Tentative**
+
+- [139 · Preserve user choices when audio devices change](../../decisions.md#139--preserve-user-choices-when-audio-devices-change)
+
+<!-- /decision-index -->

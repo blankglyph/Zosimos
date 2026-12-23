@@ -100,3 +100,31 @@ The diagram is simplified. The shell's foreground ticket covers the whole sequen
 
 - **Source.** [`shared/image/image.odin`](../../../../shared/image/image.odin), [`loader/main.odin`](../../../../loader/main.odin), [`user/init/main.odin`](../../../../user/init/main.odin), [`user/init/loading.odin`](../../../../user/init/loading.odin), [`user/appload/main.odin`](../../../../user/appload/main.odin).
 - **Manual.** [ELF acceptance rules](../../../manual/03-boot.md#33-elf-acceptance-rules), [The launch protocol](../../../manual/09-init-and-supervision.md#95-the-launch-protocol), [The application index](../../../manual/09-init-and-supervision.md#96-the-application-index).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:22` for the full list.
+
+**Live**
+
+- [003 · Separate mechanism from policy](../../decisions.md#003--separate-mechanism-from-policy)
+- [008 · Separate the executable name from arguments](../../decisions.md#008--separate-the-executable-name-from-arguments)
+- [011 · Name startup grants and report I/O progress](../../decisions.md#011--name-startup-grants-and-report-io-progress)
+- [014 · Separate executable selection from boot packaging](../../decisions.md#014--separate-executable-selection-from-boot-packaging)
+- [015 · Derive argument limits from the launch format](../../decisions.md#015--derive-argument-limits-from-the-launch-format)
+- [016 · Delegate output at launch](../../decisions.md#016--delegate-output-at-launch)
+- [019 · Define native tools by their actions](../../decisions.md#019--define-native-tools-by-their-actions)
+- [039 · Allocate private memory separately at launch](../../decisions.md#039--allocate-private-memory-separately-at-launch)
+- [064 · Control foreground work from preparation through completion](../../decisions.md#064--control-foreground-work-from-preparation-through-completion)
+- [066 · Protect one foreground command per terminal](../../decisions.md#066--protect-one-foreground-command-per-terminal)
+
+**Partial**
+
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
+- [067 · Bind declared actions to caller-selected resources](../../decisions.md#067--bind-declared-actions-to-caller-selected-resources)
+- [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
+- [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
+
+<!-- /decision-index -->

@@ -60,3 +60,18 @@ No networking decision exists. These records already set boundaries:
 ## Related topics
 
 [7 · Inter-process communication](../a-kernel-core/07-inter-process-communication.md) · [10 · Device discovery and drivers](../b-hardware/10-device-discovery-and-drivers.md) · [17 · Access control](../d-security/17-access-control.md) · [34 · Software installation and updates](../g-lifecycle/34-software-installation-and-updates.md)
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:15` for the full list.
+
+**Partial**
+
+- [052 · Combine synchronous calls with waitable operations](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations)
+
+**Design**
+
+- [122 · Keep system updates voluntary](../../decisions.md#122--keep-system-updates-voluntary)
+
+<!-- /decision-index -->

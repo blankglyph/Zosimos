@@ -66,3 +66,36 @@ flowchart LR
 
 - **Source.** [`user/init/reports.odin`](../../../../user/init/reports.odin), [`kernel/schedule_trace.odin`](../../../../kernel/schedule_trace.odin), [`Makefile`](../../../../Makefile).
 - **Manual.** [Testing](../../../manual/16-testing.md), [Diagnostics](../../../code/diagnostics.md).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:35` for the full list.
+
+**Live**
+
+- [005 · Give applications narrow handles](../../decisions.md#005--give-applications-narrow-handles)
+- [006 · Keep recovery observable](../../decisions.md#006--keep-recovery-observable)
+- [012 · Separate wait errors from process outcomes](../../decisions.md#012--separate-wait-errors-from-process-outcomes)
+- [017 · Supervise the shell in init](../../decisions.md#017--supervise-the-shell-in-init)
+- [019 · Define native tools by their actions](../../decisions.md#019--define-native-tools-by-their-actions)
+- [049 · Charge system calls to the calling task](../../decisions.md#049--charge-system-calls-to-the-calling-task)
+
+**Partial**
+
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
+- [089 · Verify presentation by displayed content](../../decisions.md#089--verify-presentation-by-displayed-content)
+
+**Diagnostic**
+
+- [093 · Trace host delivery by content](../../decisions.md#093--trace-host-delivery-by-content)
+- [096 · Measure the persistent candidate with an ordinary application](../../decisions.md#096--measure-the-persistent-candidate-with-an-ordinary-application)
+- [097 · Trace the installed workload on the host](../../decisions.md#097--trace-the-installed-workload-on-the-host)
+- [098 · Evaluate a separate host presenter](../../decisions.md#098--evaluate-a-separate-host-presenter)
+- [099 · Screen host Vulkan before interactive qualification](../../decisions.md#099--screen-host-vulkan-before-interactive-qualification)
+
+**Tentative**
+
+- [145 · Relate independent audio clocks to a common timeline](../../decisions.md#145--relate-independent-audio-clocks-to-a-common-timeline)
+
+<!-- /decision-index -->

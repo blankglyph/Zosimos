@@ -47,7 +47,6 @@ start_save :: proc "contextless" (p: ^Picker, h: fs.Header) -> int {
 	slot := int(h.offset)
 	grant := p.docs[slot]
 	if grant <= 0 { return abi.DENIED }
-	p.save = {}
 	offer := rt.duplicate(grant)
 	if offer < 0 { return offer }
 	m := rt.message()
@@ -62,20 +61,22 @@ start_save :: proc "contextless" (p: ^Picker, h: fs.Header) -> int {
 		rt.close(offer)
 		return abi.INVALID
 	}
+	proof: Save_Receipt
 	if r.durable == 1 && r.token & fs.SAVE_TOKEN != 0 {
-		p.save.header, p.save.slot = r, slot
-		p.save.size = copy(p.save.leaf[:], transmute([]u8)leaf)
+		proof.header, proof.slot = r, slot
+		proof.size = copy(proof.leaf[:], transmute([]u8)leaf)
 	}
 	// Do not release a writer until its recovery evidence is outside
 	// both processes. A volatile target leaves an unknown result.
 	if p.control > 0 {
-		if status := draft_admin(p.control, .Proof, &p.save); status != 0 {
+		if status := draft_admin(p.control, .Proof, &proof); status != 0 {
 			rt.close(offer)
 			fs.encode(m, {action=.Discard})
 			save_call(p.child, grant, abi.REPLY_VALUE)
 			return status
 		}
 	}
+	p.save, p.recovering = proof, false
 	m^ = {}
 	return offer
 }
@@ -118,8 +119,8 @@ save_request :: proc "contextless" (p: ^Picker, m: ^abi.Message) -> int {
 	if h.action == .Begin_Save { return start_save(p, h) }
 	if h != (fs.Header{version=fs.VERSION, action=.Recover_Save}) { return abi.INVALID }
 	r := p.save
-	p.save = {}
-	defer { p.recovering = false }
+	// A late mount can outlast this check. Keep the same receipt until
+	// resolution or a new writer. A restored receipt stays verdict-only.
 	// A scoped workspace has no independent right to reacquire a root.
 	if workspace || namespace <= 0 || r.header.offset == 0 || r.header.offset > 5 ||
 	   r.size < 0 || r.size > len(r.leaf) || r.slot < 0 || r.slot >= len(p.docs) { return abi.DENIED }
@@ -127,7 +128,12 @@ save_request :: proc "contextless" (p: ^Picker, m: ^abi.Message) -> int {
 	deadline := rt.monotonic_ns()+3_000_000_000
 	for rt.monotonic_ns() < deadline {
 		result := recover_once(p, &r, deadline)
-		if result != fs.OFFLINE && result != abi.CLOSED { return result }
+		if result != fs.OFFLINE && result != abi.CLOSED {
+			if result > 0 || result == protocol.SAVE_CONFIRMED || result == protocol.SAVE_ABSENT {
+				p.save = {}
+			}
+			return result
+		}
 		events, rc := rt.wait_events([]int{p.child}, 20)
 		if rc != 0 || !events.expired { break }
 	}

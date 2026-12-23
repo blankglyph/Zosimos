@@ -95,3 +95,91 @@ sequenceDiagram
 
 - **Tests.** [`tools/test_grid.py`](../../../../tools/test_grid.py), [`tools/test_storage.py`](../../../../tools/test_storage.py), [`tools/test_application.py`](../../../../tools/test_application.py), [`shared/store/recovery_test.odin`](../../../../shared/store/recovery_test.odin).
 - **Manual.** [Terminal recovery](../../../manual/12-terminal-and-input.md#128-recovery), [Storage failure behaviour](../../../manual/14-storage.md#149-failure-behaviour), [Fault injection](../../../manual/16-testing.md#166-fault-injection).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:36` for the full list.
+
+**Live**
+
+- [006 · Keep recovery observable](../../decisions.md#006--keep-recovery-observable)
+- [013 · Track endpoint ancestry and handle generations](../../decisions.md#013--track-endpoint-ancestry-and-handle-generations)
+- [017 · Supervise the shell in init](../../decisions.md#017--supervise-the-shell-in-init)
+- [028 · Separate each terminal session from its view](../../decisions.md#028--separate-each-terminal-session-from-its-view)
+- [033 · Give each terminal one foreground job at a time](../../decisions.md#033--give-each-terminal-one-foreground-job-at-a-time)
+- [035 · Separate exit monitoring from desktop recovery policy](../../decisions.md#035--separate-exit-monitoring-from-desktop-recovery-policy)
+- [036 · Version terminal snapshots and redraw changed regions](../../decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions)
+- [050 · Report each closed endpoint in a wait](../../decisions.md#050--report-each-closed-endpoint-in-a-wait)
+- [054 · Construct related grants from one authorized session](../../decisions.md#054--construct-related-grants-from-one-authorized-session)
+- [055 · Let providers group scoped grants for revocation](../../decisions.md#055--let-providers-group-scoped-grants-for-revocation)
+- [056 · Reserve recovery capacity for each supervised role](../../decisions.md#056--reserve-recovery-capacity-for-each-supervised-role)
+- [058 · Reject the operation that would close a circular wait](../../decisions.md#058--reject-the-operation-that-would-close-a-circular-wait)
+- [060 · Activate input after the selected frame](../../decisions.md#060--activate-input-after-the-selected-frame)
+- [061 · Contain repeated view failures](../../decisions.md#061--contain-repeated-view-failures)
+- [064 · Control foreground work from preparation through completion](../../decisions.md#064--control-foreground-work-from-preparation-through-completion)
+- [065 · Keep window control independent of renderer progress](../../decisions.md#065--keep-window-control-independent-of-renderer-progress)
+- [066 · Protect one foreground command per terminal](../../decisions.md#066--protect-one-foreground-command-per-terminal)
+- [072 · Keep the editor responsive during publication](../../decisions.md#072--keep-the-editor-responsive-during-publication)
+- [074 · Recover the latest committed metadata](../../decisions.md#074--recover-the-latest-committed-metadata)
+- [076 · Verify document blocks before use](../../decisions.md#076--verify-document-blocks-before-use)
+- [078 · Require a live storage barrier before guest power changes](../../decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes)
+- [079 · Keep a private recovery copy in each terminal](../../decisions.md#079--keep-a-private-recovery-copy-in-each-terminal)
+- [080 · Allow guest power after confirmed temporary provider retirement](../../decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement)
+- [081 · Allow one user-requested shell retry in the original terminal](../../decisions.md#081--allow-one-user-requested-shell-retry-in-the-original-terminal)
+- [082 · Retry a stopped desktop through the boot devices](../../decisions.md#082--retry-a-stopped-desktop-through-the-boot-devices)
+- [083 · Contain session loss to one terminal](../../decisions.md#083--contain-session-loss-to-one-terminal)
+- [087 · Present complete images through Virtio-GPU 2D](../../decisions.md#087--present-complete-images-through-virtio-gpu-2d)
+- [090 · Keep output staging and commit asynchronous](../../decisions.md#090--keep-output-staging-and-commit-asynchronous)
+- [095 · Qualify paired output on a separate persistent candidate](../../decisions.md#095--qualify-paired-output-on-a-separate-persistent-candidate)
+
+**Partial**
+
+- [020 · Use independent filesystem services](../../decisions.md#020--use-independent-filesystem-services)
+- [025 · Publish complete saves and preserve volume bindings](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings)
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
+- [034 · Run a dedicated input service per graphical session](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session)
+- [037 · Keep init minimal and responsive](../../decisions.md#037--keep-init-minimal-and-responsive)
+- [041 · Keep controls responsive when input queues fill](../../decisions.md#041--keep-controls-responsive-when-input-queues-fill)
+- [042 · Let recipients read input when ready](../../decisions.md#042--let-recipients-read-input-when-ready)
+- [043 · Publish input status separately from queued keys](../../decisions.md#043--publish-input-status-separately-from-queued-keys)
+- [052 · Combine synchronous calls with waitable operations](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations)
+- [077 · Reconcile interrupted editor saves](../../decisions.md#077--reconcile-interrupted-editor-saves)
+- [085 · Release each buffer after its last use](../../decisions.md#085--release-each-buffer-after-its-last-use)
+- [105 · Select windows by lifetime](../../decisions.md#105--select-windows-by-lifetime)
+- [109 · Bound protected allocation and recovery work](../../decisions.md#109--bound-protected-allocation-and-recovery-work)
+- [111 · Close a window independently of its process](../../decisions.md#111--close-a-window-independently-of-its-process)
+- [125 · Recover the desktop independently of its layout policy](../../decisions.md#125--recover-the-desktop-independently-of-its-layout-policy)
+- [126 · Bind storage to the selected installation](../../decisions.md#126--bind-storage-to-the-selected-installation)
+- [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [133 · Identify live PCI functions by lifetime](../../decisions.md#133--identify-live-pci-functions-by-lifetime)
+- [134 · Keep one security owner per isolation group](../../decisions.md#134--keep-one-security-owner-per-isolation-group)
+- [138 · Coordinate resets across affected owners](../../decisions.md#138--coordinate-resets-across-affected-owners)
+- [146 · Protect boot storage at command submission](../../decisions.md#146--protect-boot-storage-at-command-submission)
+- [148 · Separate driver ownership from coordination](../../decisions.md#148--separate-driver-ownership-from-coordination)
+- [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
+- [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [106 · Present final pixels from the isolated renderer](../../decisions.md#106--present-final-pixels-from-the-isolated-renderer)
+- [107 · Budget protected window buffers on demand](../../decisions.md#107--budget-protected-window-buffers-on-demand)
+- [110 · Grant the renderer independent read access to surfaces](../../decisions.md#110--grant-the-renderer-independent-read-access-to-surfaces)
+- [112 · Share desktop capacity and protect essential operations](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations)
+- [123 · Preserve the place of a minimized tile](../../decisions.md#123--preserve-the-place-of-a-minimized-tile)
+- [127 · Reconcile presentation after window closure](../../decisions.md#127--reconcile-presentation-after-window-closure)
+- [128 · Keep window selection independent of layout progress](../../decisions.md#128--keep-window-selection-independent-of-layout-progress)
+- [129 · Checkpoint the layout that reached the display](../../decisions.md#129--checkpoint-the-layout-that-reached-the-display)
+- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
+
+**Design**
+
+- [122 · Keep system updates voluntary](../../decisions.md#122--keep-system-updates-voluntary)
+
+**Tentative**
+
+- [136 · Share audio devices while protecting active streams](../../decisions.md#136--share-audio-devices-while-protecting-active-streams)
+- [139 · Preserve user choices when audio devices change](../../decisions.md#139--preserve-user-choices-when-audio-devices-change)
+- [141 · Isolate audio processing by authority and failure impact](../../decisions.md#141--isolate-audio-processing-by-authority-and-failure-impact)
+
+<!-- /decision-index -->

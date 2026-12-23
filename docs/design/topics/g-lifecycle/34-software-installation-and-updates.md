@@ -107,3 +107,35 @@ flowchart TD
 - **Source.** [`user/appcheck/`](../../../../user/appcheck/), [`user/appstage/`](../../../../user/appstage/), [`user/appload/`](../../../../user/appload/), [`shared/application/`](../../../../shared/application/), [`shared/store/registration.odin`](../../../../shared/store/registration.odin), [`user/shell/install.odin`](../../../../user/shell/install.odin).
 - **Tests.** [`tools/test_application.py`](../../../../tools/test_application.py).
 - **Manual.** [Local applications](../../../manual/18-roadmap-and-limits.md#m6--local-applications), [Installation records](../../../code/storage.md#installation-records).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:34` for the full list.
+
+**Live**
+
+- [014 · Separate executable selection from boot packaging](../../decisions.md#014--separate-executable-selection-from-boot-packaging)
+- [031 · Freeze the v0.1.0 MVP](../../decisions.md#031--freeze-the-v010-mvp)
+- [075 · Bind update approval to the exact build](../../decisions.md#075--bind-update-approval-to-the-exact-build)
+- [104 · Ship one paired kit with two host windows](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows)
+
+**Partial**
+
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
+- [067 · Bind declared actions to caller-selected resources](../../decisions.md#067--bind-declared-actions-to-caller-selected-resources)
+- [126 · Bind storage to the selected installation](../../decisions.md#126--bind-storage-to-the-selected-installation)
+- [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [096 · Measure the persistent candidate with an ordinary application](../../decisions.md#096--measure-the-persistent-candidate-with-an-ordinary-application)
+- [116 · Make tiling policy replaceable](../../decisions.md#116--make-tiling-policy-replaceable)
+- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
+
+**Design**
+
+- [122 · Keep system updates voluntary](../../decisions.md#122--keep-system-updates-voluntary)
+
+<!-- /decision-index -->

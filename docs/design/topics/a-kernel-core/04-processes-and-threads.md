@@ -96,3 +96,37 @@ sequenceDiagram
 
 - **Source.** [`kernel/task.odin`](../../../../kernel/task.odin), [`kernel/process.odin`](../../../../kernel/process.odin), [`user/init/process.odin`](../../../../user/init/process.odin).
 - **Manual.** [Tasks, scheduling and interrupts](../../../manual/05-tasks-scheduling-interrupts.md), [Launching children](../../../manual/08-native-runtime-and-apps.md#87-launching-children).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:4` for the full list.
+
+**Live**
+
+- [006 · Keep recovery observable](../../decisions.md#006--keep-recovery-observable)
+- [008 · Separate the executable name from arguments](../../decisions.md#008--separate-the-executable-name-from-arguments)
+- [010 · Copy request endpoints and move reply handles](../../decisions.md#010--copy-request-endpoints-and-move-reply-handles)
+- [012 · Separate wait errors from process outcomes](../../decisions.md#012--separate-wait-errors-from-process-outcomes)
+- [015 · Derive argument limits from the launch format](../../decisions.md#015--derive-argument-limits-from-the-launch-format)
+- [033 · Give each terminal one foreground job at a time](../../decisions.md#033--give-each-terminal-one-foreground-job-at-a-time)
+- [035 · Separate exit monitoring from desktop recovery policy](../../decisions.md#035--separate-exit-monitoring-from-desktop-recovery-policy)
+- [039 · Allocate private memory separately at launch](../../decisions.md#039--allocate-private-memory-separately-at-launch)
+- [051 · Return wait results in the private buffer page](../../decisions.md#051--return-wait-results-in-the-private-buffer-page)
+- [058 · Reject the operation that would close a circular wait](../../decisions.md#058--reject-the-operation-that-would-close-a-circular-wait)
+- [063 · Limit process control to authorized commands](../../decisions.md#063--limit-process-control-to-authorized-commands)
+- [064 · Control foreground work from preparation through completion](../../decisions.md#064--control-foreground-work-from-preparation-through-completion)
+- [066 · Protect one foreground command per terminal](../../decisions.md#066--protect-one-foreground-command-per-terminal)
+
+**Partial**
+
+- [004 · Allocate at launch and take turns](../../decisions.md#004--allocate-at-launch-and-take-turns)
+- [037 · Keep init minimal and responsive](../../decisions.md#037--keep-init-minimal-and-responsive)
+- [111 · Close a window independently of its process](../../decisions.md#111--close-a-window-independently-of-its-process)
+- [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+
+**Tentative**
+
+- [141 · Isolate audio processing by authority and failure impact](../../decisions.md#141--isolate-audio-processing-by-authority-and-failure-impact)
+
+<!-- /decision-index -->

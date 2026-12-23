@@ -111,3 +111,62 @@ The normal desktop is keyboard-only. Two separate diagnostics cover the pointer:
 - **Source.** [`user/keyboard/`](../../../../user/keyboard/), [`user/pointer/`](../../../../user/pointer/), [`user/compositor/input_service.odin`](../../../../user/compositor/input_service.odin), [`user/compositor/boot_input.odin`](../../../../user/compositor/boot_input.odin), [`user/compositor/keymap.odin`](../../../../user/compositor/keymap.odin).
 - **Tests.** [`tools/test_grid.py`](../../../../tools/test_grid.py), [`tools/test_pointer.py`](../../../../tools/test_pointer.py), [`user/compositor/input_service_test.odin`](../../../../user/compositor/input_service_test.odin).
 - **Manual.** [The keyboard path](../../../manual/12-terminal-and-input.md#126-the-keyboard-path), [Keyboard driver](../../../manual/10-devices-and-drivers.md#109-keyboard-driver).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:28` for the full list.
+
+**Live**
+
+- [033 · Give each terminal one foreground job at a time](../../decisions.md#033--give-each-terminal-one-foreground-job-at-a-time)
+- [044 · Schedule key repeat in the input service](../../decisions.md#044--schedule-key-repeat-in-the-input-service)
+- [054 · Construct related grants from one authorized session](../../decisions.md#054--construct-related-grants-from-one-authorized-session)
+- [059 · Sample queued key releases before repeating](../../decisions.md#059--sample-queued-key-releases-before-repeating)
+- [060 · Activate input after the selected frame](../../decisions.md#060--activate-input-after-the-selected-frame)
+- [065 · Keep window control independent of renderer progress](../../decisions.md#065--keep-window-control-independent-of-renderer-progress)
+- [072 · Keep the editor responsive during publication](../../decisions.md#072--keep-the-editor-responsive-during-publication)
+- [082 · Retry a stopped desktop through the boot devices](../../decisions.md#082--retry-a-stopped-desktop-through-the-boot-devices)
+- [086 · Bound each output to one pending presentation](../../decisions.md#086--bound-each-output-to-one-pending-presentation)
+- [090 · Keep output staging and commit asynchronous](../../decisions.md#090--keep-output-staging-and-commit-asynchronous)
+- [103 · Integrate the host window with the guest keyboard](../../decisions.md#103--integrate-the-host-window-with-the-guest-keyboard)
+- [104 · Ship one paired kit with two host windows](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows)
+
+**Partial**
+
+- [024 · Qualify hardware by profile](../../decisions.md#024--qualify-hardware-by-profile)
+- [029 · Separate terminal text from interactive operations](../../decisions.md#029--separate-terminal-text-from-interactive-operations)
+- [034 · Run a dedicated input service per graphical session](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session)
+- [038 · Let the session control grid resizing](../../decisions.md#038--let-the-session-control-grid-resizing)
+- [040 · Bind input generations to authorized targets](../../decisions.md#040--bind-input-generations-to-authorized-targets)
+- [041 · Keep controls responsive when input queues fill](../../decisions.md#041--keep-controls-responsive-when-input-queues-fill)
+- [042 · Let recipients read input when ready](../../decisions.md#042--let-recipients-read-input-when-ready)
+- [043 · Publish input status separately from queued keys](../../decisions.md#043--publish-input-status-separately-from-queued-keys)
+- [085 · Release each buffer after its last use](../../decisions.md#085--release-each-buffer-after-its-last-use)
+- [105 · Select windows by lifetime](../../decisions.md#105--select-windows-by-lifetime)
+- [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [101 · Select ready windows before staging](../../decisions.md#101--select-ready-windows-before-staging)
+- [108 · Move retained images and adapt resize work](../../decisions.md#108--move-retained-images-and-adapt-resize-work)
+- [112 · Share desktop capacity and protect essential operations](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations)
+- [113 · Keep partially visible windows reachable](../../decisions.md#113--keep-partially-visible-windows-reachable)
+- [114 · Adapt resize feedback while waiting for content](../../decisions.md#114--adapt-resize-feedback-while-waiting-for-content)
+- [115 · Switch floating and tiling across the session](../../decisions.md#115--switch-floating-and-tiling-across-the-session)
+- [117 · Split a selected pane explicitly](../../decisions.md#117--split-a-selected-pane-explicitly)
+- [118 · Link floating windows only by request](../../decisions.md#118--link-floating-windows-only-by-request)
+- [119 · Switch individual windows in activation order](../../decisions.md#119--switch-individual-windows-in-activation-order)
+- [120 · Switch across displayed workspaces](../../decisions.md#120--switch-across-displayed-workspaces)
+- [121 · Maximize one tile and offer monocle separately](../../decisions.md#121--maximize-one-tile-and-offer-monocle-separately)
+- [123 · Preserve the place of a minimized tile](../../decisions.md#123--preserve-the-place-of-a-minimized-tile)
+- [124 · Adjust windows from the keyboard](../../decisions.md#124--adjust-windows-from-the-keyboard)
+- [127 · Reconcile presentation after window closure](../../decisions.md#127--reconcile-presentation-after-window-closure)
+- [128 · Keep window selection independent of layout progress](../../decisions.md#128--keep-window-selection-independent-of-layout-progress)
+
+**Tentative**
+
+- [135 · Share one audio graph across desktop and professional workloads](../../decisions.md#135--share-one-audio-graph-across-desktop-and-professional-workloads)
+
+<!-- /decision-index -->

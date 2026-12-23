@@ -105,3 +105,65 @@ flowchart TD
 - **Source.** [`kernel/capability.odin`](../../../../kernel/capability.odin), [`kernel/syscall.odin`](../../../../kernel/syscall.odin).
 - **Tests.** [`tools/test.py`](../../../../tools/test.py), [`kernel/capability_test.odin`](../../../../kernel/capability_test.odin).
 - **Manual.** [Capabilities and IPC](../../../manual/06-capabilities-and-ipc.md), [Security model](../../../manual/15-security-model.md).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:17` for the full list.
+
+**Live**
+
+- [003 · Separate mechanism from policy](../../decisions.md#003--separate-mechanism-from-policy)
+- [005 · Give applications narrow handles](../../decisions.md#005--give-applications-narrow-handles)
+- [010 · Copy request endpoints and move reply handles](../../decisions.md#010--copy-request-endpoints-and-move-reply-handles)
+- [011 · Name startup grants and report I/O progress](../../decisions.md#011--name-startup-grants-and-report-io-progress)
+- [013 · Track endpoint ancestry and handle generations](../../decisions.md#013--track-endpoint-ancestry-and-handle-generations)
+- [016 · Delegate output at launch](../../decisions.md#016--delegate-output-at-launch)
+- [018 · Bind an object and its rights to each test session](../../decisions.md#018--bind-an-object-and-its-rights-to-each-test-session)
+- [021 · Resolve names from granted collections](../../decisions.md#021--resolve-names-from-granted-collections)
+- [033 · Give each terminal one foreground job at a time](../../decisions.md#033--give-each-terminal-one-foreground-job-at-a-time)
+- [054 · Construct related grants from one authorized session](../../decisions.md#054--construct-related-grants-from-one-authorized-session)
+- [055 · Let providers group scoped grants for revocation](../../decisions.md#055--let-providers-group-scoped-grants-for-revocation)
+- [060 · Activate input after the selected frame](../../decisions.md#060--activate-input-after-the-selected-frame)
+- [062 · Scope terminal output to the command](../../decisions.md#062--scope-terminal-output-to-the-command)
+- [063 · Limit process control to authorized commands](../../decisions.md#063--limit-process-control-to-authorized-commands)
+- [069 · Keep the working directory by grant](../../decisions.md#069--keep-the-working-directory-by-grant)
+- [070 · Move documents atomically within a volume](../../decisions.md#070--move-documents-atomically-within-a-volume)
+- [071 · Let the shell authorize Save As](../../decisions.md#071--let-the-shell-authorize-save-as)
+- [075 · Bind update approval to the exact build](../../decisions.md#075--bind-update-approval-to-the-exact-build)
+
+**Partial**
+
+- [020 · Use independent filesystem services](../../decisions.md#020--use-independent-filesystem-services)
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
+- [029 · Separate terminal text from interactive operations](../../decisions.md#029--separate-terminal-text-from-interactive-operations)
+- [040 · Bind input generations to authorized targets](../../decisions.md#040--bind-input-generations-to-authorized-targets)
+- [067 · Bind declared actions to caller-selected resources](../../decisions.md#067--bind-declared-actions-to-caller-selected-resources)
+- [084 · Use protected memory objects and bounded copies](../../decisions.md#084--use-protected-memory-objects-and-bounded-copies)
+- [105 · Select windows by lifetime](../../decisions.md#105--select-windows-by-lifetime)
+- [133 · Identify live PCI functions by lifetime](../../decisions.md#133--identify-live-pci-functions-by-lifetime)
+- [134 · Keep one security owner per isolation group](../../decisions.md#134--keep-one-security-owner-per-isolation-group)
+- [146 · Protect boot storage at command submission](../../decisions.md#146--protect-boot-storage-at-command-submission)
+- [148 · Separate driver ownership from coordination](../../decisions.md#148--separate-driver-ownership-from-coordination)
+- [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [106 · Present final pixels from the isolated renderer](../../decisions.md#106--present-final-pixels-from-the-isolated-renderer)
+- [110 · Grant the renderer independent read access to surfaces](../../decisions.md#110--grant-the-renderer-independent-read-access-to-surfaces)
+- [116 · Make tiling policy replaceable](../../decisions.md#116--make-tiling-policy-replaceable)
+- [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
+- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
+
+**Design**
+
+- [122 · Keep system updates voluntary](../../decisions.md#122--keep-system-updates-voluntary)
+- [HW-05 · Platform](../../hardware-profiles.md#accepted-choices)
+
+**Tentative**
+
+- [140 · Limit audio capture to authorized sources and lifetimes](../../decisions.md#140--limit-audio-capture-to-authorized-sources-and-lifetimes)
+- [141 · Isolate audio processing by authority and failure impact](../../decisions.md#141--isolate-audio-processing-by-authority-and-failure-impact)
+- [144 · Use one audio buffer lifecycle across transports](../../decisions.md#144--use-one-audio-buffer-lifecycle-across-transports)
+
+<!-- /decision-index -->

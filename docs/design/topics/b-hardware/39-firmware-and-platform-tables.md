@@ -105,3 +105,27 @@ No record covers bytecode, runtime services, microcode or firmware files. These 
 
 - **Source.** [`loader/acpi.odin`](../../../../loader/acpi.odin), [`kernel/power.odin`](../../../../kernel/power.odin), [`kernel/device.odin`](../../../../kernel/device.odin), the `Boot` record in [`shared/abi/abi.odin`](../../../../shared/abi/abi.odin).
 - **Manual.** [Platform discovery](../../../manual/03-boot.md#37-platform-discovery), [The boot handoff](../../../manual/03-boot.md#35-the-boot-handoff).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:39` for the full list.
+
+**Live**
+
+- [001 · Own the kernel and boot path](../../decisions.md#001--own-the-kernel-and-boot-path)
+- [002 · One reproducible machine shape](../../decisions.md#002--one-reproducible-machine-shape)
+
+**Partial**
+
+- [147 · Preserve the origin of the opened boot volume](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume)
+- [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
+- [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
+- [HW-12 · GPU driver strategy](../../hardware-profiles.md#accepted-choices)
+- [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
+
+<!-- /decision-index -->

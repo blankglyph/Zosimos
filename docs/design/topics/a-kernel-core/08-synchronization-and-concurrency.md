@@ -79,3 +79,35 @@ These questions are open.
 
 - **Source.** [`kernel/task.odin`](../../../../kernel/task.odin), [`arch/x86_64/cpu.asm`](../../../../arch/x86_64/cpu.asm).
 - **Tests.** [`kernel/deadlock_test.odin`](../../../../kernel/deadlock_test.odin).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:8` for the full list.
+
+**Live**
+
+- [009 · Wait for readiness outside a call](../../decisions.md#009--wait-for-readiness-outside-a-call)
+- [013 · Track endpoint ancestry and handle generations](../../decisions.md#013--track-endpoint-ancestry-and-handle-generations)
+- [050 · Report each closed endpoint in a wait](../../decisions.md#050--report-each-closed-endpoint-in-a-wait)
+- [053 · Bound direct handoffs during synchronous calls](../../decisions.md#053--bound-direct-handoffs-during-synchronous-calls)
+- [057 · Accept the oldest eligible call first](../../decisions.md#057--accept-the-oldest-eligible-call-first)
+- [058 · Reject the operation that would close a circular wait](../../decisions.md#058--reject-the-operation-that-would-close-a-circular-wait)
+- [070 · Move documents atomically within a volume](../../decisions.md#070--move-documents-atomically-within-a-volume)
+- [090 · Keep output staging and commit asynchronous](../../decisions.md#090--keep-output-staging-and-commit-asynchronous)
+
+**Partial**
+
+- [004 · Allocate at launch and take turns](../../decisions.md#004--allocate-at-launch-and-take-turns)
+- [025 · Publish complete saves and preserve volume bindings](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings)
+- [041 · Keep controls responsive when input queues fill](../../decisions.md#041--keep-controls-responsive-when-input-queues-fill)
+- [042 · Let recipients read input when ready](../../decisions.md#042--let-recipients-read-input-when-ready)
+- [052 · Combine synchronous calls with waitable operations](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations)
+- [085 · Release each buffer after its last use](../../decisions.md#085--release-each-buffer-after-its-last-use)
+
+**Diagnostic**
+
+- [127 · Reconcile presentation after window closure](../../decisions.md#127--reconcile-presentation-after-window-closure)
+- [129 · Checkpoint the layout that reached the display](../../decisions.md#129--checkpoint-the-layout-that-reached-the-display)
+
+<!-- /decision-index -->

@@ -94,3 +94,38 @@ For example, a grant starting at block 3 and spanning 90 blocks maps relative bl
 - **Source.** [`user/block/`](../../../../user/block/), [`tools/storage.py`](../../../../tools/storage.py), [`tools/volume.py`](../../../../tools/volume.py).
 - **Tests.** [Range and sector checks](../../../../user/block/range_test.odin) and [disposable guest disks](../../../../tools/test_storage.py).
 - **Manual.** [Block drivers](../../../manual/10-devices-and-drivers.md#1010-block-drivers), [Placement and host tools](../../../manual/14-storage.md#148-placement-and-host-tools), [Storage guide](../../../guides/storage.md).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:13` for the full list.
+
+**Live**
+
+- [074 · Recover the latest committed metadata](../../decisions.md#074--recover-the-latest-committed-metadata)
+- [076 · Verify document blocks before use](../../decisions.md#076--verify-document-blocks-before-use)
+- [078 · Require a live storage barrier before guest power changes](../../decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes)
+- [080 · Allow guest power after confirmed temporary provider retirement](../../decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement)
+- [095 · Qualify paired output on a separate persistent candidate](../../decisions.md#095--qualify-paired-output-on-a-separate-persistent-candidate)
+
+**Partial**
+
+- [020 · Use independent filesystem services](../../decisions.md#020--use-independent-filesystem-services)
+- [022 · Store extents inline and grow into a tree](../../decisions.md#022--store-extents-inline-and-grow-into-a-tree)
+- [025 · Publish complete saves and preserve volume bindings](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings)
+- [077 · Reconcile interrupted editor saves](../../decisions.md#077--reconcile-interrupted-editor-saves)
+- [126 · Bind storage to the selected installation](../../decisions.md#126--bind-storage-to-the-selected-installation)
+- [146 · Protect boot storage at command submission](../../decisions.md#146--protect-boot-storage-at-command-submission)
+- [147 · Preserve the origin of the opened boot volume](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume)
+- [HW-09 · Minimum storage](../../hardware-profiles.md#accepted-choices)
+- [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [023 · Encode inline v2 object records](../../decisions.md#023--encode-inline-v2-object-records)
+
+**Design**
+
+- [026 · Index complete object records by ID](../../decisions.md#026--index-complete-object-records-by-id)
+
+<!-- /decision-index -->

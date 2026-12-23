@@ -95,6 +95,7 @@ finish_editor :: proc "contextless" (editor: int) {
 save_issue :: proc "contextless" (code: int, copy_to_new: bool) -> string {
 	switch code {
 	case protocol.SAVE_ABSENT: return "Copy not saved. ^K Save As." if copy_to_new else "Not saved. ^S to retry."
+	case fs.IO: return "Not saved. ^K Save As elsewhere."
 	case fs.EXISTS: return "Name taken. Ctrl+K for another."
 	case fs.CONFLICT: return "Conflict. ^K Save As or ^R Load."
 	case fs.CORRUPT: return DAMAGED_DRAFT
@@ -104,7 +105,7 @@ save_issue :: proc "contextless" (code: int, copy_to_new: bool) -> string {
 	case abi.NOT_FOUND: return "Folder missing. Ctrl+K Save As."
 	case abi.CLOSED, abi.CANCELLED, fs.OFFLINE:
 		return "Destination lost. Ctrl+K Save As." if copy_to_new else "Document lost. Ctrl+K Save As."
-	case fs.UNCERTAIN: return "Copy unknown. Check the new path." if copy_to_new else "Save unknown. Check before retrying."
+	case fs.UNCERTAIN: return "Copy unknown. ^S Check  ^K Save As" if copy_to_new else "Save unknown. ^S Check  ^K Save As"
 	}
 	return fs.error_text(code)
 }
@@ -140,6 +141,10 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 	confirm: u8
 	status := ""
 	uncertain, copy_unknown := false, false
+	// Only the most recent unresolved publication has a recheckable
+	// receipt. Its snapshot must survive edits and cancelled pickers.
+	snapshot: Draft
+	proof: enum { None, Original, Copy }
 	if doc == 0 && check {
 		_, code, _ := save_snapshot(&d, "", &doc, 0, 0, input, editor, false, first[:int(pending)])
 		pending = false
@@ -155,7 +160,8 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 	redraw := true
 	for {
 		if status == "" {
-			if uncertain { status = "Save unknown. ^K Save As  ^R Load" }
+			if proof != .None { status = save_issue(fs.UNCERTAIN, proof == .Copy) }
+			else if uncertain { status = "Save unknown. ^K Save As  ^R Load" }
 			else if copy_unknown { status = "Copy unknown. Check the new path." }
 			else if doc == 0 {
 				status = "Prior save unknown. ^S Save As" if original_unknown else "Recovered. ^S Save As  ^Q Quit"
@@ -184,7 +190,7 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 				status = "Check the file in another terminal." if uncertain else "No saved revision. Draft kept."
 				continue
 			}
-			if (doc == 0 || contents(&d) != contents(&base)) && prior != key {
+			if (doc == 0 || proof != .None || contents(&d) != contents(&base)) && prior != key {
 				confirm = key
 				status = "Ctrl+R again to replace draft." if reload else "Ctrl+Q again to discard changes."
 				continue
@@ -192,7 +198,7 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 			if !reload {
 				release_copy(&d)
 				finish_editor(editor)
-				if uncertain || copy_unknown || original_unknown { rt.write("Closed. Check uncertain saves.\r\n") }
+				if uncertain || proof == .Copy || copy_unknown || original_unknown { rt.write("Closed. Check uncertain saves.\r\n") }
 				else { rt.write("Closed without saving.\r\n") }
 				return 0
 			}
@@ -200,12 +206,18 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 			if error != "" { status = error; continue }
 			release_copy(&d)
 			d, revision, uncertain = base, next, false
+			copy_unknown, proof = copy_unknown || proof == .Copy, .None
 			d.checkpoint = rt.handle(protocol.DRAFT_HANDLE)
 		case protocol.KEY_CTRL_S, protocol.KEY_SAVE_AS:
-			copy_to_new := key == protocol.KEY_SAVE_AS || doc == 0
+			recheck := key == protocol.KEY_CTRL_S && proof != .None
+			copy_to_new := proof == .Copy if recheck else key == protocol.KEY_SAVE_AS || doc == 0
 			target, expected, destination := doc, revision, slot
 			defer { if copy_to_new && target > 0 && target != doc { rt.close(target) } }
-			if copy_to_new {
+			if recheck {
+				// A copy's provisional grant was closed on the first
+				// failure. The shell alone can reacquire the target.
+				if copy_to_new { target, expected, destination = 0, 0, 1-slot }
+			} else if copy_to_new {
 				graphical := editor > 0
 				destination = 1-slot
 				target = rt.choose_document(rt.handle(protocol.SAVE_AS), &input, &editor, destination)
@@ -232,17 +244,25 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 			}
 			// Returning from the graphical picker already started a fresh
 			// generation. Ordinary Save keeps the same reader and line.
-			if !copy_to_new || editor <= 0 {
+			if recheck || !copy_to_new || editor <= 0 {
 				if rc := rt.fresh_input(input); rc != 0 { status = "Input unavailable. Draft kept."; continue }
 			}
 			seed(&d)
-			snapshot := d
-			result, code, continued := save_snapshot(&d, contents(&snapshot), &target, destination, expected, input, editor, copy_to_new, first[:int(pending)])
+			if !recheck {
+				copy_unknown, proof = copy_unknown || proof == .Copy, .None
+				snapshot = d
+			}
+			result, code, continued := save_snapshot(&d, contents(&snapshot), &target, destination, expected, input, editor, copy_to_new, first[:int(pending)], recheck)
 			pending = false
 			if !copy_to_new { doc = target }
+			if recheck && (code == 0 || code == protocol.SAVE_ABSENT) {
+				if proof == .Original { uncertain = false }
+				proof = .None
+				if d.synced { checkpoint(&d, {action=.Resolved}) }
+			}
 			if code == 0 {
-				if continued {
-					if d.synced { checkpoint(&d, {action=.Resolved}) }
+				if continued || recheck {
+					if d.synced && !recheck { checkpoint(&d, {action=.Resolved}) }
 					if copy_to_new {
 						// First publication turns the pending grant into a
 						// document. Later saves must follow that exact object.
@@ -261,12 +281,12 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 				if copy_unknown { rt.write("Earlier copy still uncertain.\r\n") }
 				return 0
 			}
-			if d.synced && code != fs.UNCERTAIN && !uncertain && !copy_unknown && !original_unknown {
+			if !recheck && d.synced && code != fs.UNCERTAIN && !uncertain && !copy_unknown && !original_unknown {
 				checkpoint(&d, {action=.Resolved})
 			}
 			if code == fs.UNCERTAIN {
-				if copy_to_new { copy_unknown = true }
-				else { uncertain = true }
+				proof = .Copy if copy_to_new else .Original
+				if !copy_to_new { uncertain = true }
 			}
 			status = save_issue(code, copy_to_new)
 		case:

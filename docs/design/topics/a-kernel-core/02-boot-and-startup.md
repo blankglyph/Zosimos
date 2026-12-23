@@ -99,3 +99,36 @@ The separate Virtio-GPU console uses the serial path. The [paired Virtio-GPU ima
 
 - **Source.** [`loader/`](../../../../loader/), [`kernel/main.odin`](../../../../kernel/main.odin), [`user/init/main.odin`](../../../../user/init/main.odin).
 - **Manual.** [Boot](../../../manual/03-boot.md), [Init and supervision](../../../manual/09-init-and-supervision.md), [Boot and memory guide](../../../guides/boot-and-memory.md).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:2` for the full list.
+
+**Live**
+
+- [001 · Own the kernel and boot path](../../decisions.md#001--own-the-kernel-and-boot-path)
+- [002 · One reproducible machine shape](../../decisions.md#002--one-reproducible-machine-shape)
+- [014 · Separate executable selection from boot packaging](../../decisions.md#014--separate-executable-selection-from-boot-packaging)
+- [031 · Freeze the v0.1.0 MVP](../../decisions.md#031--freeze-the-v010-mvp)
+- [078 · Require a live storage barrier before guest power changes](../../decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes)
+- [104 · Ship one paired kit with two host windows](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows)
+
+**Partial**
+
+- [024 · Qualify hardware by profile](../../decisions.md#024--qualify-hardware-by-profile)
+- [037 · Keep init minimal and responsive](../../decisions.md#037--keep-init-minimal-and-responsive)
+- [126 · Bind storage to the selected installation](../../decisions.md#126--bind-storage-to-the-selected-installation)
+- [147 · Preserve the origin of the opened boot volume](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume)
+- [148 · Separate driver ownership from coordination](../../decisions.md#148--separate-driver-ownership-from-coordination)
+- [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
+- [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
+- [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
+- [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
+- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
+
+<!-- /decision-index -->

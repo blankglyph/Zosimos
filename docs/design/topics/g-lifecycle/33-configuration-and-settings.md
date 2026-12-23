@@ -66,3 +66,40 @@ No settings-service decision exists. These records already set boundaries:
 
 - **Source.** [`tools/storage.py`](../../../../tools/storage.py), [`user/init/storage.odin`](../../../../user/init/storage.odin).
 - **Manual.** [Placement and host tools](../../../manual/14-storage.md#148-placement-and-host-tools).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:33` for the full list.
+
+**Live**
+
+- [005 · Give applications narrow handles](../../decisions.md#005--give-applications-narrow-handles)
+- [006 · Keep recovery observable](../../decisions.md#006--keep-recovery-observable)
+- [021 · Resolve names from granted collections](../../decisions.md#021--resolve-names-from-granted-collections)
+
+**Partial**
+
+- [025 · Publish complete saves and preserve volume bindings](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings)
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
+- [037 · Keep init minimal and responsive](../../decisions.md#037--keep-init-minimal-and-responsive)
+- [125 · Recover the desktop independently of its layout policy](../../decisions.md#125--recover-the-desktop-independently-of-its-layout-policy)
+
+**Diagnostic**
+
+- [115 · Switch floating and tiling across the session](../../decisions.md#115--switch-floating-and-tiling-across-the-session)
+- [116 · Make tiling policy replaceable](../../decisions.md#116--make-tiling-policy-replaceable)
+- [117 · Split a selected pane explicitly](../../decisions.md#117--split-a-selected-pane-explicitly)
+- [120 · Switch across displayed workspaces](../../decisions.md#120--switch-across-displayed-workspaces)
+- [121 · Maximize one tile and offer monocle separately](../../decisions.md#121--maximize-one-tile-and-offer-monocle-separately)
+- [124 · Adjust windows from the keyboard](../../decisions.md#124--adjust-windows-from-the-keyboard)
+
+**Design**
+
+- [122 · Keep system updates voluntary](../../decisions.md#122--keep-system-updates-voluntary)
+
+**Tentative**
+
+- [139 · Preserve user choices when audio devices change](../../decisions.md#139--preserve-user-choices-when-audio-devices-change)
+
+<!-- /decision-index -->

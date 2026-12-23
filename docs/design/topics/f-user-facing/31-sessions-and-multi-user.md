@@ -66,3 +66,41 @@ No user-session decision exists. These records already set boundaries:
 ## Related topics
 
 [16 · Identity and authentication](../d-security/16-identity-and-authentication.md) · [27 · Graphics stack](27-graphics-stack.md) · [28 · Input](28-input.md)
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:31` for the full list.
+
+**Live**
+
+- [028 · Separate each terminal session from its view](../../decisions.md#028--separate-each-terminal-session-from-its-view)
+- [031 · Freeze the v0.1.0 MVP](../../decisions.md#031--freeze-the-v010-mvp)
+- [079 · Keep a private recovery copy in each terminal](../../decisions.md#079--keep-a-private-recovery-copy-in-each-terminal)
+- [083 · Contain session loss to one terminal](../../decisions.md#083--contain-session-loss-to-one-terminal)
+
+**Partial**
+
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
+- [034 · Run a dedicated input service per graphical session](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session)
+- [040 · Bind input generations to authorized targets](../../decisions.md#040--bind-input-generations-to-authorized-targets)
+- [105 · Select windows by lifetime](../../decisions.md#105--select-windows-by-lifetime)
+- [125 · Recover the desktop independently of its layout policy](../../decisions.md#125--recover-the-desktop-independently-of-its-layout-policy)
+- [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [115 · Switch floating and tiling across the session](../../decisions.md#115--switch-floating-and-tiling-across-the-session)
+- [119 · Switch individual windows in activation order](../../decisions.md#119--switch-individual-windows-in-activation-order)
+- [120 · Switch across displayed workspaces](../../decisions.md#120--switch-across-displayed-workspaces)
+- [123 · Preserve the place of a minimized tile](../../decisions.md#123--preserve-the-place-of-a-minimized-tile)
+- [129 · Checkpoint the layout that reached the display](../../decisions.md#129--checkpoint-the-layout-that-reached-the-display)
+
+**Tentative**
+
+- [135 · Share one audio graph across desktop and professional workloads](../../decisions.md#135--share-one-audio-graph-across-desktop-and-professional-workloads)
+- [136 · Share audio devices while protecting active streams](../../decisions.md#136--share-audio-devices-while-protecting-active-streams)
+- [139 · Preserve user choices when audio devices change](../../decisions.md#139--preserve-user-choices-when-audio-devices-change)
+- [140 · Limit audio capture to authorized sources and lifetimes](../../decisions.md#140--limit-audio-capture-to-authorized-sources-and-lifetimes)
+
+<!-- /decision-index -->

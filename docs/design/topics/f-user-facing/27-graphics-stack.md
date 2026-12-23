@@ -125,3 +125,91 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 - **Source.** [`user/display/`](../../../../user/display/), [`user/compositor/`](../../../../user/compositor/), [`shared/render/`](../../../../shared/render/), [`shared/shape/`](../../../../shared/shape/).
 - **Tests.** [`tools/test_display.py`](../../../../tools/test_display.py), [`user/compositor/damage_test.odin`](../../../../user/compositor/damage_test.odin).
 - **Manual.** [Graphics and display](../../../manual/11-graphics-and-display.md), [The view](../../../manual/12-terminal-and-input.md#127-the-view).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:27` for the full list.
+
+**Live**
+
+- [028 · Separate each terminal session from its view](../../decisions.md#028--separate-each-terminal-session-from-its-view)
+- [031 · Freeze the v0.1.0 MVP](../../decisions.md#031--freeze-the-v010-mvp)
+- [035 · Separate exit monitoring from desktop recovery policy](../../decisions.md#035--separate-exit-monitoring-from-desktop-recovery-policy)
+- [036 · Version terminal snapshots and redraw changed regions](../../decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions)
+- [039 · Allocate private memory separately at launch](../../decisions.md#039--allocate-private-memory-separately-at-launch)
+- [060 · Activate input after the selected frame](../../decisions.md#060--activate-input-after-the-selected-frame)
+- [061 · Contain repeated view failures](../../decisions.md#061--contain-repeated-view-failures)
+- [065 · Keep window control independent of renderer progress](../../decisions.md#065--keep-window-control-independent-of-renderer-progress)
+- [082 · Retry a stopped desktop through the boot devices](../../decisions.md#082--retry-a-stopped-desktop-through-the-boot-devices)
+- [083 · Contain session loss to one terminal](../../decisions.md#083--contain-session-loss-to-one-terminal)
+- [086 · Bound each output to one pending presentation](../../decisions.md#086--bound-each-output-to-one-pending-presentation)
+- [087 · Present complete images through Virtio-GPU 2D](../../decisions.md#087--present-complete-images-through-virtio-gpu-2d)
+- [088 · Transfer window damage in bulk](../../decisions.md#088--transfer-window-damage-in-bulk)
+- [090 · Keep output staging and commit asynchronous](../../decisions.md#090--keep-output-staging-and-commit-asynchronous)
+- [091 · Qualify graphical performance on KVM](../../decisions.md#091--qualify-graphical-performance-on-kvm)
+- [095 · Qualify paired output on a separate persistent candidate](../../decisions.md#095--qualify-paired-output-on-a-separate-persistent-candidate)
+- [102 · Bound latest-ready presentation on the host](../../decisions.md#102--bound-latest-ready-presentation-on-the-host)
+- [103 · Integrate the host window with the guest keyboard](../../decisions.md#103--integrate-the-host-window-with-the-guest-keyboard)
+- [104 · Ship one paired kit with two host windows](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows)
+
+**Partial**
+
+- [024 · Qualify hardware by profile](../../decisions.md#024--qualify-hardware-by-profile)
+- [030 · Support grid and flowing terminal sessions](../../decisions.md#030--support-grid-and-flowing-terminal-sessions)
+- [034 · Run a dedicated input service per graphical session](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session)
+- [038 · Let the session control grid resizing](../../decisions.md#038--let-the-session-control-grid-resizing)
+- [040 · Bind input generations to authorized targets](../../decisions.md#040--bind-input-generations-to-authorized-targets)
+- [084 · Use protected memory objects and bounded copies](../../decisions.md#084--use-protected-memory-objects-and-bounded-copies)
+- [085 · Release each buffer after its last use](../../decisions.md#085--release-each-buffer-after-its-last-use)
+- [089 · Verify presentation by displayed content](../../decisions.md#089--verify-presentation-by-displayed-content)
+- [105 · Select windows by lifetime](../../decisions.md#105--select-windows-by-lifetime)
+- [109 · Bound protected allocation and recovery work](../../decisions.md#109--bound-protected-allocation-and-recovery-work)
+- [111 · Close a window independently of its process](../../decisions.md#111--close-a-window-independently-of-its-process)
+- [125 · Recover the desktop independently of its layout policy](../../decisions.md#125--recover-the-desktop-independently-of-its-layout-policy)
+- [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [HW-08 · Minimum memory](../../hardware-profiles.md#accepted-choices)
+- [HW-10 · Graphics, resolution, memory](../../hardware-profiles.md#accepted-choices)
+- [HW-11 · Graphics API, Vulkan version, surface transport](../../hardware-profiles.md#accepted-choices)
+- [HW-12 · GPU driver strategy](../../hardware-profiles.md#accepted-choices)
+- [HW-13 · GPU hardware](../../hardware-profiles.md#accepted-choices)
+- [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [032 · Keep text layout native and the shaper replaceable](../../decisions.md#032--keep-text-layout-native-and-the-shaper-replaceable)
+- [092 · Test pacing at the final output switch](../../decisions.md#092--test-pacing-at-the-final-output-switch)
+- [093 · Trace host delivery by content](../../decisions.md#093--trace-host-delivery-by-content)
+- [094 · Keep OpenGL on the QEMU host](../../decisions.md#094--keep-opengl-on-the-qemu-host)
+- [096 · Measure the persistent candidate with an ordinary application](../../decisions.md#096--measure-the-persistent-candidate-with-an-ordinary-application)
+- [097 · Trace the installed workload on the host](../../decisions.md#097--trace-the-installed-workload-on-the-host)
+- [098 · Evaluate a separate host presenter](../../decisions.md#098--evaluate-a-separate-host-presenter)
+- [099 · Screen host Vulkan before interactive qualification](../../decisions.md#099--screen-host-vulkan-before-interactive-qualification)
+- [100 · Qualify per-output timing before pacing](../../decisions.md#100--qualify-per-output-timing-before-pacing)
+- [101 · Select ready windows before staging](../../decisions.md#101--select-ready-windows-before-staging)
+- [106 · Present final pixels from the isolated renderer](../../decisions.md#106--present-final-pixels-from-the-isolated-renderer)
+- [107 · Budget protected window buffers on demand](../../decisions.md#107--budget-protected-window-buffers-on-demand)
+- [108 · Move retained images and adapt resize work](../../decisions.md#108--move-retained-images-and-adapt-resize-work)
+- [110 · Grant the renderer independent read access to surfaces](../../decisions.md#110--grant-the-renderer-independent-read-access-to-surfaces)
+- [112 · Share desktop capacity and protect essential operations](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations)
+- [113 · Keep partially visible windows reachable](../../decisions.md#113--keep-partially-visible-windows-reachable)
+- [114 · Adapt resize feedback while waiting for content](../../decisions.md#114--adapt-resize-feedback-while-waiting-for-content)
+- [115 · Switch floating and tiling across the session](../../decisions.md#115--switch-floating-and-tiling-across-the-session)
+- [116 · Make tiling policy replaceable](../../decisions.md#116--make-tiling-policy-replaceable)
+- [117 · Split a selected pane explicitly](../../decisions.md#117--split-a-selected-pane-explicitly)
+- [118 · Link floating windows only by request](../../decisions.md#118--link-floating-windows-only-by-request)
+- [119 · Switch individual windows in activation order](../../decisions.md#119--switch-individual-windows-in-activation-order)
+- [120 · Switch across displayed workspaces](../../decisions.md#120--switch-across-displayed-workspaces)
+- [121 · Maximize one tile and offer monocle separately](../../decisions.md#121--maximize-one-tile-and-offer-monocle-separately)
+- [123 · Preserve the place of a minimized tile](../../decisions.md#123--preserve-the-place-of-a-minimized-tile)
+- [124 · Adjust windows from the keyboard](../../decisions.md#124--adjust-windows-from-the-keyboard)
+- [127 · Reconcile presentation after window closure](../../decisions.md#127--reconcile-presentation-after-window-closure)
+- [128 · Keep window selection independent of layout progress](../../decisions.md#128--keep-window-selection-independent-of-layout-progress)
+- [129 · Checkpoint the layout that reached the display](../../decisions.md#129--checkpoint-the-layout-that-reached-the-display)
+
+**Design**
+
+- [HW-07 · Unified memory · Design objective](../../hardware-profiles.md#accepted-choices)
+- [HW-15 · Hardware acceleration](../../hardware-profiles.md#accepted-choices)
+
+<!-- /decision-index -->

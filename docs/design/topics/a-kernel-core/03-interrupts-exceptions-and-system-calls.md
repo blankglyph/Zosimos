@@ -97,3 +97,27 @@ sequenceDiagram
 
 - **Source.** [`arch/x86_64/cpu.asm`](../../../../arch/x86_64/cpu.asm), [`arch/x86_64/syscall.asm`](../../../../arch/x86_64/syscall.asm), [`kernel/syscall.odin`](../../../../kernel/syscall.odin), [`kernel/task.odin`](../../../../kernel/task.odin).
 - **Manual.** [Traps and interrupts](../../../manual/05-tasks-scheduling-interrupts.md#56-traps-and-interrupts), [System call reference](../../../manual/07-system-call-reference.md), [Native ABI](../../../code/abi.md).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:3` for the full list.
+
+**Live**
+
+- [003 · Separate mechanism from policy](../../decisions.md#003--separate-mechanism-from-policy)
+- [005 · Give applications narrow handles](../../decisions.md#005--give-applications-narrow-handles)
+- [012 · Separate wait errors from process outcomes](../../decisions.md#012--separate-wait-errors-from-process-outcomes)
+- [019 · Define native tools by their actions](../../decisions.md#019--define-native-tools-by-their-actions)
+- [046 · Arm the timer for the earliest required wakeup](../../decisions.md#046--arm-the-timer-for-the-earliest-required-wakeup)
+- [049 · Charge system calls to the calling task](../../decisions.md#049--charge-system-calls-to-the-calling-task)
+
+**Partial**
+
+- [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
+
+**Design**
+
+- [HW-05 · Platform](../../hardware-profiles.md#accepted-choices)
+
+<!-- /decision-index -->

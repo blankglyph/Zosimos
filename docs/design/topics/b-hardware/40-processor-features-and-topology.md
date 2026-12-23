@@ -89,3 +89,35 @@ These questions are open. No decision has been recorded.
 
 - **Source.** [`arch/x86_64/cpu.asm`](../../../../arch/x86_64/cpu.asm), [`loader/entry.asm`](../../../../loader/entry.asm), [`kernel/clock.odin`](../../../../kernel/clock.odin), [`kernel/memory.odin`](../../../../kernel/memory.odin).
 - **Manual.** [CPU setup](../../../manual/03-boot.md#39-cpu-setup), [Interrupt controllers and timers](../../../manual/03-boot.md#310-interrupt-controllers-and-timers), [The kernel's view of memory](../../../manual/04-memory.md#42-the-kernels-view).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:40` for the full list.
+
+**Live**
+
+- [002 · One reproducible machine shape](../../decisions.md#002--one-reproducible-machine-shape)
+- [046 · Arm the timer for the earliest required wakeup](../../decisions.md#046--arm-the-timer-for-the-earliest-required-wakeup)
+- [091 · Qualify graphical performance on KVM](../../decisions.md#091--qualify-graphical-performance-on-kvm)
+
+**Partial**
+
+- [004 · Allocate at launch and take turns](../../decisions.md#004--allocate-at-launch-and-take-turns)
+- [024 · Qualify hardware by profile](../../decisions.md#024--qualify-hardware-by-profile)
+- [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
+- [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
+- [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
+- [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
+- [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
+
+**Design**
+
+- [HW-05 · Platform](../../hardware-profiles.md#accepted-choices)
+- [HW-06 · Mobile support](../../hardware-profiles.md#accepted-choices)
+
+**Tentative**
+
+- [143 · Protect time-sensitive audio with bounded CPU reservations](../../decisions.md#143--protect-time-sensitive-audio-with-bounded-cpu-reservations)
+
+<!-- /decision-index -->

@@ -61,7 +61,19 @@ test-store-v2: | build
 test-block: | build
 	$(ODIN) test user/block -collection:os=shared -out:build/block-tests
 
-test: test-store-v2 test-block image build/fault.elf build/probe.elf build/alternate-probe.elf build/exercise.elf build/spin.elf build/test-init.elf build/events.elf \
+.PHONY: check-decisions index-decisions audit-decisions
+check-decisions:
+	python3 tools/decisions.py check
+	python3 tools/test_decisions.py
+
+index-decisions:
+	python3 tools/decisions.py index
+
+audit-decisions:
+	python3 tools/decisions.py audit
+
+test-system: check-decisions
+test: check-decisions test-store-v2 test-block image build/fault.elf build/probe.elf build/alternate-probe.elf build/exercise.elf build/spin.elf build/test-init.elf build/events.elf \
       build/recovery-shell.elf build/recovery-init.elf build/stress-init.elf build/quiet-console.elf
 	$(ODIN) test shared/application -collection:os=shared -out:build/application-tests
 	$(ODIN) test shared/storage -collection:os=shared -out:build/storage-tests

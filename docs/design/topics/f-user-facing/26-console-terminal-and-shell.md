@@ -128,3 +128,60 @@ flowchart LR
 - **Source.** [`user/shell/`](../../../../user/shell/), [`user/compositor/terminal_session.odin`](../../../../user/compositor/terminal_session.odin), [`shared/terminal/`](../../../../shared/terminal/), [`user/console/main.odin`](../../../../user/console/main.odin).
 - **Tests.** [`tools/test_grid.py`](../../../../tools/test_grid.py), [`tools/test_terminal_session.py`](../../../../tools/test_terminal_session.py).
 - **Manual.** [Terminal and input](../../../manual/12-terminal-and-input.md), [Shell and commands](../../../manual/13-shell-and-commands.md).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:26` for the full list.
+
+**Live**
+
+- [008 · Separate the executable name from arguments](../../decisions.md#008--separate-the-executable-name-from-arguments)
+- [009 · Wait for readiness outside a call](../../decisions.md#009--wait-for-readiness-outside-a-call)
+- [011 · Name startup grants and report I/O progress](../../decisions.md#011--name-startup-grants-and-report-io-progress)
+- [015 · Derive argument limits from the launch format](../../decisions.md#015--derive-argument-limits-from-the-launch-format)
+- [016 · Delegate output at launch](../../decisions.md#016--delegate-output-at-launch)
+- [017 · Supervise the shell in init](../../decisions.md#017--supervise-the-shell-in-init)
+- [019 · Define native tools by their actions](../../decisions.md#019--define-native-tools-by-their-actions)
+- [021 · Resolve names from granted collections](../../decisions.md#021--resolve-names-from-granted-collections)
+- [028 · Separate each terminal session from its view](../../decisions.md#028--separate-each-terminal-session-from-its-view)
+- [031 · Freeze the v0.1.0 MVP](../../decisions.md#031--freeze-the-v010-mvp)
+- [033 · Give each terminal one foreground job at a time](../../decisions.md#033--give-each-terminal-one-foreground-job-at-a-time)
+- [036 · Version terminal snapshots and redraw changed regions](../../decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions)
+- [044 · Schedule key repeat in the input service](../../decisions.md#044--schedule-key-repeat-in-the-input-service)
+- [060 · Activate input after the selected frame](../../decisions.md#060--activate-input-after-the-selected-frame)
+- [061 · Contain repeated view failures](../../decisions.md#061--contain-repeated-view-failures)
+- [062 · Scope terminal output to the command](../../decisions.md#062--scope-terminal-output-to-the-command)
+- [063 · Limit process control to authorized commands](../../decisions.md#063--limit-process-control-to-authorized-commands)
+- [064 · Control foreground work from preparation through completion](../../decisions.md#064--control-foreground-work-from-preparation-through-completion)
+- [065 · Keep window control independent of renderer progress](../../decisions.md#065--keep-window-control-independent-of-renderer-progress)
+- [066 · Protect one foreground command per terminal](../../decisions.md#066--protect-one-foreground-command-per-terminal)
+- [068 · Publish new documents on first save](../../decisions.md#068--publish-new-documents-on-first-save)
+- [069 · Keep the working directory by grant](../../decisions.md#069--keep-the-working-directory-by-grant)
+- [071 · Let the shell authorize Save As](../../decisions.md#071--let-the-shell-authorize-save-as)
+- [072 · Keep the editor responsive during publication](../../decisions.md#072--keep-the-editor-responsive-during-publication)
+- [073 · Page directory listings with optional literal filters](../../decisions.md#073--page-directory-listings-with-optional-literal-filters)
+- [078 · Require a live storage barrier before guest power changes](../../decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes)
+- [079 · Keep a private recovery copy in each terminal](../../decisions.md#079--keep-a-private-recovery-copy-in-each-terminal)
+- [081 · Allow one user-requested shell retry in the original terminal](../../decisions.md#081--allow-one-user-requested-shell-retry-in-the-original-terminal)
+- [083 · Contain session loss to one terminal](../../decisions.md#083--contain-session-loss-to-one-terminal)
+- [103 · Integrate the host window with the guest keyboard](../../decisions.md#103--integrate-the-host-window-with-the-guest-keyboard)
+
+**Partial**
+
+- [029 · Separate terminal text from interactive operations](../../decisions.md#029--separate-terminal-text-from-interactive-operations)
+- [030 · Support grid and flowing terminal sessions](../../decisions.md#030--support-grid-and-flowing-terminal-sessions)
+- [038 · Let the session control grid resizing](../../decisions.md#038--let-the-session-control-grid-resizing)
+- [040 · Bind input generations to authorized targets](../../decisions.md#040--bind-input-generations-to-authorized-targets)
+- [041 · Keep controls responsive when input queues fill](../../decisions.md#041--keep-controls-responsive-when-input-queues-fill)
+- [043 · Publish input status separately from queued keys](../../decisions.md#043--publish-input-status-separately-from-queued-keys)
+- [067 · Bind declared actions to caller-selected resources](../../decisions.md#067--bind-declared-actions-to-caller-selected-resources)
+- [077 · Reconcile interrupted editor saves](../../decisions.md#077--reconcile-interrupted-editor-saves)
+- [111 · Close a window independently of its process](../../decisions.md#111--close-a-window-independently-of-its-process)
+- [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+
+**Diagnostic**
+
+- [032 · Keep text layout native and the shaper replaceable](../../decisions.md#032--keep-text-layout-native-and-the-shaper-replaceable)
+
+<!-- /decision-index -->

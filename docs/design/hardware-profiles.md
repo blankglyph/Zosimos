@@ -12,7 +12,7 @@
 
 | ID | Area | Direction |
 |---|---|---|
-| HW-01 | Modern hardware | Define hardware by discoverable capabilities. Design for multicore systems. Develop on Q35, then qualify physical Intel and AMD machines. Normal development and production must work without BIOS, VGA text, fixed serial ports, PS/2, PIC, PIT or HPET. |
+| HW-01 | Modern hardware | Define hardware by discoverable capabilities. Design for multicore systems. Develop on Q35, then qualify physical Intel and AMD machines. Physical qualification must include building boot media, booting, operating, recovering and verifying saved work after restart with QEMU absent. Normal development and production must work without BIOS, VGA text, fixed serial ports, PS/2, PIC, PIT or HPET. |
 | HW-02 | Instruction set | x86-64-v3 for native applications. Use optional faster paths only when the processor and OS support the required state. Keep early boot safe before enabling that state. |
 | HW-03 | Architecture | One source tree, shared native API and release version, architecture-specific implementations and separate 64-bit binaries. Start with x86-64. Choose the AArch64 baseline when selecting a future port. |
 | HW-04 | Processor system features | Use the production and development requirements below. Keep processor protection mandatory in both. |

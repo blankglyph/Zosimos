@@ -195,7 +195,7 @@ A client that loses the reply to a commit (the provider died, or returned UNCERT
 3. Compare the revision and **commit token**. A caller using Begin supplies a unique token with the high bit clear. A match establishes publication. Confirm durability separately if the last flush was uncertain.
 4. Only then decide whether to retry.
 
-An uncertain first save can leave the caller without an object ID. Inspect the name through an authorized parent. A matching filename alone cannot identify the writer. Only the latest token is stored, so a later writer can supersede the evidence. The [editor](../code/storage.md#editor-save-recovery) uses a provider-issued token. The shell checks the selected object or the original parent and leaf through an independently authorized collection. An exact match requires another successful flush before the editor reports durable success. Unresolved saves retain the draft and block a blind retry.
+An uncertain first save can leave the caller without an object ID. Inspect the name through an authorized parent. A matching filename alone cannot identify the writer. Only the latest token is stored, so a later writer can supersede the evidence. The [editor](../code/storage.md#editor-save-recovery) uses a provider-issued token. The shell checks the selected object or the original parent and leaf through an independently authorized collection. An exact match requires another successful flush before the editor reports durable success. The automatic check has a three-second budget. While the live editor offers `^S Check`, Ctrl+S checks the same operation again without writing. A separate save can retry a proven absence. Saving elsewhere can replace the last receipt.
 
 ## 14.8 Placement and host tools
 
@@ -258,7 +258,7 @@ An uncertain first save can leave the caller without an object ID. Inspect the n
 | Extents per document | 1 contiguous run. A replacement needs a free run of the new size while the old run still exists. |
 | Checksum workspace | Eight bytes per physical block, up to 128 KiB on a disk provider. Reuses the otherwise idle RAM disk buffer. |
 | Outstanding device requests | 1 per volume |
-| Device wait | 5 s per request |
+| Device wait on Q35 | 7 s per handshake or operation through collection, 15 s total for mount. Unresolved work blocks disk reuse and power. Requires working time and dispatch. |
 | Copy depth | 6 levels |
 | Editor draft | 4 KiB of printable ASCII, 256 bytes per line |
 | Provider restarts | 3 per provider per boot |

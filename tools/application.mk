@@ -26,3 +26,9 @@ test-boot: mvp-paired-image
 	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
 	python3 tools/test_profiles.py
 	python3 tools/test_boot.py
+
+.PHONY: test-recovery
+test-recovery: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true
+	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
+	python3 tools/test_recovery.py

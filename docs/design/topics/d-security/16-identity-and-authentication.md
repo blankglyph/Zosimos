@@ -42,3 +42,22 @@ No identity decision exists. These records already set boundaries:
 ## Related topics
 
 [17 · Access control](17-access-control.md) · [31 · Sessions and multi-user](../f-user-facing/31-sessions-and-multi-user.md) · [33 · Configuration and settings](../g-lifecycle/33-configuration-and-settings.md)
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:16` for the full list.
+
+**Live**
+
+- [031 · Freeze the v0.1.0 MVP](../../decisions.md#031--freeze-the-v010-mvp)
+
+**Partial**
+
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
+
+**Tentative**
+
+- [140 · Limit audio capture to authorized sources and lifetimes](../../decisions.md#140--limit-audio-capture-to-authorized-sources-and-lifetimes)
+
+<!-- /decision-index -->

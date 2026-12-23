@@ -8,6 +8,7 @@ import tempfile
 import zipfile
 
 from bundle import BUILD
+from decisions import load, lookup
 from mvp import ARCHIVE
 from test_mvp import extract_kit
 from test_hardware_move import A, B, profile, verify_machine
@@ -126,6 +127,11 @@ def session(folder, name, machine, expected):
 
 
 def run():
+    # Keep this journey discoverable from the rules behind its assertions.
+    entries, areas, _ = load()
+    direct, _ = lookup(entries, areas, ["tools/test_system.py"])
+    expected = {"025", "027", "044", "071", "126", "HW-16"}
+    assert expected <= direct, f"Missing system scenario links: {sorted(expected - direct)}"
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp, zipfile.ZipFile(ARCHIVE) as kit:
         folder = Path(tmp)
         package = extract_kit(kit, folder)

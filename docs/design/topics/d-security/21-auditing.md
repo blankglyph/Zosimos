@@ -43,3 +43,24 @@ No auditing decision exists. These records already set boundaries:
 ## Related topics
 
 [17 · Access control](17-access-control.md) · [35 · Logging, tracing and debugging](../g-lifecycle/35-logging-tracing-and-debugging.md)
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:21` for the full list.
+
+**Live**
+
+- [005 · Give applications narrow handles](../../decisions.md#005--give-applications-narrow-handles)
+- [006 · Keep recovery observable](../../decisions.md#006--keep-recovery-observable)
+- [035 · Separate exit monitoring from desktop recovery policy](../../decisions.md#035--separate-exit-monitoring-from-desktop-recovery-policy)
+
+**Partial**
+
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
+
+**Tentative**
+
+- [140 · Limit audio capture to authorized sources and lifetimes](../../decisions.md#140--limit-audio-capture-to-authorized-sources-and-lifetimes)
+
+<!-- /decision-index -->

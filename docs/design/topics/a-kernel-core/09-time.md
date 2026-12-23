@@ -97,3 +97,43 @@ gantt
 - **Source.** [`kernel/clock.odin`](../../../../kernel/clock.odin), [`shared/native/events.odin`](../../../../shared/native/events.odin).
 - **Tests.** [`kernel/clock_test.odin`](../../../../kernel/clock_test.odin), [`kernel/events_test.odin`](../../../../kernel/events_test.odin).
 - **Manual.** [Interrupt controllers and timers](../../../manual/03-boot.md#310-interrupt-controllers-and-timers), [Readiness and timeouts](../../../manual/05-tasks-scheduling-interrupts.md#58-readiness-and-timeouts).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:9` for the full list.
+
+**Live**
+
+- [009 · Wait for readiness outside a call](../../decisions.md#009--wait-for-readiness-outside-a-call)
+- [044 · Schedule key repeat in the input service](../../decisions.md#044--schedule-key-repeat-in-the-input-service)
+- [045 · Wait for events until an absolute deadline](../../decisions.md#045--wait-for-events-until-an-absolute-deadline)
+- [046 · Arm the timer for the earliest required wakeup](../../decisions.md#046--arm-the-timer-for-the-earliest-required-wakeup)
+- [047 · Allow one early rotation per quantum](../../decisions.md#047--allow-one-early-rotation-per-quantum)
+- [048 · Preserve the CPU allowance across blocking](../../decisions.md#048--preserve-the-cpu-allowance-across-blocking)
+- [049 · Charge system calls to the calling task](../../decisions.md#049--charge-system-calls-to-the-calling-task)
+- [059 · Sample queued key releases before repeating](../../decisions.md#059--sample-queued-key-releases-before-repeating)
+- [086 · Bound each output to one pending presentation](../../decisions.md#086--bound-each-output-to-one-pending-presentation)
+- [102 · Bound latest-ready presentation on the host](../../decisions.md#102--bound-latest-ready-presentation-on-the-host)
+
+**Partial**
+
+- [089 · Verify presentation by displayed content](../../decisions.md#089--verify-presentation-by-displayed-content)
+- [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [023 · Encode inline v2 object records](../../decisions.md#023--encode-inline-v2-object-records)
+- [092 · Test pacing at the final output switch](../../decisions.md#092--test-pacing-at-the-final-output-switch)
+- [093 · Trace host delivery by content](../../decisions.md#093--trace-host-delivery-by-content)
+- [097 · Trace the installed workload on the host](../../decisions.md#097--trace-the-installed-workload-on-the-host)
+- [099 · Screen host Vulkan before interactive qualification](../../decisions.md#099--screen-host-vulkan-before-interactive-qualification)
+- [100 · Qualify per-output timing before pacing](../../decisions.md#100--qualify-per-output-timing-before-pacing)
+- [101 · Select ready windows before staging](../../decisions.md#101--select-ready-windows-before-staging)
+
+**Tentative**
+
+- [143 · Protect time-sensitive audio with bounded CPU reservations](../../decisions.md#143--protect-time-sensitive-audio-with-bounded-cpu-reservations)
+- [145 · Relate independent audio clocks to a common timeline](../../decisions.md#145--relate-independent-audio-clocks-to-a-common-timeline)
+
+<!-- /decision-index -->

@@ -79,3 +79,33 @@ Each box is a separate process. A parsing bug in any worker is confined to that 
 
 - **Source.** [`user/appcheck/`](../../../../user/appcheck/), [`user/appstage/`](../../../../user/appstage/), [`user/appload/`](../../../../user/appload/), [`user/shell/namespace.odin`](../../../../user/shell/namespace.odin).
 - **Manual.** [How authority flows](../../../manual/15-security-model.md#154-how-authority-flows), [Local applications guide](../../../guides/local-applications.md).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:18` for the full list.
+
+**Live**
+
+- [005 · Give applications narrow handles](../../decisions.md#005--give-applications-narrow-handles)
+- [006 · Keep recovery observable](../../decisions.md#006--keep-recovery-observable)
+- [013 · Track endpoint ancestry and handle generations](../../decisions.md#013--track-endpoint-ancestry-and-handle-generations)
+- [016 · Delegate output at launch](../../decisions.md#016--delegate-output-at-launch)
+- [018 · Bind an object and its rights to each test session](../../decisions.md#018--bind-an-object-and-its-rights-to-each-test-session)
+- [039 · Allocate private memory separately at launch](../../decisions.md#039--allocate-private-memory-separately-at-launch)
+- [055 · Let providers group scoped grants for revocation](../../decisions.md#055--let-providers-group-scoped-grants-for-revocation)
+- [071 · Let the shell authorize Save As](../../decisions.md#071--let-the-shell-authorize-save-as)
+
+**Partial**
+
+- [004 · Allocate at launch and take turns](../../decisions.md#004--allocate-at-launch-and-take-turns)
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
+- [067 · Bind declared actions to caller-selected resources](../../decisions.md#067--bind-declared-actions-to-caller-selected-resources)
+- [134 · Keep one security owner per isolation group](../../decisions.md#134--keep-one-security-owner-per-isolation-group)
+
+**Tentative**
+
+- [140 · Limit audio capture to authorized sources and lifetimes](../../decisions.md#140--limit-audio-capture-to-authorized-sources-and-lifetimes)
+- [141 · Isolate audio processing by authority and failure impact](../../decisions.md#141--isolate-audio-processing-by-authority-and-failure-impact)
+
+<!-- /decision-index -->

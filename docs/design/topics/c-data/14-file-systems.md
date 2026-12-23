@@ -125,3 +125,48 @@ flowchart LR
 - **Source.** [`user/filesystem/main.odin`](../../../../user/filesystem/main.odin), [`shared/store/`](../../../../shared/store/), [`shared/storage/`](../../../../shared/storage/), [`shared/store_v2/`](../../../../shared/store_v2/).
 - **Tests.** [`tools/test_storage.py`](../../../../tools/test_storage.py), [`shared/store/recovery_test.odin`](../../../../shared/store/recovery_test.odin).
 - **Manual.** [Storage](../../../manual/14-storage.md), [Storage protocol and recovery](../../../code/storage.md), [Storage guide](../../../guides/storage.md).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:14` for the full list.
+
+**Live**
+
+- [018 · Bind an object and its rights to each test session](../../decisions.md#018--bind-an-object-and-its-rights-to-each-test-session)
+- [021 · Resolve names from granted collections](../../decisions.md#021--resolve-names-from-granted-collections)
+- [031 · Freeze the v0.1.0 MVP](../../decisions.md#031--freeze-the-v010-mvp)
+- [055 · Let providers group scoped grants for revocation](../../decisions.md#055--let-providers-group-scoped-grants-for-revocation)
+- [068 · Publish new documents on first save](../../decisions.md#068--publish-new-documents-on-first-save)
+- [069 · Keep the working directory by grant](../../decisions.md#069--keep-the-working-directory-by-grant)
+- [070 · Move documents atomically within a volume](../../decisions.md#070--move-documents-atomically-within-a-volume)
+- [071 · Let the shell authorize Save As](../../decisions.md#071--let-the-shell-authorize-save-as)
+- [072 · Keep the editor responsive during publication](../../decisions.md#072--keep-the-editor-responsive-during-publication)
+- [073 · Page directory listings with optional literal filters](../../decisions.md#073--page-directory-listings-with-optional-literal-filters)
+- [074 · Recover the latest committed metadata](../../decisions.md#074--recover-the-latest-committed-metadata)
+- [076 · Verify document blocks before use](../../decisions.md#076--verify-document-blocks-before-use)
+- [078 · Require a live storage barrier before guest power changes](../../decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes)
+- [079 · Keep a private recovery copy in each terminal](../../decisions.md#079--keep-a-private-recovery-copy-in-each-terminal)
+
+**Partial**
+
+- [020 · Use independent filesystem services](../../decisions.md#020--use-independent-filesystem-services)
+- [022 · Store extents inline and grow into a tree](../../decisions.md#022--store-extents-inline-and-grow-into-a-tree)
+- [025 · Publish complete saves and preserve volume bindings](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings)
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
+- [067 · Bind declared actions to caller-selected resources](../../decisions.md#067--bind-declared-actions-to-caller-selected-resources)
+- [077 · Reconcile interrupted editor saves](../../decisions.md#077--reconcile-interrupted-editor-saves)
+- [126 · Bind storage to the selected installation](../../decisions.md#126--bind-storage-to-the-selected-installation)
+- [146 · Protect boot storage at command submission](../../decisions.md#146--protect-boot-storage-at-command-submission)
+- [HW-09 · Minimum storage](../../hardware-profiles.md#accepted-choices)
+- [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [023 · Encode inline v2 object records](../../decisions.md#023--encode-inline-v2-object-records)
+
+**Design**
+
+- [026 · Index complete object records by ID](../../decisions.md#026--index-complete-object-records-by-id)
+
+<!-- /decision-index -->

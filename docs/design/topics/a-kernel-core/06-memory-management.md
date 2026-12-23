@@ -101,3 +101,46 @@ stateDiagram-v2
 - **Source.** [`kernel/memory.odin`](../../../../kernel/memory.odin), address constants in [`shared/abi/abi.odin`](../../../../shared/abi/abi.odin).
 - **Tests.** [`kernel/private_test.odin`](../../../../kernel/private_test.odin).
 - **Manual.** [Memory](../../../manual/04-memory.md), [Boot and memory guide](../../../guides/boot-and-memory.md).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:6` for the full list.
+
+**Live**
+
+- [002 · One reproducible machine shape](../../decisions.md#002--one-reproducible-machine-shape)
+- [039 · Allocate private memory separately at launch](../../decisions.md#039--allocate-private-memory-separately-at-launch)
+- [051 · Return wait results in the private buffer page](../../decisions.md#051--return-wait-results-in-the-private-buffer-page)
+- [056 · Reserve recovery capacity for each supervised role](../../decisions.md#056--reserve-recovery-capacity-for-each-supervised-role)
+- [088 · Transfer window damage in bulk](../../decisions.md#088--transfer-window-damage-in-bulk)
+
+**Partial**
+
+- [004 · Allocate at launch and take turns](../../decisions.md#004--allocate-at-launch-and-take-turns)
+- [084 · Use protected memory objects and bounded copies](../../decisions.md#084--use-protected-memory-objects-and-bounded-copies)
+- [085 · Release each buffer after its last use](../../decisions.md#085--release-each-buffer-after-its-last-use)
+- [109 · Bound protected allocation and recovery work](../../decisions.md#109--bound-protected-allocation-and-recovery-work)
+- [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [142 · Reserve device resources before activation](../../decisions.md#142--reserve-device-resources-before-activation)
+- [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
+- [HW-08 · Minimum memory](../../hardware-profiles.md#accepted-choices)
+- [HW-10 · Graphics, resolution, memory](../../hardware-profiles.md#accepted-choices)
+- [HW-11 · Graphics API, Vulkan version, surface transport](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [106 · Present final pixels from the isolated renderer](../../decisions.md#106--present-final-pixels-from-the-isolated-renderer)
+- [107 · Budget protected window buffers on demand](../../decisions.md#107--budget-protected-window-buffers-on-demand)
+- [110 · Grant the renderer independent read access to surfaces](../../decisions.md#110--grant-the-renderer-independent-read-access-to-surfaces)
+- [112 · Share desktop capacity and protect essential operations](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations)
+
+**Design**
+
+- [HW-07 · Unified memory · Design objective](../../hardware-profiles.md#accepted-choices)
+
+**Tentative**
+
+- [144 · Use one audio buffer lifecycle across transports](../../decisions.md#144--use-one-audio-buffer-lifecycle-across-transports)
+
+<!-- /decision-index -->

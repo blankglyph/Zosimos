@@ -66,7 +66,8 @@ The editor opens at the start of `Day one`. Press **End**, type ` complete` and 
 If the editor shows `Checking save...`, you can keep typing. It checks the original operation after a lost reply.
 
 - **`Not saved. ^S to retry.`** Press **Ctrl+S** to submit the current draft when you're ready.
-- **`Save unknown`** The original save may have succeeded. Check the destination from another terminal. **Ctrl+S** won't repeat that write. Use **Ctrl+K** to save a separate copy under a new name.
+- **`Save unknown` or `Copy unknown`** The save may have succeeded. When you see `^S Check`, press **Ctrl+S** to check again without writing. You can keep typing. Each check takes up to three seconds while storage responds. A confirmed check leaves the editor open. Save any newer edits separately.
+- **`^K Save As`** Choose another working volume if storage stays unavailable. Saving a new copy can replace the evidence for the earlier check. Inspect the earlier destination separately.
 - **`saved revision 2 (durable)`** confirms that revision. If a relative path then reports `Directory or provider unavailable`, the storage service may have restarted. The shell needs you to select the folder again. For example, use `read @projects/Zosimos/README.md` to check the file and `cd @projects/Zosimos` to resume working there.
 
 Wait for the save to finish before saving again, reloading or quitting. On the grid **Ctrl+C** stops the editor immediately. An accepted save may still finish.

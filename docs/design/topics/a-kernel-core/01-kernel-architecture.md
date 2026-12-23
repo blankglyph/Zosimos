@@ -109,3 +109,26 @@ The kernel took part only in steps 2 and 3, and only to check authority, build a
 
 - **Source.** [`kernel/`](../../../../kernel/), [`arch/x86_64/`](../../../../arch/x86_64/), native ABI 22 in [`shared/abi/abi.odin`](../../../../shared/abi/abi.odin).
 - **Manual.** [Design in one page](../../../manual/01-introduction.md#13-design-in-one-page), [Security model](../../../manual/15-security-model.md).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:1` for the full list.
+
+**Live**
+
+- [001 · Own the kernel and boot path](../../decisions.md#001--own-the-kernel-and-boot-path)
+- [003 · Separate mechanism from policy](../../decisions.md#003--separate-mechanism-from-policy)
+- [007 · Keep service methods in user space](../../decisions.md#007--keep-service-methods-in-user-space)
+
+**Partial**
+
+- [020 · Use independent filesystem services](../../decisions.md#020--use-independent-filesystem-services)
+- [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
+- [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
+
+<!-- /decision-index -->

@@ -63,3 +63,41 @@ flowchart TB
 
 - **Source.** [`shared/native/`](../../../../shared/native/), [`shared/abi/abi.odin`](../../../../shared/abi/abi.odin), [`shared/storage/client.odin`](../../../../shared/storage/client.odin).
 - **Manual.** [Native runtime and applications](../../../manual/08-native-runtime-and-apps.md), [Native ABI](../../../code/abi.md), [ABI migration](../../../guides/abi-migration.md).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:23` for the full list.
+
+**Live**
+
+- [001 · Own the kernel and boot path](../../decisions.md#001--own-the-kernel-and-boot-path)
+- [005 · Give applications narrow handles](../../decisions.md#005--give-applications-narrow-handles)
+- [007 · Keep service methods in user space](../../decisions.md#007--keep-service-methods-in-user-space)
+- [008 · Separate the executable name from arguments](../../decisions.md#008--separate-the-executable-name-from-arguments)
+- [011 · Name startup grants and report I/O progress](../../decisions.md#011--name-startup-grants-and-report-io-progress)
+- [015 · Derive argument limits from the launch format](../../decisions.md#015--derive-argument-limits-from-the-launch-format)
+- [019 · Define native tools by their actions](../../decisions.md#019--define-native-tools-by-their-actions)
+- [045 · Wait for events until an absolute deadline](../../decisions.md#045--wait-for-events-until-an-absolute-deadline)
+- [050 · Report each closed endpoint in a wait](../../decisions.md#050--report-each-closed-endpoint-in-a-wait)
+- [051 · Return wait results in the private buffer page](../../decisions.md#051--return-wait-results-in-the-private-buffer-page)
+
+**Partial**
+
+- [029 · Separate terminal text from interactive operations](../../decisions.md#029--separate-terminal-text-from-interactive-operations)
+- [042 · Let recipients read input when ready](../../decisions.md#042--let-recipients-read-input-when-ready)
+- [052 · Combine synchronous calls with waitable operations](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations)
+- [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
+- [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
+- [HW-11 · Graphics API, Vulkan version, surface transport](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [032 · Keep text layout native and the shaper replaceable](../../decisions.md#032--keep-text-layout-native-and-the-shaper-replaceable)
+
+**Tentative**
+
+- [137 · Negotiate audio streams through one native interface](../../decisions.md#137--negotiate-audio-streams-through-one-native-interface)
+- [144 · Use one audio buffer lifecycle across transports](../../decisions.md#144--use-one-audio-buffer-lifecycle-across-transports)
+
+<!-- /decision-index -->

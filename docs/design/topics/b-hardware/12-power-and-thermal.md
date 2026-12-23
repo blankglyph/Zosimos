@@ -132,3 +132,28 @@ These questions are open. No decision has been recorded.
 
 - **Source.** Power requests in [`user/shell/power.odin`](../../../../user/shell/power.odin), [`user/filesystem/power.odin`](../../../../user/filesystem/power.odin), [`user/init/power.odin`](../../../../user/init/power.odin) and [`kernel/power.odin`](../../../../kernel/power.odin). Idle handling in [`kernel/task.odin`](../../../../kernel/task.odin) and [`kernel/clock.odin`](../../../../kernel/clock.odin).
 - **Tests.** [`tools/test_grid.py`](../../../../tools/test_grid.py), [`user/init/power_test.odin`](../../../../user/init/power_test.odin).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:12` for the full list.
+
+**Live**
+
+- [046 · Arm the timer for the earliest required wakeup](../../decisions.md#046--arm-the-timer-for-the-earliest-required-wakeup)
+- [078 · Require a live storage barrier before guest power changes](../../decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes)
+- [080 · Allow guest power after confirmed temporary provider retirement](../../decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement)
+
+**Partial**
+
+- [004 · Allocate at launch and take turns](../../decisions.md#004--allocate-at-launch-and-take-turns)
+- [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [138 · Coordinate resets across affected owners](../../decisions.md#138--coordinate-resets-across-affected-owners)
+- [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
+
+**Design**
+
+- [122 · Keep system updates voluntary](../../decisions.md#122--keep-system-updates-voluntary)
+- [HW-06 · Mobile support](../../hardware-profiles.md#accepted-choices)
+
+<!-- /decision-index -->

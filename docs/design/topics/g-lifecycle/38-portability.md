@@ -67,3 +67,32 @@ A port would need its own version of every yellow box. Separating those pieces b
 
 - **Source.** [`arch/x86_64/`](../../../../arch/x86_64/), [`Makefile`](../../../../Makefile).
 - **Manual.** [Build and run](../../../manual/02-build-and-run.md), [Hardware profiles](../../hardware-profiles.md).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:38` for the full list.
+
+**Live**
+
+- [001 · Own the kernel and boot path](../../decisions.md#001--own-the-kernel-and-boot-path)
+
+**Partial**
+
+- [024 · Qualify hardware by profile](../../decisions.md#024--qualify-hardware-by-profile)
+- [126 · Bind storage to the selected installation](../../decisions.md#126--bind-storage-to-the-selected-installation)
+- [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
+- [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
+- [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
+- [HW-08 · Minimum memory](../../hardware-profiles.md#accepted-choices)
+- [HW-09 · Minimum storage](../../hardware-profiles.md#accepted-choices)
+- [HW-10 · Graphics, resolution, memory](../../hardware-profiles.md#accepted-choices)
+- [HW-13 · GPU hardware](../../hardware-profiles.md#accepted-choices)
+- [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
+
+**Design**
+
+- [HW-06 · Mobile support](../../hardware-profiles.md#accepted-choices)
+- [HW-07 · Unified memory · Design objective](../../hardware-profiles.md#accepted-choices)
+
+<!-- /decision-index -->

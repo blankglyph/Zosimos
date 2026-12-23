@@ -172,6 +172,8 @@ flowchart TB
 
 ## Writing a topic page
 
+Follow the [decision lookup and maintenance procedure](../../../CONTRIBUTING.md). Add the new topic to the directory and [map existing decisions and source paths](../coverage.md). Run `make index-decisions` to generate the final section. Keep explanatory links in the body. The generated list also includes rules from other areas that affect this one.
+
 Every topic page uses the same outline so readers know where to look and pages can grow without losing shape.
 
 | Section | What belongs there |

@@ -17,23 +17,61 @@ when #config(OPERATION_TEST, false) {
 	skip_first: bool
 }
 
-submit :: proc "contextless" (op, block: u64) -> int {
-	if sequence == max(u64) { return fs.IO }
-	sequence += 1
-	m := rt.message()
-	m^=abi.Message{op = fs.BLOCK, length = size_of(fs.Block_Request)}
-	(cast(^fs.Block_Request)&m.bytes[0])^={op, block, sequence}
-	return rt.invoke(abi.SYS_CALL, disk, 0, abi.REPLY_VALUE)
+COMMAND_NS :: 7_000_000_000
+MOUNT_NS :: 15_000_000_000
+mount_deadline: int
+
+command_deadline :: proc "contextless" () -> int {
+	due := rt.monotonic_ns()+COMMAND_NS
+	return min(due, mount_deadline) if mount_deadline != 0 else due
 }
-disk_io :: proc "contextless" (_: rawptr, op: store.Operation, block: u64, p: ^store.Page) -> bool {
-	buf := cast(^store.Page)uintptr(abi.EXCHANGE)
-	if op == .Write { buf^=p^ }
-	if submit(u64(op), block) != 0 { return false }
-	if !rt.ready(rt.wait_any([]int{disk}, 5000), disk) { return false }
+
+// Wait for the exact response, including a reply that beat withdrawal.
+// Readiness on the driver is separate from the reply to either request.
+ask_driver :: proc "contextless" (op, block: u64, due: int) -> int {
+	if rt.monotonic_ns() >= due { return fs.OFFLINE }
 	m := rt.message()
-	m^=abi.Message{op = fs.BLOCK, length = size_of(fs.Block_Request)}
-	(cast(^fs.Block_Request)&m.bytes[0])^={4, 0, sequence}
-	if rt.invoke(abi.SYS_CALL, disk, 0, abi.REPLY_VALUE) != 0 { return false }
+	m^ = {op=fs.BLOCK, length=size_of(fs.Block_Request)}
+	(cast(^fs.Block_Request)&m.bytes[0])^ = {op, block, sequence}
+	request := rt.submit(disk, abi.REPLY_VALUE)
+	if request <= 0 { return fs.OFFLINE }
+	events, rc := rt.wait_until([]int{request}, due)
+	result, err := rt.collect(request, rc != 0 || !rt.is_ready(&events, request))
+	if err != 0 { rt.close(request); return fs.OFFLINE }
+	if result.kind != .Replied { return fs.OFFLINE }
+	return result.value
+}
+
+submit :: proc "contextless" (op, block: u64, due: int) -> int {
+	if sequence == max(u64) { return fs.OFFLINE }
+	sequence += 1
+	return ask_driver(op, block, due)
+}
+
+disk_io :: proc "contextless" (_: rawptr, op: store.Operation, block: u64, p: ^store.Page) -> bool {
+	if volume.offline { return false }
+	due := command_deadline()
+	buf := cast(^store.Page)uintptr(abi.EXCHANGE)
+	if op == .Write { buf^ = p^ }
+	status := submit(u64(op), block, due)
+	if status != 0 {
+		// A definite refusal owns no command. BUSY, loss or a missed
+		// acknowledgement cannot establish an empty transport.
+		if status != abi.INVALID { volume.offline = true }
+		return false
+	}
+	events, rc := rt.wait_until([]int{disk}, due)
+	if rc != 0 || !rt.is_ready(&events, disk) {
+		volume.offline = true
+		return false
+	}
+	status = ask_driver(4, 0, due)
+	if status != 0 {
+		// Only a collected device error permits another transfer.
+		// Parity may recover data but cannot release an occupied page.
+		if status != fs.IO { volume.offline = true }
+		return false
+	}
 	if op == .Read {
 		p^ = buf^
 		when #config(OPERATION_TEST, false) {
@@ -51,7 +89,9 @@ disk_io :: proc "contextless" (_: rawptr, op: store.Operation, block: u64, p: ^s
 // Keep mount-time extent maps off the steady-state request stack.
 mount_disk :: #force_no_inline proc "contextless" () -> bool {
 	disk = rt.handle("disk")
-	n := submit(3, 0)
+	mount_deadline = rt.monotonic_ns()+MOUNT_NS
+	defer { mount_deadline = 0 }
+	n := submit(3, 0, command_deadline())
 	if n <= 0 { return false }
 	reply := (cast(^fs.Block_Info)&rt.message().bytes[0])^
 	if reply.rights != fs.BLOCK_READ && reply.rights != fs.BLOCK_READ|fs.BLOCK_WRITE { return false }
@@ -62,11 +102,11 @@ mount_disk :: #force_no_inline proc "contextless" () -> bool {
 		// Invalid requests must fail immediately, leaving the queue usable.
 		for bad in ([]fs.Block_Request{{1,u64(n),0}, {1,max(u64),0}, {0,u64(n),0},
 		                                {2,1,0}, {3,1,0}, {4,1,0}, {5,0,0}, {max(u64),0,0}}) {
-			if submit(bad.op, bad.index) != abi.INVALID { return false }
+			if submit(bad.op, bad.index, command_deadline()) != abi.INVALID { return false }
 		}
 		if disk_read_only {
 			// Bypass the normal provider check to exercise the issuer itself.
-			if submit(1, u64(n)-1) != abi.INVALID || submit(2, 0) != abi.INVALID { return false }
+			if submit(1, u64(n)-1, command_deadline()) != abi.INVALID || submit(2, 0, command_deadline()) != abi.INVALID { return false }
 		} else {
 			page: store.Page
 			page[0], page[len(page)-1] = 0xab, 0xcd
@@ -77,6 +117,7 @@ mount_disk :: #force_no_inline proc "contextless" () -> bool {
 	}
 	id := (cast(^u64)&rt.startup().data[fs.VOLUME_OFFSET])^
 	if store.mount(&volume, {io = disk_io, blocks = u64(n), id = id, durable = true, checkpoints = backing.disk_checks[:]}) != 0 { return false }
+	if volume.offline || rt.monotonic_ns() >= mount_deadline { return false }
 	volume.attempt = rt.startup().data[fs.PROVIDER_ATTEMPT]
 	if volume.attempt >= fs.PROVIDER_ATTEMPTS { return false }
 	volume.transport = reply.transport

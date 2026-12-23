@@ -92,3 +92,40 @@ gantt
 - **Source.** [`kernel/task.odin`](../../../../kernel/task.odin), [`kernel/clock.odin`](../../../../kernel/clock.odin), [`kernel/schedule_trace.odin`](../../../../kernel/schedule_trace.odin).
 - **Tests.** [`kernel/contention_test.odin`](../../../../kernel/contention_test.odin), [`tools/test_contention.py`](../../../../tools/test_contention.py).
 - **Manual.** [Scheduling](../../../manual/05-tasks-scheduling-interrupts.md#54-scheduling), [Accepted timing changes](../../../manual/05-tasks-scheduling-interrupts.md#accepted-timing-changes-for-m2).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:5` for the full list.
+
+**Live**
+
+- [045 · Wait for events until an absolute deadline](../../decisions.md#045--wait-for-events-until-an-absolute-deadline)
+- [046 · Arm the timer for the earliest required wakeup](../../decisions.md#046--arm-the-timer-for-the-earliest-required-wakeup)
+- [047 · Allow one early rotation per quantum](../../decisions.md#047--allow-one-early-rotation-per-quantum)
+- [048 · Preserve the CPU allowance across blocking](../../decisions.md#048--preserve-the-cpu-allowance-across-blocking)
+- [049 · Charge system calls to the calling task](../../decisions.md#049--charge-system-calls-to-the-calling-task)
+- [053 · Bound direct handoffs during synchronous calls](../../decisions.md#053--bound-direct-handoffs-during-synchronous-calls)
+- [057 · Accept the oldest eligible call first](../../decisions.md#057--accept-the-oldest-eligible-call-first)
+- [086 · Bound each output to one pending presentation](../../decisions.md#086--bound-each-output-to-one-pending-presentation)
+- [091 · Qualify graphical performance on KVM](../../decisions.md#091--qualify-graphical-performance-on-kvm)
+
+**Partial**
+
+- [004 · Allocate at launch and take turns](../../decisions.md#004--allocate-at-launch-and-take-turns)
+- [109 · Bound protected allocation and recovery work](../../decisions.md#109--bound-protected-allocation-and-recovery-work)
+- [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [101 · Select ready windows before staging](../../decisions.md#101--select-ready-windows-before-staging)
+
+**Design**
+
+- [HW-15 · Hardware acceleration](../../hardware-profiles.md#accepted-choices)
+
+**Tentative**
+
+- [143 · Protect time-sensitive audio with bounded CPU reservations](../../decisions.md#143--protect-time-sensitive-audio-with-bounded-cpu-reservations)
+
+<!-- /decision-index -->

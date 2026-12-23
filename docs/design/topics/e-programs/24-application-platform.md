@@ -124,3 +124,62 @@ These questions guide reviews across subsystems. The [v0.2.0 application exercis
 
 - **Source.** [`user/files/`](../../../../user/files/), [`shared/native/command.odin`](../../../../shared/native/command.odin), [`examples/greet/`](../../../../examples/greet/).
 - **Manual.** [Native runtime and applications](../../../manual/08-native-runtime-and-apps.md), [Opening a document](../../../code/abi.md#opening-a-document), [Local applications guide](../../../guides/local-applications.md).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:24` for the full list.
+
+**Live**
+
+- [005 · Give applications narrow handles](../../decisions.md#005--give-applications-narrow-handles)
+- [007 · Keep service methods in user space](../../decisions.md#007--keep-service-methods-in-user-space)
+- [014 · Separate executable selection from boot packaging](../../decisions.md#014--separate-executable-selection-from-boot-packaging)
+- [019 · Define native tools by their actions](../../decisions.md#019--define-native-tools-by-their-actions)
+- [021 · Resolve names from granted collections](../../decisions.md#021--resolve-names-from-granted-collections)
+- [028 · Separate each terminal session from its view](../../decisions.md#028--separate-each-terminal-session-from-its-view)
+- [031 · Freeze the v0.1.0 MVP](../../decisions.md#031--freeze-the-v010-mvp)
+- [068 · Publish new documents on first save](../../decisions.md#068--publish-new-documents-on-first-save)
+- [071 · Let the shell authorize Save As](../../decisions.md#071--let-the-shell-authorize-save-as)
+- [072 · Keep the editor responsive during publication](../../decisions.md#072--keep-the-editor-responsive-during-publication)
+- [075 · Bind update approval to the exact build](../../decisions.md#075--bind-update-approval-to-the-exact-build)
+
+**Partial**
+
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
+- [029 · Separate terminal text from interactive operations](../../decisions.md#029--separate-terminal-text-from-interactive-operations)
+- [030 · Support grid and flowing terminal sessions](../../decisions.md#030--support-grid-and-flowing-terminal-sessions)
+- [034 · Run a dedicated input service per graphical session](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session)
+- [041 · Keep controls responsive when input queues fill](../../decisions.md#041--keep-controls-responsive-when-input-queues-fill)
+- [042 · Let recipients read input when ready](../../decisions.md#042--let-recipients-read-input-when-ready)
+- [052 · Combine synchronous calls with waitable operations](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations)
+- [067 · Bind declared actions to caller-selected resources](../../decisions.md#067--bind-declared-actions-to-caller-selected-resources)
+- [077 · Reconcile interrupted editor saves](../../decisions.md#077--reconcile-interrupted-editor-saves)
+- [085 · Release each buffer after its last use](../../decisions.md#085--release-each-buffer-after-its-last-use)
+- [105 · Select windows by lifetime](../../decisions.md#105--select-windows-by-lifetime)
+- [111 · Close a window independently of its process](../../decisions.md#111--close-a-window-independently-of-its-process)
+- [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [HW-11 · Graphics API, Vulkan version, surface transport](../../hardware-profiles.md#accepted-choices)
+- [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [096 · Measure the persistent candidate with an ordinary application](../../decisions.md#096--measure-the-persistent-candidate-with-an-ordinary-application)
+- [108 · Move retained images and adapt resize work](../../decisions.md#108--move-retained-images-and-adapt-resize-work)
+- [114 · Adapt resize feedback while waiting for content](../../decisions.md#114--adapt-resize-feedback-while-waiting-for-content)
+- [116 · Make tiling policy replaceable](../../decisions.md#116--make-tiling-policy-replaceable)
+- [117 · Split a selected pane explicitly](../../decisions.md#117--split-a-selected-pane-explicitly)
+- [119 · Switch individual windows in activation order](../../decisions.md#119--switch-individual-windows-in-activation-order)
+
+**Design**
+
+- [HW-06 · Mobile support](../../hardware-profiles.md#accepted-choices)
+- [HW-15 · Hardware acceleration](../../hardware-profiles.md#accepted-choices)
+
+**Tentative**
+
+- [135 · Share one audio graph across desktop and professional workloads](../../decisions.md#135--share-one-audio-graph-across-desktop-and-professional-workloads)
+- [137 · Negotiate audio streams through one native interface](../../decisions.md#137--negotiate-audio-streams-through-one-native-interface)
+- [141 · Isolate audio processing by authority and failure impact](../../decisions.md#141--isolate-audio-processing-by-authority-and-failure-impact)
+
+<!-- /decision-index -->

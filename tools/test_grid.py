@@ -2319,13 +2319,13 @@ def check_lost_save_reply(scoped=False):
             g.key("ctrl", "s")
             if scoped:
                 # No independent namespace authority survives this loss.
-                g.lines[-6:] = editor_rows("my old", column=3, status="Save unknown. Check before retrying.")
+                g.lines[-6:] = editor_rows("my old", column=3, status="Save unknown. ^S Check  ^K Save As")
                 g.verify("unknown")
                 g.key("left")
-                g.lines[-6:] = editor_rows("my old", column=2, status="Save unknown. ^K Save As  ^R Load")
+                g.lines[-6:] = editor_rows("my old", column=2, status="Save unknown. ^S Check  ^K Save As")
                 g.verify("kept")
                 g.key("ctrl", "s")
-                g.lines[-6:] = editor_rows("my old", column=2, status="Save unknown. Check before retrying.")
+                g.lines[-6:] = editor_rows("my old", column=2, status="Save unknown. ^S Check  ^K Save As")
                 g.verify("blocked")
             else:
                 progress = "Checking save... Keep editing."

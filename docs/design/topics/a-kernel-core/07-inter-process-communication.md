@@ -122,3 +122,50 @@ flowchart TD
 - **Source.** [`kernel/events.odin`](../../../../kernel/events.odin), [`kernel/capability.odin`](../../../../kernel/capability.odin), [`kernel/request.odin`](../../../../kernel/request.odin), runtime in [`shared/native/`](../../../../shared/native/).
 - **Tests.** [`kernel/ipc_test.odin`](../../../../kernel/ipc_test.odin), [`kernel/deadlock_test.odin`](../../../../kernel/deadlock_test.odin), [`user/exercise/`](../../../../user/exercise/).
 - **Manual.** [Capabilities and IPC](../../../manual/06-capabilities-and-ipc.md), [System call reference](../../../manual/07-system-call-reference.md), [Native ABI](../../../code/abi.md).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:7` for the full list.
+
+**Live**
+
+- [005 · Give applications narrow handles](../../decisions.md#005--give-applications-narrow-handles)
+- [007 · Keep service methods in user space](../../decisions.md#007--keep-service-methods-in-user-space)
+- [009 · Wait for readiness outside a call](../../decisions.md#009--wait-for-readiness-outside-a-call)
+- [010 · Copy request endpoints and move reply handles](../../decisions.md#010--copy-request-endpoints-and-move-reply-handles)
+- [011 · Name startup grants and report I/O progress](../../decisions.md#011--name-startup-grants-and-report-io-progress)
+- [012 · Separate wait errors from process outcomes](../../decisions.md#012--separate-wait-errors-from-process-outcomes)
+- [013 · Track endpoint ancestry and handle generations](../../decisions.md#013--track-endpoint-ancestry-and-handle-generations)
+- [045 · Wait for events until an absolute deadline](../../decisions.md#045--wait-for-events-until-an-absolute-deadline)
+- [048 · Preserve the CPU allowance across blocking](../../decisions.md#048--preserve-the-cpu-allowance-across-blocking)
+- [050 · Report each closed endpoint in a wait](../../decisions.md#050--report-each-closed-endpoint-in-a-wait)
+- [051 · Return wait results in the private buffer page](../../decisions.md#051--return-wait-results-in-the-private-buffer-page)
+- [053 · Bound direct handoffs during synchronous calls](../../decisions.md#053--bound-direct-handoffs-during-synchronous-calls)
+- [054 · Construct related grants from one authorized session](../../decisions.md#054--construct-related-grants-from-one-authorized-session)
+- [055 · Let providers group scoped grants for revocation](../../decisions.md#055--let-providers-group-scoped-grants-for-revocation)
+- [057 · Accept the oldest eligible call first](../../decisions.md#057--accept-the-oldest-eligible-call-first)
+- [058 · Reject the operation that would close a circular wait](../../decisions.md#058--reject-the-operation-that-would-close-a-circular-wait)
+- [062 · Scope terminal output to the command](../../decisions.md#062--scope-terminal-output-to-the-command)
+- [064 · Control foreground work from preparation through completion](../../decisions.md#064--control-foreground-work-from-preparation-through-completion)
+- [070 · Move documents atomically within a volume](../../decisions.md#070--move-documents-atomically-within-a-volume)
+- [088 · Transfer window damage in bulk](../../decisions.md#088--transfer-window-damage-in-bulk)
+- [090 · Keep output staging and commit asynchronous](../../decisions.md#090--keep-output-staging-and-commit-asynchronous)
+
+**Partial**
+
+- [042 · Let recipients read input when ready](../../decisions.md#042--let-recipients-read-input-when-ready)
+- [043 · Publish input status separately from queued keys](../../decisions.md#043--publish-input-status-separately-from-queued-keys)
+- [052 · Combine synchronous calls with waitable operations](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations)
+- [084 · Use protected memory objects and bounded copies](../../decisions.md#084--use-protected-memory-objects-and-bounded-copies)
+- [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+
+**Diagnostic**
+
+- [110 · Grant the renderer independent read access to surfaces](../../decisions.md#110--grant-the-renderer-independent-read-access-to-surfaces)
+
+**Tentative**
+
+- [144 · Use one audio buffer lifecycle across transports](../../decisions.md#144--use-one-audio-buffer-lifecycle-across-transports)
+
+<!-- /decision-index -->

@@ -72,3 +72,30 @@ No trusted-boot decision exists. These records already set boundaries:
 ## Where to look
 
 - **Source.** Bundle check in [`loader/main.odin`](../../../../loader/main.odin), package digest in [`shared/application/package.odin`](../../../../shared/application/package.odin), replacement prompt in [`user/shell/confirmation.odin`](../../../../user/shell/confirmation.odin).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:20` for the full list.
+
+**Live**
+
+- [075 · Bind update approval to the exact build](../../decisions.md#075--bind-update-approval-to-the-exact-build)
+- [076 · Verify document blocks before use](../../decisions.md#076--verify-document-blocks-before-use)
+
+**Partial**
+
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
+- [126 · Bind storage to the selected installation](../../decisions.md#126--bind-storage-to-the-selected-installation)
+- [146 · Protect boot storage at command submission](../../decisions.md#146--protect-boot-storage-at-command-submission)
+- [147 · Preserve the origin of the opened boot volume](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume)
+
+**Diagnostic**
+
+- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
+
+**Design**
+
+- [122 · Keep system updates voluntary](../../decisions.md#122--keep-system-updates-voluntary)
+
+<!-- /decision-index -->

@@ -62,3 +62,40 @@ No compatibility decision exists. These records already set boundaries:
 ## Related topics
 
 [18 · Sandboxing and app isolation](../d-security/18-sandboxing-and-app-isolation.md) · [23 · System libraries and ABI](../e-programs/23-system-libraries-and-abi.md) · [38 · Portability](38-portability.md)
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:37` for the full list.
+
+**Live**
+
+- [002 · One reproducible machine shape](../../decisions.md#002--one-reproducible-machine-shape)
+- [019 · Define native tools by their actions](../../decisions.md#019--define-native-tools-by-their-actions)
+- [031 · Freeze the v0.1.0 MVP](../../decisions.md#031--freeze-the-v010-mvp)
+- [091 · Qualify graphical performance on KVM](../../decisions.md#091--qualify-graphical-performance-on-kvm)
+- [095 · Qualify paired output on a separate persistent candidate](../../decisions.md#095--qualify-paired-output-on-a-separate-persistent-candidate)
+- [102 · Bound latest-ready presentation on the host](../../decisions.md#102--bound-latest-ready-presentation-on-the-host)
+- [103 · Integrate the host window with the guest keyboard](../../decisions.md#103--integrate-the-host-window-with-the-guest-keyboard)
+- [104 · Ship one paired kit with two host windows](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows)
+
+**Partial**
+
+- [024 · Qualify hardware by profile](../../decisions.md#024--qualify-hardware-by-profile)
+- [089 · Verify presentation by displayed content](../../decisions.md#089--verify-presentation-by-displayed-content)
+- [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
+- [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
+- [HW-13 · GPU hardware](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [092 · Test pacing at the final output switch](../../decisions.md#092--test-pacing-at-the-final-output-switch)
+- [093 · Trace host delivery by content](../../decisions.md#093--trace-host-delivery-by-content)
+- [094 · Keep OpenGL on the QEMU host](../../decisions.md#094--keep-opengl-on-the-qemu-host)
+- [096 · Measure the persistent candidate with an ordinary application](../../decisions.md#096--measure-the-persistent-candidate-with-an-ordinary-application)
+- [097 · Trace the installed workload on the host](../../decisions.md#097--trace-the-installed-workload-on-the-host)
+- [098 · Evaluate a separate host presenter](../../decisions.md#098--evaluate-a-separate-host-presenter)
+- [099 · Screen host Vulkan before interactive qualification](../../decisions.md#099--screen-host-vulkan-before-interactive-qualification)
+- [100 · Qualify per-output timing before pacing](../../decisions.md#100--qualify-per-output-timing-before-pacing)
+
+<!-- /decision-index -->

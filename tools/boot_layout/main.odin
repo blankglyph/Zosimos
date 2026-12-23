@@ -31,3 +31,18 @@ import d "../../user/display"
 #assert(offset_of(abi.Device_Info, dma) == 256 && offset_of(abi.GPU_Info, ranges) == 344)
 #assert(abi.DEVICE_DMA == 0x48010000 && k.GPU_INDEX == 4)
 #assert(offset_of(d.Gpu_Queue, doorbell) == 0 && offset_of(d.Gpu_Queue, sequence) == 8)
+
+// Storage recovery schedules in test_recovery.py.
+import fs "os:storage"
+import "os:protocol"
+
+#assert(int(k.State.Receiving) == 3 && int(k.Kind.Request) == 8)
+#assert(offset_of(k.Task, caller) == 2280 && offset_of(k.Task, caps) == 736)
+#assert(size_of(k.Cap) == 40 && offset_of(k.Cap, kind) == 0)
+#assert(abi.SYS_SUBMIT == 38 && abi.REPLY_VALUE == 1 && abi.BUSY == -3 && abi.ABANDONED == -11)
+#assert(abi.STARTUP+offset_of(abi.Startup, data)+fs.PROVIDER_ATTEMPT == 0x401ff237)
+#assert(protocol.DRAFT_ADMIN == 0x44520002 && int(protocol.Draft_Action.Proof) == 5)
+#assert(size_of(protocol.Draft_Header) == 10 && offset_of(abi.Message, bytes) == 16)
+#assert(int(fs.Action.Write) == 11 && int(fs.Action.Commit) == 12)
+#assert(int(fs.Action.Begin_Save) == 43 && int(fs.Action.Recover_Save) == 44)
+#assert(fs.BLOCK == 0x424c4b && fs.VERSION == 11)

@@ -86,3 +86,29 @@ No hardware-error decision exists. These records already set boundaries:
 
 - **Source.** `trap` in [`kernel/task.odin`](../../../../kernel/task.odin), the interrupt table in [`arch/x86_64/cpu.asm`](../../../../arch/x86_64/cpu.asm), error handling in [`user/block/main.odin`](../../../../user/block/main.odin).
 - **Manual.** [Traps and interrupts](../../../manual/05-tasks-scheduling-interrupts.md#56-traps-and-interrupts), [Faults](../../../manual/05-tasks-scheduling-interrupts.md#59-faults), [Block drivers](../../../manual/10-devices-and-drivers.md#1010-block-drivers).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:41` for the full list.
+
+**Live**
+
+- [006 · Keep recovery observable](../../decisions.md#006--keep-recovery-observable)
+- [012 · Separate wait errors from process outcomes](../../decisions.md#012--separate-wait-errors-from-process-outcomes)
+- [074 · Recover the latest committed metadata](../../decisions.md#074--recover-the-latest-committed-metadata)
+- [076 · Verify document blocks before use](../../decisions.md#076--verify-document-blocks-before-use)
+- [087 · Present complete images through Virtio-GPU 2D](../../decisions.md#087--present-complete-images-through-virtio-gpu-2d)
+
+**Partial**
+
+- [025 · Publish complete saves and preserve volume bindings](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings)
+- [133 · Identify live PCI functions by lifetime](../../decisions.md#133--identify-live-pci-functions-by-lifetime)
+- [138 · Coordinate resets across affected owners](../../decisions.md#138--coordinate-resets-across-affected-owners)
+- [148 · Separate driver ownership from coordination](../../decisions.md#148--separate-driver-ownership-from-coordination)
+
+**Tentative**
+
+- [145 · Relate independent audio clocks to a common timeline](../../decisions.md#145--relate-independent-audio-clocks-to-a-common-timeline)
+
+<!-- /decision-index -->

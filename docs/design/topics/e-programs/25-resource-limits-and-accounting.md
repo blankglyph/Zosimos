@@ -67,3 +67,48 @@ flowchart TD
 - **Source.** [`kernel/reservation.odin`](../../../../kernel/reservation.odin), [`user/init/main.odin`](../../../../user/init/main.odin).
 - **Tests.** [`kernel/reservation_test.odin`](../../../../kernel/reservation_test.odin), [`tools/test_grid.py`](../../../../tools/test_grid.py).
 - **Manual.** [Recovery capacity](../../../manual/09-init-and-supervision.md#914-recovery-capacity), [Fixed limits](../../../manual/18-roadmap-and-limits.md#184-fixed-limits).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:25` for the full list.
+
+**Live**
+
+- [039 · Allocate private memory separately at launch](../../decisions.md#039--allocate-private-memory-separately-at-launch)
+- [049 · Charge system calls to the calling task](../../decisions.md#049--charge-system-calls-to-the-calling-task)
+- [056 · Reserve recovery capacity for each supervised role](../../decisions.md#056--reserve-recovery-capacity-for-each-supervised-role)
+- [061 · Contain repeated view failures](../../decisions.md#061--contain-repeated-view-failures)
+- [066 · Protect one foreground command per terminal](../../decisions.md#066--protect-one-foreground-command-per-terminal)
+- [086 · Bound each output to one pending presentation](../../decisions.md#086--bound-each-output-to-one-pending-presentation)
+
+**Partial**
+
+- [004 · Allocate at launch and take turns](../../decisions.md#004--allocate-at-launch-and-take-turns)
+- [022 · Store extents inline and grow into a tree](../../decisions.md#022--store-extents-inline-and-grow-into-a-tree)
+- [041 · Keep controls responsive when input queues fill](../../decisions.md#041--keep-controls-responsive-when-input-queues-fill)
+- [042 · Let recipients read input when ready](../../decisions.md#042--let-recipients-read-input-when-ready)
+- [084 · Use protected memory objects and bounded copies](../../decisions.md#084--use-protected-memory-objects-and-bounded-copies)
+- [109 · Bound protected allocation and recovery work](../../decisions.md#109--bound-protected-allocation-and-recovery-work)
+- [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [142 · Reserve device resources before activation](../../decisions.md#142--reserve-device-resources-before-activation)
+- [HW-08 · Minimum memory](../../hardware-profiles.md#accepted-choices)
+- [HW-09 · Minimum storage](../../hardware-profiles.md#accepted-choices)
+- [HW-10 · Graphics, resolution, memory](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [107 · Budget protected window buffers on demand](../../decisions.md#107--budget-protected-window-buffers-on-demand)
+- [112 · Share desktop capacity and protect essential operations](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations)
+
+**Design**
+
+- [HW-07 · Unified memory · Design objective](../../hardware-profiles.md#accepted-choices)
+- [HW-15 · Hardware acceleration](../../hardware-profiles.md#accepted-choices)
+
+**Tentative**
+
+- [136 · Share audio devices while protecting active streams](../../decisions.md#136--share-audio-devices-while-protecting-active-streams)
+- [143 · Protect time-sensitive audio with bounded CPU reservations](../../decisions.md#143--protect-time-sensitive-audio-with-bounded-cpu-reservations)
+
+<!-- /decision-index -->

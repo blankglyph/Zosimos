@@ -59,7 +59,7 @@ collect_save :: proc "contextless" (tx: ^fs.Replacement, target: ^int, checking:
 		rt.close(rc)
 		return
 	}
-	rt.close(target^)
+	if target^ > 0 { rt.close(target^) }
 	target^ = rc
 	tx.info, tx.status = info, 0 if info.revision != tx.revision else protocol.SAVE_ABSENT
 }
@@ -67,13 +67,15 @@ collect_save :: proc "contextless" (tx: ^fs.Replacement, target: ^int, checking:
 // The busy editor still owns its interactive pair. Work on at most one
 // batch of keys and one storage reply per turn. Capture the reply and
 // handle fresh input before deciding whether to return to the shell.
-save_snapshot :: proc "contextless" (d: ^Draft, snapshot: string, target: ^int, slot: int, revision: u64, input, line: int, copy_to_new: bool, first: []u8) -> (info: fs.Header, code: int, continued: bool) {
+save_snapshot :: proc "contextless" (d: ^Draft, snapshot: string, target: ^int, slot: int, revision: u64, input, line: int, copy_to_new: bool, first: []u8, recheck := false) -> (info: fs.Header, code: int, continued: bool) {
 	progress := "Saving copy... You can keep editing." if copy_to_new else "Saving... You can keep editing."
 	due := rt.monotonic_ns()+SHOW_SAVE_NS
 	picker := rt.handle(protocol.SAVE_AS)
 	tx := fs.replacement(target^, revision, snapshot, 0)
 	beginning, checking := picker > 0, false
-	if target^ == 0 {
+	detached := target^ == 0 && !recheck
+	if detached || recheck {
+		beginning, checking = false, true
 		// A restored draft checks only the shell's prior receipt. There
 		// is no writer to advance or rebind, even on a proven success.
 		progress = "Checking save... Keep editing."
@@ -96,7 +98,7 @@ save_snapshot :: proc "contextless" (d: ^Draft, snapshot: string, target: ^int, 
 		redraw := events.expired
 		status := ""
 		if rt.is_ready(&events, tx.request) {
-			if target^ == 0 {
+			if detached {
 				result, err := rt.collect(tx.request)
 				if err != 0 { rt.close(tx.request) }
 				else if result.value > 0 { rt.close(result.value) }

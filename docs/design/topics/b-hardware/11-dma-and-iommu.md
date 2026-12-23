@@ -157,3 +157,32 @@ These questions are open. The accepted target above says what must hold, not how
 
 - **Source.** [`kernel/device.odin`](../../../../kernel/device.odin), [`kernel/virtio_gpu.odin`](../../../../kernel/virtio_gpu.odin), [`shared/virtio/pci.odin`](../../../../shared/virtio/pci.odin).
 - **Manual.** [Device model](../../../manual/10-devices-and-drivers.md#101-the-device-model), [The Virtio-GPU grant](../../../manual/10-devices-and-drivers.md#104-the-virtio-gpu-grant), [When a driver exits](../../../manual/10-devices-and-drivers.md#106-when-a-driver-exits).
+
+<!-- decision-index -->
+## Decision coverage
+
+[Code, checks and obligations](../../coverage.md) · Run `python3 tools/decisions.py lookup topic:11` for the full list.
+
+**Live**
+
+- [087 · Present complete images through Virtio-GPU 2D](../../decisions.md#087--present-complete-images-through-virtio-gpu-2d)
+
+**Partial**
+
+- [133 · Identify live PCI functions by lifetime](../../decisions.md#133--identify-live-pci-functions-by-lifetime)
+- [134 · Keep one security owner per isolation group](../../decisions.md#134--keep-one-security-owner-per-isolation-group)
+- [138 · Coordinate resets across affected owners](../../decisions.md#138--coordinate-resets-across-affected-owners)
+- [142 · Reserve device resources before activation](../../decisions.md#142--reserve-device-resources-before-activation)
+- [146 · Protect boot storage at command submission](../../decisions.md#146--protect-boot-storage-at-command-submission)
+- [HW-12 · GPU driver strategy](../../hardware-profiles.md#accepted-choices)
+
+**Diagnostic**
+
+- [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
+
+**Design**
+
+- [HW-05 · Platform](../../hardware-profiles.md#accepted-choices)
+- [HW-07 · Unified memory · Design objective](../../hardware-profiles.md#accepted-choices)
+
+<!-- /decision-index -->
