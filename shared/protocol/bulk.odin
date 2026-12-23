@@ -8,8 +8,9 @@ import "os:abi"
 WINDOW_PIXELS :: WINDOW_WIDTH*WINDOW_HEIGHT
 VIEW_PAGES :: (WINDOW_PIXELS*size_of(RGB)+abi.PAGE-1)/abi.PAGE
 FRONT_PAGES :: (GRID_WINDOWS*WINDOW_PIXELS*size_of(RGB)+abi.PAGE-1)/abi.PAGE
-// Version 2 returns a provisional sequence at source release.
-BULK_VERSION :: 2
+// Version 3 carries the active shell route at snapshot start. Zero
+// means the frame cannot confirm an interactive prompt.
+BULK_VERSION :: 3
 Regions :: struct {
 	rects: [16]Rect,
 	count: int,
@@ -17,7 +18,7 @@ Regions :: struct {
 Bulk_Frame :: struct {
 	version: u32,
 	column, row: u16,
-	base, selection: u64,
+	base, selection, prompt_route: u64,
 	damage: Regions,
 }
 Bulk_Output :: struct {

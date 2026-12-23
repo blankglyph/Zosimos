@@ -7,6 +7,7 @@ foreign {
 	read_counter :: proc "c" () -> u64 ---
 	read_clock :: proc "c" (port: u32) -> u32 ---
 	apic_base :: proc "c" () -> u64 ---
+	boot_irq_window :: proc "c" () -> u64 ---
 }
 
 ticks_per_slice: u32
@@ -85,6 +86,28 @@ local_timer :: proc "contextless" (boot: ^abi.Boot) {
 		return
 	}
 	lapic(0x380, 0)
+}
+
+// The paired fixture has no PIT. Check delivery with the PIC masked and
+// before any device grant. Neither a changing TSC nor a drained APIC count
+// proves that a waiting task can wake. Never wait on the alarm being tested.
+boot_timer_interrupt :: proc "contextless" () -> bool {
+	if ticks_per_slice == 0 || counter_hz == 0 { return false }
+	start := read_clock(platform_timer)
+	before := read_counter()
+	lapic(0x380, alarm_count(1_000_000, ticks_per_slice))
+	defer lapic(0x380, 0)
+	// Allow 100 ms for a 1 ms alarm. Bound even a frozen reference clock.
+	for _ in 0..<1_000_000 {
+		vector := boot_irq_window()
+		if vector != 0 {
+			drained := intrinsics.volatile_load(cast(^u32)(APIC+0x390)) == 0
+			lapic(0xb0, 0)
+			return vector == 32 && drained && read_counter() > before
+		}
+		if (read_clock(platform_timer)-start)&PM_MASK > PM_HZ/10 { break }
+	}
+	return false
 }
 
 // Split seconds before scaling to keep the fractional product in range.

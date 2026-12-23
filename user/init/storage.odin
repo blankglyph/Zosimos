@@ -37,10 +37,10 @@ root_provider :: proc "contextless" (i: int) -> int {
 	return fs.OFFLINE
 }
 
-launch_role :: proc "contextless" (key, label: string, role: Role, reserve := 0, input_slot := 0) -> int {
+launch_role :: proc "contextless" (key, label: string, role: Role, reserve := 0, input_slot := 0, access: ^int = nil) -> int {
 	launch: abi.Payload
 	n, _ := protocol.encode_launch(launch[:], label, nil)
-	return spawn({key = key, label = label}, launch[:n], role, input_slot, reserve=reserve)
+	return spawn({key = key, label = label}, launch[:n], role, input_slot, reserve=reserve, access=access)
 }
 
 launch_provider :: proc "contextless" (i: int) {

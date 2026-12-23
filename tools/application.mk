@@ -19,3 +19,10 @@ test-local-app: image build/block.elf build/appcheck build/operation-filesystem.
 test-compute: mvp-paired-image
 	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
 	python3 tools/test_compute.py
+
+.PHONY: test-boot
+test-boot: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true
+	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
+	python3 tools/test_profiles.py
+	python3 tools/test_boot.py

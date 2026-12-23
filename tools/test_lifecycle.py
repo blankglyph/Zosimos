@@ -35,7 +35,7 @@ def check_power_stalls():
         with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
             folder = Path(tmp)
             image = folder / "grid.img"
-            apps = {**GRID_APPS, "filesystem": f"stall-{mode}", "shell": "recovery-shell"}
+            apps = {**GRID_APPS, "filesystem": f"stall-{mode}", "shell": "gpu-recovery-shell"}
             devices = prepare_display(folder, image, apps)
             with monitor() as (flags, execute), boot(name, image, devices + flags) as vm:
                 g = Grid(execute, name)
@@ -185,7 +185,7 @@ def check_rebinding():
     name = "grid-rebinding"
     image = BUILD / f"{name}.img"
     apps = {p: p for p in ("init", "console", "display", "keyboard", "echo", "filesystem", "files", "grid-view")}
-    make_image(image, {**apps, "shell": "recovery-shell", "grid": "binding-grid"})
+    make_image(image, {**apps, "shell": "gpu-recovery-shell", "grid": "binding-grid"})
     with monitor() as (flags, execute), boot(name, image, GRID_DEVICES + flags):
         g = Grid(execute, name)
         g.type("echo left")
@@ -247,7 +247,7 @@ def check_rollback():
     name = "grid-rollback"
     image = BUILD / f"{name}.img"
     programs = {p: p for p in ("console", "display", "keyboard", "echo", "filesystem", "files", "grid-view")}
-    make_image(image, {**programs, "shell": "recovery-shell", "grid": "memory-grid",
+    make_image(image, {**programs, "shell": "gpu-recovery-shell", "grid": "memory-grid",
                        "init": "memory-init"}, kernel="memory-kernel.elf")
     check_services(name, image=image)
 
@@ -257,7 +257,7 @@ def check_wait_pressure():
     name = "grid-wait-pressure"
     image = BUILD / f"{name}.img"
     apps = {p: p for p in ("init", "console", "display", "keyboard", "echo", "filesystem", "files", "grid-view", "grid")}
-    make_image(image, {**apps, **dict.fromkeys(("shell", "park", "done", "holder"), "recovery-shell")})
+    make_image(image, {**apps, **dict.fromkeys(("shell", "park", "done", "holder"), "gpu-recovery-shell")})
     with monitor() as (flags, execute), boot(name, image, GRID_DEVICES + flags):
         g = Grid(execute, name)
         left, right = [BANNER, PROMPT], [BANNER, PROMPT]
@@ -355,7 +355,7 @@ def check_shell_retry():
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         folder = Path(tmp)
         image = folder / "grid.img"
-        devices = prepare_display(folder, image, {**GRID_APPS, "shell": "recovery-shell"})
+        devices = prepare_display(folder, image, {**GRID_APPS, "shell": "gpu-recovery-shell"})
         with monitor() as (flags, execute), boot(name, image, devices + flags) as vm:
             g = Grid(execute, name)
             g.submit("saved", "write note saved", "saved revision 1 (durable)")
@@ -457,7 +457,7 @@ def check_shell_retry_takeover():
     image = BUILD / f"{name}.img"
     apps = {p: p for p in ("init", "console", "display", "keyboard", "echo", "filesystem", "files", "grid-view")}
     make_image(image, {**apps, "init": "recovery-init", "grid": "desktop-grid",
-                       "shell": "recovery-shell", "park": "recovery-shell"})
+                       "shell": "gpu-recovery-shell", "park": "gpu-recovery-shell"})
     with monitor() as (flags, execute), boot(name, image, GRID_DEVICES + flags):
         g = Grid(execute, name)
         g.submit("pressure", "test-grid-full", "slots full")
@@ -509,7 +509,7 @@ def check_shell_retry_takeover():
 def check_both_shells_stopped():
     configure_q35(serial="none")
     name = "grid-both-shells-stopped"
-    image = service_image(name, "recovery-shell")
+    image = service_image(name, "gpu-recovery-shell")
     with monitor() as (flags, execute), boot(name, image, GRID_DEVICES+flags):
         g = Grid(execute, name)
         lines = [[BANNER, PROMPT], [BANNER, PROMPT]]

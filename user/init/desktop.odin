@@ -14,6 +14,33 @@ grid: struct {
 }
 ROUTING_TEST :: #config(INPUT_ROUTING_TEST, false)
 
+prompt_pending: bool
+
+finish_startup :: proc "contextless" (stage: abi.Boot_Stage) {
+	when abi.GPU_GRID {
+		if !prompt_pending { return }
+		if rt.invoke(abi.BOOT_STATUS, abi.FACTORY, int(stage)) != 0 { rt.exit(1) }
+		prompt_pending = false
+	}
+}
+
+// Only the scene can send this on its revocable prompt grant. Check for
+// exits again after receiving the report, including the selected shell.
+accept_prompt :: proc "contextless" (m: ^abi.Message, offers, desktop: int) -> int {
+	if offers != 0 || m.length != 2 || m.bytes[0] != protocol.FOCUS_VERSION ||
+	   m.bytes[1] == 0 || m.bytes[1] > len(grid.sessions) { return abi.INVALID }
+	if !prompt_pending { return abi.DENIED }
+	i := int(m.bytes[1])-1
+	events, rc := rt.wait_events([]int{display_watch, grid.keyboard, scene_service.wait,
+	                                  input_service.wait, desktop, grid.sessions[i], shells[i].wait}, 0)
+	if rc != 0 || events.result.ready != 0 || events.result.closed != 0 || stopped != .None ||
+	   !driver_active(grid.display, abi.GPU_SLOT) || !driver_active(grid.keyboard, abi.KEYBOARD_SLOT) {
+		return abi.CLOSED
+	}
+	finish_startup(.Interactive)
+	return 0
+}
+
 // The desktop launches these roles later through its private method. Admit
 // them before serving ordinary requests, including the second view while
 // only one is visible. ABORT releases construction but preserves the budget.
@@ -56,27 +83,51 @@ start_grid :: proc "contextless" (index: catalog.Index, display: int) -> ! {
 }
 
 // A readiness reply or a surviving task alone cannot establish that
-// the original keyboard grant is active. Check on admission and recovery.
-keyboard_active :: proc "contextless" (control: int) -> bool {
-	slot :: abi.KEYBOARD_SLOT
+// the original grant is active. Match the control and observed function.
+driver_active :: proc "contextless" (control, slot: int) -> bool {
 	id := abi.pci_observation(rt.startup(), slot).lifetime
 	return control > 0 && id != 0 &&
 		   rt.invoke(abi.PCI_GRANT_STATE, control, slot, int(id)) == int(abi.PCI_Grant_State.Active)
 }
 
-start_keyboard :: proc "contextless" (index: catalog.Index) -> int {
-	owner := launch_role("keyboard", "keyboard", .Keyboard)
+// No other client has been admitted yet. Termination retires the exact
+// task synchronously. A concurrent exit closes the right but leaves its
+// completion on Control. Neither outcome permits DMA reuse this boot.
+stop_unadmitted :: proc "contextless" (owner, stop: int) {
+	rc := rt.invoke(abi.SYS_TERMINATE, stop)
+	if rc != 0 && rc != abi.CLOSED { rt.exit(1) }
+	rt.close(stop)
+	wait := rt.invoke(abi.SYS_MAKE_WAIT, owner)
+	if wait <= 0 { rt.exit(1) }
+	result, status := rt.wait(wait)
+	if status != 0 || result.kind == .None || rc == 0 && result.kind != .Terminated { rt.exit(1) }
+}
+
+start_keyboard :: proc "contextless" (index: catalog.Index, pending_stop: ^int = nil) -> int {
+	stop: int
+	owner := launch_role("keyboard", "keyboard", .Keyboard, access=&stop if abi.GPU_GRID else nil)
 	if owner <= 0 { return 0 }
 	check := rt.invoke(abi.SYS_CONTROL_ENDPOINT, owner, protocol.KEY_READY)
 	if check > 0 {
 		defer rt.close(check)
-		if probe(index, check, protocol.KEY_READY) && rt.message().length == 0 && keyboard_active(owner) { return owner }
+		if probe(index, check, protocol.KEY_READY) && rt.message().length == 0 {
+			when abi.GPU_GRID {
+				// Paired admission checks both grants together. Keep the
+				// right to stop this driver until that decision is final.
+				if pending_stop != nil { pending_stop^ = stop; return owner }
+			}
+			if driver_active(owner, abi.KEYBOARD_SLOT) {
+				when abi.GPU_GRID { rt.close(stop) }
+				return owner
+			}
+		}
 	}
-	rt.close(owner)
+	when abi.GPU_GRID { stop_unadmitted(owner, stop) }
+	else { rt.close(owner) }
 	return 0
 }
 
-supports_grid :: proc "contextless" (index: catalog.Index, display: int) -> (available, responsive: bool) {
+supports_grid :: proc "contextless" (index: catalog.Index, display: int, expired: ^bool = nil) -> (available, responsive: bool) {
 	for key in ([2]string{"grid", "grid-view"}) {
 		if _, n := image.find(abi.BUNDLE, rt.startup().bundle_size, transmute([]u8)key); n == 0 { return false, true }
 	}
@@ -84,7 +135,7 @@ supports_grid :: proc "contextless" (index: catalog.Index, display: int) -> (ava
 	if screen <= 0 { return false, false }
 	defer rt.close(screen)
 	size: protocol.Extent
-	if !probe(index, screen, protocol.PRESENT) || rt.message().length != size_of(size) { return false, false }
+	if !probe(index, screen, protocol.PRESENT, expired) || rt.message().length != size_of(size) { return false, false }
 	copy((cast(^[size_of(size)]u8)&size)[:], rt.message().bytes[:size_of(size)])
 	return size[0] >= protocol.WINDOW_WIDTH && size[1] >= protocol.WINDOW_HEIGHT, true
 }

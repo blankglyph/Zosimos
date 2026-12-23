@@ -6,6 +6,20 @@ import "os:abi"
 import "os:protocol"
 
 @(test)
+prompt_requires_current_focused_reader :: proc(t: ^testing.T) {
+	targets: [2]Input_Service
+	g := Input_Group{targets=targets[:], desktop=1, scene=2}
+	route := protocol.Prompt_Route{protocol.FOCUS_VERSION, 1, 7}
+	testing.expect(t, select_input(&g, 1, 7) && prompt_active(&g, route))
+	testing.expect(t, select_input(&g, 2, 8) && !prompt_active(&g, route))
+	testing.expect(t, select_input(&g, 1, 9) && !prompt_active(&g, route))
+	route.generation = 9
+	testing.expect(t, prompt_active(&g, route))
+	pause_target(&targets[0])
+	testing.expect(t, !prompt_active(&g, route))
+}
+
+@(test)
 status_observation_preserves_newer_loss :: proc(t: ^testing.T) {
 	s: Input_Service
 	testing.expect(t, bind_input(&s, 7, true))

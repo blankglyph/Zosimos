@@ -48,6 +48,7 @@ Session :: struct {
 	route: protocol.Input_Route,
 	generation: u64,
 	active: bool,
+	prompt_announced: bool,
 	window: View_Record,
 	job: Foreground,
 }
@@ -63,6 +64,7 @@ unbind_keys :: proc "contextless" (s: ^Session) {
 	if s.keys > 0 { rt.close(s.keys) }
 	if s.status > 0 { rt.close(s.status) }
 	s.keys, s.status, s.generation = 0, 0, 0
+	s.prompt_announced = false
 	when BOOT_GRID {
 		if s.job.target > 0 { rt.close(s.job.target) }
 		s.job.target = 0
@@ -253,7 +255,23 @@ can_deliver :: proc "contextless" (s: ^Session) -> bool {
 	return input_current(s, &events)
 }
 
+// The trusted shell asks for its first read after writing the prompt.
+// A pre-focus snapshot or an editor waiting for a key cannot prove this.
+prompt_route :: proc "contextless" (s: ^Session) -> u64 {
+	if s.active && s.job.owner > 0 && s.job.stack.count == 1 && reading(&s.job.stack) {
+		return s.generation
+	}
+	return 0
+}
+
 wait_session :: proc "contextless" (s: ^Session) -> bool {
+	when abi.BULK {
+		// The view may already have copied the prompt before READ or focus.
+		if !s.prompt_announced && prompt_route(s) != 0 {
+			require(rt.set_ready(SCREEN_READ, true) == 0)
+			s.prompt_announced = true
+		}
+	}
 	watches: [5]int
 	watches[0], watches[1] = abi.SELF, s.log
 	n := 2
@@ -393,7 +411,9 @@ terminal_session :: proc "contextless" () -> ! {
 			// the tail of an older snapshot must not clear that notification.
 			if began { require(rt.set_ready(SCREEN_READ, false) == 0) }
 			if !ok { m^ = {} }
-			rt.reply(0 if ok else abi.INVALID)
+			result := 0 if ok else abi.INVALID
+			when abi.BULK { if ok && began { result = int(prompt_route(s)) } }
+			rt.reply(result)
 			continue
 		}
 		when BOOT_GRID {

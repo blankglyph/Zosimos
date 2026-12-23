@@ -128,6 +128,7 @@ Methods are meaningful only for the service that defines them. The same number c
 | Init | SHELL_RECOVERY | 46 | value | Current desktop reads shell and session offers and can retry a stopped shell |
 | Init | SESSION_RENEW | 48 | handle | Current desktop starts one fresh session and fetches its snapshot grant |
 | Init | SCENE_FOCUS | 43 | handle | Compositor |
+| Init | PROMPT_READY | 49 | value | Paired compositor during startup |
 | Terminal session | SHELL_START | 27 | handle | Supervised shell |
 | Terminal session | FOREGROUND + context | 256–287 | handle | Shell or workspace |
 | Terminal session | DISARM | 56 | value | Shell tracking a command |
@@ -198,6 +199,7 @@ Methods are meaningful only for the service that defines them. The same number c
 | `ready` | Diagnostic supervisor → view | Registration endpoint |
 | `snapshot`, `binding`, `actions` | Desktop → grid view | SCREEN_READ, VIEW_BIND and VIEW_ACTION for its slot |
 | `screen`, `focus_source` | Init → compositor | PRESENT on the display and SCENE_FOCUS on init |
+| `prompt` | Init → paired compositor | PROMPT_READY on init while startup is pending |
 | `input_exit`, `scene_exit` | Init → desktop | Retained service reports |
 | `replace_input`, `replace_scene` | Init → desktop | Replacement methods for those service instances |
 | `renew` | Init → desktop | SESSION_RENEW for a retired terminal slot |

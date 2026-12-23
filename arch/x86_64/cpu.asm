@@ -122,6 +122,17 @@ idle:
     cli
     ret
 
+; Before paired init there is no independent wakeup for a failed timer.
+; Use the same ring-zero IRQ return as idle, without halting or looping
+; with interrupts enabled. STI shadows the NOP. RAX is zero or the vector.
+global boot_irq_window
+boot_irq_window:
+    xor eax, eax
+    sti
+    nop
+    cli
+    ret
+
 %assign vector 0
 %rep 256
 isr%+vector:
@@ -136,8 +147,8 @@ isr%+vector:
 
 trap_entry:
     cld
-    ; Only idle enables interrupts in ring 0. Return its IRQ vector to
-    ; dispatch so device interrupts never advance scheduler time.
+    ; Only idle and the boot timer probe enable interrupts in ring 0.
+    ; Return the vector so device interrupts never advance scheduler time.
     cmp qword [rsp], 32
     je .check_idle
     cmp qword [rsp], 36

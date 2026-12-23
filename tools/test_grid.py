@@ -635,7 +635,7 @@ def check_desktop(pressure=False):
     image = BUILD / f"{name}.img"
     programs = {p: p for p in ("console", "display", "keyboard", "echo", "filesystem", "files", "grid-view")}
     programs.update(init="init" if pressure else "desktop-init", grid="desktop-grid",
-                    shell="recovery-shell" if pressure else "desktop-shell", park="recovery-shell")
+                    shell="gpu-recovery-shell" if pressure else "desktop-shell", park="gpu-recovery-shell")
     make_image(image, programs)
     with monitor() as (flags, execute), boot(name, image, DEVICES + flags):
         grid = Grid(execute, name)
@@ -1037,7 +1037,7 @@ def check_editor_stop():
 
 def check_processes():
     name = "grid-processes"
-    image = service_image(name, "recovery-shell", grid="grid", busy="recovery-shell", park="recovery-shell")
+    image = service_image(name, "gpu-recovery-shell", grid="grid", busy="gpu-recovery-shell", park="gpu-recovery-shell")
     stopped = "Command stopped. Check for changes."
     with monitor() as (flags, execute), boot(name, image, DEVICES + flags):
         grid = Grid(execute, name)
@@ -2050,7 +2050,7 @@ def check_draft_scope():
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp, exclusive(Path(tmp)):
         folder = Path(tmp)
         image, disk = folder/"grid.img", folder/"volume-0.img"
-        devices = prepare_display(folder, image, {**GRID_APPS, "workspace": "recovery-shell"})
+        devices = prepare_display(folder, image, {**GRID_APPS, "workspace": "gpu-recovery-shell"})
         raw = ("a"*254+"\r\n")*16
         append(Volume(disk), "home/full", raw.encode())
         text = raw.replace("\r\n", "\n")

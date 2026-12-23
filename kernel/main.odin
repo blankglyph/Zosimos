@@ -58,6 +58,7 @@ valid_handoff :: proc "contextless" (boot: ^abi.Boot) -> bool {
 
 @(export=ODIN_OS == .Freestanding)
 kernel_main :: proc "c" (boot: ^abi.Boot) -> ! {
+	paired_status(.Kernel)
 	log("Zosimos kernel: firmware exited\r\n")
 	setup_cpu()
 	if !valid_handoff(boot) { panic_kernel("bad handoff") }
@@ -67,6 +68,17 @@ kernel_main :: proc "c" (boot: ^abi.Boot) -> ! {
 	discover_pci()
 	init_timer()
 	local_timer(boot)
+	when abi.GPU_GRID {
+		if ticks_per_slice == 0 {
+			paired_status(.Clock)
+			panic_kernel("paired clock calibration failed")
+		}
+		if !boot_timer_interrupt() {
+			paired_status(.Wakeup)
+			panic_kernel("paired timer wakeup failed")
+		}
+		paired_status(.Init)
+	}
 	bootstrap(boot)
 	log("Zosimos kernel: starting init\r\n")
 	dispatch(false)

@@ -113,12 +113,16 @@ def repeat_beside_worker(g, left, running, done):
     return held, letters
 
 
-def overlap(g, identity, oid, package):
+def overlap(g, identity, oid, package, observe=None):
     left, running, done = open_pair(g)
     g.key("ctrl", "bracket_right")
     settle(g, "return", 0, left, running, done)
+    if observe:
+        observe()
     left = save_beside_worker(g, left, running, done)
     left, letters = repeat_beside_worker(g, left, running, done)
+    if observe:
+        observe()
     g.key("ctrl", "bracket_right")
     settle(g, "refocus", 1, left, running, done)
     # Require a cancellation reply for this launch before reusing the pane.

@@ -16,6 +16,7 @@ REPLACE_INPUT :: 41
 REPLACE_SCENE :: 42
 SCENE_FOCUS :: 43
 SCENE_LIFETIME :: 44
+PROMPT_READY :: 49 // Current scene only, after display and route acknowledgement.
 LOG_LIMIT :: 64
 
 // Only the current desktop may observe stopped shells and request a

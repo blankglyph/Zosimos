@@ -1,6 +1,16 @@
 bits 64
 section .text
 global putc, enter_kernel
+global boot_status
+boot_status:
+    in al, 0xe9
+    cmp al, 0xe9
+    jne .done
+    mov al, cl
+    out 0xe9, al
+.done:
+    ret
+
 putc:
     mov al, cl
     mov dx, 0x3f8
@@ -13,6 +23,36 @@ enter_kernel:
     cld
     mov rdi, rdx
     jmp rcx
+
+; Check the final firmware state after ExitBootServices. The paired
+; kernel uses four-level paging, xAPIC, RDTSC, MSRs and FXSAVE64.
+; It cannot switch extra task state or access user mappings under SMAP.
+global paired_cpu_ready, stop_loader
+paired_cpu_ready:
+    cli
+    push rbx
+    mov eax, 1
+    cpuid
+    ; FPU, TSC, MSR, APIC, FXSR, SSE, SSE2
+    and edx, 0x07000231
+    cmp edx, 0x07000231
+    jne .no
+    mov rax, cr4
+    ; LA57, FSGSBASE, PCIDE, OSXSAVE, SMAP, PKE, CET, PKS
+    test eax, (1<<12)|(1<<16)|(1<<17)|(1<<18)|(1<<21)|(1<<22)|(1<<23)|(1<<24)
+    jnz .no
+    mov eax, 1
+    pop rbx
+    ret
+.no:
+    xor eax, eax
+    pop rbx
+    ret
+
+stop_loader:
+    cli
+    hlt
+    jmp stop_loader
 
 ; Required by the Win64 object format when LLVM emits floating-point code.
 section .data

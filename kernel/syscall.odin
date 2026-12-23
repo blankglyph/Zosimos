@@ -226,6 +226,7 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 	cap := lookup(task, a)
 	switch f.rax {
 	case abi.SYS_VERSION: return abi.VERSION
+	case abi.BOOT_STATUS: return report_admission(task, cap, b, c, d)
 	case abi.SYS_POWER:
 		if task != &tasks[0] || cap.kind != .Factory { return abi.DENIED }
 		if c != abi.VERSION || d != 0 { return abi.INVALID }

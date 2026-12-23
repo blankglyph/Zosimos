@@ -239,7 +239,7 @@ Several executables are built from the same package with `-define:NAME=true`. Te
 | `scene-init.elf` | `user/init` | `COMPOSITOR_TEST`, `SHELL_RESTARTS=0` | Init for the compositor and terminal diagnostics. |
 | `recovery-init.elf` | `user/init` | `RECOVERY_TEST` | Grants a separate diagnostic writer to exercise independent output across shell loss. |
 | `recovery-shell.elf` | `user/shell` | `RECOVERY_TEST` | Shell with `test-writer` in the diagnostic workspace, `test-exit`, `test-fault`, `test-error`, `test-final`, `test-grid-fault`, `test-grid-stall`, `test-grid-grants`, `test-grid-repeat`, `test-grid-reader` and [task pressure commands](16-testing.md#166-fault-injection). |
-| `gpu-recovery-shell.elf` | `user/shell` | `RECOVERY_TEST` | The recovery shell linked with `--strip-debug` to keep the scroll, services and both cadence test bundles within 4 MiB. For source lines, run `make build/recovery-shell.elf` from the same checkout with the same toolchain. |
+| `gpu-recovery-shell.elf` | `user/shell` | `RECOVERY_TEST` | The recovery shell linked with `--strip-debug` to keep the grid, lifecycle, GPU and cadence test bundles within 4 MiB. For source lines, run `make build/recovery-shell.elf` from the same checkout with the same toolchain. |
 | `contention-shell.elf` | `user/shell` | `RECOVERY_TEST`, `CONTENTION_TEST` | Adds `test-grid-load`, `test-grid-pause` and `test-grid-layout` for [contention tests](../../tools/test_contention.py). |
 | `repeat-keyboard.elf` | `user/keyboard` | `REPEAT_TEST` | Supplies device repeat reports between deadlines and on empty expiry polls for the [timing test](../../tools/test_grid.py#L418). |
 | `alternate-probe.elf` | `user/probe` | `ALTERNATE_PROBE` | Second image with the same 254-byte selector prefix. |

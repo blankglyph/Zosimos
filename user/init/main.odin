@@ -113,6 +113,12 @@ configure :: proc "contextless" (start: ^abi.Startup, child, peer: int, role: Ro
 				return abi.NO_SPACE
 			}
 		}
+		when abi.BULK {
+			if prompt_pending {
+				rc := grant_grid(start, child, []Grid_Grant{{"prompt", abi.SELF, protocol.PROMPT_READY}})
+				if rc != 0 { return rc }
+			}
+		}
 		return grant_grid(start, child, []Grid_Grant{
 			{"screen", grid.display, protocol.PRESENT},
 			{"focus_source", abi.SELF, protocol.SCENE_FOCUS},
@@ -322,9 +328,12 @@ start_image :: proc "contextless" (child: int, entry: u64, label: string, launch
 	copy(start.label[:], transmute([]u8)label)
 	copy(start.data[:], launch)
 	rc := configure(start, child, peer, role, names, reserve)
+	right: int
 	if rc == 0 && access != nil {
-		h := rt.invoke(abi.SYS_TASK_ACCESS, child, abi.INSPECT | abi.TERMINATE)
-		if h < 0 { rc = h } else { access^ = h }
+		rights := abi.INSPECT | abi.TERMINATE
+		if role == .Display || role == .Keyboard { rights = abi.TERMINATE }
+		right = rt.invoke(abi.SYS_TASK_ACCESS, child, rights)
+		if right < 0 { rc = right }
 	}
 	if rc == 0 {
 		critical := 0
@@ -333,13 +342,15 @@ start_image :: proc "contextless" (child: int, entry: u64, label: string, launch
 	}
 	if rc < 0 {
 		rt.invoke(abi.SYS_ABORT, child)
+		if right > 0 { rt.close(right) }
 		return rc
 	}
+	if access != nil { access^ = right }
 	return child
 }
 
 // Boot roles use fixed archive keys and never consult public selectors.
-boot_service :: proc "contextless" (role: Role, peer: int, slot := 0) -> int {
+boot_service :: proc "contextless" (role: Role, peer: int, slot := 0, access: ^int = nil) -> int {
 	key := "shell"
 	if role == .Console { key = "console" }
 	if role == .Display { key = "display" }
@@ -347,14 +358,14 @@ boot_service :: proc "contextless" (role: Role, peer: int, slot := 0) -> int {
 	n, ok := protocol.encode_launch(launch[:], key, nil)
 	if !ok { return abi.INVALID }
 	reserve := SHELL_KEY+slot if role == .Shell else DISPLAY_KEY if role == .Display else 0
-	access: ^int
-	if role == .Shell && grid.sessions[slot] > 0 { access = &shell_access[slot] }
-	return spawn({key=key, label=key}, launch[:n], role, peer, reserve=reserve, access=access)
+	right := access
+	if role == .Shell && grid.sessions[slot] > 0 { right = &shell_access[slot] }
+	return spawn({key=key, label=key}, launch[:n], role, peer, reserve=reserve, access=right)
 }
 
 console_ready: bool
 
-serve_launch :: proc "contextless" (index: catalog.Index) {
+serve_launch :: proc "contextless" (index: catalog.Index, desktop_wait := 0) {
 	// Keep a copy on our own stack. Loading ELF overwrites the IPC page.
 	m, count := rt.receive_offers(poll=true)
 	if m == nil { return }
@@ -363,6 +374,14 @@ serve_launch :: proc "contextless" (index: catalog.Index) {
 		console_ready = true
 		rt.reply(0)
 		return
+	}
+	when abi.BULK {
+		if m.op == protocol.PROMPT_READY {
+			rc := accept_prompt(m, count, desktop_wait)
+			m^ = {}
+			rt.reply(rc)
+			return
+		}
 	}
 	if m.op == protocol.REPLACE_SCENE || m.op == protocol.REPLACE_INPUT || m.op == protocol.SCENE_FOCUS {
 		h := service_request(m, count)
@@ -596,12 +615,12 @@ user_main :: proc "c" () -> ! {
 	if !valid { rt.exit(1) }
 	when #config(SCHEDULER_TEST, false) { exercise_private_launch(index) }
 	// No supported scanout or no display program leaves a serial-only boot.
-	display: int
+	display, display_stop: int
 	_, gpu_size := image.find(abi.BUNDLE, rt.startup().bundle_size, transmute([]u8)string("virtio-display"))
 	if gpu_size > 0 {
 		display = launch_role("virtio-display", "virtio-display", .Virtio_Display)
 	} else {
-		display = boot_service(.Display, 0)
+		display = boot_service(.Display, 0, access=&display_stop if abi.GPU_GRID else nil)
 		if display <= 0 { retire(DISPLAY_KEY) }
 	}
 	when #config(COMPOSITOR_TEST, false) {
@@ -615,19 +634,51 @@ user_main :: proc "c" () -> ! {
 	}
 	start_storage()
 	console_display := display
+	refusal := abi.Boot_Stage.Display
 	if display > 0 && gpu_size == 0 {
-		available, responsive := supports_grid(index, display)
+		expired: bool
+		available, responsive := supports_grid(index, display, &expired)
+		if expired { refusal = .Display_Deadline }
 		if !responsive { console_display = 0 }
 		if available {
-			grid.keyboard = start_keyboard(index)
-			if grid.keyboard > 0 { start_grid(index, display) }
+			refusal = .Keyboard
+			keyboard_stop: int
+			grid.keyboard = start_keyboard(index, &keyboard_stop)
+			if grid.keyboard > 0 {
+				when abi.GPU_GRID {
+					// No graphical clients yet. Preserve serial and both stop
+					// rights through the kernel's single admission decision.
+					rc := rt.invoke(abi.BOOT_STATUS, abi.FACTORY, int(abi.Boot_Stage.Admitted), display, grid.keyboard)
+					if rc == 0 {
+						prompt_pending = true
+						rt.close(keyboard_stop)
+						rt.close(display_stop)
+						start_grid(index, display)
+					}
+					if rc != int(abi.Boot_Stage.Display) && rc != int(abi.Boot_Stage.Keyboard) { rt.exit(1) }
+					refusal = abi.Boot_Stage(rc)
+					stop_unadmitted(grid.keyboard, keyboard_stop)
+					grid.keyboard = 0
+				} else { start_grid(index, display) }
+			}
 		}
 	}
 	when #config(BOOT_PROGRESS_TEST, false) { if !probe_verified { rt.exit(1) } }
 	when abi.GPU_GRID {
 		// Serial fallback cannot drive the scene's batched display protocol.
 		console_display = 0
-		if display > 0 { rt.close(display); display = 0 }
+		if display > 0 && gpu_size == 0 {
+			stop_unadmitted(display, display_stop)
+			retire(DISPLAY_KEY)
+			display = 0
+		}
+		// Only a verified UART can carry a fallback console. With no
+		// console, retain storage supervision without a blind input route.
+		if rt.invoke(abi.BOOT_STATUS, abi.FACTORY, int(refusal)) != 0 {
+			rt.close(abi.PORT)
+			rt.close(abi.FRAME_STATS)
+			supervise(index, nil)
+		}
 	}
 	console := boot_service(.Console, console_display)
 	if display > 0 {

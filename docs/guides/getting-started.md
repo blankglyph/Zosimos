@@ -61,9 +61,18 @@ Older source workspaces stay separate. Use `make run-mvp-bochs` for an existing 
 
 ## If the desktop never appears
 
-QEMU may show **Display output is not active** briefly during a normal start. If the window stays dark or that message persists, check the launching terminal for errors. Keep the launch command, any error text and the last screen you saw for a support report. The window alone cannot tell you whether the guest stopped, [timer setup failed or the display missed a notification](../manual/03-boot.md).
+QEMU may briefly show **Display output is not active** during normal startup. Check the launching terminal. The launcher also tries to show an error dialog on X11 with Python Tk installed. Keep the code and launch command for support. You do not need to send your documents or disk.
 
-Wait for the prompt and **Focused** before typing commands. Use **F12** only if the desktop asks you to. The guest can still be using your disk without a visible desktop. Wait for the first VM to exit before reopening its workspace. Forcing it off can lose work.
+- **Waiting for startup confirmation** means a stage has gone 30 seconds without confirmation. Check whether the VM is paused or the host is busy. If it says **first focused prompt**, the devices were admitted but the desktop has yet to confirm a prompt that accepts input. Give a slow boot time to finish. The warning clears on confirmation.
+- **B1, B2 or BC** means missing NX protection, a loader failure or incompatible CPU features or settings. Check the CPU profile, original boot image and x64 OVMF installation.
+- **B4 or B5** means the clock or its wakeup check failed before the desktop and storage could start. Check Q35 and ACPI settings and retry with less host load.
+- **B7, B8 or B9** means display setup failed, the display missed its startup deadline or the keyboard failed to start. Check the launcher’s original Virtio devices and interrupt settings. Storage may still be active.
+- **BE, BF or C0** means the display, keyboard or desktop stopped before the first prompt was confirmed. Avoid typing into a blank or frozen window. Follow recovery instructions only if you can see them. Storage may still be active.
+- **BB** means an essential service stopped. Check that the boot files came from the same build.
+
+Keep the existing data disk. The launcher does not retry a failed guest boot. If you can reach a prompt, use `shutdown`. Ctrl+C in the launching terminal forces an exit and can lose unsaved work. Wait for the VM to exit before reopening the same workspace with the [original launch command](#choose-an-execution-profile).
+
+Wait for the prompt and **Focused** before typing commands. Use **F12** only if the desktop asks you to.
 
 ## Edit and save
 

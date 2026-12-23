@@ -15,6 +15,7 @@ notice_endpoint, notice_request: int
 when #config(LIMIT_TEST, false) { witnessed_stop: bool }
 
 stop_grid :: proc "contextless" (reason: protocol.Stopped) {
+	finish_startup(.Keyboard_Lost if reason == .Keyboard else .Desktop_Stopped)
 	if stopped != .None {
 		if reason == .Keyboard { stopped = reason }
 		return

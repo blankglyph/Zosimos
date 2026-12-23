@@ -58,10 +58,14 @@ flowchart TD
     B -->|no| D["start display<br/>slot 8 on the paired grid, slot 4 on Bochs"]
     D --> S["start storage providers"]
     S --> E{"display started,<br/>grid and grid-view present,<br/>screen ≥ 660 × 344?"}
-    E -->|yes| KB{"active keyboard grant<br/>and KEY_READY reply?"}
+    E -->|yes| KB{"KEY_READY and active keyboard?<br/>Paired grid also requires<br/>joint display admission"}
     KB -->|yes| GRID["graphical boot:<br/>input, two sessions, desktop,<br/>supervise both shells"]
-    KB -->|no| C
-    E -->|no| C["start console (essential),<br/>mirror only on compatible displays"]
+    KB -->|no| R
+    E -->|no| R{"paired refusal?"}
+    R -->|yes| P["retire drivers and report"] --> U{"UART present?"}
+    U -->|no| F["supervise storage without input"]
+    U -->|yes| C
+    R -->|no| C["start console (essential),<br/>mirror only on compatible displays"]
     G --> V["start storage providers"] --> C
     C --> SUP["supervise shell and accept CONSOLE_READY"]
 ```
@@ -69,8 +73,8 @@ flowchart TD
 1. **Index.** Init checks `SYS_VERSION`, finds the `apps` member and validates the whole index. Any problem ends init, which halts the system.
 2. **Display.** The paired kit attaches `display` to GPU slot 8. The Bochs development image attaches it to slot 4. A separate `virtio-display` member selects the single-resource GPU diagnostic. On a machine without a matching device, ATTACH fails, the launch is aborted and the boot continues headless.
 3. **Storage.** [Providers](#910-storage-providers) start before display and keyboard queries so that independent storage work can proceed.
-4. **Graphical path.** With a grid display of at least 660 × 344, `grid` and `grid-view` in the bundle and a keyboard that answers KEY_READY with an [active grant](10-devices-and-drivers.md#driver-supervision), init starts one input service. It keeps display control, reserves the scene and two views and starts two protected terminal sessions. It watches the input and session controls for exit, issues fresh grants from live controls and supervises the desktop and both shells. Only the first view opens at boot. The second needs room for both grids side by side. This path skips the serial console.
-5. **Serial path.** Otherwise init starts the essential console. A responsive Bochs or single-resource Virtio-GPU service can receive PRESENT calls from the console. [Paired output](../../user/init/main.odin#L597-L601) cannot mirror serial requests. The kit disconnects COM1, so it requires a working grid for interaction. On the serial Virtio-GPU image init closes the display's control handle. With the Bochs display it keeps a wait handle to restart it.
+4. **Graphical path.** With a grid display of at least 660 × 344, `grid` and `grid-view` in the bundle and a keyboard that answers KEY_READY with an [active grant](10-devices-and-drivers.md#driver-supervision), init starts one input service. On the paired grid [joint admission](07-system-call-reference.md) must succeed before this step. Init keeps both termination rights and the serial option until then. It keeps display control, reserves the scene and two views and starts two protected terminal sessions. It watches the input and session controls for exit, issues fresh grants from live controls and supervises the desktop and both shells. Only the first view opens at boot. The second needs room for both grids side by side. This path skips the serial console. On the paired grid, init watches both device exits while awaiting a [prompt report](11-graphics-and-display.md#bulk-composition) from the current scene. It checks the display, keyboard, input service, scene, desktop, session and shell for exit and verifies both device grants. Scene replacement revokes its report endpoint.
+5. **Serial path.** If paired admission fails, init [stops unadmitted owners](11-graphics-and-display.md#paired-scanout) and reports the refusal. The kernel checks that the Q35 UART scratch register retains two distinct values and restores its original contents. Without a verified port, init supervises storage without starting a console or shell. With a port, or on the separate serial diagnostic, init starts the essential console. A responsive Bochs or single-resource Virtio-GPU service can receive PRESENT calls from the console. [Paired output](../../user/init/main.odin) cannot mirror serial requests. The kit disconnects COM1, so it requires a working grid for interaction. On the serial Virtio-GPU image init closes the display's control handle. With the Bochs display it keeps a wait handle to restart it.
 6. **Console setup.** The console sends an empty CONSOLE_READY request without offers. Its diagnostics grant reads queued messages from init.
 7. **Supervision.** Init starts the shell and enters its supervision loop for the rest of the boot.
 

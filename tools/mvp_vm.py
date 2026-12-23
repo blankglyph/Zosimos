@@ -1,11 +1,16 @@
 """Q35 launcher shared by the source tree and unpacked boot kit."""
 import argparse
+from contextlib import contextmanager, nullcontext
 import fcntl
 import json
 import os
 from pathlib import Path
+import select
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 
 
 # Keep accelerator and frontend selection on the host. Never silently
@@ -50,6 +55,117 @@ def select_profile(accel):
     else:
         purpose = "functional use, no performance guarantee"
     print(f"Zosimos Q35 · {label} · {purpose}", flush=True)
+    print("Diagnostic VM · trusted devices and drivers only · no DMA isolation", flush=True)
+
+
+# Private paired Q35 codes from shared/abi/boot_status.odin. No guest
+# strings reach the terminal or the optional host dialog.
+ADMITTED = 0xba
+PROGRESS = {None: "firmware", 0xb0: "UEFI loader", 0xb3: "kernel startup", 0xb6: "device admission",
+            ADMITTED: "first focused prompt"}
+INTERACTIVE = 0xbd
+FAILURES = {
+    0xb1: "The CPU lacks NX protection. Use a CPU profile with NX enabled.",
+    0xb2: "The loader refused this boot. Check the boot image and combined x64 OVMF firmware.",
+    0xb4: "Clock calibration failed. Check Q35, ACPI and OVMF. Retry with less host load.",
+    0xb5: "The timer wakeup check failed. Check local APIC interrupts and the CPU profile.",
+    0xb7: "Display setup failed. Check the Virtio GPU at slot 8 and its interrupt route.",
+    0xb8: "The display missed the two-second startup deadline. Check GPU interrupts and host load.",
+    0xb9: "Keyboard setup failed. Check the Virtio keyboard at slot 9 and its interrupt route.",
+    0xbc: "Incompatible CPU or inherited processor state. Check the QEMU CPU profile and x64 OVMF firmware.",
+    0xbb: "An essential guest service stopped. Check that the boot files belong to the same build.",
+    0xbe: "The display stopped before the first prompt. Do not type commands into a blank or frozen window.",
+    0xbf: "The keyboard stopped before the first prompt. Check the Virtio keyboard at slot 9.",
+    0xc0: "The desktop stopped before the first prompt. Check the guest window for recovery instructions.",
+}
+
+
+def show_notice(message):
+    print(message, file=sys.stderr, flush=True)
+    if os.environ.get("DISPLAY"):
+        # Keep the QEMU monitor responsive while the user reads the dialog.
+        # Isolated mode excludes the workspace from the helper's import path.
+        try:
+            return subprocess.Popen([sys.executable, "-I", "-c",
+                                     "import sys, tkinter.messagebox as box; "
+                                     "box.showerror('Zosimos', sys.argv[1])", message],
+                                    stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+
+
+def watch_boot(stream, stop, notify, timeout, observe):
+    dialog = None
+
+    def replace(message=None):
+        nonlocal dialog
+        if dialog is not None and dialog.poll() is None:
+            dialog.kill()
+            dialog.wait()
+        dialog = notify(message) if message else None
+
+    try:
+        read_stages(stream, stop, replace, timeout, observe)
+    finally:
+        replace()
+
+
+def read_stages(stream, stop, notify, timeout, observe):
+    stage, deadline = None, time.monotonic() + timeout
+    warned = False
+    while True:
+        wait = None if deadline is None else max(0, deadline - time.monotonic())
+        ready, _, _ = select.select([stream, stop], [], [], wait)
+        if not ready:
+            notify(f"Zosimos is still waiting for startup confirmation ({PROGRESS[stage]}). "
+                   "The VM may be slow or paused. Check the window and launcher output. "
+                   "Do not assume it is safe to power off.")
+            deadline, warned = None, True
+        if stream in ready:
+            for code in os.read(stream, 256):
+                if observe:
+                    observe(code)
+                if code in PROGRESS:
+                    if code == 0xb0:
+                        notify()
+                    stage = code
+                    if code == 0xb0 or not warned:
+                        deadline, warned = time.monotonic() + timeout, False
+                elif code == INTERACTIVE and stage == ADMITTED:
+                    notify()
+                    if warned:
+                        print("Zosimos confirmed the first focused prompt.", flush=True)
+                    stage = None
+                    deadline, warned = None, False
+                elif code in FAILURES:
+                    stage = None
+                    notify(f"Zosimos Q35 ({code:02X}) · {FAILURES[code]} "
+                           "Keep the data disk and report this code. The launcher will not restart the VM. "
+                           "Ctrl+C forces an exit and can lose unsaved work.")
+                    deadline = None
+        if stop in ready:
+            return
+
+
+@contextmanager
+def boot_channel(notify=show_notice, timeout=30, observe=None):
+    # One private pipe for the lifetime of this VM, including guest resets
+    # and presenter reconnects. Block after the startup outcome, with no poll.
+    with tempfile.TemporaryDirectory(prefix="zosimos-") as tmp:
+        path = Path(tmp).resolve() / "boot"
+        for suffix in (".in", ".out"):
+            os.mkfifo(path.with_suffix(suffix))
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as stop, os.fdopen(writer, "wb", buffering=0) as signal, \
+                path.with_suffix(".out").open("r+b", buffering=0) as stream:
+            thread = threading.Thread(target=watch_boot, args=(stream.fileno(), stop.fileno(), notify, timeout, observe))
+            thread.start()
+            try:
+                yield ["-chardev", f"pipe,id=bootstatus,path={str(path).replace(',', ',,')}",
+                       "-device", "isa-debugcon,chardev=bootstatus,iobase=0xe9"]
+            finally:
+                signal.write(b"x")
+                thread.join()
 
 
 def firmware():
@@ -101,6 +217,11 @@ def run(folder, accel, *, frontend=None, binary=None, bochs=False):
     if paired == bochs:
         raise ValueError("wrong MVP display profile, restore the original workspace")
     profile = flags(accel, paired=paired)
+    with boot_channel() if paired else nullcontext([]) as channel:
+        launch(folder, accel, paired, [*channel, *profile], frontend, binary)
+
+
+def launch(folder, accel, paired, profile, frontend, binary):
     if paired:
         if frontend_for(accel, frontend) == "vulkan":
             # Always use the presenter beside the kit launcher or the one

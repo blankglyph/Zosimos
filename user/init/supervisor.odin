@@ -182,7 +182,7 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 		for session, i in sessions {
 			if session > 0 && shell_outputs[i] > 0 && retry_ready(shells[i], now) { start_shell(&shells[i], i, session) }
 		}
-		watches: [6+len(shells)+len(grid.sessions)+len(providers)]int
+		watches: [7+len(shells)+len(grid.sessions)+len(providers)]int
 		watches[0] = abi.SELF
 		n := 1
 		due := desktop.due
@@ -193,6 +193,7 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 		for h in ([5]int{input_service.wait, scene_service.wait, desktop.wait, display_watch, notice_request}) {
 			if h > 0 { watches[n] = h; n += 1 }
 		}
+		if prompt_pending && grid.keyboard > 0 { watches[n] = grid.keyboard; n += 1 }
 		when !ROUTING_TEST {
 			for session in grid.sessions { if session > 0 { watches[n] = session; n += 1 } }
 		}
@@ -214,6 +215,8 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 		}
 		if rt.is_ready(&events, notice_request) { finish_notice(&desktop) }
 		// Collect every ready instance before admitting another launch.
+		if rt.is_ready(&events, display_watch) { finish_startup(.Display_Lost) }
+		if rt.is_ready(&events, grid.keyboard) { finish_startup(.Keyboard_Lost) }
 		mask := int(events.result.ready)
 		for session, i in grid.sessions {
 			if rt.is_ready(&events, session) { collect_session(i) }
@@ -221,6 +224,7 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 		collect(&input_service, mask, protocol.INPUT_EXIT)
 		if rt.is_ready(&events, scene_service.wait) {
 			if rt.revoke(protocol.SCENE_FOCUS) != 0 { rt.exit(1) }
+			when abi.BULK { if rt.revoke(protocol.PROMPT_READY) != 0 { rt.exit(1) } }
 			if grid.scene > 0 { rt.close(grid.scene); grid.scene = 0 }
 		}
 		collect(&scene_service, mask, protocol.SCENE_EXIT)
@@ -268,7 +272,7 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 			} else { recover_display(sessions[0]) }
 		}
 		if rt.is_ready(&events, abi.SELF) {
-			serve_launch(index)
+			serve_launch(index, desktop.wait)
 			now = rt.monotonic_ns()
 			for &r in shells { after_receive(&r, now) }
 			after_receive(&desktop, now)

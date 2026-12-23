@@ -133,7 +133,7 @@ build/quiet-console.elf: $(wildcard user/console/*.odin shared/terminal/*.odin s
 
 # Keep the layout and contention probes out of the 4 MiB GPU test bundles.
 build/contention-shell.elf: private SHELL_TEST_FLAGS := -define:CONTENTION_TEST=true
-# Keep GPU and cadence test bundles within 4 MiB. Use recovery-shell.elf for source lines.
+# Large graphical fixtures share a smaller link. Get symbols from recovery-shell.elf.
 build/gpu-recovery-shell.elf: private LINK_ELF += --strip-debug
 build/recovery-shell.elf build/contention-shell.elf build/gpu-recovery-shell.elf: $(wildcard user/shell/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
 	$(ODIN) build user/shell $(ELF) -define:RECOVERY_TEST=true $(SHELL_TEST_FLAGS) -out:$(@:.elf=.o)
@@ -462,7 +462,7 @@ CONTENTION := image build/trace-kernel.elf build/contention-shell.elf build/cont
 test-contention: $(CONTENTION)
 	python3 tools/test_contention.py
 
-test-grid: $(CONTENTION) build/recovery-shell.elf build/fault-editor.elf build/block.elf build/power-test-block.elf build/test-filesystem.elf build/checknote.elf build/stalled-view.elf build/operation-filesystem.elf build/fault-view.elf build/probe.elf build/status-grid.elf build/status-init.elf build/repeat-keyboard.elf \
+test-grid: $(CONTENTION) build/recovery-shell.elf build/gpu-recovery-shell.elf build/fault-editor.elf build/block.elf build/power-test-block.elf build/test-filesystem.elf build/checknote.elf build/stalled-view.elf build/operation-filesystem.elf build/fault-view.elf build/probe.elf build/status-grid.elf build/status-init.elf build/repeat-keyboard.elf \
            build/routing-grid.elf build/routing-init.elf build/release-grid.elf \
            build/service-grid.elf build/focus-grid.elf build/budget-grid.elf build/desktop-grid.elf build/desktop-init.elf build/desktop-shell.elf
 	python3 tools/test_grid.py
@@ -573,5 +573,5 @@ build/generation-keyboard.elf: $(wildcard user/keyboard/*.odin) $(USER_OBJECTS) 
 test-lifecycle: build/service-grid.elf build/desktop-grid.elf build/recovery-init.elf build/appcheck build/power-test-block.elf build/test-filesystem.elf build/binding-grid.elf build/generation-keyboard.elf
 test-lifecycle: build/session-grid.elf build/limit-init.elf build/limit-grid.elf build/desktop-shell.elf
 test-lifecycle: build/memory-kernel.elf build/memory-grid.elf build/memory-init.elf
-test-lifecycle: image build/stall-1.elf build/stall-2.elf build/probe-init.elf build/lifecycle.elf build/fault.elf build/block.elf build/recovery-shell.elf
+test-lifecycle: image build/stall-1.elf build/stall-2.elf build/probe-init.elf build/lifecycle.elf build/fault.elf build/block.elf build/gpu-recovery-shell.elf
 	python3 tools/test_lifecycle.py

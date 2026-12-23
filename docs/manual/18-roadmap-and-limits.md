@@ -72,7 +72,7 @@ Follow [Getting started](../guides/getting-started.md) to boot the kit or run `m
 | Recovery limits | Each failed view has its own retry panel. Shared desktop recovery requires both boot drivers. [Session loss](../design/decisions.md#083--contain-session-loss-to-one-terminal) allows starting fresh in the failed slot. A persistent startup fault can still prevent access. Reset can lose unsaved drafts. |
 | Shaped and flowing text still uses full frames | Reflow or shaping can change ink outside one cell. The fixed bitmap grid uses [selective redraw](../../user/compositor/damage_test.odin). |
 | Two-window limit | The [paired grid](11-graphics-and-display.md#116-memory-budget) splits four images between the scene and two views. The Bochs compositor reserves both pairs even when empty. A third window returns `NO_SPACE`. |
-| Display loss | If paired setup fails, the window can stay blank. During [presentation](11-graphics-and-display.md#paired-scanout) the driver can reset the device once per boot. After another failure the last frame can still say **Focused** while input is parked. [F12 recovery](../guides/getting-started.md#recovery) needs a working display driver. |
+| Display loss | If paired setup fails, check the [launcher report](../guides/getting-started.md#if-the-desktop-never-appears) even if the guest window stays blank. During [presentation](11-graphics-and-display.md#paired-scanout) the driver can reset the device once per boot. After another failure the last frame can still say **Focused** while input is parked. [F12 recovery](../guides/getting-started.md#recovery) needs a working display driver. |
 
 ## 18.4 Fixed limits
 

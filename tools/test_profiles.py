@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -18,6 +19,48 @@ from test_display import verify_accel
 
 
 class Profiles(unittest.TestCase):
+    def without_channel(self, args):
+        self.assertEqual(args[0], "-chardev")
+        self.assertTrue(args[1].startswith("pipe,id=bootstatus,path="))
+        self.assertEqual(args[2:4], ["-device", "isa-debugcon,chardev=bootstatus,iobase=0xe9"])
+        return args[4:]
+
+    def test_boot_warning_is_not_a_refusal_and_rearms_on_reset(self):
+        messages = []
+        changed = threading.Event()
+        dialog = Mock()
+        dialog.poll.return_value = None
+
+        def notify(message):
+            messages.append(message)
+            changed.set()
+            return dialog
+
+        with mvp_vm.boot_channel(notify, timeout=.1) as args:
+            self.assertTrue(changed.wait(2))
+            self.assertIn("waiting", messages[0])
+            changed.clear()
+            with open(args[1].split("path=")[1]+".out", "wb", buffering=0) as guest:
+                guest.write(b"ignore this\xba")
+                self.assertFalse(changed.wait(.25))
+                dialog.kill.assert_not_called()
+                guest.write(b"\xbd")
+                self.assertFalse(changed.wait(.25))
+                dialog.kill.assert_called_once()
+                guest.write(b"\xb0\xb3\xb6\xba")
+                self.assertTrue(changed.wait(2))
+                self.assertIn("first focused prompt", messages[1])
+                changed.clear()
+                guest.write(b"\xb0\xbd")  # Late success from an earlier boot.
+                self.assertTrue(changed.wait(2))
+                self.assertIn("UEFI loader", messages[2])
+                changed.clear()
+                guest.write(b"\xb3\xb5\xbd")
+                self.assertTrue(changed.wait(2))
+        self.assertEqual(len(messages), 4)
+        self.assertIn("timer wakeup", messages[3])
+        self.assertNotIn("ignore this", messages[3])
+
     def test_interactive_reconnects_once_without_replacing_the_vm(self):
         with patch("interactive.machine") as machine, patch("interactive.window") as window, \
                 patch("builtins.input") as choice, redirect_stdout(StringIO()), redirect_stderr(StringIO()):
@@ -69,7 +112,7 @@ class Profiles(unittest.TestCase):
             candidate = start.call_args.args[0]
             self.assertEqual(candidate[-2:], ["-display", "gtk,gl=off,show-menubar=off,zoom-to-fit=off"])
             baseline[baseline.index(mvp_vm.BOCHS)] = virtio_grid.GPU
-            self.assertEqual(candidate[:-2], baseline)
+            self.assertEqual([candidate[0], *self.without_channel(candidate[1:-2])], baseline)
             manifest.write_text('{"display":"unknown"}')
             with self.assertRaisesRegex(ValueError, "unknown MVP display"):
                 mvp_vm.run(folder, "tcg")
@@ -132,14 +175,14 @@ class Profiles(unittest.TestCase):
             launcher = Path(tmp) / "run.py"
             (Path(tmp) / "mounts.json").write_text('{"display":"virtio-gpu-2d"}')
             shutil.copyfile("tools/mvp_vm.py", launcher)
-            with patch.dict(os.environ, OVMF=str(launcher)), patch("os.open") as device, \
+            with patch.dict(os.environ, OVMF=str(launcher)), patch("os.open", wraps=os.open) as device, \
                     patch("subprocess.run") as start, redirect_stdout(StringIO()) as label:
                 with patch.object(sys, "argv", ["run.py", "--accel", "auto"]), \
                         redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                     runpy.run_path(str(launcher), run_name="__main__")
                 with patch.object(sys, "argv", ["run.py", "--accel", "tcg"]):
                     runpy.run_path(str(launcher), run_name="__main__")
-                device.assert_not_called()
+                self.assertFalse(any(call.args[0] == "/dev/kvm" for call in device.call_args_list))
                 start.assert_called_once()
                 self.assertIn("tcg", start.call_args.args[0])
                 self.assertIn("TCG/max", label.getvalue())
@@ -154,7 +197,9 @@ class Profiles(unittest.TestCase):
             with patch.object(mvp_vm, "__file__", str(folder / "run.py")):
                 mvp_vm.run(folder, "kvm")
             profile = mvp_vm.flags("kvm", paired=True)
-            vulkan.assert_called_once_with(folder, profile, presenter)
+            vulkan.assert_called_once()
+            workspace, args, binary = vulkan.call_args.args
+            self.assertEqual((workspace, self.without_channel(args), binary), (folder, profile, presenter))
             vulkan.side_effect = RuntimeError("no display")
             with self.assertRaisesRegex(RuntimeError, "--frontend gtk"):
                 mvp_vm.run(folder, "kvm", frontend="vulkan", binary=presenter)
@@ -168,7 +213,7 @@ class Profiles(unittest.TestCase):
             gtk.assert_not_called()
             mvp_vm.run(folder, "kvm", frontend="gtk")
             gtk.assert_called_once()
-            self.assertEqual(gtk.call_args.args[0][1:], profile)
+            self.assertEqual(self.without_channel(gtk.call_args.args[0][1:]), profile)
 
     def test_tcg_requires_gtk_before_workspace_creation(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()), redirect_stderr(StringIO()):

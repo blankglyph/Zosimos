@@ -69,6 +69,7 @@ retire_jobs :: proc "contextless" (s: ^Session, keep: int) -> int {
 }
 
 shell_lost :: proc "contextless" (s: ^Session) {
+	s.prompt_announced = false
 	rt.close(s.job.owner)
 	s.job.owner = 0
 	s.job.recover = true

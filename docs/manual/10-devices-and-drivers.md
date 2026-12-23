@@ -15,7 +15,7 @@ Source: [`kernel/pci.odin`](../../kernel/pci.odin), [`kernel/device.odin`](../..
 
 ### Driver supervision
 
-[Desktop startup](../../user/init/desktop.odin) requires both the keyboard protocol reply and an active grant for that driver and device lifetime. If a driver answers while its grant is only prepared, the grid stays offline. The Bochs display can still mirror a serial shell. [On input service exit](../../user/init/reports.odin), init rechecks the keyboard grant without allocating a temporary endpoint. If the check fails, stop graphical input recovery. The check adds no work to individual key events.
+[Desktop startup](../../user/init/desktop.odin) requires both the keyboard protocol reply and an active grant for that driver and device lifetime. On the paired grid the [kernel](../../kernel/boot_status.odin) also checks the display control and active grant in that same admission operation. If a driver answers while its grant is only prepared, the grid stays offline. The Bochs display can still mirror a serial shell. [On input service exit](../../user/init/reports.odin), init rechecks the keyboard grant without allocating a temporary endpoint. If the check fails, stop graphical input recovery. The check adds no work to individual key events.
 
 In the [supervision boot](../../tools/test_pci.py), critical init retains its driver controls and the only group claim. A separate [coordinator](../../user/hwcoord/main.odin) receives a snapshot with a session and request number. It has no archive, driver controls or device grants. [Init’s probe](../../user/init/driver_probe.odin) reserves restart capacity before starting the pointer and limits the coordinator to three starts.
 

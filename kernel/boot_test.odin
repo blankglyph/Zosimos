@@ -89,3 +89,76 @@ boot_origin_is_copied_without_authorizing_any_device :: proc(t: ^testing.T) {
 	pci_boot_view(&inv, &start, &o)
 	testing.expect(t, view.origin == {} && view.slots == {})
 }
+
+@(test)
+paired_status_allows_one_outcome_only_after_admission :: proc(t: ^testing.T) {
+	root, other := &tasks[0], &tasks[1]
+	factory := Cap{kind=.Factory}
+	stage := u64(abi.Boot_Stage.Display)
+	testing.expect_value(t, check_boot_status(other, factory, stage, 0, 0), abi.DENIED)
+	testing.expect_value(t, check_boot_status(root, Cap{kind=.Control}, stage, 0, 0), abi.DENIED)
+	for code in u64(abi.Boot_Stage.Display)..=u64(abi.Boot_Stage.Keyboard) {
+		testing.expect_value(t, check_boot_status(root, factory, code, 0, 0), 0)
+	}
+	for code in ([4]u64{0, stage-1, u64(abi.Boot_Stage.Essential_Exit), stage+256}) {
+		testing.expect_value(t, check_boot_status(root, factory, code, 0, 0), abi.INVALID)
+	}
+	testing.expect_value(t, check_boot_status(root, factory, stage, 1, 0), abi.INVALID)
+	testing.expect_value(t, check_boot_status(root, factory, stage, 0, 1), abi.INVALID)
+	ready := u64(abi.Boot_Stage.Interactive)
+	admit := u64(abi.Boot_Stage.Admitted)
+	testing.expect_value(t, check_boot_status(root, factory, admit, 0, 0), abi.INVALID)
+	testing.expect_value(t, check_boot_status(root, factory, admit, 5, 5), abi.INVALID)
+	testing.expect_value(t, check_boot_status(root, factory, admit, 5, 6), 0)
+	testing.expect_value(t, check_boot_status(root, factory, ready, 0, 0), abi.INVALID)
+	admission_reported, prompt_pending = true, true
+	defer { admission_reported, prompt_pending = false, false }
+	for code in ready..=u64(abi.Boot_Stage.Desktop_Stopped) {
+		testing.expect_value(t, check_boot_status(root, factory, code, 0, 0), 0)
+	}
+	testing.expect_value(t, check_boot_status(other, factory, ready, 0, 0), abi.DENIED)
+	testing.expect_value(t, check_boot_status(root, factory, ready, 1, 0), abi.INVALID)
+	testing.expect_value(t, check_boot_status(root, factory, ready+256, 0, 0), abi.INVALID)
+	testing.expect_value(t, check_boot_status(root, factory, admit, 5, 6), abi.INVALID)
+	prompt_pending = false
+	testing.expect_value(t, check_boot_status(root, factory, ready, 0, 0), abi.DENIED)
+	testing.expect_value(t, check_boot_status(root, factory, stage, 0, 0), abi.DENIED)
+}
+
+@(test)
+paired_admission_requires_both_live_grants :: proc(t: ^testing.T) {
+	fixture_root()
+	fixture_add(ROOT+0x4000, {id=0x10501af4, class_revision=0x03800000})
+	fixture_add(ROOT+0x4800, {id=abi.VIRTIO_INPUT, class_revision=0x09000000})
+	inv: PCI_Inventory
+	claim: PCI_Claim
+	owner: Task
+	drivers: [2]Task
+	grants: [len(DEVICE_SLOTS)]Device
+	testing.expect(t, fixture_scan(t, &inv) == .Ready && pci_claim_boot(&claim, &inv, &owner))
+	for slot, i in ([2]int{abi.GPU_SLOT, abi.KEYBOARD_SLOT}) {
+		driver := &drivers[i]
+		driver.state = .Watching
+		owner.caps[5+i] = {kind=.Control, target=driver}
+		member := &claim.slots[slot]
+		member.driver = driver
+		index := GPU_INDEX if i == 0 else device_index(abi.KEYBOARD_SLOT)
+		grants[index] = {member=member, lifetime=member.function.lifetime, active=true}
+	}
+	display, keys := int(abi.Boot_Stage.Display), int(abi.Boot_Stage.Keyboard)
+	testing.expect_value(t, check_boot_pair(&owner, 5, 6, &inv, &claim, &grants, fixture_read), 0)
+	testing.expect_value(t, check_boot_pair(&owner, 6, 5, &inv, &claim, &grants, fixture_read), display)
+	owner.generations[6] += 1
+	testing.expect_value(t, check_boot_pair(&owner, 5, 6, &inv, &claim, &grants, fixture_read), keys)
+	owner.generations[6] -= 1
+	for &driver, i in drivers {
+		driver.state = .Exited
+		testing.expect_value(t, check_boot_pair(&owner, 5, 6, &inv, &claim, &grants, fixture_read), display if i == 0 else keys)
+		driver.state = .Watching
+	}
+	grants[GPU_INDEX].active = false
+	testing.expect_value(t, check_boot_pair(&owner, 5, 6, &inv, &claim, &grants, fixture_read), display)
+	grants[GPU_INDEX].active = true
+	grants[device_index(abi.KEYBOARD_SLOT)].lifetime += 1
+	testing.expect_value(t, check_boot_pair(&owner, 5, 6, &inv, &claim, &grants, fixture_read), keys)
+}

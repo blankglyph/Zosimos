@@ -2,9 +2,22 @@
 
 [Design by topic](../README.md) › [F · User-facing](README.md) · Previous: [28 · Input](28-input.md) · Next: [30 · Accessibility and internationalization](30-accessibility-and-internationalization.md)
 
-**Status: Tentative.** All audio design choices remain open to revision. No implementation.
+**Status: Tentative.** Nine audio choices remain open to revision. The hardware abstraction is still under discussion. Nothing runs yet.
+
+## Topic guide
+
+| Question | Where to look |
+|---|---|
+| Can a music workstation and a browser share one interface without choosing different audio servers? | [Architecture and the nine tentative decisions](#design-decisions) |
+| What do musicians, engineers, application developers and listeners need from the same session? | [Audio stakeholders](#audio-stakeholders) |
+| Which channels work together and where does OS control end? | [Hardware, capabilities and control](29-audio/hardware.md) |
+| How do keys, pads, pedals and control surfaces reach instruments and applications? | [MIDI and instruments](29-audio/midi.md) |
+| What happens to a take, a live show or an exported master if a component fails? | [Recording, performance and production](29-audio/production.md) |
+| How soon does a musician hear a note, and does it land in the right place? | [Latency, clocks and diagnostics](29-audio/latency.md) |
 
 ## Overview
+
+The goal is for a listener to open a browser while a musician uses a recording application on the same machine. Both should appear in the same system controls. The musician should be able to request precise timing without having to stop desktop audio or connect two competing servers. A DAW can still manage its own tracks, effects and offline rendering.
 
 An audio system plays and records sound. Its parts are:
 
@@ -92,6 +105,8 @@ Two devices set to 48 kHz can advance at slightly different rates. The proposed 
 
 ### What a design must decide
 
+- **Hardware.** Which combinations of ports, channels, clocks and controls can a device support? Which parts of a [physical signal path](29-audio/hardware.md#where-control-ends) can the OS protect?
+- **Musical events.** How should live and scheduled [MIDI events](29-audio/midi.md) share timing with audio while remaining usable on their own?
 - **Routing.** How do conflicting preferences resolve? How does the system recognize a returning device and prevent unintended playback during a switch?
 - **Negotiation.** How are requests bounded and encoded? What happens if cancellation or device loss races with activation?
 - **Transport.** Which bulk transfer mechanism should accompany the current 512-byte [message payloads](../../../../shared/abi/abi.odin)? When do handoffs or rings justify their complexity?
@@ -101,6 +116,8 @@ Two devices set to 48 kHz can advance at slightly different rates. The proposed 
 - **Isolation and recovery.** What does a separate worker cost under load? How does the engine reject late results and resume after a processor or device fails?
 
 ## Design decisions
+
+These are the first nine audio discussions in order. Their ADR numbers come from the system-wide [decision index](../../../manual/17-design-decisions.md). The tenth discussion, [hardware abstraction](29-audio/hardware.md), has no selection yet.
 
 - [ADR 135 · Shared audio graph](../../decisions.md#135--share-one-audio-graph-across-desktop-and-professional-workloads) proposes one graph for desktop and professional use.
 - [ADR 136 · Device sharing](../../decisions.md#136--share-audio-devices-while-protecting-active-streams) proposes sharing by default and reserving only the resources that need exclusive use.
@@ -119,3 +136,7 @@ Drivers, mixing, routing, capture and application support are all unimplemented.
 ## Related topics
 
 [5 · CPU scheduling](../a-kernel-core/05-cpu-scheduling.md) · [9 · Time](../a-kernel-core/09-time.md) · [10 · Device discovery and drivers](../b-hardware/10-device-discovery-and-drivers.md) · [17 · Access control](../d-security/17-access-control.md)
+
+## Where to look
+
+The [clock](../../../../kernel/clock.odin), [driver resource checks](../../../../shared/drivers/resources_test.odin) and [memory mapping tests](../../../../kernel/memory_object_test.odin) illustrate supporting mechanisms. They do not exercise an audio device.

@@ -10,7 +10,7 @@ when #config(BOOT_PROGRESS_TEST, false) { probe_verified: bool }
 
 // Only read-only boot queries use this path. A missed deadline rules out
 // that device for this boot. It proves neither exit nor a failed mutation.
-probe :: proc "contextless" (index: catalog.Index, endpoint: int, op: u64) -> bool {
+probe :: proc "contextless" (index: catalog.Index, endpoint: int, op: u64, expired: ^bool = nil) -> bool {
 	rt.message()^ = {op=op}
 	when abi.GPU_GRID {
 		if op == protocol.PRESENT {
@@ -35,6 +35,7 @@ probe :: proc "contextless" (index: catalog.Index, endpoint: int, op: u64) -> bo
 		events, rc := rt.wait_until(watches[:n], deadline)
 		if rc != 0 { rt.close(request); return false }
 		if events.expired || rt.is_ready(&events, request) {
+			if expired != nil { expired^ = events.expired }
 			result, err := rt.collect(request, events.expired)
 			if err != 0 { rt.close(request); return false }
 			when #config(BOOT_PROGRESS_TEST, false) {

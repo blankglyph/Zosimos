@@ -17,6 +17,8 @@ when abi.BULK {
 		cues: [WINDOWS]term.Input_Mode, // Serial means no pending grid cue.
 		revoked, retry, confirm: [WINDOWS]bool,
 		failed_focus: [WINDOWS]u64,
+		prompt_route: [WINDOWS]u64,
+		prompt_confirmed: bool,
 		received, retained, staged: int,
 	}
 	when abi.GPU_TIMING {
@@ -52,6 +54,21 @@ when abi.BULK {
 		return false
 	}
 
+	// Use only the already-bound input service. A replacement cannot
+	// confirm a frame from the previous route or authorize new input.
+	confirm_prompt :: proc "contextless" (i: int, generation: u64) {
+		report := rt.handle("prompt")
+		if report <= 0 { output_queue.prompt_confirmed = true; return }
+		if scene_focus <= 0 || stopped_shells[i] || indicators[i] != .Focused { return }
+		route := protocol.Prompt_Route{protocol.FOCUS_VERSION, u8(i+1), generation}
+		packet := transmute([size_of(route)]u8)route
+		if rt.request(scene_focus, protocol.INPUT_FOCUS, string(packet[:])) != 0 { return }
+		if rt.request(report, protocol.PROMPT_READY, string(packet[:2])) == 0 {
+			rt.close(report)
+			output_queue.prompt_confirmed = true
+		}
+	}
+
 	// Wake only actual waiters. Leaving a paint grant permanently ready
 	// would keep an otherwise idle renderer running.
 	complete_batch :: proc "contextless" (screen: int, k: ^Keyboard, surfaces: []Surface, frames: []Copy_Frame) {
@@ -66,9 +83,13 @@ when abi.BULK {
 				}
 				selection, ok := acknowledge_display(&entry, f, entry.sequence)
 				require(ok)
+				route := q.prompt_route[i]
+				q.prompt_route[i] = 0
 				if q.revoked[i] {
 					f.published = 0
 					q.revoked[i] = false
+				} else if !q.prompt_confirmed && route != 0 && k.target == i+1 && surfaces[i].visible {
+					confirm_prompt(i, route)
 				} else if selection != 0 && selection == k.revision && k.target == 0 {
 					require(change_focus(k, surfaces, i+1))
 					if apply_focus(i+1) != 0 {
@@ -106,6 +127,12 @@ when abi.BULK {
 				previous, d = q.previous[i], f.damage
 				if first && mode == .Serial { mode = .Inactive }
 				if f.activation != 0 { mode = .Focused }
+				// READ can follow the switch that already showed this prompt.
+				// check_bulk matched its exact published base. With no cue,
+				// caret or body change there is no reason to flip again.
+				if q.prompt_route[i] != 0 && mode == .Serial && previous == f.caret && d.count == 0 {
+					continue
+				}
 			}
 			was_focused := indicators[i] == .Focused
 			if mode != .Serial && (first || mode != indicators[i] || f.activation != 0) {
@@ -131,7 +158,7 @@ when abi.BULK {
 		}
 		when OUTPUT_PACE_HZ > 0 { pace_batch = background_update(&batch) }
 		if batch.windows == {} {
-			// An inactive caret move alone has no display effect.
+			// Only metadata or an inactive caret changed.
 			when abi.PRESENT_TRACE { q.staged = rt.monotonic_ns() }
 			complete_batch(screen, k, surfaces, frames)
 			return

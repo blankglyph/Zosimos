@@ -47,6 +47,9 @@ FOCUS_VERSION :: 2
 // Only an already presented retry indicator can arm this shortcut.
 Focus :: struct #packed { version, target, retry: u8 }
 
+// Read-only query on the scene's existing focus endpoint.
+Prompt_Route :: struct #packed { version, target: u8, generation: u64 }
+
 valid_focus :: proc "contextless" (f: Focus) -> bool {
 	return f.version == FOCUS_VERSION && f.target <= GRID_WINDOWS &&
 	       f.retry <= 1 && (f.retry == 0 || f.target != 0)

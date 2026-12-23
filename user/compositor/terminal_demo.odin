@@ -43,7 +43,7 @@ repaint :: proc "contextless" (t: ^term.Terminal, view: int, mode: term.Input_Mo
 	}
 	base := shown.sequence if selective else u64(0)
 	if focus == 0 && base != 0 && next == shown.image {
-		when abi.BULK { if !unsent { return 0 } }
+		when abi.BULK { if !unsent && (snapshot_route == 0 || submitted_route == snapshot_route) { return 0 } }
 		else { return 0 }
 	}
 	when abi.BULK { return repaint_bulk(t, view, method, shown, &next, focus) }
@@ -95,6 +95,12 @@ pull_screen :: proc "contextless" (w: ^Window, snapshot: int) -> int {
 		m := rt.message()
 		term.screen_request(m, SCREEN_READ, &w.pending, w.text.layout)
 		rc := rt.invoke(abi.SYS_CALL, snapshot, 0, abi.REPLY_VALUE)
+		when abi.BULK {
+			if w.pending.header.id == 0 && rc >= 0 {
+				snapshot_route = u64(rc)
+				rc = 0
+			}
+		}
 		if rc != 0 { return rc }
 		if m.op != SCREEN_READ { return abi.INVALID }
 		when #config(VIEW_FAULT_TEST, false) {

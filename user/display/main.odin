@@ -120,7 +120,7 @@ user_main :: proc "c" () -> ! {
 	d := rt.startup().display
 	when #config(VIRTIO_GPU, false) || abi.GPU_GRID {
 		ok: bool
-		d, ok = start_gpu()
+		d, ok = start_gpu(initial=abi.GPU_GRID)
 		if !ok { rt.exit(1) }
 	}
 	if !valid_layout(d, abi.DISPLAY_LIMIT/4) { rt.exit(1) }

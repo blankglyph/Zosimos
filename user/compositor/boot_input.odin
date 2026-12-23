@@ -30,6 +30,14 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 	}
 	if m.op == protocol.INPUT_FOCUS {
 		if g.desktop == 0 { return abi.CLOSED }
+		when abi.BULK {
+			if offers == 0 && m.length == size_of(protocol.Prompt_Route) {
+				route: protocol.Prompt_Route
+				copy((cast(^[size_of(route)]u8)&route)[:], m.bytes[:m.length])
+				m^ = {}
+				return 0 if prompt_active(g, route) else abi.DENIED
+			}
+		}
 		f: protocol.Focus
 		if m.length != size_of(f) { return abi.INVALID }
 		copy((cast(^[size_of(f)]u8)&f)[:], m.bytes[:m.length])

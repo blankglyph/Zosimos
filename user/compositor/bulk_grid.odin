@@ -31,6 +31,7 @@ when abi.BULK {
 	working: Surface
 	changes: Damage
 	unsent, awaiting_switch: bool
+	snapshot_route, submitted_route: u64
 
 	local_tile :: proc "contextless" (endpoint: int, m: ^abi.Message) -> int {
 		r, colors, ok := protocol.decode_rect(m, {WIDTH,HEIGHT})
@@ -72,7 +73,7 @@ when abi.BULK {
 			}
 		}
 		for {
-			p := protocol.Bulk_Frame{protocol.BULK_VERSION, u16(next.column), u16(next.row), base, focus, changes}
+			p := protocol.Bulk_Frame{protocol.BULK_VERSION, u16(next.column), u16(next.row), base, focus, snapshot_route, changes}
 			m := rt.message()
 			m^ = {op=method, length=size_of(p)}
 			copy(m.bytes[:], (cast(^[size_of(p)]u8)&p)[:])
@@ -94,6 +95,7 @@ when abi.BULK {
 			// Binding and selection are acknowledged to the desktop only
 			// after the exact switch. Ordinary paints can prepare immediately.
 			awaiting_switch = base == 0 || focus != 0
+			submitted_route = snapshot_route
 			shown^ = {u64(rc), next^}
 			return 0
 		}
@@ -117,6 +119,7 @@ when abi.BULK {
 		}
 		p.damage.count = n
 		output_queue.confirm[m.op-PAINT] = p.base == 0 || p.selection != 0
+		output_queue.prompt_route[m.op-PAINT] = p.prompt_route
 		retain_bulk(output, f, s, &p, src[:])
 		when SERVICE_TEST {
 			if exit_during_paint { rt.exit(0) }

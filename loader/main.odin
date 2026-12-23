@@ -5,15 +5,19 @@ import "os:abi"
 import "os:image"
 
 foreign {
+	paired_cpu_ready :: proc "c" () -> u32 ---
+	stop_loader :: proc "c" () -> ! ---
 	nx_supported :: proc "c" () -> u32 ---
 	putc :: proc "c" (c: u8) ---
+	boot_status :: proc "c" (stage: abi.Boot_Stage) ---
 	enter_kernel :: proc "c" (entry: u64, boot: ^abi.Boot) -> ! ---
 }
 
 log :: proc "contextless" (s: string) {
 	for c in transmute([]u8)s { putc(c) }
 }
-fail :: proc "contextless" (reason: string) -> u64 {
+fail :: proc "contextless" (reason: string, stage: abi.Boot_Stage = .Load_Failed) -> u64 {
+	when abi.GPU_GRID { boot_status(stage) }
 	log("loader: ")
 	log(reason)
 	log("\r\n")
@@ -33,8 +37,9 @@ reserve :: proc "contextless" (bs: ^Boot_Services, bytes: u64) -> u64 {
 
 @(export)
 efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
+	when abi.GPU_GRID { boot_status(.Loader) }
 	log("Zosimos loader\r\n")
-	if nx_supported() == 0 { return fail("NX required") }
+	if nx_supported() == 0 { return fail("NX required", .No_NX) }
 	bs := system.boot
 	source: rawptr
 	root := volume(bs, handle, &source)
@@ -97,7 +102,16 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 		}
 		platform(system, b)
 		status := bs.exit_boot_services(handle, key)
-		if status == 0 { enter_kernel(b.kernel.entry, b) }
+		if status == 0 {
+			when abi.GPU_GRID {
+				if paired_cpu_ready() == 0 {
+					boot_status(.CPU)
+					log("loader: incompatible CPU handoff\r\n")
+					stop_loader()
+				}
+			}
+			enter_kernel(b.kernel.entry, b)
+		}
 		if status != 0x8000_0000_0000_0002 { break }
 	}
 	return fail("firmware handoff failed")

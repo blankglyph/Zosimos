@@ -37,7 +37,7 @@ collect :: proc "contextless" (service: ^Monitor, events: int, op: u64) {
 	if rt.set_ready(op, true) != 0 { rt.exit(1) }
 	// Losing the input service can also mean the keyboard driver died.
 	// Recheck the exact grant without allocating another endpoint.
-	if grid.keyboard > 0 && op == protocol.INPUT_EXIT && !keyboard_active(grid.keyboard) {
+	if grid.keyboard > 0 && op == protocol.INPUT_EXIT && !driver_active(grid.keyboard, abi.KEYBOARD_SLOT) {
 		rt.close(grid.keyboard)
 		grid.keyboard = 0
 		retire(INPUT_KEY)

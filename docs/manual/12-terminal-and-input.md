@@ -104,7 +104,7 @@ Ordinary programs write plain UTF-8 through WRITE. Interactive operations need s
 | TERMINAL_INFO (8) | Version 1 | Read-only layout query | 0 with version and layout (0 grid, 1 flow) |
 | SESSION_CONTROL (11) | See below | Supervisor only | 0 or an error |
 | SESSION_INPUT (31) | Version 1 with INPUT_READ, INPUT_STATUS and INPUT_TARGET offers in that order | Authorized issuer only. Replace a disconnected input binding. | 0 on success, BUSY if already bound |
-| SCREEN_READ (18) | A 26-byte snapshot header | View only, see [12.5](#125-snapshots) | 0 with snapshot bytes |
+| SCREEN_READ (18) | A 26-byte snapshot header | View only, see [12.5](#125-snapshots) | Snapshot bytes with 0, or the active shell input generation on the first paired packet |
 
 `SESSION_CONTROL` requests:
 
@@ -119,7 +119,7 @@ Ordinary programs write plain UTF-8 through WRITE. Interactive operations need s
 | `f` | Record a view failure and withdraw local input. Return Open for an automatic replacement or Failed for a recovery panel. |
 | `a` | Commit a successful manual retry after a complete inactive presentation. The exhausted budget stays spent. |
 
-The session publishes readiness for WRITE (always), READ (while input is queued) and SCREEN_READ (when the content revision changed since the last snapshot began). On the grid, SESSION_INPUT is ready while the binding is missing. The session processes one request at a time. A runtime `write_all` of a long string becomes several requests, each committed separately, and other writers may interleave between them.
+The session publishes readiness for WRITE (always), READ (while input is queued) and SCREEN_READ (when the content revision changed since the last snapshot began). On the paired grid the session also signals SCREEN_READ when the top-level shell first has active input after requesting a read. The prompt text may have reached the view before that request. A complete snapshot carries the generation from its first packet through [display confirmation](11-graphics-and-display.md#bulk-composition). On the grid, SESSION_INPUT is ready while the binding is missing. The session processes one request at a time. A runtime `write_all` of a long string becomes several requests, each committed separately, and other writers may interleave between them.
 
 **Why LINE_EDIT replaces the whole line.** The client never supplies a start position, so it cannot reach output written before the prompt. The shell handles history and completion and applies ordinary edits with `protocol.edit_key`. It sends the complete new line and caret in one request. The session checks that the edited suffix stays reachable within the 44 × 8 grid. At 44 × 8 a 256-byte command fits after the 9-byte prompt (265 cells of 352). At 44 × 6 it would not, which is why [ADR 038](../design/decisions.md#038--let-the-session-control-grid-resizing) gives only the session authority to change the grid size.
 

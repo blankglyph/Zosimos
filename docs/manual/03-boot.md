@@ -34,7 +34,7 @@ The kernel never parses ELF or tar. The loader turns `init` into a list of valid
 
 ## 3.2 The UEFI loader
 
-[`efi_main`](../../loader/main.odin) runs with firmware boot services available. Every failure prints `loader: REASON` on COM1 and returns an error to the firmware.
+[`efi_main`](../../loader/main.odin) runs with firmware boot services available. Before firmware exit, a failure prints `loader: REASON` on COM1 and returns an error to the firmware.
 
 1. **Print `Zosimos loader`** by writing bytes directly to port `0x3f8`.
 2. **Require NX.** CPUID leaf `0x80000001` must report the execute-disable bit. Otherwise: `NX required`.
@@ -48,7 +48,8 @@ The kernel never parses ELF or tar. The loader turns `init` into a list of valid
 8. **Install the kernel.** Copy each kernel segment's file bytes to its address and zero the rest of the segment, which covers BSS.
 9. **Capture the display.** Look up the first Graphics Output Protocol instance and copy its current mode (see [3.6](#36-display-discovery)). The loader never changes the mode.
 10. **Exit the firmware**, up to three attempts. Each attempt fetches the memory map into the reserved buffer, reads the ACPI metadata again (see [3.7](#37-platform-discovery)) and calls `ExitBootServices` with the map key. A stale key (EFI_INVALID_PARAMETER) triggers another attempt. Any other failure, or three stale keys, prints `firmware handoff failed`.
-11. **Enter the kernel.** The assembly [`enter_kernel`](../../loader/entry.asm) disables interrupts, clears the direction flag, moves the `Boot` pointer from the Win64 argument register RDX to the System V register RDI and jumps to the kernel entry point.
+11. **Check the paired CPU.** After firmware exit, the [paired loader](../../loader/entry.asm) requires CPUID leaf 1 to report x87, TSC, MSR, local APIC, FXSR, SSE and SSE2. It rejects CR4.LA57, FSGSBASE, PCIDE, OSXSAVE, SMAP, PKE, CET and PKS. These can change paging or access rules or expose state the scheduler cannot switch. On failure the loader reports BC and halts. Firmware services are gone. The check assumes a working x64 UEFI environment capable of running the loader itself.
+12. **Enter the kernel.** The assembly [`enter_kernel`](../../loader/entry.asm) disables interrupts, clears the direction flag, moves the `Boot` pointer from the Win64 argument register RDX to the System V register RDI and jumps to the kernel entry point.
 
 All loader page allocations are EfiLoaderData. On success the kernel treats them as reserved for the whole boot, so the kernel image, the bundle, the memory map and the handoff stay valid. If the loader rejects an image, it closes the boot directory and frees its pages before returning. This lets a boot manager try another image at the same kernel address. A failed `ExitBootServices` attempt can leave firmware partially shut down. The [retry test](../../tools/test_uefi.py) covers rejection before that boundary.
 
@@ -144,7 +145,7 @@ The kernel is linked at 64 MiB. [`_start`](../../arch/x86_64/cpu.asm) disables i
 5. Record and log the display descriptor.
 6. [`discover_pci`](../../kernel/pci.odin): walk PCI configuration space once and record each function. Nothing is activated.
 7. [`init_timer`](../../kernel/task.odin): program the legacy interrupt controllers and the PIT.
-8. [`local_timer`](../../kernel/clock.odin): on Q35, try to replace the PIT with a calibrated local APIC timer. Log `Zosimos kernel: Q35 local timer` on success.
+8. [`local_timer`](../../kernel/clock.odin): on Q35, try to replace the PIT with a calibrated local APIC timer. Log `Zosimos kernel: Q35 local timer` on success. The paired kernel also [checks interrupt delivery](#310-interrupt-controllers-and-timers) and halts if either step fails.
 9. [`bootstrap`](../../kernel/task.odin): build `init` (see [3.11](#311-the-first-task)).
 10. Log `Zosimos kernel: starting init` and enter the scheduler with `dispatch`, which does not return.
 
@@ -170,7 +171,7 @@ The kernel is linked at 64 MiB. [`_start`](../../arch/x86_64/cpu.asm) disables i
 
 **Control registers.** EFER.NXE enables no-execute pages. CR0.WP makes the kernel honour read-only pages. CR0.MP is set and CR0.EM and CR0.TS are cleared. CR4.OSFXSR and CR4.OSXMMEXCPT enable `fxsave`/`fxrstor` and SSE exceptions. `fninit` resets the x87 unit.
 
-These are the only control bits that `setup_cpu` changes. It keeps every other bit of EFER, CR0 and CR4 as the firmware left it, without checking or logging it. For example, it relies on the paging mode and long mode already in use.
+These are the only control bits that `setup_cpu` changes. It keeps every other bit of EFER, CR0 and CR4 as the firmware left it. Only the paired loader checks the inherited CR4 settings listed in [3.2](#32-the-uefi-loader).
 
 **Not enabled yet.** `setup_cpu` does not turn on SMEP, SMAP, PCID or XSAVE. The [hardware profiles](../design/hardware-profiles.md#processor-and-platform-requirements) set targets for later qualification. The serial test guests run with all four off:
 
@@ -188,14 +189,14 @@ The kernel sets up its clock before building init. PC uses 10 ms turns. Q35 with
 1. Maps the APIC registers uncached at `0x30000000` (supervisor only).
 2. Enables the APIC with spurious vector `0xff`, sets LINT0 to ExtINT so the PIC can still deliver COM1, and selects divide-by-16.
 3. Measures changes in local timer counts and timestamp counter cycles across at least 35,795 PM timer ticks (about 10 ms). Each pair of counter reads sits between two PM readings. The kernel uses the midpoint and retries an individual sample if the gap exceeds 50 µs. A host pause can stretch the interval between two otherwise valid samples beyond 100 ms. In that case the kernel discards both and tries one fresh pair within the original polling budget. A second interval over 100 ms ends calibration.
-4. Masks all PIC lines, including IRQ0, and configures the APIC timer in one-shot mode on vector 32. It stays disarmed until the scheduler needs it.
+4. Masks all PIC lines, including IRQ0, and configures the APIC timer in one-shot mode on vector 32. The paired kernel tests delivery before the scheduler takes over.
 5. Logs `Zosimos kernel: Q35 local timer`.
 
-If a required value is missing or calibration fails, the PIT stays selected and nothing is logged. A Q35 started with `pit=off` then has no tick. A machine with a serial port can still answer shell commands.
+**Paired Q35 admission.** The paired kernel requires calibration and [an interrupt from a real one-shot alarm](../../kernel/clock.odin) before starting init. It arms a 1 ms alarm, opens short interrupt windows with the PIC masked and checks for vector 32, a drained count and a later counter value. A 100 ms reference check and a finite loop prevent a dead timer from hanging the probe. A long host pause can cause refusal. A successful test establishes one wakeup, with no guarantee against subsequent hardware failure.
 
-**A blank paired window can hide a running system.** On the paired Q35 kit, the [GPU grant](../../kernel/device.odin) requires an interrupt route and the kernel enables that route only after timer calibration succeeds. If the grant fails, [init](../../user/init/main.odin) can start the serial console and shell even though the kit has no serial port. The system can read the data volume without ever showing a terminal or a clock error. A blank window alone cannot tell you whether the guest has stopped.
+**Without COM1.** The [paired launcher](../../tools/mvp_vm.py) receives fixed guest stage bytes through QEMU's diagnostic port at 0xe9. Clock calibration and wakeup failures stop before init or storage. A [display or keyboard refusal](11-graphics-and-display.md#paired-scanout) leaves storage under supervision. Init requests BA with both driver controls before launching the input service or sessions. The kernel reports admission only if both grants are still active. The launcher continues watching until the [first focused prompt](../design/decisions.md#104--ship-one-paired-kit-with-two-host-windows) is confirmed with BD or a failure is reported. A guest acknowledgement cannot establish delivery to the host monitor. See [the user instructions](../guides/getting-started.md#if-the-desktop-never-appears) for explicit refusals and a separate warning about silence.
 
-**What the message shows.** `Zosimos kernel: Q35 local timer` on COM1 confirms that calibration finished and the kernel selected this timer. It cannot confirm that a later alarm will interrupt the CPU. [`make test-q35`](16-testing.md#163-the-guest-test-harness) requires the message on its first boot, then checks a blocking deadline and worker overlap in separate boots. The ordinary paired guest has no serial console, so neither the message nor its absence is visible there.
+**Serial diagnostic.** The unpaired kernel keeps the PIT path if calibration fails. A Q35 started with `pit=off` then has no tick even if a shell answers over serial. The COM1 line `Zosimos kernel: Q35 local timer` confirms calibration only. [The serial suite](16-testing.md#163-the-guest-test-harness) checks that line, a blocking deadline and worker overlap.
 
 The scheduler arms the timer for the earliest required wakeup or remaining quantum. It can reuse a suitable alarm. During indefinite idle it disarms the local timer while the timestamp counter keeps advancing. The PIT on PC keeps ticking.
 

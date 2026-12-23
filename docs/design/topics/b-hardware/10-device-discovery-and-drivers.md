@@ -208,6 +208,8 @@ The [user-space review](../../../../shared/drivers/reset.odin) handles one attem
 
 A USB controller is one PCI function with one owner, yet it can carry a keyboard, a camera and a drive at once. Its driver therefore becomes a provider of further devices. Each needs its own narrow grant, and a reset of the controller interrupts all of them. The same pattern applies to a storage controller with several drives. Nothing of this kind runs yet: each block driver serves one volume on its own controller.
 
+An [audio interface](../f-user-facing/29-audio/hardware.md) illustrates a second boundary. One USB device may offer audio streams, MIDI ports and an onboard mixer. Some operations may share a clock or reset while others can continue independently.
+
 ### What a design must decide
 
 The authority boundary is settled. These questions remain open.

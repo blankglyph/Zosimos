@@ -1,0 +1,405 @@
+"""Exercise the paired kit with disposable media and a private QEMU debugger.
+
+The driver and kernel are the shipped, stripped programs. Resolve breakpoints
+from the same objects, checking that relinking leaves loadable bytes intact.
+"""
+from contextlib import contextmanager
+from hashlib import sha256
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+from bundle import BUILD
+from mvp import PAIRED_BUILD
+from mvp_vm import FUNCTIONAL, boot_channel, flags, select_profile
+from test_display import monitor, verify_accel
+from test_grid import Grid
+from test_compute import check_saved, overlap, prepare, stored
+from test import Serial
+
+
+def symbols(folder, name):
+    kernel = name == "kernel"
+    elf = folder / name
+    subprocess.run(["ld.lld", "-nostdlib", "-static", "--wrap=memcpy", "-T",
+                    "arch/x86_64/kernel.ld" if kernel else "arch/x86_64/user.ld",
+                    "-o", elf, PAIRED_BUILD / (name+".o"),
+                    BUILD / ("cpu.o" if kernel else "syscall.o"), BUILD / "memcpy.o"], check=True)
+    binaries = []
+    for source in (elf, PAIRED_BUILD / (name+".elf")):
+        subprocess.run(["objcopy", "-O", "binary", source, folder/"flat"], check=True)
+        binaries.append((folder/"flat").read_bytes())
+    assert binaries[0] == binaries[1]
+    return {label: int(address, 16) for address, _, label in
+            (line.split() for line in subprocess.check_output(["nm", elf], text=True).splitlines())}
+
+
+def inject(folder, name, kernel, display, init, keyboard, shell, grid):
+    # Hardware breakpoints only. Stop first at kernel handoff so no
+    # firmware use of the same virtual addresses can trigger a fault.
+    commands = ["set architecture i386:x86-64", "set confirm off", "set pagination off",
+                "target remote debug", f"thbreak *{kernel['kernel_main']}", "continue"]
+
+    def check(expr):
+        commands.extend([f"if !({expr})", f'echo Failed: {expr}\\n', "quit 2", "end"])
+
+    def stop(address, condition="1"):
+        commands.extend([f"thbreak *{address} if {condition}", "continue"])
+        check(f"$pc == {address}")
+
+    def fault():
+        commands.append("set $pc = 0")
+        stop(kernel["trap"], "*(long long*)($rdi+120) == 14 && *(long long*)($rdi+136) == 0")
+
+    def delay():
+        # Substitute SLEEP_TICK and extend the sleep before the scheduler
+        # scans. A pending IRQ must not end it.
+        commands.extend(["set $rdi = 13", f"set $task = {kernel['kernel::tasks']} + "
+                         f"3424 * *(long long*){kernel['kernel::current']}"])
+        stop(kernel["kernel::dispatch"], "*(long long*)($task+728) == 6")
+        commands.append("set {long long}($task+3408) += 3000000000")
+
+    check("*(unsigned long long*)$rdi == 0x4f44494e4f533031")
+    if name in ("missing", "frozen"):
+        # abi.Boot.pm_timer. Port 0x3f8 reads a constant with no UART.
+        check("*(unsigned int*)($rdi+744) != 0")
+        commands.append(f"set {{unsigned int}}($rdi+744) = {0 if name == 'missing' else 0x3f8}")
+    elif name == "masked":
+        # The debugger has no CPU-local APIC mapping. Skip only the
+        # unmask store. Leave the actual count programming and timer intact.
+        code = subprocess.check_output(["objdump", "-d", "-Mintel", "--no-show-raw-insn",
+                                        folder/"kernel"], text=True)
+        (site, resume), = re.findall(r"([0-9a-f]+):\s+mov\s+DWORD PTR ds:0x30000320,0x20\n\s*([0-9a-f]+):", code)
+        stop(int(site, 16))
+        commands.append(f"set $pc = 0x{resume}")
+    elif name == "slow-reader":
+        # Hold both shells after printing the prompt. Let the real scene
+        # finish focus and scanout. Resume at the original READ on wake.
+        stop(kernel["kernel::bootstrap"])
+        for _ in range(2):
+            stop(shell["invoke"], "*(unsigned long long*)0x401ff020 == 0x6c6c656873 && $rdi == 2 && "
+                 "*(long long*)0x401fe000 == 1 && *(long long*)0x401fe008 == 1")
+            check("$rdx == 0 && $rcx == 1 && $r8 == 0")
+            commands.append("set $input = $rsi")
+            delay()
+            check("*(long long*)($task+656)%4 == 3")
+            commands.extend(["set {long long}($task+592) = 2", "set {long long}($task+584) = $input",
+                             "set {long long}($task+600) = 0", "set {long long}($task+608) = 1",
+                             f"set {{long long}}($task+648) = {shell['invoke']}"])
+    elif name == "desktop-stop":
+        stop(kernel["kernel::bootstrap"])
+        for label in [b"desktop"] + [b"desktop-"]*3:
+            stop(grid["invoke"], f"*(unsigned long long*)0x401ff020 == {int.from_bytes(label, 'little')}")
+            fault()
+    else:
+        stop(kernel["kernel::bootstrap"])
+        # Startup.label is private to each task. Only intercept the display.
+        owner = "*(unsigned long long*)0x401ff020 == 0x79616c70736964"
+        stop(display["display::command"], owner)
+        queue = display["display::queue"]
+        check(f"*(unsigned short*){queue+8} == 0")
+        if name == "key-crash":
+            # First stream reset after admission, before input activation.
+            stop(keyboard["invoke"], "$rdi == 4 && $rsi > 0 && *(unsigned long long*)0x401ff020 == 0x6472616f6279656b")
+            check(f"*(unsigned char*){kernel['kernel::admission_reported']} == 1")
+            fault()
+        elif name in ("reply-crash", "serial-crash", "key-reply"):
+            # The reply survives its owner. Stop on return from REPLY,
+            # then verify the exact refusal at the attempted commit.
+            driver = display if name != "key-reply" else keyboard
+            if driver is keyboard:
+                owner = "*(unsigned long long*)0x401ff020 == 0x6472616f6279656b"
+            stop(driver["invoke"], f"$rdi == 4 && $rsi == 0 && {owner}")
+            stop(driver["invoke"]+17, owner)
+            check("$rax == 0")
+            if driver is display:
+                check("*(unsigned short*)0x48012002 == 5")
+                check(f"*(unsigned long long*){kernel['kernel::pci_claim']+16+24*9} == 0")
+            fault()
+            caller = "*(unsigned int*)0x401ff020 == 0x74696e69"
+            stop(init["invoke"], f"$rdi == 0x425301 && $rdx == 0xba && {caller}")
+            check("$rcx > 0 && $r8 > 0 && $rcx != $r8")
+            stop(init["invoke"]+17, caller)
+            check(f"$rax == 0x{CASES[name]}")
+            check(f"*(unsigned char*){kernel['kernel::admission_reported']} == 0")
+        elif name == "first-transfer":
+            stop(display["display::command"], f"{owner} && *(unsigned short*)0x48012002 == 5")
+            check("*(unsigned short*)0x48012002 == 5")
+            check(f"*(unsigned char*){kernel['kernel::admission_reported']} == 1")
+            fault()
+        elif name == "late":
+            # Move the already submitted probe deadline to the reply edge.
+            # Verify a real successful reply alongside expiry, then refusal.
+            # A timer can run between user invoke and INT 0x80. Stop
+            # with interrupts masked, after REPLY and before scan_waits.
+            stop(kernel["trap"], f"*(long long*)($rdi+120) == 128 && *(long long*)($rdi+112) == 4 && {owner}")
+            stop(kernel["kernel::dispatch"])
+            root = kernel["kernel::tasks"]
+            caller = "*(unsigned int*)0x401ff020 == 0x74696e69"
+            commands.append(f"if *(long long*){root+728} == 7")
+            commands.append(f"set {{long long}}{root+3408} = 1")
+            commands.append("else")
+            # A quick service can run before init enters WAIT_ANY.
+            check(f"*(long long*){root+728} == 2")
+            stop(init["invoke"], f"$rdi == 17 && $r8 == 1 && {caller}")
+            commands.extend(["set $rdx = 0", "end"])
+            stop(init["invoke"], f"$rdi == 39 && {caller}")
+            check("$rdx == 1 && *(long long*)0x401feeb8 != 0 && *(long long*)0x401feec8 == 1")
+            commands.append("set $return_pc = *(unsigned long long*)$rsp")
+            stop("$return_pc", caller)
+            check("$rax == 0 && *(long long*)0x401feea8 == 1 && *(long long*)0x401feeb0 == 0")
+        elif name in ("unread", "accepted", "key-delay"):
+            op = 3 if name == "unread" else 4
+            if name == "key-delay":
+                stop(keyboard["invoke"], f"$rdi == {op} && *(long long*)0x401ff020 == 0x6472616f6279656b")
+            else:
+                stop(display["invoke"], f"$rdi == {op} && {owner}")
+                check("*(unsigned short*)0x48012002 == 5")
+            # Stall before receive or before replying to the accepted probe.
+            delay()
+        else:
+            # Defer the doorbell to WAIT_ANY so the first used-index sample
+            # always sees an empty slot. Leave it unrung for the incomplete
+            # case. Otherwise ask the real device to suppress the interrupt.
+            commands.extend([f"set $bell = *(unsigned long long*){queue}",
+                             f"set {{unsigned long long}}{queue} = 0x48011ff0"])
+            stop(display["invoke"], f"$rdi == 17 && {owner}")
+            check("*(unsigned short*)0x48011002 == 1 && *(unsigned short*)0x48012002 == 0")
+            commands.append(f"set {{unsigned long long}}{queue} = $bell")
+            commands.append("set $after = *(unsigned long long*)$rsp")
+            commands.append(f"set $task = {kernel['kernel::tasks']} + "
+                            f"3424 * *(long long*){kernel['kernel::current']}")
+            stop(kernel["kernel::dispatch"], "*(long long*)($task+728) == 7")
+            if name != "incomplete":
+                commands.extend(["set {unsigned short}0x48011000 = 1", "set {unsigned short}$bell = 0"])
+            # Check the actual return from the wait before user code reads it.
+            stop("$after", owner)
+            check("*(long long*)0x401feeb8 == 0 && *(long long*)0x401feec0 == 0 && *(long long*)0x401feec8 == 1")
+            check(f"*(unsigned short*)0x48012002 == {int(name != 'incomplete')}")
+            commands.append("set {unsigned short}0x48011000 = 0")
+            if name == "stale":
+                check("*(long long*)0x48014008 == 1")
+                commands.append("set {long long}0x48014008 = 0")
+    commands.extend(["detach", "quit"])
+    (folder/"fault.gdb").write_text("\n".join(commands)+"\n")
+    result = subprocess.run(["gdb", "-nx", "-q", "-batch", "-x", "fault.gdb"], cwd=folder,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=25)
+    if result.returncode:
+        raise AssertionError(result.stdout)
+    print("Injected", name, flush=True)
+
+
+@contextmanager
+def machine(folder, name, images, notices, stages):
+    profile = flags(FUNCTIONAL, paired=True, headless=True)
+    if name in MASKS:
+        profile[profile.index("max")] = f"max,-{name}"
+    if name in ("keyboard", "serial"):
+        at = profile.index(next(arg for arg in profile if arg.startswith("virtio-keyboard")))
+        del profile[at-1:at+1]
+    if name in ("serial", "serial-crash"):
+        profile[profile.index("-serial")+1] = "stdio"
+    debug = name not in MASKS and name not in ("keyboard", "serial")
+    if debug:
+        profile += ["-S", "-gdb", "unix:debug,server=on,wait=off"]
+    with monitor() as (qmp, execute), boot_channel(notices.append, observe=stages.append) as channel, \
+            (BUILD/f"boot-{name}.log").open("wb") as log:
+        cmd = [os.environ["QEMU"], *profile, *channel, *qmp]
+        with subprocess.Popen(cmd, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log) as vm:
+            try:
+                g = Grid(execute, "boot-"+name, single=False)
+                verify_accel(execute, FUNCTIONAL)
+                if debug:
+                    inject(folder, name, *images)
+                yield g, vm, Serial(vm, log)
+            finally:
+                if vm.poll() is None:
+                    vm.kill()
+
+
+# These offsets are checked against the paired structures by boot_layout.
+def memory(g, folder, address, size):
+    path = folder/"sample"
+    g.execute("pmemsave", val=address, size=size, filename=str(path))
+    raw = path.read_bytes()
+    assert len(raw) == size
+    return raw
+
+
+def tasks(read, kernel):
+    data = read(kernel["kernel::tasks"], 32*3424)
+    for slot in range(32):
+        task = data[slot*3424:(slot+1)*3424]
+        if struct.unpack_from("<Q", task, 728)[0]:
+            yield task[3088:3120].rstrip(b"\0").decode(), task
+
+
+def worker_sample(g, read, kernel):
+    for _ in range(20):
+        g.execute("stop")
+        try:
+            table = dict(tasks(read, kernel))
+            assert "compute" in table, list(table)
+            task = table["compute"]
+            vector, _, pc, cs = struct.unpack_from("<4Q", task, 512+15*8)
+            if vector == 32 and cs & 3 == 3:
+                count, = struct.unpack_from("<Q", task, 3064)
+                print(f"Timer interrupted compute at {pc:#x}, exhausted turns {count}", flush=True)
+                return count
+        finally:
+            g.execute("cont")
+        time.sleep(.01)
+    raise AssertionError("no user-mode timer interrupt sampled in compute")
+
+
+def refused(g, read, kernel, code, name):
+    # Give any pending probes or spurious input a chance to wake a task.
+    if code in ("B1", "BC"):
+        return  # Loader refused before kernel entry.
+    held_keyboard = name in ("key-delay", "reply-crash", "key-reply")
+    if held_keyboard:
+        g.type("\nwrite @projects/new.txt wrong\n")
+    for _ in range(2):
+        if name != "keyboard":  # QEMU has no input handler without the device.
+            g.key("a")
+        time.sleep(.4)
+        registers = g.execute("human-monitor-command", **{"command-line": "info registers"})
+        assert "HLT=1" in registers, registers
+        for reg, mask in (("CR0", 1 << 16), ("CR4", 0x600), ("EFER", 1 << 11)):
+            actual = int(re.search(fr"{reg}=([0-9a-fA-F]+)", registers)[1], 16)
+            assert actual & mask == mask, (reg, actual)
+    g.execute("stop")
+    live = sorted(label for label, _ in tasks(read, kernel))
+    if code in ("B4", "B5"):
+        assert not live, live
+        return
+    assert live == ["block", "init", "persistent", "temporary"], live
+    reservations = struct.iter_unpack("<4Q", read(kernel["kernel::reservations"], 32*32))
+    assert all(key != 5 for key, *_ in reservations), "display reservation retained"
+    claim = read(kernel["kernel::pci_claim"], 304)
+    for slot in (8, 9):
+        driver, quarantined = struct.unpack_from("<QB", claim, 8+24*slot+8)
+        assert driver == 0 and quarantined == (slot == 8 or held_keyboard), (slot, driver, quarantined)
+    devices = read(kernel["kernel::devices"], 6*104)
+    # The running block driver must have received actual used entries.
+    block, = struct.unpack_from("<Q", devices, 16)
+    used, = struct.unpack("<Q", read(block+256+16, 8))
+    reads, = struct.unpack("<H", read(used+2, 2))
+    assert reads > 0
+    gpu = devices[4*104:5*104]
+    assert not any(gpu[92:96]) and gpu[100] == 0
+    info, = struct.unpack_from("<Q", gpu, 16)
+    grant = read(info, 4096)
+    pinned = {info, *struct.unpack_from("<8Q", grant, 256)}
+    runs, = struct.unpack_from("<I", grant, 340)
+    for i in range(runs):
+        base, size = struct.unpack_from("<QI", grant, 344+16*i)
+        pinned.update(range(base, base+size, 4096))
+    assert len(pinned) == 4105 and 0 not in pinned
+    if held_keyboard:
+        keys = devices[3*104:4*104]
+        assert not any(keys[92:96]) and keys[100] == 0
+        info, = struct.unpack_from("<Q", keys, 16)
+        pinned.update([info, *struct.unpack("<8Q", read(info+256, 64))])
+        assert len(pinned) == 4114 and 0 not in pinned
+    count, = struct.unpack("<Q", read(kernel["kernel::free_count"], 8))
+    free = struct.unpack(f"<{count}I", read(kernel["kernel::free_list"], count*4))
+    # No protected leaf groups exist yet. Fail if the free stack changes shape.
+    assert all(frame and frame % 4096 == 0 for frame in free)
+    assert pinned.isdisjoint(free)
+    print(f"Idle, {reads} block completions, {len(pinned)} pages quarantined, tasks {live}")
+
+
+MASKS = {"nx": "B1", "tsc": "BC", "msr": "BC", "apic": "BC"}
+CASES = {**MASKS, "missing": "B4", "frozen": "B4", "masked": "B5",
+         "incomplete": "B7", "stale": "B7", "unread": "B8", "accepted": "B8",
+         "late": "B8", "keyboard": "B9", "key-delay": "B9", "serial": "B9",
+         "reply-crash": "B7", "serial-crash": "B7", "key-reply": "B9",
+         "first-transfer": "BE", "key-crash": "BF", "desktop-stop": "C0",
+         "slow-reader": None, "lost": None}
+
+
+def main(names):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        folder = Path(tmp).resolve()
+        before, package, boot_hash = prepare(folder)
+        disk = folder/"volume-0.img"
+        print(f"Kit boot {boot_hash.hex()}, prepared disk {sha256(disk.read_bytes()).hexdigest()}", flush=True)
+        images = [symbols(folder, name) for name in ("kernel", "display", "init", "keyboard", "shell", "grid")]
+        kernel = images[0]
+        for name in names:
+            code = CASES[name]
+            notices, stages = [], []
+            old = sha256(disk.read_bytes()).digest()
+            start = time.monotonic()
+            with machine(folder, name, images, notices, stages) as (g, vm, serial):
+                def read(address, size):
+                    return memory(g, folder, address, size)
+
+                if not code:
+                    g.verify("boot")
+                    if name == "slow-reader":
+                        g.type("abc")
+                        g.verify("early-input")
+                        assert [t[728] for label, t in tasks(read, kernel) if label == "shell"] == [6, 6]
+                        assert stages == [0xb0, 0xb3, 0xb6, 0xba], stages
+                    end = time.monotonic()+6
+                    while 0xbd not in stages and time.monotonic() < end:
+                        time.sleep(.02)
+                    assert stages == [0xb0, 0xb3, 0xb6, 0xba, 0xbd], stages
+                    if name == "slow-reader":
+                        g.submit("fresh", "echo live", "live")
+                    else:
+                        samples = []
+                        overlap(g, before["volume"], before["object"], package,
+                                lambda: samples.append(worker_sample(g, read, kernel)))
+                        assert samples[1] > samples[0], samples
+                    g.type("shutdown\n")
+                    assert vm.wait(timeout=15) == 0
+                    assert not notices, notices
+                else:
+                    end = time.monotonic()+12
+                    while not notices and time.monotonic() < end:
+                        time.sleep(.05)
+                    assert len(notices) == 1 and f"({code})" in notices[0], notices
+                    print(f"After {time.monotonic()-start:.3f}s including firmware and injection", notices[0], flush=True)
+                    if code in ("BE", "BF", "C0"):
+                        g.type("\nwrite @projects/new.txt wrong\n")
+                        time.sleep(.5)
+                        if code != "C0":
+                            claim = read(kernel["kernel::pci_claim"], 304)
+                            slot = 8 if code == "BE" else 9
+                            assert struct.unpack_from("<QB", claim, 8+24*slot+8) == (0, 1)
+                    elif name in ("serial", "serial-crash"):
+                        serial.prompt()
+                        serial.command("echo serial", "serial\r\n")
+                        serial.command("read @projects/note.txt", "base\r\n")
+                    else:
+                        refused(g, read, kernel, code, name)
+            expected = [0xb0]
+            if code not in ("B1", "BC"):
+                expected.append(0xb3)
+                if code not in ("B4", "B5"):
+                    expected.append(0xb6)
+            if not code or code in ("BE", "BF", "C0"):
+                expected.append(0xba)
+            expected.append(int(code, 16) if code else 0xbd)
+            assert stages == (expected*2 if name == "lost" else expected), stages
+            if name != "lost":
+                assert sha256(disk.read_bytes()).digest() == old
+            else:
+                check_saved(before, stored(disk))
+            assert sha256((folder/"boot.img").read_bytes()).digest() == boot_hash
+            print("PASS boot", name, flush=True)
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Run with assertions enabled")
+    select_profile(FUNCTIONAL)
+    main(sys.argv[1:] or CASES)

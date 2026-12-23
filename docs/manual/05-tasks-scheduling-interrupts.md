@@ -131,7 +131,7 @@ Floating-point state is saved and restored eagerly on every entry and exit. AVX 
 
 Every vector stub pushes a normalized error code and the vector number, then jumps to `trap_entry`:
 
-1. **Idle interrupts.** If the vector is a device interrupt (32, 36, 48–53) and the saved privilege level is ring 0, the CPU was halted in `idle`. The stub [clears IF in the saved idle flags](../../arch/x86_64/cpu.asm) before returning the vector in RAX. This keeps a second interrupt from overwriting it. User flags are unchanged.
+1. **Kernel interrupts.** A timer or device interrupt (32, 36, 48–53) from ring 0 can occur during `idle` or the [paired boot timer check](03-boot.md#310-interrupt-controllers-and-timers). The stub [clears IF in the saved flags](../../arch/x86_64/cpu.asm) before returning the vector in RAX. This keeps a second interrupt from overwriting it. User flags are unchanged.
 2. **Everything else.** Push the general registers, align the stack, `fxsave64` and call [`trap`](../../kernel/task.odin) with pointers to both.
 
 `trap` then:

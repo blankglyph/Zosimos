@@ -69,6 +69,11 @@ $(GUEST)/scroll-shell.elf: $(wildcard user/shell/*.odin) $(USER_OBJECTS) arch/x8
 	$(LINK_USER)
 endif
 
+# One installation across an interrupted edit, guest reboot and cold moves.
+.PHONY: test-system
+test-system: mvp-paired-image
+	python3 tools/test_system.py
+
 test-mvp-paired: mvp-paired-image mvp-paired-probes
 	python3 tools/test_profiles.py
 	python3 tools/test_mvp.py $(if $(filter 1,$(MVP_WINDOW)),--window) $(ACCEL_OPTION)

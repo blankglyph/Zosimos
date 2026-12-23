@@ -11,6 +11,13 @@ Input_Group :: struct {
 	desktop, scene: int,
 }
 
+prompt_active :: proc "contextless" (g: ^Input_Group, route: protocol.Prompt_Route) -> bool {
+	if g.desktop <= 0 || g.scene <= 0 || route.version != protocol.FOCUS_VERSION ||
+	   int(route.target) != g.selected+1 || route.generation == 0 { return false }
+	s := &g.targets[g.selected]
+	return s.focused && s.active && !s.paused && !s.lost && s.generation == route.generation
+}
+
 // Only the scene can select a route. Leave the old target inactive even
 // if the device fails to establish a new generation.
 select_input :: proc "contextless" (g: ^Input_Group, target: int, generation: u64, retry := false) -> bool {

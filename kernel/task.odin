@@ -321,6 +321,7 @@ dispatch :: proc "contextless" (rotate: bool, preferred: ^Task = nil, change: Wa
 
 finish :: proc "contextless" (task: ^Task, completion: abi.Completion) -> ! {
 	if task.critical {
+		paired_status(.Essential_Exit)
 		log("essential service failed: ")
 		log(string(task.label[:task.label_len]))
 		log("\r\n")

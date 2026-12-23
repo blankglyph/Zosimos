@@ -157,7 +157,7 @@ flowchart TB
 | 26 | [Console, terminal and shell](f-user-facing/26-console-terminal-and-shell.md) | Implemented | Two supervised graphical terminals. No scrollback or resizing. |
 | 27 | [Graphics stack](f-user-facing/27-graphics-stack.md) | Partial | Software compositor with two fixed windows. Window management in diagnostics only. No GPU acceleration. |
 | 28 | [Input](f-user-facing/28-input.md) | Partial | Virtual keyboard through a dedicated input service. Pointer in diagnostics only. US layout only. |
-| 29 | [Audio](f-user-facing/29-audio.md) | Tentative | Shared graph, scoped capture, isolated effects and synchronization across independent devices. Nothing runs yet. |
+| 29 | [Audio](f-user-facing/29-audio.md) | Tentative | [Topic guide](f-user-facing/29-audio.md#topic-guide) covers playback, capture, hardware, MIDI, production and latency. Nothing runs yet. |
 | 30 | [Accessibility and internationalization](f-user-facing/30-accessibility-and-internationalization.md) | Not started · Partial | No accessibility. Unicode text designed, ASCII in use. |
 | 31 | [Sessions and multi-user](f-user-facing/31-sessions-and-multi-user.md) | Not started | One user, one graphical session. |
 | | **[G · Lifecycle and operations](g-lifecycle/README.md)** | | |

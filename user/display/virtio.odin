@@ -91,7 +91,7 @@ when #config(GPU_FLUSH_TEST, false) { lose_flush: bool }
 
 // An interrupt is a wakeup hint. Inspect the used index again after
 // clearing a pending IRQ, including one left over from the last command.
-wait_used :: proc "contextless" (index: uintptr, ignore_completion := false) -> bool {
+wait_used :: proc "contextless" (index: uintptr, ignore_completion, initial: bool) -> bool {
 	when abi.GPU_GRID {
 		due := rt.monotonic_ns()+500_000_000
 		for {
@@ -102,7 +102,11 @@ wait_used :: proc "contextless" (index: uintptr, ignore_completion := false) -> 
 			if seen == queue.sequence { return true }
 			if seen != queue.sequence-1 { return false }
 			events, rc := rt.wait_until([]int{queue.irq}, due)
-			if rc != 0 || events.expired || !rt.is_ready(&events, queue.irq) ||
+			if rc != 0 || rt.is_closed(&events, queue.irq) { return false }
+			// Only initial setup may recover a missed notification. Take
+			// one final sample, then use the ordinary chain and fence checks.
+			if events.expired { return initial && get(index, u16) == queue.sequence }
+			if !rt.is_ready(&events, queue.irq) ||
 			   rt.invoke(abi.SYS_DEVICE_IRQ, queue.irq) != 0 { return false }
 		}
 	} else {
@@ -114,7 +118,7 @@ wait_used :: proc "contextless" (index: uintptr, ignore_completion := false) -> 
 	}
 }
 
-command :: proc "contextless" (kind: u32, words: []u32 = nil) -> bool {
+command :: proc "contextless" (kind: u32, words: []u32 = nil, initial := false) -> bool {
 	info := cast(^abi.GPU_Info)uintptr(abi.DEVICE_INFO)
 	if len(words) > 8 || queue.fence_id == max(u64) { return false }
 	queue.fence_id += 1
@@ -157,7 +161,7 @@ command :: proc "contextless" (kind: u32, words: []u32 = nil) -> bool {
 	when #config(GPU_FLUSH_TEST, false) {
 		if kind == FLUSH && lose_flush { ignore, lose_flush = true, false }
 	}
-	if !wait_used(used+2, ignore) { return false }
+	if !wait_used(used+2, ignore, initial) { return false }
 	barrier()
 	if get(used+4+slot*8, u32) != 0 { return false }
 	return valid_completion((cast(^Gpu_Header)RESPONSE)^, kind, queue.fence_id, get(used+8+slot*8, u32))
@@ -174,7 +178,7 @@ gpu_mode :: proc "contextless" (m: Gpu_Mode, paired: bool) -> (abi.Display_Layou
 	return d, valid_layout(d, abi.GPU_IMAGE_BYTES/4)
 }
 
-start_gpu :: proc "contextless" () -> (abi.Display_Layout, bool) {
+start_gpu :: proc "contextless" (initial := false) -> (abi.Display_Layout, bool) {
 	info := cast(^abi.GPU_Info)uintptr(abi.DEVICE_INFO)
 	if !drivers.accepts(&info.device, drivers.gpu[:]) { return {}, false }
 	valid := info.version == abi.GPU_GRANT_VERSION
@@ -189,14 +193,14 @@ start_gpu :: proc "contextless" () -> (abi.Display_Layout, bool) {
 			refresh = {}
 		}
 	}
-	if !valid || !start_queue(&info.device) || !command(GPU_INFO) { return {}, false }
+	if !valid || !start_queue(&info.device) || !command(GPU_INFO, initial=initial) { return {}, false }
 	// Only output zero on the single-head Q35 fixture.
 	modes := cast(^Gpu_Modes)(RESPONSE+size_of(Gpu_Header))
 	d, ok := gpu_mode(modes[0], abi.GPU_GRID)
 	if !ok { return {}, false }
 	for id: u32 = 1; id <= abi.GPU_BYTES/abi.GPU_IMAGE_BYTES; id += 1 {
-		if !command(CREATE_2D, {id, B8G8R8X8, d.width, d.height}) ||
-		   !command(ATTACH_BACKING, {id, 0}) { return {}, false }
+		if !command(CREATE_2D, {id, B8G8R8X8, d.width, d.height}, initial) ||
+		   !command(ATTACH_BACKING, {id, 0}, initial) { return {}, false }
 	}
 	when !abi.GPU_GRID {
 		if !command(SET_SCANOUT, {0, 0, d.width, d.height, 0, RESOURCE}) { return {}, false }
