@@ -59,6 +59,12 @@ Use the printed path as `MVP_FOLDER` to return. Only run one VM per workspace. T
 
 Older source workspaces stay separate. Use `make run-mvp-bochs` for an existing `.zosimos-mvp/` Bochs workspace and `make run-mvp-vulkan` for the earlier `.zosimos-mvp-vulkan/` workspace. Keep each original `mounts.json` and disk together. The launcher refuses a workspace for a different guest display.
 
+## If the desktop never appears
+
+QEMU may show **Display output is not active** briefly during a normal start. If the window stays dark or that message persists, check the launching terminal for errors. Keep the launch command, any error text and the last screen you saw for a support report. The window alone cannot tell you whether the guest stopped, [timer setup failed or the display missed a notification](../manual/03-boot.md).
+
+Wait for the prompt and **Focused** before typing commands. Use **F12** only if the desktop asks you to. The guest can still be using your disk without a visible desktop. Wait for the first VM to exit before reopening its workspace. Forcing it off can lose work.
+
 ## Edit and save
 
 Focus the **Zosimos window** and release any held keys before typing. Wait for `zosimos>` and the **Focused** label, then run these commands one at a time. Use a new project name if `demo` already exists and substitute it throughout the walkthrough.
