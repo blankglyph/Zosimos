@@ -38,7 +38,7 @@ submit_save :: proc "contextless" (picker: int, h: fs.Header) -> int {
 	return rt.submit(picker, abi.REPLY_HANDLE, picker)
 }
 
-collect_save :: proc "contextless" (tx: ^fs.Replacement, target: ^int, checking: bool, started: ^bool) {
+collect_save :: proc "contextless" (d: ^Draft, tx: ^fs.Replacement, target: ^int, checking: bool, started: ^bool) {
 	result, rc := rt.collect(tx.request)
 	if rc != 0 { rt.close(tx.request) }
 	tx.request = 0
@@ -48,6 +48,9 @@ collect_save :: proc "contextless" (tx: ^fs.Replacement, target: ^int, checking:
 		return
 	}
 	if !checking {
+		// The shell staged the receipt before replying. Activate it only
+		// once we have the writer and before any write or empty commit.
+		if d.synced { checkpoint(d, {action=.Accept_Proof}) }
 		started^ = true
 		// The broker staged on our existing session. Write directly.
 		rt.close(rc)
@@ -106,7 +109,7 @@ save_snapshot :: proc "contextless" (d: ^Draft, snapshot: string, target: ^int, 
 				else { tx.status = result.value }
 				tx.request = 0
 			} else if beginning || checking {
-				collect_save(&tx, target, checking, &started)
+				collect_save(d, &tx, target, checking, &started)
 				beginning = false
 			} else {
 				fs.advance_replace(&tx)

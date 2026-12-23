@@ -69,6 +69,8 @@ only_the_original_context_can_recover :: proc(t: ^testing.T) {
 	testing.expect_value(t, draft_request(&d, &stack, &m), abi.DENIED)
 	m.op = admin
 	testing.expect_value(t, draft_request(&d, &stack, &m), 0)
+	protocol.draft_packet(&m, edit, {action=.Accept_Proof})
+	testing.expect_value(t, draft_request(&d, &stack, &m), 0)
 	protocol.draft_packet(&m, admin, {action=.Query})
 	testing.expect_value(t, draft_request(&d, &stack, &m), abi.DENIED)
 	stack.count = 2
@@ -78,6 +80,8 @@ only_the_original_context_can_recover :: proc(t: ^testing.T) {
 	testing.expect(t, ok && len(data) == 1 && data[0] == 7)
 	stack.count = 3
 	protocol.draft_packet(&m, admin, {action=.Proof}, []u8{8})
+	testing.expect_value(t, draft_request(&d, &stack, &m), 0)
+	protocol.draft_packet(&m, edit, {action=.Accept_Proof})
 	testing.expect_value(t, draft_request(&d, &stack, &m), 0)
 	protocol.draft_packet(&m, edit, {action=.Resolved})
 	testing.expect_value(t, draft_request(&d, &stack, &m), 0)
@@ -94,4 +98,50 @@ only_the_original_context_can_recover :: proc(t: ^testing.T) {
 	protocol.draft_packet(&m, admin, {action=.Drop})
 	testing.expect_value(t, draft_request(&d, &stack, &m), 0)
 	testing.expect(t, d == {})
+}
+
+@(test)
+only_a_delivered_writer_changes_recovery_history :: proc(t: ^testing.T) {
+	stack := Job_Stack{count=2}
+	stack.jobs[1].role = .Editor
+	d := Draft_Store{owner=1}
+	m: abi.Message
+	edit :: protocol.DRAFT_EDIT
+	admin :: protocol.DRAFT_ADMIN
+
+	// A stop before the first delivery must leave no receipt to check.
+	protocol.draft_packet(&m, admin, {action=.Proof}, []u8{1})
+	testing.expect_value(t, draft_request(&d, &stack, &m), 0)
+	retire_draft(&d, 1)
+	stack.count = 1
+	protocol.draft_packet(&m, admin, {action=.Query})
+	testing.expect_value(t, draft_request(&d, &stack, &m), 0)
+	_, data, ok := protocol.draft_body(&m)
+	testing.expect(t, ok && len(data) == 0 && !d.earlier_unknown)
+	stack.count = 2
+	protocol.draft_packet(&m, edit, {action=.Accept_Proof})
+	testing.expect_value(t, draft_request(&d, &stack, &m), abi.DENIED)
+
+	// A refused rescue must preserve the current proof, including any
+	// genuine uncertainty from still earlier writers.
+	for earlier in ([]bool{false, true}) {
+		d = {owner=1, earlier_unknown=earlier}
+		protocol.draft_packet(&m, admin, {action=.Proof}, []u8{2})
+		testing.expect_value(t, draft_request(&d, &stack, &m), 0)
+		protocol.draft_packet(&m, admin, {action=.Accept_Proof})
+		testing.expect_value(t, draft_request(&d, &stack, &m), abi.DENIED)
+		protocol.draft_packet(&m, edit, {action=.Accept_Proof}, []u8{9})
+		testing.expect_value(t, draft_request(&d, &stack, &m), abi.INVALID)
+		protocol.draft_packet(&m, edit, {action=.Accept_Proof})
+		testing.expect_value(t, draft_request(&d, &stack, &m), 0)
+		testing.expect_value(t, draft_request(&d, &stack, &m), abi.DENIED)
+		protocol.draft_packet(&m, admin, {action=.Proof}, []u8{3})
+		testing.expect_value(t, draft_request(&d, &stack, &m), 0)
+		testing.expect(t, d.proof_size == 1 && d.proof[0] == 2 && d.earlier_unknown == earlier)
+		protocol.draft_packet(&m, edit, {action=.Resolved})
+		testing.expect_value(t, draft_request(&d, &stack, &m), 0)
+		testing.expect(t, d.proof_size == 0 && d.earlier_unknown == earlier)
+		protocol.draft_packet(&m, edit, {action=.Accept_Proof})
+		testing.expect_value(t, draft_request(&d, &stack, &m), abi.DENIED)
+	}
 }

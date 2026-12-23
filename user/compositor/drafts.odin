@@ -12,9 +12,13 @@ Draft_Store :: struct {
 	proof: [protocol.DRAFT_CHUNK]u8,
 	proof_size: int,
 	earlier_unknown: bool,
+	// A proposed writer may disappear before the editor receives it.
+	offered: [protocol.DRAFT_CHUNK]u8,
+	offered_size: int,
 }
 
 retire_draft :: proc "contextless" (d: ^Draft_Store, keep: int) {
+	d.offered_size = 0
 	if d.owner == 0 && d.size > 0 { d^ = {} } // Incomplete seed.
 	else if d.owner > 1 && d.owner > keep { d.owner = ORPHAN }
 }
@@ -39,9 +43,8 @@ draft_request :: proc "contextless" (d: ^Draft_Store, stack: ^Job_Stack, m: ^abi
 		if offset != 0 || count != 0 || caret != 0 { return abi.INVALID }
 		if editing {
 			if h.action != .Proof || d.owner != depth-1 { return abi.DENIED }
-			// A later save cannot settle an earlier unanswered one.
-			if d.proof_size != 0 { d.earlier_unknown = true }
-			d.proof_size = copy(d.proof[:], data)
+			if len(data) == 0 { return abi.INVALID }
+			d.offered_size = copy(d.offered[:], data)
 			return 0
 		}
 		rc := draft_access(d, depth)
@@ -80,7 +83,14 @@ draft_request :: proc "contextless" (d: ^Draft_Store, stack: ^Job_Stack, m: ^abi
 		protocol.draft_packet(m, m.op, {action=.Read, offset=h.offset, count=u16(d.size),
 		                               caret=u16(d.caret), earlier=u8(d.earlier_unknown)}, d.bytes[offset:last])
 	case .Clear: d^ = {}
-	case .Resolved: d.proof_size = 0
+	case .Accept_Proof:
+		if len(data) != 0 || offset != 0 || count != 0 || caret != 0 || h.earlier != 0 { return abi.INVALID }
+		if d.offered_size == 0 { return abi.DENIED }
+		// Only an accepted writer can supersede an unanswered save.
+		if d.proof_size != 0 { d.earlier_unknown = true }
+		d.proof_size = copy(d.proof[:], d.offered[:d.offered_size])
+		d.offered_size = 0
+	case .Resolved: d.proof_size, d.offered_size = 0, 0
 	case: return abi.DENIED
 	}
 	return 0

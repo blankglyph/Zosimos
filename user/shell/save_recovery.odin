@@ -150,7 +150,10 @@ reply_save :: proc "contextless" (p: ^Picker, m: ^abi.Message) {
 	}
 	status := 0
 	when #config(RECOVERY_TEST, false) {
-		if !begin && p.source == "lost-delivery" && !lost_delivery {
+		if begin && (p.source == "lost-begin" || p.source == "lost-rescue" && lost_delivery) {
+			status = abi.CLOSED
+		}
+		if !begin && (p.source == "lost-delivery" || p.source == "lost-rescue") && !lost_delivery {
 			lost_delivery, status = true, abi.CLOSED
 		}
 	}
@@ -160,9 +163,8 @@ reply_save :: proc "contextless" (p: ^Picker, m: ^abi.Message) {
 		return
 	}
 	rt.close(result)
-	if begin {
-		p.save, p.recovering = previous, restored
-		if p.control > 0 && previous.header.offset != 0 { draft_admin(p.control, .Proof, &previous) }
-	}
+	// The terminal still has the old proof. Only the editor can
+	// activate the offered replacement after receiving the handle.
+	if begin { p.save, p.recovering = previous, restored }
 	if status != abi.ABANDONED { rt.reply(status) }
 }

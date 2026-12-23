@@ -4,7 +4,8 @@ from tempfile import TemporaryDirectory
 
 from mvp import PAIRED_BUILD
 from storage import GRID_APPS, prepare
-from test_grid import BANNER, PROMPT, editor_caret, editor_rows, picker_rows, publication_medium, terminal_grid
+from test_grid import (BANNER, DRAFT_NOTICE, PROMPT, editor_caret, editor_rows, picker_rows,
+                       publication_medium, terminal_grid)
 from test_system import A, BUILD, guest
 from volume import DATA, NAMES, Volume, append, create
 
@@ -145,8 +146,75 @@ def delivery(folder, copy):
     cold_check(folder, name, v, 1, {target: "mine"})
 
 
+def refused_writer(folder, name):
+    # The normal image refuses a full disk. In the two controlled cases
+    # the provider accepts Begin but the shell cannot hand off the writer.
+    rescue = name == "lost-rescue"
+    if name == "full":
+        v = provision(folder, DATA+1)
+    else:
+        v = provision(folder, DATA+4, shell="scroll-shell")
+    v = append(v, "home/"+name, b"base")
+    data = publication_medium(folder, v, after_root=True) if rescue else v.path.name
+    with guest(folder, name, A, data=data) as (g, vm):
+        g.edit("edit", "edit "+name, "base")
+        g.type("my ")
+        g.key("ctrl", "s")
+        text, col, saved = "my base", 3, "base"
+        if rescue:
+            g.lines[-6:] = editor_rows(text, column=col, status="Save unknown. ^S Check  ^K Save As")
+            g.verify("unknown")
+            g.type("now ")
+            text, col, saved = "my now base", 7, "my base"
+            g.key("ctrl", "k")
+            g.lines[-6:] = picker_rows(name+"-copy")
+            g.verify("picker")
+            g.type("@home/rescue\n")
+            g.lines[-2:] = ["Save As > @home/rescue"] + editor_rows(text, column=col)
+            g.lines = g.lines[-8:]
+            status = "Destination lost. Ctrl+K Save As."
+        elif name == "full":
+            status = "No space. Ctrl+K saves elsewhere."
+        else:
+            status = "Document lost. Ctrl+K Save As."
+        g.lines[-6:] = editor_rows(text, column=col, status=status)
+        g.verify("refused")
+        left, right = g.lines, [BANNER, PROMPT]
+        g.key("ctrl", "ret")
+        g.verify_pair("open", 1, left, right)
+        g.type("read @home/"+name+"\n")
+        right[-1] += "read @home/"+name
+        right.extend([saved, PROMPT])
+        g.verify_pair("sibling", 1, left, right)
+        g.key("ctrl", "bracket_right")
+        g.verify_pair("back", 0, left, right)
+        if rescue:
+            g.key("ctrl", "s")
+            left[-6:] = editor_rows(text, column=col, status="Saved (durable). New edits unsaved.")
+            g.verify_pair("confirmed", 0, left, right)
+        g.key("ctrl", "c")
+        left = (left + ["Command stopped. Check for changes.", DRAFT_NOTICE, PROMPT])[-8:]
+        g.verify_pair("stopped", 0, left, right)
+        g.type("edit\n")
+        left[-1] += "edit"
+        left = left[-2:] + editor_rows(text, column=col, status="Recovered. ^S Save As  ^Q Quit")
+        g.verify_pair("restored", 0, left, right)
+        g.key("ctrl", "q")
+        left[-6:] = editor_rows(text, column=col, status="Ctrl+Q again to discard changes.")
+        g.verify_pair("confirm", 0, left, right)
+        g.key("ctrl", "q")
+        left[-6:] = ["Closed without saving.", PROMPT]
+        g.verify_pair("closed", 0, left, right)
+        g.type("shutdown\n")
+        assert vm.wait(timeout=15) == 0
+    cold_check(folder, name, v, int(rescue), {name: saved})
+
+
 if __name__ == "__main__":
     for journey in (media, delivery):
         for variant in (False, True):
             with TemporaryDirectory(dir=BUILD) as tmp:
                 journey(Path(tmp), variant)
+    for scenario in ("full", "lost-begin", "lost-rescue"):
+        with TemporaryDirectory(dir=BUILD) as tmp:
+            refused_writer(Path(tmp), scenario)
