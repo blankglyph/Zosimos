@@ -166,9 +166,10 @@ def stored(disk):
     v = Volume(disk)
     v.verify()
     oid = v.paths[NOTE]
-    others = {name: (key, v.entries[key][7], sha256(v.read(name)).digest())
+    others = {name: (key, v.entries[key][7], v.entries[key][8], sha256(v.read(name)).digest())
               for name, key in v.paths.items() if key != oid and not v.entries[key][2]}
     return dict(volume=v.identity, paths=v.paths, others=others, object=oid, revision=v.entries[oid][7],
+                token=v.entries[oid][8], next_id=v.next_id, generation=v.generation,
                 text=v.read(NOTE), registrations=v.read_registrations())
 
 
@@ -193,8 +194,14 @@ def prepare(folder):
 
 
 def check_saved(before, after):
-    # Preserve identities, other documents and the full registration record.
-    assert after == {**before, "text": b"my base", "revision": 2}, (before, after)
+    # Only the editor publishes a change. Its save token and the allocation
+    # watermark must reach disk together, even across the guest reboot.
+    assert after["next_id"] > before["next_id"], (before, after)
+    token = (1 << 63) | (after["next_id"] - 1)
+    expected = {**before, "text": b"my base", "revision": 2, "token": token,
+                "next_id": after["next_id"], "generation": before["generation"] + 1}
+    assert after == expected, (expected, after)
+    print(f"Editor save token {token}, volume generation {after['generation']}", flush=True)
 
 
 def main(names):
