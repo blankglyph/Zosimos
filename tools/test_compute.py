@@ -1,4 +1,4 @@
-"""Save and cancel beside an installed worker that never yields.
+"""Save, repeat a key and cancel beside an installed worker that never yields.
 
 Run both checks with make test-compute. The frames and guest replies show
 visible progress. They cannot identify the interrupt that scheduled a task.
@@ -19,7 +19,7 @@ from bundle import BUILD
 from mvp import ARCHIVE
 from mvp_vm import FUNCTIONAL, flags, select_profile
 from test_application import CHECKING, INSTALLED, inventory
-from test_display import monitor, verify_accel
+from test_display import capture, monitor, terminal_grid, verify_accel
 from test_grid import BANNER, PROMPT, Grid, editor_rows
 from test_mvp import extract_kit
 from volume import Volume
@@ -89,11 +89,36 @@ def save_beside_worker(g, left, running, done):
     return left
 
 
+def repeat_beside_worker(g, left, running, done):
+    g.type("echo ")
+    prefix = left[:-1] + [PROMPT + "echo "]
+    settle(g, "prefix", 0, prefix, running, done)
+    g.hold("a", 0.82)
+
+    # Allow the last paint to arrive. Host timing varies, so match a range
+    # of repeat counts, then require the exact same line through cancellation.
+    time.sleep(0.15)
+    frame = capture(g.execute, g.name + "-released", 1920, 1080, first=False)
+    for count in range(2, 31):
+        letters = "a" * count
+        held = left[:-1] + [prefix[-1] + letters]
+        expected = terminal_grid(held, True, area=(270, 368, 660, 344))
+        if all(frame[at:at+len(row)] == row for at, row in expected):
+            break
+    else:
+        raise AssertionError("expected repeated text in the focused terminal")
+    time.sleep(0.6)
+    settle(g, "repeat-stopped", 0, held, running, done, timeout=0)
+    print(f"One press produced {count} letters beside compute", flush=True)
+    return held, letters
+
+
 def overlap(g, identity, oid, package):
     left, running, done = open_pair(g)
     g.key("ctrl", "bracket_right")
     settle(g, "return", 0, left, running, done)
     left = save_beside_worker(g, left, running, done)
+    left, letters = repeat_beside_worker(g, left, running, done)
     g.key("ctrl", "bracket_right")
     settle(g, "refocus", 1, left, running, done)
     # Require a cancellation reply for this launch before reusing the pane.
@@ -111,6 +136,7 @@ def overlap(g, identity, oid, package):
     command("right", 1, "echo right", "right")
     g.key("ctrl", "bracket_right")
     g.verify_pair("left-focus", 0, left, right)
+    command("held-line", 0, "", letters)
     command("left", 0, "echo left", "left")
     g.key("ctrl", "bracket_right")
     g.verify_pair("right-focus", 1, left, right)
