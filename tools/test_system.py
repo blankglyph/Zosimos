@@ -1,6 +1,7 @@
 """Exercise the normal paired kit across two terminals, a reboot and two cold moves."""
 from contextlib import contextmanager
 from hashlib import sha256
+import argparse
 import os
 from pathlib import Path
 import subprocess
@@ -12,8 +13,8 @@ from decisions import load, lookup
 from mvp import ARCHIVE
 from test_mvp import extract_kit
 from test_hardware_move import A, B, profile, verify_machine
-from test_display import monitor
-from test_grid import Grid, BANNER, PROMPT, editor_rows, picker_rows
+from test_display import configure_q35, monitor
+from test_grid import Grid, BANNER, PROMPT, check_save_as, editor_rows, picker_rows, slow_data_disk
 from volume import Volume, append, create
 
 
@@ -22,6 +23,8 @@ def edit_with_blocked_sibling(g):
              "Installed. Use apps to check the build.")
     g.submit("cd", "cd @projects")
     g.submit("original", "write note.txt base", "saved revision 1 (durable)")
+    # Leave space for the optional Save As progress frame.
+    g.clear("before-copy")
     g.edit("edit", "edit note.txt", "base")
     g.type("my ")
     left, right = g.lines, [BANNER, PROMPT]
@@ -61,9 +64,11 @@ def edit_with_blocked_sibling(g):
 
 
 @contextmanager
-def guest(folder, name, machine, events=None, *, data="volume-0.img"):
+def guest(folder, name, machine, events=None, *, data="volume-0.img", slow=False):
     with monitor(events=events) as (qmp, execute), (BUILD/f"system-{name}.log").open("wb") as log:
         args = [arg.replace("file=volume-0.img", f"file={data}") for arg in profile(machine)]
+        if slow:
+            args = slow_data_disk(args)
         cmd = [os.environ["QEMU"], *args, *qmp]
         with subprocess.Popen(cmd, cwd=folder, stdout=log, stderr=subprocess.STDOUT) as vm:
             try:
@@ -97,9 +102,9 @@ def unrelated_disk(folder, original):
     print("PASS unrelated volume unchanged, temporary work available", flush=True)
 
 
-def session(folder, name, machine, expected):
+def session(folder, name, machine, expected, *, slow=False):
     events = []
-    with guest(folder, name, machine, events) as (g, vm):
+    with guest(folder, name, machine, events, slow=slow) as (g, vm):
         # One press must repeat on guest deadlines and stop after release.
         # Verify the next command still works before touching the files.
         g.repeat()
@@ -127,7 +132,7 @@ def session(folder, name, machine, expected):
     return expected
 
 
-def run():
+def run(*, slow=False):
     # Keep this journey discoverable from the rules behind its assertions.
     entries, areas, _ = load()
     direct, _ = lookup(entries, areas, ["tools/test_system.py"])
@@ -143,7 +148,7 @@ def run():
         expected = "my base"
         initial = None
         for name, machine in (("start", A), ("changed", B), ("back", A)):
-            expected = session(folder, name, machine, expected)
+            expected = session(folder, name, machine, expected, slow=slow and name == "start")
             assert sha256(boot.read_bytes()).hexdigest() == digest
             saved = Volume(disk)
             saved.verify()
@@ -165,4 +170,11 @@ def run():
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run the system test with Python assertions enabled")
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--slow-save", action="store_true", help="run both Save As checks at 30 writes/s")
+    args = parser.parse_args()
+    if args.slow_save:
+        configure_q35(serial="none")
+        check_save_as(slow=True)
+        print("PASS grid Save As at 30 writes/s", flush=True)
+    run(slow=args.slow_save)

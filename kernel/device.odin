@@ -9,7 +9,7 @@ foreign {
 	pci_command :: proc "c" (address: u32, value: u16) ---
 }
 
-// Restricted QEMU profile. Only these explicit bus 0 slots are provisioned.
+// Restricted QEMU profile. Indices are logical roles in the paired kit.
 // The separate boot device is never eligible. Never recycle device pages
 // after exit while a bus master might still have an outstanding operation.
 Device :: struct {
@@ -70,6 +70,10 @@ attach :: proc "contextless" (caller, child: ^Task, slot, source: u64, expected:
 			log("PCI pointer requested\r\n")
 			when #config(PCI_CHANGE_SLOT, 0) != 0 { pci_simulate_replacement() }
 		}
+	}
+	when abi.OFFLINE_KIT {
+		if slot == PAIRED_DISK && (paired_origin == nil ||
+		   !pci_current(&pci_inventory, paired_origin, paired_origin.lifetime, pci_read)) { return abi.DENIED }
 	}
 	pde := &table(child.space.user_pd)[(abi.DEVICE_BASE-abi.USER_BASE)>>21]
 	if source != 0 {
@@ -150,6 +154,9 @@ attach_device :: proc "contextless" (child: ^Task, slot: u64, member: ^PCI_Membe
 	reg := addr+16+bar*4
 	size := pci_bar_size(addr, reg, f.header.bars[bar], command)
 	if !pci_range_free(base, size, devices[:]) { return abi.DENIED }
+	when abi.OFFLINE_KIT {
+		if !paired_mapping(&pci_inventory, f, bar, base, size) { return abi.DENIED }
+	}
 	exposed := size
 	switch id {
 	case 0x00101b36:
@@ -174,6 +181,9 @@ attach_device :: proc "contextless" (child: ^Task, slot: u64, member: ^PCI_Membe
 			n := pci_bar_size(addr, addr+16+4*b, f.header.bars[b], command)
 			if !pci_range_free(t, n, devices[:]) || t < base+size && base < t+n ||
 			   !msix_regions(route, n, 0) { return abi.DENIED }
+			when abi.OFFLINE_KIT {
+				if !paired_mapping(&pci_inventory, f, b, t, n) { return abi.DENIED }
+			}
 			d.irq_base, d.irq_end = t, t+n
 		}
 	}

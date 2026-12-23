@@ -60,6 +60,9 @@ user_main :: proc "c" () -> ! {
 	resets := 0
 	for {
 		m := rt.receive()
+		when abi.OFFLINE_KIT {
+			if m.op == drivers.BLOCK_READY && m.length == 0 { rt.reply(0); continue }
+		}
 		if m.op != fs.BLOCK || m.length != size_of(fs.Block_Request) {
 			rt.reply(abi.INVALID)
 			continue

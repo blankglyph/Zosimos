@@ -35,7 +35,7 @@ The table shows where a typical PC describes common needs. This is general backg
 
 | Table | Value kept | Use in the kernel |
 |---|---|---|
-| MCFG | ECAM base for segment 0 from bus 0 | Its presence helps select the Q35 timer. PCI configuration still uses the legacy ports. |
+| MCFG | ECAM base for segment 0 from bus 0 | Its presence helps select the Q35 timer. [Paired grants](../../../../kernel/paired_pci.odin) also require a single 256-bus allocation matching the live Q35 bridge. Configuration reads still use legacy ports. |
 | FADT | PM timer port | Clock calibration and a check before a guest power change |
 | MADT | Local APIC address | Local timer setup |
 | MADT | Number of enabled processors | None yet |
@@ -118,14 +118,12 @@ No record covers bytecode, runtime services, microcode or firmware files. These 
 
 **Partial**
 
+- [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
 - [147 · Preserve the origin of the opened boot volume](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume)
+- [149 · Stage essential boot drivers before firmware exit](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit)
 - [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
 - [HW-12 · GPU driver strategy](../../hardware-profiles.md#accepted-choices)
 - [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
-
-**Diagnostic**
-
-- [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
 
 <!-- /decision-index -->

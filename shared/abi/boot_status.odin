@@ -23,4 +23,8 @@ Boot_Stage :: enum u8 {
 	Display_Lost,
 	Keyboard_Lost,
 	Desktop_Stopped,
+	Recovery_Set,
+	No_Set,
+	Storage_Offline,
+	Coordinator_Stopped,
 }

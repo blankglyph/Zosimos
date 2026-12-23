@@ -48,6 +48,9 @@ when #config(COMPOSITOR_TEST, false) { scene_display: int }
 attach_device :: proc "contextless" (child, slot: int, source := 0) -> int {
 	lifetime := abi.pci_observation(rt.startup(), slot).lifetime
 	if lifetime == 0 { return abi.NOT_FOUND }
+	when abi.OFFLINE_KIT {
+		if source == 0 && !matched(slot, lifetime) { return abi.DENIED }
+	}
 	return rt.invoke(abi.SYS_ATTACH, child, slot, source, int(lifetime))
 }
 
@@ -331,7 +334,7 @@ start_image :: proc "contextless" (child: int, entry: u64, label: string, launch
 	right: int
 	if rc == 0 && access != nil {
 		rights := abi.INSPECT | abi.TERMINATE
-		if role == .Display || role == .Keyboard { rights = abi.TERMINATE }
+		if role == .Display || role == .Keyboard || role == .Driver { rights = abi.TERMINATE }
 		right = rt.invoke(abi.SYS_TASK_ACCESS, child, rights)
 		if right < 0 { rc = right }
 	}
@@ -614,6 +617,10 @@ user_main :: proc "c" () -> ! {
 	index, valid := catalog.parse((cast([^]u8)uintptr(base))[:size])
 	if !valid { rt.exit(1) }
 	when #config(SCHEDULER_TEST, false) { exercise_private_launch(index) }
+	when abi.OFFLINE_KIT {
+		launch_provider(protocol.TEMPORARY_SLOT)
+		select_hardware(index)
+	}
 	// No supported scanout or no display program leaves a serial-only boot.
 	display, display_stop: int
 	_, gpu_size := image.find(abi.BUNDLE, rt.startup().bundle_size, transmute([]u8)string("virtio-display"))
@@ -632,7 +639,10 @@ user_main :: proc "c" () -> ! {
 		rt.close(display)
 		display = 0
 	}
-	start_storage()
+	start_storage(index)
+	when abi.OFFLINE_KIT {
+		if providers[0].watch == 0 { rt.invoke(abi.BOOT_STATUS, abi.FACTORY, int(abi.Boot_Stage.Storage_Offline)) }
+	}
 	console_display := display
 	refusal := abi.Boot_Stage.Display
 	if display > 0 && gpu_size == 0 {

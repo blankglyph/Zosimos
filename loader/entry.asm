@@ -78,3 +78,13 @@ nx_supported:
     xor eax, eax
     pop rbx
     ret
+
+; The paired image builder fills these two SHA-256 pins in the EFI copy.
+section .rdata
+kit_pins: db 'ZOSIMOS-Q35-OFFLINE-V1:'
+    times 64 db 0
+section .text
+global approved_kit
+approved_kit:
+    lea rax, [rel kit_pins + 23]
+    ret

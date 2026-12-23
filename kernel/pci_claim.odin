@@ -32,6 +32,12 @@ pci_fixture_role :: proc "contextless" (slot: u64, h: PCI_Header) -> bool {
 
 pci_claim_boot :: proc "contextless" (claim: ^PCI_Claim, inv: ^PCI_Inventory, owner: ^Task) -> bool {
 	if claim.owner != nil || owner == nil || inv.state != .Ready { return false }
+	when abi.OFFLINE_KIT {
+		if !paired_root(paired_ecam, pci_read) { return false }
+		paired_claim(inv, claim)
+		claim.owner = owner
+		return true
+	}
 	for &member, slot in claim.slots {
 		f := pci_find(inv, 0x80000000 | u32(slot)<<11)
 		if f != nil && pci_fixture_role(u64(slot), f.header) { member.function = f }

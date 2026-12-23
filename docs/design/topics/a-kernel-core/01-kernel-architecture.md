@@ -124,11 +124,8 @@ The kernel took part only in steps 2 and 3, and only to check authority, build a
 **Partial**
 
 - [020 · Use independent filesystem services](../../decisions.md#020--use-independent-filesystem-services)
+- [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
 - [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
 - [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
-
-**Diagnostic**
-
-- [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
 
 <!-- /decision-index -->

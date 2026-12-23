@@ -2,6 +2,8 @@ package init
 
 import "os:abi"
 import "os:image"
+import "os:catalog"
+import hw "os:drivers"
 import "os:protocol"
 import rt "os:native"
 import fs "os:storage"
@@ -62,7 +64,7 @@ launch_provider :: proc "contextless" (i: int) {
 	}
 }
 
-start_storage :: proc "contextless" () {
+start_storage :: proc "contextless" (index: catalog.Index) {
 	bundle := rt.startup().bundle_size
 	if _, size := image.find(abi.BUNDLE, bundle, transmute([]u8)string("filesystem")); size == 0 { return }
 	storage_enabled = true
@@ -76,11 +78,24 @@ start_storage :: proc "contextless" () {
 		for id, i in mounts.volumes {
 			if id == 0 || !fs.valid_region(mounts.regions[i]) { continue }
 			disk_index = i
-			drivers[i] = launch_role("block", "block", .Driver)
-			if drivers[i] > 0 { launch_provider(i) }
+			stop: int
+			drivers[i] = launch_role("block", "block", .Driver, access=&stop if abi.OFFLINE_KIT else nil)
+			if drivers[i] <= 0 { continue }
+			when abi.OFFLINE_KIT {
+				ready := rt.invoke(abi.SYS_CONTROL_ENDPOINT, drivers[i], hw.BLOCK_READY)
+				ok := ready > 0 && probe(index, ready, hw.BLOCK_READY)
+				if ready > 0 { rt.close(ready) }
+				if !ok || !driver_active(drivers[i], 5+i) {
+					stop_unadmitted(drivers[i], stop)
+					drivers[i] = 0
+					continue
+				}
+				rt.close(stop)
+			}
+			launch_provider(i)
 		}
 	}
-	launch_provider(protocol.TEMPORARY_SLOT)
+	when !abi.OFFLINE_KIT { launch_provider(protocol.TEMPORARY_SLOT) }
 }
 
 // The same boot observation binds both the kernel attachment and the

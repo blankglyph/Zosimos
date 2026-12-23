@@ -169,16 +169,13 @@ These questions are open. The accepted target above says what must hold, not how
 
 **Partial**
 
+- [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
 - [133 · Identify live PCI functions by lifetime](../../decisions.md#133--identify-live-pci-functions-by-lifetime)
 - [134 · Keep one security owner per isolation group](../../decisions.md#134--keep-one-security-owner-per-isolation-group)
 - [138 · Coordinate resets across affected owners](../../decisions.md#138--coordinate-resets-across-affected-owners)
 - [142 · Reserve device resources before activation](../../decisions.md#142--reserve-device-resources-before-activation)
 - [146 · Protect boot storage at command submission](../../decisions.md#146--protect-boot-storage-at-command-submission)
 - [HW-12 · GPU driver strategy](../../hardware-profiles.md#accepted-choices)
-
-**Diagnostic**
-
-- [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
 
 **Design**
 

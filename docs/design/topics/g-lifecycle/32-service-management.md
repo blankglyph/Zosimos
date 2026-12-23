@@ -122,15 +122,16 @@ stateDiagram-v2
 - [111 · Close a window independently of its process](../../decisions.md#111--close-a-window-independently-of-its-process)
 - [125 · Recover the desktop independently of its layout policy](../../decisions.md#125--recover-the-desktop-independently-of-its-layout-policy)
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
 - [138 · Coordinate resets across affected owners](../../decisions.md#138--coordinate-resets-across-affected-owners)
 - [142 · Reserve device resources before activation](../../decisions.md#142--reserve-device-resources-before-activation)
 - [148 · Separate driver ownership from coordination](../../decisions.md#148--separate-driver-ownership-from-coordination)
+- [149 · Stage essential boot drivers before firmware exit](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit)
 - [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
 
 **Diagnostic**
 
 - [106 · Present final pixels from the isolated renderer](../../decisions.md#106--present-final-pixels-from-the-isolated-renderer)
 - [129 · Checkpoint the layout that reached the display](../../decisions.md#129--checkpoint-the-layout-that-reached-the-display)
-- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
 
 <!-- /decision-index -->

@@ -68,6 +68,9 @@ QEMU may briefly show **Display output is not active** during normal startup. Ch
 - **B4 or B5** means the clock or its wakeup check failed before the desktop and storage could start. Check Q35 and ACPI settings and retry with less host load.
 - **B7, B8 or B9** means display setup failed, the display missed its startup deadline or the keyboard failed to start. Check the launcher’s original Virtio devices and interrupt settings. Storage may still be active.
 - **BE, BF or C0** means the display, keyboard or desktop stopped before the first prompt was confirmed. Avoid typing into a blank or frozen window. Follow recovery instructions only if you can see them. Storage may still be active.
+- **Recovery copy** means startup used the second copy of the same build. Restore the complete boot image for this workspace before the next boot. **C2** means neither copy verified and startup stopped.
+- **Persistent storage offline** means the guest could not safely start the disk service. Without a response from the configured disk, `shutdown` and `reboot` are refused. Keep the VM running while you copy out any work you need. A forced exit loses drafts and everything in `@temporary`. Once the VM has stopped, check the original boot image and connect only its paired data disk.
+- **Hardware coordinator stopped** means existing services may still work. Save accessible documents, shut down and check the boot kit.
 - **BB** means an essential service stopped. Check that the boot files came from the same build.
 
 Keep the existing data disk. The launcher does not retry a failed guest boot. If you can reach a prompt, use `shutdown`. Ctrl+C in the launching terminal forces an exit and can lose unsaved work. Wait for the VM to exit before reopening the same workspace with the [original launch command](#choose-an-execution-profile).

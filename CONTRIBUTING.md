@@ -16,7 +16,7 @@ Read applicable [architecture decisions](docs/design/decisions.md) and [hardware
 
 ## Maintaining the map
 
-1. Give a new rule the next stable number. Use a heading like `## 149 · Title` in the architecture records or a row like `HW-17` under hardware choices. Record the rule, reason, present scope and remaining work. Preserve superseded IDs and point to their successors.
+1. Give a new rule the next stable number. Use a heading like `## 150 · Title` in the architecture records or a row like `HW-17` under hardware choices. Record the rule, reason, present scope and remaining work. Preserve superseded IDs and point to their successors.
 2. Add or revise its [manual row](docs/manual/17-design-decisions.md) with status and **Touches**. Tag a concern when changing it could break the rule. Review the existing records when adding a concern to the manual and the checker's vocabulary.
 3. Update [decision coverage](docs/design/coverage.md). List every material topic, including consumers, recovery and shared resources. Give concrete implementation and test file links and a specific remaining obligation or regression to protect. Use `-` in both file fields for design-only and tentative work. Keep partial or diagnostic work open until the normal journey passes.
 4. For a new subsystem, add its numbered topic page and directory row using the [topic format](docs/design/topics/README.md#writing-a-topic-page). Map its source paths and assign existing rules that apply, even before it has a rule of its own. Include each new source package and any new source language in the check. Use space-separated topic numbers and paths. The generated section belongs at the end of each page.

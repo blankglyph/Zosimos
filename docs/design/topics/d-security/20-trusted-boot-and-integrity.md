@@ -87,12 +87,10 @@ No trusted-boot decision exists. These records already set boundaries:
 
 - [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
 - [126 · Bind storage to the selected installation](../../decisions.md#126--bind-storage-to-the-selected-installation)
+- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
 - [146 · Protect boot storage at command submission](../../decisions.md#146--protect-boot-storage-at-command-submission)
 - [147 · Preserve the origin of the opened boot volume](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume)
-
-**Diagnostic**
-
-- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
+- [149 · Stage essential boot drivers before firmware exit](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit)
 
 **Design**
 

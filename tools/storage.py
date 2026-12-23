@@ -157,7 +157,8 @@ def prepare(folder, state, image, programs=APPS, *, binaries=BUILD):
             raise ValueError("unknown transport")
     bindings = [state["bindings"][key] for key in NAMES]
     check(set(bindings) <= {d["id"] for d in disks}, "unknown binding")
-    make_image(image, programs, mounts=encode_mounts(ids, bindings, regions), binaries=binaries)
+    make_image(image, programs, mounts=encode_mounts(ids, bindings, regions), binaries=binaries,
+               paired=binaries == BUILD / "mvp-paired")
     return flags
 
 

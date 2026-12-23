@@ -126,13 +126,14 @@ flowchart TD
 - [067 · Bind declared actions to caller-selected resources](../../decisions.md#067--bind-declared-actions-to-caller-selected-resources)
 - [126 · Bind storage to the selected installation](../../decisions.md#126--bind-storage-to-the-selected-installation)
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
+- [149 · Stage essential boot drivers before firmware exit](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit)
 - [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
 
 **Diagnostic**
 
 - [096 · Measure the persistent candidate with an ordinary application](../../decisions.md#096--measure-the-persistent-candidate-with-an-ordinary-application)
 - [116 · Make tiling policy replaceable](../../decisions.md#116--make-tiling-policy-replaceable)
-- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
 
 **Design**
 

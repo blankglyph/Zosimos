@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [B · Hardware](README.md) · Previous: [9 · Time](../a-kernel-core/09-time.md) · Next: [11 · DMA and IOMMU](11-dma-and-iommu.md)
 
-**Status · Partial.** The development kernel walks the diagnostic PCI tree at boot. Driver grants require both a fixed QEMU slot and the original observation of the function. A diagnostic matches one pointer in user space. General firmware discovery, installed driver selection, USB, hotplug and general driver restart remain open.
+**Status · Partial.** The paired Q35 kit discovers devices at boot and checks live role matches within one trusted group. Diagnostics retain fixed slots. A diagnostic matches one pointer in user space. General firmware discovery, installed driver selection, USB, hotplug and general driver restart remain open.
 
 ## Overview
 
@@ -24,7 +24,7 @@ Every OS takes a device through the same stages. The middle column is general ba
 |---|---|---|
 | Find | Walk the buses and list what is present | A bounded read-only walk from bus 0 follows configured PCI bridges. |
 | Identify | Read IDs, class and capabilities. Tell two identical devices apart. | One entry per observed function for this boot. Matching IDs and addresses cannot establish continuity after replacement. |
-| Match | Choose a driver, or report that none fits | [Init](../../../../user/init/main.odin) launches a fixed driver role per slot. A [separate test](../../../../tools/test_pci.py) runs the user-space matcher before requesting a pointer grant. |
+| Match | Choose a driver, or report that none fits | The [paired coordinator](../../../../user/hwcoord/main.odin) chooses approved builds for observed functions. A [separate test](../../../../tools/test_pci.py) runs the user-space matcher before requesting a pointer grant. |
 | Grant | Give the driver only its registers, interrupt and DMA memory | Kernel-checked device grants |
 | Supervise | Notice failure and decide whether to restart | Block and keyboard drivers are unsupervised. The displays have limited recovery. |
 | Release | Stop the device and reclaim what it used | The kernel checks the recorded function before disabling it and quarantines DMA memory |
@@ -90,7 +90,7 @@ The [selector](../../../../shared/drivers/match.odin) evaluates at most 16 build
 
 **Two different timeouts.** A stalled matcher has no hardware access. A stalled driver may already have written registers or prepared DMA. The diagnostic stops the failed task, withholds the pointer endpoint and retains the existing one-attachment limit. A general supervisor can try another driver only after a proven refusal before hardware effects or verified safe retirement. A process exit alone cannot establish that the device has stopped.
 
-**Current boot.** The [compiled declarations](../../../../shared/drivers/boot.odin) also run inside the block, keyboard, pointer and Virtio GPU drivers. Each checks the read-only grant before requesting interrupts or programming hardware. The normal boot still launches known roles directly and relies on trusted DMA. The optional selection worker and bounded waits run only in the test image.
+**Current boot.** The [compiled declarations](../../../../shared/drivers/boot.odin) also run inside the block, keyboard, pointer and Virtio GPU drivers. Each checks the read-only grant before requesting interrupts or programming hardware. The [paired boot](../../../../user/init/hardware.odin) requests one session-bound selection before direct grants. The kernel projects only unique candidates for each logical role. The profile still assumes trusted DMA.
 
 ### Shared hardware ownership
 
@@ -108,7 +108,7 @@ Under [ADR 142](../../decisions.md#142--reserve-device-resources-before-activati
 
 ### Device grants
 
-Only init can attach a device, and only to a child it is still building. `ATTACH(control, slot, driver, lifetime)` accepts specific QEMU devices at fixed PCI bus 0 slots ([manual 10.2](../../../manual/10-devices-and-drivers.md#102-device-grants)):
+Only init can attach a device, and only to a child it is still building. `ATTACH(control, slot, driver, lifetime)` uses logical roles 5, 8 and 9 on paired Q35 and fixed bus 0 slots in diagnostics ([manual 10.2](../../../manual/10-devices-and-drivers.md#102-device-grants)):
 
 | Slot | Device | Driver |
 |---|---|---|
@@ -238,6 +238,7 @@ The authority boundary is settled. These questions remain open.
 | [ADR 142](../../decisions.md#142--reserve-device-resources-before-activation) | Reserve complete known device requirements and revalidate each stage of access. |
 | [ADR 146](../../decisions.md#146--protect-boot-storage-at-command-submission) | Keep final command construction and storage range enforcement together in trusted user space. |
 | [ADR 148](../../decisions.md#148--separate-driver-ownership-from-coordination) | Separate coordination of changes from ownership of running drivers. |
+| [ADR 149](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit) | Stage the full essential set for the profile. Activate only approved matches for current devices. |
 | [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Support modern virtio-blk, AHCI for SATA drives and NVMe. Distinguish transport from media. |
 | [HW-01](../../hardware-profiles.md#accepted-choices) | Define hardware by discoverable capabilities. |
 | [HW-04](../../hardware-profiles.md#processor-and-platform-requirements) | Use PCIe ECAM, with MSI-X preferred or MSI for interrupt-driven PCI devices. |
@@ -249,7 +250,7 @@ The authority boundary is settled. These questions remain open.
 
 ## Missing and open
 
-- **General discovery.** No general firmware roots, service-facing inventory, installed driver matching or grants beyond fixed slots.
+- **General discovery.** No general firmware roots, service-facing inventory, installed driver matching or live hardware replacement.
 - **Configuration access.** No ECAM, so extended PCIe capabilities are out of reach.
 - **Interrupts.** One vector per device.
 - **Device classes.** No USB, hotplug or physical device drivers.
@@ -286,6 +287,8 @@ The authority boundary is settled. These questions remain open.
 - [034 · Run a dedicated input service per graphical session](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session)
 - [085 · Release each buffer after its last use](../../decisions.md#085--release-each-buffer-after-its-last-use)
 - [126 · Bind storage to the selected installation](../../decisions.md#126--bind-storage-to-the-selected-installation)
+- [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
+- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
 - [133 · Identify live PCI functions by lifetime](../../decisions.md#133--identify-live-pci-functions-by-lifetime)
 - [134 · Keep one security owner per isolation group](../../decisions.md#134--keep-one-security-owner-per-isolation-group)
 - [138 · Coordinate resets across affected owners](../../decisions.md#138--coordinate-resets-across-affected-owners)
@@ -293,16 +296,12 @@ The authority boundary is settled. These questions remain open.
 - [146 · Protect boot storage at command submission](../../decisions.md#146--protect-boot-storage-at-command-submission)
 - [147 · Preserve the origin of the opened boot volume](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume)
 - [148 · Separate driver ownership from coordination](../../decisions.md#148--separate-driver-ownership-from-coordination)
+- [149 · Stage essential boot drivers before firmware exit](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit)
 - [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
 - [HW-12 · GPU driver strategy](../../hardware-profiles.md#accepted-choices)
 - [HW-13 · GPU hardware](../../hardware-profiles.md#accepted-choices)
 - [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
-
-**Diagnostic**
-
-- [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
-- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
 
 **Design**
 

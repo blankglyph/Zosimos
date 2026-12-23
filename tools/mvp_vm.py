@@ -65,17 +65,18 @@ PROGRESS = {None: "firmware", 0xb0: "UEFI loader", 0xb3: "kernel startup", 0xb6:
             ADMITTED: "first focused prompt"}
 INTERACTIVE = 0xbd
 FAILURES = {
+    0xc2: "Both boot sets failed verification. Restore the complete paired boot image for this workspace.",
     0xb1: "The CPU lacks NX protection. Use a CPU profile with NX enabled.",
     0xb2: "The loader refused this boot. Check the boot image and combined x64 OVMF firmware.",
     0xb4: "Clock calibration failed. Check Q35, ACPI and OVMF. Retry with less host load.",
     0xb5: "The timer wakeup check failed. Check local APIC interrupts and the CPU profile.",
-    0xb7: "Display setup failed. Check the Virtio GPU at slot 8 and its interrupt route.",
+    0xb7: "Display setup failed. Check the Virtio GPU and its interrupt route.",
     0xb8: "The display missed the two-second startup deadline. Check GPU interrupts and host load.",
-    0xb9: "Keyboard setup failed. Check the Virtio keyboard at slot 9 and its interrupt route.",
+    0xb9: "Keyboard setup failed. Check the Virtio keyboard and its interrupt route.",
     0xbc: "Incompatible CPU or inherited processor state. Check the QEMU CPU profile and x64 OVMF firmware.",
     0xbb: "An essential guest service stopped. Check that the boot files belong to the same build.",
     0xbe: "The display stopped before the first prompt. Do not type commands into a blank or frozen window.",
-    0xbf: "The keyboard stopped before the first prompt. Check the Virtio keyboard at slot 9.",
+    0xbf: "The keyboard stopped before the first prompt. Check the Virtio keyboard.",
     0xc0: "The desktop stopped before the first prompt. Check the guest window for recovery instructions.",
 }
 
@@ -137,6 +138,15 @@ def read_stages(stream, stop, notify, timeout, observe):
                         print("Zosimos confirmed the first focused prompt.", flush=True)
                     stage = None
                     deadline, warned = None, False
+                elif code == 0xc1:
+                    print("Zosimos used the recovery copy. Restore the paired boot image before the next boot.",
+                          file=sys.stderr, flush=True)
+                elif code == 0xc3:
+                    print("Zosimos kept persistent storage offline. Check the boot source and connect only the "
+                          "paired data disk. @temporary work is lost at shutdown.", file=sys.stderr, flush=True)
+                elif code == 0xc4:
+                    print("Zosimos hardware coordinator stopped. New attachments are disabled. "
+                          "Save accessible work and check the boot kit.", file=sys.stderr, flush=True)
                 elif code in FAILURES:
                     stage = None
                     notify(f"Zosimos Q35 ({code:02X}) · {FAILURES[code]} "

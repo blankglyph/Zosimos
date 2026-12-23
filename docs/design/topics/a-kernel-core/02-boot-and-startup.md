@@ -79,6 +79,7 @@ The separate Virtio-GPU console uses the serial path. The [paired Virtio-GPU ima
 |---|---|
 | [ADR 001](../../decisions.md#001--own-the-kernel-and-boot-path) | The loader reads the kernel and a read-only boot bundle, validates the initial images, takes the final memory map, exits boot services and passes a versioned handoff. |
 | [ADR 147](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume) | Preserve the actual boot source before firmware exit. Resolve it in isolated user space and check the live binding before granting writes. |
+| [ADR 149](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit) | Stage every essential route before firmware exit and keep restart sources independent of mounted storage. |
 | [ADR 002](../../decisions.md#002--one-reproducible-machine-shape) | Diagnostic QEMU machines: PC with PIT and serial, Q35 without PIT and HPET. The kernel starts at 64 MiB. |
 | [ADR 014](../../decisions.md#014--separate-executable-selection-from-boot-packaging) | A read-only boot index maps public command selectors to archive keys. |
 | [ADR 037](../../decisions.md#037--keep-init-minimal-and-responsive) | Init bootstraps trusted services, holds process creation authority and distributes explicit grants. |
@@ -119,16 +120,14 @@ The separate Virtio-GPU console uses the serial path. The [paired Virtio-GPU ima
 - [024 · Qualify hardware by profile](../../decisions.md#024--qualify-hardware-by-profile)
 - [037 · Keep init minimal and responsive](../../decisions.md#037--keep-init-minimal-and-responsive)
 - [126 · Bind storage to the selected installation](../../decisions.md#126--bind-storage-to-the-selected-installation)
+- [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
+- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
 - [147 · Preserve the origin of the opened boot volume](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume)
 - [148 · Separate driver ownership from coordination](../../decisions.md#148--separate-driver-ownership-from-coordination)
+- [149 · Stage essential boot drivers before firmware exit](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit)
 - [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
 - [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
 - [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
-
-**Diagnostic**
-
-- [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
-- [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
 
 <!-- /decision-index -->

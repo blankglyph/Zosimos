@@ -63,6 +63,15 @@ check_boot_pair :: proc "contextless" (task: ^Task, display, keyboard: u64, inv:
 
 report_admission :: proc "contextless" (task: ^Task, cap: Cap, stage, c, d: u64) -> int {
 	when abi.GPU_GRID {
+		when abi.OFFLINE_KIT {
+			// Advisory reports leave the one-shot admission and first
+			// prompt state untouched, including after coordinator loss.
+			if stage == u64(abi.Boot_Stage.Storage_Offline) || stage == u64(abi.Boot_Stage.Coordinator_Stopped) {
+				if task != &tasks[0] || cap.kind != .Factory || c != 0 || d != 0 { return abi.DENIED }
+				paired_status(abi.Boot_Stage(stage))
+				return 0
+			}
+		}
 		if rc := check_boot_status(task, cap, stage, c, d); rc != 0 { return rc }
 		if stage == u64(abi.Boot_Stage.Admitted) {
 			// Single active CPU, no scheduling point between validation

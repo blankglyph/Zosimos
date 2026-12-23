@@ -46,3 +46,9 @@ import "os:protocol"
 #assert(int(fs.Action.Write) == 11 && int(fs.Action.Commit) == 12)
 #assert(int(fs.Action.Begin_Save) == 43 && int(fs.Action.Recover_Save) == 44)
 #assert(fs.BLOCK == 0x424c4b && fs.VERSION == 11)
+
+#assert(offset_of(k.PCI_Function, address) == 8 && offset_of(k.Cap, target) == 16)
+#assert(int(k.State.Ready) == 2)
+#assert(offset_of(abi.Boot, origin)+offset_of(abi.Boot_Origin, status) == 788)
+#assert(abi.SYS_ATTACH == 28)
+#assert(offset_of(k.Device, active) == 88 && offset_of(k.Device, lifetime) == 8)

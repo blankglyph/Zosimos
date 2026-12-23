@@ -43,7 +43,7 @@ The kernel never parses ELF or tar. The loader turns `init` into a list of valid
    - 8 MiB at exactly `0x04000000` for the kernel (AllocateAddress, EfiLoaderData). Otherwise: `kernel address unavailable`.
    - Below 256 MiB (AllocateMaxAddress): 4 MiB to read the kernel file, 4 MiB for the bundle, one page for the `Boot` record and 128 KiB for the memory map. Otherwise: `out of memory`.
 5. **Read and validate the kernel.** `KERNEL.ELF` must fit in 4 MiB. [`read_file`](../../loader/uefi.odin) reads up to the capacity and then tries one more byte to prove it reached the end of the file. The ELF must pass the [acceptance rules](#33-elf-acceptance-rules) with every segment between 64 MiB and 72 MiB. Otherwise: `missing or unreadable kernel` or `invalid kernel ELF`.
-6. **Read and check the bundle.** `BOOT.TAR` (at most 4 MiB) and the 4-byte `BOOT.CRC`. The firmware's CRC32 service must reproduce the stored value. Otherwise: `damaged boot bundle`.
+6. **Read and check the bundle.** `BOOT.TAR` (at most 4 MiB) and the 4-byte `BOOT.CRC`. The firmware's CRC32 service must reproduce the stored value. On the paired kit also check the [offline set](#offline-driver-availability) and retry once with the complete recovery copy on failure. Other images report `damaged boot bundle` on a failed check.
 7. **Validate init.** The [tar reader](#34-boot-bundle-reader) finds the member named `init`. It must pass the ELF rules within the user image window (`0x40000000` up to `0x401ed000`). The resulting segment list is stored in the `Boot` record. Otherwise: `invalid init ELF`.
 8. **Install the kernel.** Copy each kernel segment's file bytes to its address and zero the rest of the segment, which covers BSS.
 9. **Capture the display.** Look up the first Graphics Output Protocol instance and copy its current mode (see [3.6](#36-display-discovery)). The loader never changes the mode.
@@ -82,6 +82,16 @@ The result is an `abi.Image`: the entry point and up to eight `{address, source,
 - Reading stops at the first zero header block.
 - A key that matches **two** members is ambiguous and returns nothing.
 
+### Offline driver availability
+
+[ADR 149](../design/decisions.md#149--stage-essential-boot-drivers-before-firmware-exit) requires all essential routes for the supported profile to be in memory before firmware exit. A moved installation may need a different storage controller or keyboard. The OS selects drivers against current devices and must retain enough boot content to restart essential services even if storage disappears.
+
+The [paired builder](../../tools/bundle.py) requires a closed, acyclic list of services and apps. It packages both supported block routes in one driver, the GPU, keyboard, selection rules and defaults, supervision, mount policy, providers and desktop in one flat archive. No external device firmware files are needed. The build puts SHA-256 digests of the exact kernel and archive in the EFI application. The trust boundary includes the builder, EFI application, firmware and launcher. The CRC alone cannot authorize a change. This profile has no authenticated firmware chain.
+
+Before exiting firmware the [loader](../../loader/main.odin) verifies both digests and the archive CRC and parses the essential service images. On failure it retries the whole set from `SAFE.ELF`, `SAFE.TAR` and `SAFE.CRC`, using the same pages. C1 reports use of that mirror. C2 stops before the kernel if neither set verifies. Both copies share a medium, EFI application and generation. This covers an interrupted component copy. Losing the medium or updating the EFI application requires separate recovery.
+
+The [kernel](../../kernel/memory.odin) retains the full 4 MiB archive reservation through reboot. [Init](../../user/init/main.odin) can replace the coordinator and filesystem provider from this read-only source even when a mount is unavailable. DMA drivers remain subject to quarantine. See [the offline test](../../tools/test_offline.py).
+
 ## 3.5 The boot handoff
 
 The loader fills one page with an [`abi.Boot`](../../shared/abi/abi.odin) record. The kernel checks `magic` and `version` before reading anything else.
@@ -108,7 +118,7 @@ The [private record](../../shared/abi/origin.odin) holds a single complete path 
 
 Only init receives this record through the [bootstrap PCI view](../../shared/abi/pci.odin). A missing, malformed, oversized, unsupported or conflicting observation cannot establish an automatic binding. Independent diagnostic boots can still run. A captured observation alone grants no access.
 
-In [the UEFI tests](../../tools/test_uefi.py), init passes a copy and three PCI observations to a [separate process](../../user/origin/main.odin) without hardware capabilities. It accepts a direct device under one ACPI PCI root, a supported Virtio block controller in slot 5, 6 or 7 and either the whole medium or one GPT partition node. It returns a candidate lifetime. The normal system still uses the [trusted image pair](14-storage.md#148-placement-and-host-tools). See [ADR 147](../design/decisions.md#147--preserve-the-origin-of-the-opened-boot-volume) for the required live checks.
+In [the UEFI tests](../../tools/test_uefi.py), init passes a copy and three PCI observations to a [separate process](../../user/origin/main.odin) without hardware capabilities. It accepts a direct device under one ACPI PCI root, a supported Virtio block controller in slot 5, 6 or 7 and either the whole medium or one GPT partition node. It returns a candidate lifetime. On paired Q35 the [selector](../../shared/drivers/paired.odin) requires the direct path to the observed transitional Virtio boot function and a 64 MiB whole device with 512-byte sectors. A missing or ambiguous match withholds data storage. Installation identity still depends on the [trusted image pair](14-storage.md#148-placement-and-host-tools). See [ADR 147](../design/decisions.md#147--preserve-the-origin-of-the-opened-boot-volume) for the required live checks.
 
 ## 3.6 Display discovery
 
@@ -122,7 +132,7 @@ The kernel rejects a handoff whose descriptor is nonempty but invalid. A valid d
 
 1. Find the ACPI 2.0 configuration table. Check the `RSD PTR ` signature, both RSDP checksums and the 36-byte length.
 2. Walk the XSDT's 64-bit entries.
-3. **MCFG**: if the first allocation covers segment 0 starting at bus 0, record its ECAM base.
+3. **MCFG.** Record the ECAM base for segment 0 starting at bus 0. The paired build requires a single aligned allocation through bus 255. The [kernel](../../kernel/paired_pci.odin) checks it against the enabled Q35 PCIEXBAR before granting a device.
 4. **FACP**: record the PM timer port if it lies between 1 and 65535.
 5. **APIC (MADT)**: record the local APIC address and count enabled processor-local APIC entries. A malformed entry list clears `local_apic` and adds none of its processors to the count.
 

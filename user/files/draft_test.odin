@@ -8,6 +8,21 @@ import term "os:terminal"
 #assert(COLUMNS == len(term.Grid_Image{}.cells[0]))
 #assert(VISIBLE+1 <= len(term.Grid_Image{}.cells))
 
+@(test)
+recovered_save_result_fits_with_older_warning :: proc(t: ^testing.T) {
+	for example in ([]struct {code: int, earlier: bool, want: string}{
+		{protocol.SAVE_CONFIRMED, false, "Prior save durable. ^S Save As"},
+		{protocol.SAVE_ABSENT, false, "Prior save absent. ^S Save As"},
+		{protocol.SAVE_CONFIRMED, true, "Durable. Older unknown. ^S Save As"},
+		{protocol.SAVE_ABSENT, true, "Absent. Older unknown. ^S Save As"},
+		{protocol.SAVE_UNCHECKABLE, true, "Prior save unknown. ^S Save As"},
+	}) {
+		status := recovery_status(example.code, example.earlier)
+		testing.expect_value(t, status, example.want)
+		testing.expect(t, STATUS+len(status) <= protocol.LINE_MAX)
+	}
+}
+
 draft_from :: proc(text: string) -> Draft {
 	d: Draft
 	d.size = copy(d.bytes[:], transmute([]u8)text)

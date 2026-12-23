@@ -42,6 +42,7 @@ Boot roles are loaded by **fixed archive key**, never through the public applica
 | `grid` → `desktop` or `desktop-restart` | Desktop supervisor | PRESENT, INPUT_ACTION, live session control and snapshot grants, WINDOW_LAUNCH, INPUT_EXIT, SCENE_EXIT, REPLACE_INPUT, REPLACE_SCENE, SHELL_RECOVERY, SESSION_RENEW, any surviving compositor control and GRID_READY during emergency recovery | no | Init, four automatic attempts and one per explicit retry |
 | `shell` → `shell` | Supervised command shell | `os.output`, `os.launcher`, `os.collections` with storage, `os.stage.v1`, `os.install.v1` and `os.uninstall.v1` with persistent storage, `os.prepare.v1` on the persistent grid, and either `os.input` on serial or `os.shell.start`, `os.commands`, `os.inspect`, `os.stop` and `os.power` on the grid | no | Init, four automatic attempts per terminal per boot and explicit retries on the grid |
 | `appload` → `appload` | [Installed program loader](../../user/init/loading.odin) | `builds` on the home provider and a per-command `mapping` endpoint on init | no | The requesting shell receives a wait handle. |
+| `hwcoord` → `hwcoord` | Paired hardware coordinator | [Private selection snapshot](10-devices-and-drivers.md#driver-supervision) | no | Init, three starts total |
 | `block` → `block` | Storage driver, one per volume | ATTACH slot 5, 6 or 7 | no | Nobody |
 | `filesystem` → `persistent` | Disk-backed provider | ATTACH of the driver's exchange page, `disk` (BLOCK on its driver), the volume ID in the last 8 bytes of its startup data | no | Init, three restarts |
 | `filesystem` → `filesystem` / `temporary` | RAM providers | none | no | Init, three restarts each |
@@ -53,7 +54,8 @@ The desktop requests [window launches](#98-window-launches) and owns the view wa
 ```mermaid
 flowchart TD
     A["check VERSION, parse and validate apps index"] -->|invalid| X["exit: essential failure, halt"]
-    A --> B{"bundle has virtio-display?"}
+    A --> P["paired kit starts temporary storage and requests driver selection"]
+    P --> B{"bundle has virtio-display?"}
     B -->|yes| G["start virtio-display (ATTACH slot 8)"]
     B -->|no| D["start display<br/>slot 8 on the paired grid, slot 4 on Bochs"]
     D --> S["start storage providers"]
@@ -71,7 +73,7 @@ flowchart TD
 ```
 
 1. **Index.** Init checks `SYS_VERSION`, finds the `apps` member and validates the whole index. Any problem ends init, which halts the system.
-2. **Display.** The paired kit attaches `display` to GPU slot 8. The Bochs development image attaches it to slot 4. A separate `virtio-display` member selects the single-resource GPU diagnostic. On a machine without a matching device, ATTACH fails, the launch is aborted and the boot continues headless.
+2. **Display.** After [paired selection](10-devices-and-drivers.md#driver-supervision), the kit attaches `display` to logical GPU role 8. Paired role indices can differ from physical slots. The Bochs development image attaches it to slot 4. A separate `virtio-display` member selects the single-resource GPU diagnostic. On a machine without a matching device, ATTACH fails, the launch is aborted and the boot continues headless.
 3. **Storage.** [Providers](#910-storage-providers) start before display and keyboard queries so that independent storage work can proceed.
 4. **Graphical path.** With a grid display of at least 660 × 344, `grid` and `grid-view` in the bundle and a keyboard that answers KEY_READY with an [active grant](10-devices-and-drivers.md#driver-supervision), init starts one input service. On the paired grid [joint admission](07-system-call-reference.md) must succeed before this step. Init keeps both termination rights and the serial option until then. It keeps display control, reserves the scene and two views and starts two protected terminal sessions. It watches the input and session controls for exit, issues fresh grants from live controls and supervises the desktop and both shells. Only the first view opens at boot. The second needs room for both grids side by side. This path skips the serial console. On the paired grid, init watches both device exits while awaiting a [prompt report](11-graphics-and-display.md#bulk-composition) from the current scene. It checks the display, keyboard, input service, scene, desktop, session and shell for exit and verifies both device grants. Scene replacement revokes its report endpoint.
 5. **Serial path.** If paired admission fails, init [stops unadmitted owners](11-graphics-and-display.md#paired-scanout) and reports the refusal. The kernel checks that the Q35 UART scratch register retains two distinct values and restores its original contents. Without a verified port, init supervises storage without starting a console or shell. With a port, or on the separate serial diagnostic, init starts the essential console. A responsive Bochs or single-resource Virtio-GPU service can receive PRESENT calls from the console. [Paired output](../../user/init/main.odin) cannot mirror serial requests. The kit disconnects COM1, so it requires a working grid for interaction. On the serial Virtio-GPU image init closes the display's control handle. With the Bochs display it keeps a wait handle to restart it.

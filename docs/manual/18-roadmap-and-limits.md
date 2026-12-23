@@ -161,4 +161,4 @@ Preserve the [v0.1.0 workflow](#185-acceptance-test) as regression coverage. Ver
 
 **[Moving an installation](../design/hardware-profiles.md#moving-an-installation).** After a hardware change, use the available capabilities and keep the user's files and settings. The [Q35 round trip](16-testing.md#moving-the-same-installation) moves the boot and data images together between virtual configurations and back. A single system drive with writable user data remains a separate case.
 
-The current Q35 guest still uses fixed device slots and trusted drivers. Full application ports, multi-user login, networking, native GPU acceleration and physical hardware qualification remain separate goals.
+The paired Q35 guest supports [limited device relocation](10-devices-and-drivers.md#101-the-device-model) and still requires trusted DMA drivers. Full application ports, multi-user login, networking, native GPU acceleration and physical hardware qualification remain separate goals.

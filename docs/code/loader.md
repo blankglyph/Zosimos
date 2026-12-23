@@ -4,41 +4,23 @@ Start at `efi_main` for the order of events. The loader has two jobs before it g
 
 ## [loader/main.odin](../../loader/main.odin)
 
-### [`efi_main`](../../loader/main.odin#L35)
+### [`efi_main`](../../loader/main.odin#L75)
 
-Boots the kernel from the same volume as the UEFI application. Success leaves firmware permanently. Failures print a reason and return an error to firmware.
+Opens the UEFI application’s own volume. The [allocator](../../loader/main.odin#L83-L105) requests 2,048 pages at `KERNEL_BASE` and separate storage below 256 MiB for the raw ELF, archive, boot record and memory map. Each successful allocation has cleanup on error so another firmware boot attempt can reuse the space.
 
-**[Lines 38–49](../../loader/main.odin#L38-L49)** open the volume and reserve 2,048 pages (8 MiB) at `KERNEL_BASE`. The first `2` in `allocate(2, 2, ...)` requests that exact address. The second marks the pages as loader data. Separate buffers hold the raw ELF file, archive, handoff and memory map.
-
-```odin
-bs := system.boot
-source: rawptr
-root := volume(bs, handle, &source)
-if root == nil { return fail("cannot open boot volume") }
-kernel: u64 = abi.KERNEL_BASE
-if bs.allocate(2, 2, 2048, &kernel) != 0 { return fail("kernel address unavailable") }
-raw := reserve(bs, 4<<20)
-bundle := reserve(bs, abi.MAX_BUNDLE)
-info := reserve(bs, abi.PAGE)
-memory_map := reserve(bs, 128<<10)
-if raw == 0 || bundle == 0 || info == 0 || memory_map == 0 { return fail("out of memory") }
-b := cast(^abi.Boot)uintptr(info)
-b^ = abi.Boot{magic=abi.MAGIC, version=abi.BOOT_VERSION, bundle=bundle, memory_map=memory_map}
-```
-
-**[Lines 65–82](../../loader/main.odin#L65-L82)** check the kernel against its destination range, compare the tar file's CRC32 with the four bytes in `BOOT.CRC`, then find and validate `init` against the user image range. A failed lookup leaves a zero length, which `parse` rejects before reading a header.
+[`read_set`](../../loader/main.odin#L49-L71) checks the ELF against the destination range and the archive against its CRC32. In the [paired build](../../tools/bundle.py) the kernel and archive must also match the two digests in the EFI image. The loader validates essential service executables before accepting the set. Both attempts use the same volume and staging pages. Only after verification does the loader parse init and copy the kernel segments.
 
 ```odin
 capture_origin(bs, source, &b.origin)
-n := read_file(root, "KERNEL.ELF", raw, 4<<20)
-if n == 0 { return fail("missing or unreadable kernel") }
-if !image.parse(raw, n, kernel, kernel+(8<<20), &b.kernel) { return fail("invalid kernel ELF") }
-b.bundle_size = read_file(root, "BOOT.TAR", bundle, abi.MAX_BUNDLE)
-crc, expected: u32
-if b.bundle_size == 0 ||
-   read_file(root, "BOOT.CRC", u64(uintptr(&expected)), 4) != 4 ||
-   bs.crc32(rawptr(uintptr(bundle)), b.bundle_size, &crc) != 0 || crc != expected {
-	return fail("damaged boot bundle")
+if problem := read_set(bs, root, b, raw, RAW_BYTES, KERNEL_BYTES, false); problem != "" {
+	when abi.OFFLINE_KIT {
+		log(problem)
+		log("\r\n")
+		if second := read_set(bs, root, b, raw, RAW_BYTES, KERNEL_BYTES, true); second != "" {
+			return fail(second, .No_Set)
+		}
+		boot_status(.Recovery_Set)
+	} else { return fail(problem) }
 }
 confirm_origin(bs, source, &b.origin)
 root.close(root)
@@ -49,7 +31,7 @@ if !image.parse(init_base, init_size, abi.USER_BASE, abi.IMAGE_LIMIT, &b.init) {
 }
 ```
 
-**[Lines 83–89](../../loader/main.odin#L83-L89)** copy only the kernel segments. `file_size` bytes come from disk. Zeroing the rest through `memory_size` gives globals in BSS their initial values. The descriptors for `init` still point into the archive.
+**[Lines 124–130](../../loader/main.odin#L124-L130)** copy only the kernel segments. `file_size` bytes come from disk. Zeroing the rest through `memory_size` gives globals in BSS their initial values. The descriptors for `init` still point into the archive.
 
 ```odin
 for i in 0..<b.kernel.count {
@@ -63,30 +45,32 @@ for i in 0..<b.kernel.count {
 
 The [GOP lookup](../../loader/graphics.odin) copies the first available protocol's active linear mode before the final memory map. See [display discovery](../manual/03-boot.md#36-display-discovery) for accepted layouts and headless behavior.
 
-[Lines 90–102](../../loader/main.odin#L90-L102) take the final memory map. Each attempt resets its capacity before requesting a fresh key. The ACPI reader uses the existing firmware mappings without allocating or calling firmware. A stale key causes a retry, up to three attempts total.
+[Lines 131–153](../../loader/main.odin#L131-L153) take the final memory map. Each attempt resets its capacity before requesting a fresh key. The ACPI reader uses the existing firmware mappings without allocating or calling firmware. A stale key causes a retry, up to three attempts total.
 
 After a successful exit, `enter_kernel` jumps to the ELF entry with `b`, the populated `abi.Boot` record.
 
-### [`reserve`](../../loader/main.odin#L27)
+### [`reserve`](../../loader/main.odin#L33)
 
 Asks UEFI for a contiguous block below the kernel's 256 MiB identity-map limit. Returns its physical base, or zero on allocation failure.
 
-On **[lines 27–31](../../loader/main.odin#L27-L31)**, `address` starts as the highest permitted byte. Allocation mode `1` lets firmware replace it with a suitable base. Type `2` keeps this loader data out of the kernel's free list. Integer division in `(bytes+4095)/4096` rounds a partial page up. For example, 4,097 bytes require two pages.
+On **[lines 33–38](../../loader/main.odin#L33-L38)**, `address` starts as the highest permitted byte. Allocation mode `1` lets firmware replace it with a suitable base. Type `2` keeps this loader data out of the kernel's free list. Integer division in `(bytes+4095)/4096` rounds a partial page up. For example, 4,097 bytes require two pages.
 
 ```odin
 reserve :: proc "contextless" (bs: ^Boot_Services, bytes: u64) -> u64 {
 	address: u64 = abi.RAM_LIMIT-1
-	if bs.allocate(1, 2, (bytes+4095)/4096, &address) != 0 { return 0 }
+	if bs.allocate(1, 2, pages_for(bytes), &address) != 0 { return 0 }
+	if address == 0 { bs.free(address, pages_for(bytes)) }
 	return address
 }
 ```
 
-### [`fail`](../../loader/main.odin#L16)
+### [`fail`](../../loader/main.odin#L21)
 
 Prints `loader: `, the supplied reason and a serial line ending. The return value `0x8000_0000_0000_0001` has the x64 UEFI error bit set and code 1. Each `return fail(...)` in `efi_main` both records the specific cause on COM1 and ends that boot attempt.
 
 ```odin
-fail :: proc "contextless" (reason: string) -> u64 {
+fail :: proc "contextless" (reason: string, stage: abi.Boot_Stage = .Load_Failed) -> u64 {
+	when abi.GPU_GRID { boot_status(stage) }
 	log("loader: ")
 	log(reason)
 	log("\r\n")
@@ -94,7 +78,7 @@ fail :: proc "contextless" (reason: string) -> u64 {
 }
 ```
 
-### [`log`](../../loader/main.odin#L13)
+### [`log`](../../loader/main.odin#L18)
 
 Sends the bytes of an early boot message to `putc`. `transmute([]u8)s` views the existing string as bytes without allocating a copy. The caller supplies any `\r\n`. This path can report a failure even if the boot volume never opened.
 
@@ -236,9 +220,9 @@ File_System :: struct {
 | [`File.revision`](../../loader/uefi.odin#L10) | File protocol revision at the start of the method table. |
 | [`File.open`](../../loader/uefi.odin#L11) | Opens a name relative to `self`. `read_file` passes mode 1 for reading and `&f` so firmware can return a new handle. |
 | [`File.close`](../../loader/uefi.odin#L12) | Releases an open handle. `read_file` closes each file after both reads. `efi_main` closes the root after reading the bundle and checksum. |
-| [`File.delete`](../../loader/uefi.odin#L13) | Unused method slot between close and read. Keeping this pointer in the layout places `read` at the firmware's expected offset. |
+| [`File.delete`](../../loader/uefi.odin#L18) | Unused method slot between close and read. Keeping this pointer in the layout places `read` at the firmware's expected offset. |
 | [`File.read`](../../loader/uefi.odin#L14) | Reads up to the input value of `count` into `data` and replaces the count with bytes consumed. A successful zero-byte read signals end of file here. |
-| [`File_System`](../../loader/uefi.odin#L16) | Interface obtained from the boot device. Its first callable member opens the volume's root directory. |
+| [`File_System`](../../loader/uefi.odin#L21) | Interface obtained from the boot device. Its first callable member opens the volume's root directory. |
 | [`File_System.revision`](../../loader/uefi.odin#L17) | Firmware filesystem protocol revision preceding the method pointer. |
 | [`File_System.open_volume`](../../loader/uefi.odin#L18) | Takes the filesystem interface and a pointer to a file pointer. On success the returned handle names the root directory. |
 
@@ -284,7 +268,7 @@ System_Table :: struct {
 | [`Boot_Services.free`](../../loader/uefi.odin#L24) | Releases loader pages on a failed attempt so that a boot manager can retry. |
 | [`Boot_Services.get_map`](../../loader/uefi.odin#L25) | Writes the current memory map, actual size, key, descriptor stride and version. The key is passed straight to `exit_boot_services`. |
 | [`Boot_Services.pool_and_events`](../../loader/uefi.odin#L26) | Eleven unused pointer slots between memory-map retrieval and protocol lookup. They preserve the firmware table's layout. |
-| [`Boot_Services.handle_protocol`](../../loader/uefi.odin#L27) | Given a handle and a GUID, writes the matching interface pointer to `result`. `volume` calls it once for the image and once for the device. |
+| [`Boot_Services.handle_protocol`](../../loader/uefi.odin#L33) | Given a handle and a GUID, writes the matching interface pointer to `result`. `volume` calls it once for the image and once for the device. |
 | [`Boot_Services.before_locate_path`](../../loader/uefi.odin#L28) | Three unused methods after HandleProtocol. |
 | [`Boot_Services.locate_device_path`](../../loader/uefi.odin#L29) | Find a Block I/O parent and return the unconsumed part of the path. |
 | [`Boot_Services.images`](../../loader/uefi.odin#L30) | Five intervening methods before ExitBootServices. |

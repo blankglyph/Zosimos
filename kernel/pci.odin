@@ -11,6 +11,8 @@ PCI_Header :: struct {
 	kind: u8,
 	bars: [6]u32,
 	route: u32,
+	windows: [4]u32,
+	forwarding: u32,
 }
 PCI_Function :: struct {
 	lifetime: abi.PCI_Lifetime,
@@ -42,6 +44,9 @@ pci_header :: proc "contextless" (address, id: u32, read: PCI_Read) -> PCI_Heade
 	case 0:
 		for &bar, i in h.bars { bar = read(address+16+u32(i)*4) }
 	case 1:
+		h.bars[0], h.bars[1] = read(address+16), read(address+20)
+		h.forwarding = read(address+4)&2
+		for &window, i in h.windows { window = read(address+32+u32(i)*4) }
 		h.route = read(address+24)&0xffffff
 	}
 	return h
@@ -170,6 +175,9 @@ pci_current :: proc "contextless" (inv: ^PCI_Inventory, f: ^PCI_Function, expect
 	}
 	root := &inv.functions[0]
 	if root.retired { return false }
+	when abi.OFFLINE_KIT {
+		if !paired_root(paired_ecam, read) { pci_retire(inv, root); return false }
+	}
 	if f != root {
 		path[n] = root
 		n += 1
@@ -195,6 +203,16 @@ pci_boot_view :: proc "contextless" (inv: ^PCI_Inventory, start: ^abi.Startup, o
 	// The kernel only relays bounded observations to the initial task.
 	// No device claim or PCI exclusion is derived from firmware bytes.
 	if origin != nil && origin.version == abi.ORIGIN_VERSION { view.origin = origin^ }
+	when abi.OFFLINE_KIT {
+		for member, role in pci_claim.slots {
+			if f := member.function; f != nil { view.slots[role] = {f.lifetime, f.header.id, f.header.class_revision} }
+		}
+		if f := paired_origin; f != nil {
+			view.slots[0] = {f.lifetime, f.header.id, f.header.class_revision}
+			view.boot_address = f.address
+		}
+		return
+	}
 	for &observation, slot in view.slots {
 		if slot != abi.BOOT_DISPLAY_SLOT && slot != abi.GPU_SLOT && device_index(u64(slot)) < 0 { continue }
 		f := pci_find(inv, 0x80000000 | u32(slot)<<11)

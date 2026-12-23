@@ -4,6 +4,7 @@ package abi
 // The version covers the diagnostic grant independently of the boot record.
 GPU_SLOT :: 8
 GPU_GRID :: #config(GPU_GRID, false)
+OFFLINE_KIT :: GPU_GRID && #config(OFFLINE_KIT, false)
 GPU_TIMING :: GPU_GRID && #config(GPU_TIMING, false)
 // Version 3 adds two optional pages to the paired grant. The record
 // layout is identical and a timing build still accepts version 2.

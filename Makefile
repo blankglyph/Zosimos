@@ -28,6 +28,10 @@ ifneq ($(filter paired timing scheduled,$(MVP_BUILD)),)
 GUEST := build/mvp-paired
 COMMON += -define:GPU_GRID=true
 ELF += -define:GPU_GRID=true
+ifeq ($(MVP_BUILD),paired)
+COMMON += -define:OFFLINE_KIT=true
+ELF += -define:OFFLINE_KIT=true
+endif
 ifneq ($(filter timing scheduled,$(MVP_BUILD)),)
 GUEST := build/mvp-$(MVP_BUILD)
 ifeq ($(MVP_BUILD),scheduled)
@@ -47,7 +51,7 @@ SHARED := $(CORE) $(wildcard shared/drivers/*.odin shared/sha256/*.odin shared/a
 PROGRAMS := init console display shell echo filesystem files grid grid-view keyboard appcheck appstage appload
 APPS := $(addprefix build/,$(addsuffix .elf,$(PROGRAMS)))
 
-.PHONY: image run debug test test-store-v2 test-block clean
+.PHONY: image run debug test test-store-v2 test-block test-files clean
 image: build/zosimos.img
 
 debug: DEBUG_FLAGS := -S -gdb unix:build/gdb.sock,server=on,wait=off
@@ -61,6 +65,9 @@ test-store-v2: | build
 test-block: | build
 	$(ODIN) test user/block -collection:os=shared -out:build/block-tests
 
+test-files: | build
+	$(ODIN) test user/files -collection:os=shared -out:build/files-tests
+
 .PHONY: check-decisions index-decisions audit-decisions
 check-decisions:
 	python3 tools/decisions.py check
@@ -73,7 +80,7 @@ audit-decisions:
 	python3 tools/decisions.py audit
 
 test-system: check-decisions
-test: check-decisions test-store-v2 test-block image build/fault.elf build/probe.elf build/alternate-probe.elf build/exercise.elf build/spin.elf build/test-init.elf build/events.elf \
+test: check-decisions test-store-v2 test-block test-files image build/fault.elf build/probe.elf build/alternate-probe.elf build/exercise.elf build/spin.elf build/test-init.elf build/events.elf \
       build/recovery-shell.elf build/recovery-init.elf build/stress-init.elf build/quiet-console.elf
 	$(ODIN) test shared/application -collection:os=shared -out:build/application-tests
 	$(ODIN) test shared/storage -collection:os=shared -out:build/storage-tests
@@ -91,7 +98,6 @@ test: check-decisions test-store-v2 test-block image build/fault.elf build/probe
 	$(ODIN) test user/origin -collection:os=shared -out:build/origin-tests
 	$(ODIN) test kernel -collection:os=shared -out:build/kernel-tests
 	$(ODIN) test user/shell -collection:os=shared -out:build/shell-tests
-	$(ODIN) test user/files -collection:os=shared -out:build/files-tests
 	$(ODIN) test user/init -collection:os=shared -out:build/init-tests
 	$(ODIN) test user/keyboard -collection:os=shared -out:build/keyboard-tests
 	$(ODIN) test user/pointer -collection:os=shared -out:build/pointer-tests
@@ -105,7 +111,7 @@ test: check-decisions test-store-v2 test-block image build/fault.elf build/probe
 build build/mvp build/mvp-paired build/mvp-timing build/mvp-scheduled:
 	mkdir -p $@
 
-$(GUEST)/loader.obj: $(wildcard loader/*.odin) $(CORE) Makefile | $(GUEST)
+$(GUEST)/loader.obj: $(wildcard loader/*.odin shared/sha256/*.odin) $(CORE) Makefile | $(GUEST)
 	$(ODIN) build loader $(COMMON) -target:freestanding_amd64_win64 -out:$@
 
 build/entry.obj: loader/entry.asm | build

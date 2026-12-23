@@ -3,8 +3,10 @@ package loader
 
 import "os:abi"
 import "os:image"
+import "os:sha256"
 
 foreign {
+	approved_kit :: proc "c" () -> ^[2][32]u8 ---
 	paired_cpu_ready :: proc "c" () -> u32 ---
 	stop_loader :: proc "c" () -> ! ---
 	nx_supported :: proc "c" () -> u32 ---
@@ -33,6 +35,40 @@ reserve :: proc "contextless" (bs: ^Boot_Services, bytes: u64) -> u64 {
 	if bs.allocate(1, 2, pages_for(bytes), &address) != 0 { return 0 }
 	if address == 0 { bs.free(address, pages_for(bytes)) }
 	return address
+}
+
+digest :: proc "contextless" (address, size: u64) -> [32]u8 {
+	hash := sha256.start_hash()
+	sha256.hash_bytes(&hash, (cast([^]u8)uintptr(address))[:size])
+	return sha256.finish_hash(&hash)
+}
+
+// Reuse the same staging pages on fallback. Never salvage a single file
+// from an unverified attempt. The paired builder pins the entire catalogue,
+// mount policy, declarations, applications and recovery images as one set.
+read_set :: proc "contextless" (bs: ^Boot_Services, root: ^File, b: ^abi.Boot, raw, limit, kernel_bytes: u64, recovery: bool) -> string {
+	n := read_file(root, "SAFE.ELF" if recovery else "KERNEL.ELF", raw, limit)
+	if n == 0 { return "missing or unreadable kernel" }
+	when abi.OFFLINE_KIT {
+		if digest(raw, n) != approved_kit()[0] { return "wrong kernel build" }
+	}
+	if !image.parse(raw, n, abi.KERNEL_BASE, abi.KERNEL_BASE+kernel_bytes, &b.kernel) { return "invalid kernel ELF" }
+	b.bundle_size = read_file(root, "SAFE.TAR" if recovery else "BOOT.TAR", b.bundle, abi.MAX_BUNDLE)
+	crc, expected: u32
+	if b.bundle_size == 0 ||
+	   read_file(root, "SAFE.CRC" if recovery else "BOOT.CRC", u64(uintptr(&expected)), 4) != 4 ||
+	   bs.crc32(rawptr(uintptr(b.bundle)), b.bundle_size, &crc) != 0 || crc != expected {
+		return "damaged boot bundle"
+	}
+	when abi.OFFLINE_KIT {
+		if digest(b.bundle, b.bundle_size) != approved_kit()[1] { return "wrong offline generation" }
+		for key in ([?]string{"hwcoord", "display", "keyboard", "block", "filesystem", "console", "grid", "grid-view", "shell", "appload"}) {
+			address, size := image.find(b.bundle, b.bundle_size, transmute([]u8)key)
+			elf: abi.Image
+			if !image.parse(address, size, abi.USER_BASE, abi.IMAGE_LIMIT, &elf) { return key }
+		}
+	}
+	return ""
 }
 
 @(export)
@@ -68,15 +104,15 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 	b := cast(^abi.Boot)uintptr(info)
 	b^ = abi.Boot{magic=abi.MAGIC, version=abi.BOOT_VERSION, bundle=bundle, memory_map=memory_map}
 	capture_origin(bs, source, &b.origin)
-	n := read_file(root, "KERNEL.ELF", raw, RAW_BYTES)
-	if n == 0 { return fail("missing or unreadable kernel") }
-	if !image.parse(raw, n, kernel, kernel+KERNEL_BYTES, &b.kernel) { return fail("invalid kernel ELF") }
-	b.bundle_size = read_file(root, "BOOT.TAR", bundle, abi.MAX_BUNDLE)
-	crc, expected: u32
-	if b.bundle_size == 0 ||
-	   read_file(root, "BOOT.CRC", u64(uintptr(&expected)), 4) != 4 ||
-	   bs.crc32(rawptr(uintptr(bundle)), b.bundle_size, &crc) != 0 || crc != expected {
-		return fail("damaged boot bundle")
+	if problem := read_set(bs, root, b, raw, RAW_BYTES, KERNEL_BYTES, false); problem != "" {
+		when abi.OFFLINE_KIT {
+			log(problem)
+			log("\r\n")
+			if second := read_set(bs, root, b, raw, RAW_BYTES, KERNEL_BYTES, true); second != "" {
+				return fail(second, .No_Set)
+			}
+			boot_status(.Recovery_Set)
+		} else { return fail(problem) }
 	}
 	confirm_origin(bs, source, &b.origin)
 	root.close(root)

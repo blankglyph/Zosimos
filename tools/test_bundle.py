@@ -62,6 +62,21 @@ def records(index):
 
 
 class Bundle(unittest.TestCase):
+    def test_offline_closure(self):
+        programs = {role: role for role in bundle.PAIRED_SET}
+        bundle.check_set(programs, bundle.PAIRED_SET)
+        for role in programs:
+            missing = programs.copy()
+            del missing[role]
+            with self.assertRaisesRegex(ValueError, "missing offline dependency"):
+                bundle.check_set(missing, bundle.PAIRED_SET)
+        with self.assertRaisesRegex(ValueError, "missing offline dependency"):
+            bundle.check_set(programs, dict(bundle.PAIRED_SET, keyboard=("firmware",)))
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            bundle.check_set(programs, dict(bundle.PAIRED_SET, hwcoord=("filesystem",)))
+        with self.assertRaisesRegex(ValueError, "incompatible offline build"):
+            bundle.check_set(dict(programs, keyboard="echo"), bundle.PAIRED_SET)
+
     def setUp(self):
         # The builder also looks for user/ and build/ in the current directory.
         self.folder = Path(self.enterContext(TemporaryDirectory()))

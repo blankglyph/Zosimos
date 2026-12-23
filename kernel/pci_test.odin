@@ -52,7 +52,7 @@ fixture_scan :: proc(t: ^testing.T, inv: ^PCI_Inventory) -> PCI_Scan {
 	for _ in 0..<PCI_BUS_LIMIT*256 {
 		before := fixture.reads
 		state := pci_step(inv, fixture_read)
-		testing.expect(t, fixture.reads-before <= 9)
+		testing.expect(t, fixture.reads-before <= 11)
 		if state != .Pending { return state }
 	}
 	testing.expect(t, false, "PCI scan exceeded its step bound")
@@ -254,4 +254,38 @@ pci_boot_observations_are_scoped_and_versioned :: proc(t: ^testing.T) {
 	pci_retire(&inv, f)
 	pci_boot_view(&inv, &start)
 	testing.expect(t, abi.pci_observation(&start, abi.POINTER_SLOT) == {})
+}
+
+@(test)
+paired_role_excludes_boot_and_refuses_twins :: proc(t: ^testing.T) {
+	fixture_root()
+	fixture_add(ROOT+5*2048, {id=BOOT_TRANSPORT, class_revision=0x01000000})
+	fixture_add(ROOT+10*2048, {id=0x00101b36, class_revision=0x01080000})
+	fixture_add(ROOT+14*2048, {id=0x10501af4, class_revision=0x03800000})
+	inv: PCI_Inventory
+	claim: PCI_Claim
+	testing.expect(t, fixture_scan(t, &inv) == .Ready)
+	paired_claim(&inv, &claim)
+	testing.expect(t, paired_unique(&inv, 0) == &inv.functions[1])
+	testing.expect(t, claim.slots[5].function == &inv.functions[2] && claim.slots[8].function == &inv.functions[3])
+	twin := pci_append(&inv, ROOT+11*2048, inv.functions[2].header, nil)
+	testing.expect(t, paired_unique(&inv, 5) == nil)
+	pci_retire(&inv, twin)
+	testing.expect(t, paired_unique(&inv, 5) == nil && paired_unique(&inv, 8) != nil)
+	inv.state = .Pending
+	testing.expect(t, paired_unique(&inv, 8) == nil)
+}
+
+@(test)
+paired_ranges_cover_whole_bar_and_reject_other_claims :: proc(t: ^testing.T) {
+	h := PCI_Header{windows={0x80008000, 0x00110001, 0xc0, 0xc0}}
+	testing.expect(t, paired_window(h, false, 0x80000000, 4096))
+	testing.expect(t, !paired_window(h, false, 0x800ff000, 8192))
+	testing.expect(t, paired_window(h, true, 0xc000000000, 16384))
+	testing.expect(t, !paired_window(h, true, 0xc000200000, 4096))
+	inv: PCI_Inventory
+	f := pci_append(&inv, PORT, {bars={0x80000000,0,0,0,0,0}}, nil)
+	testing.expect(t, paired_mapping(&inv, f, 0, 0x80000000, 16384))
+	pci_append(&inv, ROOT+2048, {bars={0x80002004,0,0,0,0,0}}, nil)
+	testing.expect(t, !paired_mapping(&inv, f, 0, 0x80000000, 16384))
 }

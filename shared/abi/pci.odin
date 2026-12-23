@@ -8,9 +8,10 @@ PCI_Observation :: struct {
 	id, class_revision: u32,
 }
 
-// Independently versioned kernel-to-init payload. Only the fixed fixture
-// roles have entries. A position in this table is not a live reference.
-PCI_VIEW_VERSION :: 3
+// Independently versioned kernel-to-init payload. The paired image uses
+// role indices even when the physical address changes. Only slot zero
+// describes the excluded boot controller and conveys no grant.
+PCI_VIEW_VERSION :: 4
 // Private driver operation v1. No operands, target selector or reset
 // authority. Check the caller's existing local Virtio recovery boundary.
 PCI_CHECK_LOCAL_RESET :: 0x504301
@@ -18,6 +19,7 @@ PCI_View :: struct {
 	version: u64,
 	slots: [POINTER_SLOT+1]PCI_Observation,
 	origin: Boot_Origin,
+	boot_address: u32, // Paired slot zero describes the excluded boot transport.
 }
 
 // Only this projection goes to the isolated one-shot matcher.

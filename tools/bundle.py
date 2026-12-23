@@ -1,5 +1,7 @@
 """Produce a flat ustar archive and a bootable FAT volume without mounting it."""
 from io import BytesIO
+from hashlib import sha256
+from graphlib import TopologicalSorter
 from pathlib import Path
 import struct
 import subprocess
@@ -9,6 +11,42 @@ import zlib
 
 BUILD = Path("build")
 BOOT_ROLES = {"init", "console", "display", "virtio-display", "shell", "filesystem", "block", "grid", "grid-view", "keyboard", "pointer", "appload", "matcher", "boot-origin", "hwcoord"}
+
+
+# Closed paired Q35 profile. Edges are offline prerequisites, including
+# compiled-in declarations and defaults in hwcoord. No firmware blobs.
+PAIRED_SET = {
+    "init": (), "hwcoord": ("init",), "display": ("hwcoord",),
+    "keyboard": ("hwcoord",), "console": ("init",),
+    "grid": ("display", "keyboard"), "grid-view": ("grid",),
+    "block": ("hwcoord",), "filesystem": ("block",),
+    "shell": ("grid-view", "filesystem"), "files": ("shell",),
+    "workspace": ("shell",), "echo": ("shell",), "appload": ("filesystem",),
+    "appcheck": ("filesystem",), "appstage": ("appcheck",),
+}
+# Explicit diagnostic substitutions are sealed as distinct images.
+VARIANTS = {"display": {"delay-display", "flush-display"}, "block": {"retry-block"},
+            "shell": {"scroll-shell"}}
+
+
+def check_set(programs, dependencies):
+    order = tuple(TopologicalSorter(dependencies).static_order())
+    for role in order:
+        if role not in programs or role not in dependencies:
+            raise ValueError(f"missing offline dependency: {role}")
+        if programs[role] != role and programs[role] not in VARIANTS.get(role, ()):
+            raise ValueError(f"incompatible offline build: {role}")
+    if programs.keys() != dependencies.keys():
+        raise ValueError("unknown offline component")
+
+
+def pin_kit(loader, kernel, archive):
+    # Trust the locally built EFI application. A checksum supplied by the
+    # same archive cannot authorize changing a driver or its policy.
+    marker = b"ZOSIMOS-Q35-OFFLINE-V1:"
+    if loader.count(marker + bytes(64)) != 1:
+        raise ValueError("incompatible paired loader")
+    return loader.replace(marker + bytes(64), marker + sha256(kernel).digest() + sha256(archive).digest())
 
 
 def counted(value, limit):
@@ -67,15 +105,24 @@ def pack(programs, labels=None, mounts=None, notices=None, *, binaries=BUILD):
 
 
 def make_image(path, programs, *, labels=None, missing_kernel=False, corrupt=False, mounts=None, notices=None,
-               kernel="kernel.elf", binaries=BUILD):
+               kernel="kernel.elf", binaries=BUILD, paired=False):
     if "filesystem" in programs and "workspace" not in programs:
         programs = dict(programs, workspace="workspace")
+    if paired:
+        if not mounts:
+            raise ValueError("missing paired mount policy")
+        programs = {"hwcoord": "hwcoord", **programs}
+        check_set(programs, PAIRED_SET)
     archive = pack(programs, labels, mounts, notices, binaries=binaries)
     if len(archive) > 4 * 1024 * 1024:
         raise ValueError("boot bundle exceeds 4 MiB")
     crc = struct.pack("<I", zlib.crc32(archive))
     if corrupt:
         archive = archive[:512] + bytes([archive[512] ^ 1]) + archive[513:]
+
+    if paired:
+        executable = (binaries / kernel).read_bytes()
+        loader = pin_kit((binaries / "BOOTX64.EFI").read_bytes(), executable, archive)
 
     def mtools(command, *args, payload=None):
         subprocess.run([command, "-i", path, *args], input=payload, check=True)
@@ -84,8 +131,16 @@ def make_image(path, programs, *, labels=None, missing_kernel=False, corrupt=Fal
         disk.truncate(64 * 1024 * 1024)
     mtools("mformat", "-F", "-v", "ZOSIMOS", "::")
     mtools("mmd", "::/EFI", "::/EFI/BOOT")
-    mtools("mcopy", binaries / "BOOTX64.EFI", "::/EFI/BOOT/")
-    if not missing_kernel:
+    if paired:
+        mtools("mcopy", "-", "::/EFI/BOOT/BOOTX64.EFI", payload=loader)
+        mtools("mcopy", "-", "::/SAFE.ELF", payload=executable)
+        mtools("mcopy", "-", "::/SAFE.TAR", payload=archive)
+        mtools("mcopy", "-", "::/SAFE.CRC", payload=crc)
+    else:
+        mtools("mcopy", binaries / "BOOTX64.EFI", "::/EFI/BOOT/")
+    if paired:
+        mtools("mcopy", "-", "::/KERNEL.ELF", payload=executable)
+    elif not missing_kernel:
         mtools("mcopy", binaries / kernel, "::/KERNEL.ELF")
     mtools("mcopy", "-", "::/BOOT.TAR", payload=archive)
     mtools("mcopy", "-", "::/BOOT.CRC", payload=crc)

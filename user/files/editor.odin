@@ -42,6 +42,17 @@ HELP :: "^S Save  ^K Save As  ^R Load ^Q Quit"
 #assert(STATUS+len(HELP) <= protocol.LINE_MAX)
 #assert(STATUS+len(DAMAGED_DRAFT) <= protocol.LINE_MAX)
 
+// The receipt answers only the last publication, even on the first frame.
+recovery_status :: proc "contextless" (code: int, earlier: bool) -> string {
+	switch code {
+	case protocol.SAVE_CONFIRMED:
+		return "Durable. Older unknown. ^S Save As" if earlier else "Prior save durable. ^S Save As"
+	case protocol.SAVE_ABSENT:
+		return "Absent. Older unknown. ^S Save As" if earlier else "Prior save absent. ^S Save As"
+	}
+	return "Prior save unknown. ^S Save As"
+}
+
 viewport :: proc "contextless" (d: ^Draft, frame: ^[protocol.LINE_MAX]u8, status: string) -> (int, int) {
 	for &c in frame[:STATUS] { c = ' ' }
 	row := min(d.line, VISIBLE/2)
@@ -150,14 +161,10 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 	if doc == 0 && check {
 		_, code, _, _ := save_snapshot(&d, "", &doc, 0, 0, input, editor, false, first[:int(pending)])
 		pending = false
-		switch code {
-		case protocol.SAVE_CONFIRMED: status = "Prior save durable. ^S Save As"
-		case protocol.SAVE_ABSENT: status = "Prior save absent. ^S Save As"
-		case: original_unknown = true
-		}
+		status = recovery_status(code, original_unknown)
 		if code == protocol.SAVE_CONFIRMED || code == protocol.SAVE_ABSENT {
 			checkpoint(&d, {action=.Resolved})
-		}
+		} else { original_unknown = true }
 	}
 	redraw := true
 	for {

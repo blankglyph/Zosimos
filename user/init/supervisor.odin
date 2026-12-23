@@ -182,9 +182,12 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 		for session, i in sessions {
 			if session > 0 && shell_outputs[i] > 0 && retry_ready(shells[i], now) { start_shell(&shells[i], i, session) }
 		}
-		watches: [7+len(shells)+len(grid.sessions)+len(providers)]int
+		watches: [8+len(shells)+len(grid.sessions)+len(providers)]int
 		watches[0] = abi.SELF
 		n := 1
+		when abi.OFFLINE_KIT {
+			if coord_control > 0 { watches[n] = coord_control; n += 1 }
+		}
 		due := desktop.due
 		for r in shells {
 			if r.wait > 0 { watches[n] = r.wait; n += 1 }
@@ -261,6 +264,7 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 				}
 			}
 		}
+		when abi.OFFLINE_KIT { recover_hardware(&events) }
 		recover_storage(&events)
 		if rt.is_ready(&events, display_watch) {
 			when abi.GPU_GRID {

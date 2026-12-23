@@ -123,6 +123,7 @@ bootstrap :: proc "contextless" (boot: ^abi.Boot) {
 	start := abi.Startup{version=abi.VERSION, bundle_size=boot.bundle_size, label_len=4}
 	copy(start.label[:], transmute([]u8)string("init"))
 	pci_claim_boot(&pci_claim, &pci_inventory, root)
+	when abi.OFFLINE_KIT { paired_origin = paired_unique(&pci_inventory, 0) }
 	pci_boot_view(&pci_inventory, &start, &boot.origin)
 	if prepare(root, boot.init.entry, &start, true) != 0 { panic_kernel("init entry") }
 }

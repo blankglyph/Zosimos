@@ -214,6 +214,11 @@ class Grid:
         self.verify("erase-held")
         self.submit("post-repeat", "echo fresh", "fresh")
 
+    def clear(self, step):
+        self.type("clear\n")
+        self.lines = [PROMPT]
+        self.verify(step)
+
     def edit(self, step, command, text):
         rows = editor_rows(text)
         self.handoff(step, command, *rows[:-1], reader=rows[-1])
@@ -1797,16 +1802,26 @@ def picker_rows(suggestion):
     return ["Save As  Type to replace  Enter OK  Esc back", ">" + suggestion]
 
 
-def check_save_as():
+def slow_data_disk(devices):
+    # Exercise the delayed progress frame without delaying boot or input.
+    disk, = [arg for arg in devices if arg.startswith("if=none,") and "id=data0," in arg]
+    return [arg + ",throttling.iops-write=30" if arg == disk else arg for arg in devices]
+
+
+def check_save_as(*, slow=False):
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp, exclusive(Path(tmp)):
         folder = Path(tmp)
         image, disk = folder/"grid.img", folder/"volume-0.img"
         devices = prepare_display(folder, image)
+        if slow:
+            devices = slow_data_disk(devices)
         initial = append(Volume(disk), "home/note.txt", b"old")
         name = "grid-save-as"
         saved = "saved revision 1 (durable)"
         with monitor() as (flags, execute), boot(name, image, devices + flags):
             g = Grid(execute, name)
+            # Keep room for the picker name and all six progress rows.
+            g.clear("before-copy")
             g.edit("open", "edit note.txt", "old")
             g.type("my ")
             g.burst("wrong\n", shortcut="k")
@@ -2016,9 +2031,7 @@ def check_draft_faults():
             g.submit(f"private-{i}", cmd, "No draft here. Use edit path.")
         g.submit("parent", "exit")
         g.handoff("restart", "test-grid-fault", "init: shell faulted", BANNER, DRAFT_NOTICE, recovery=True)
-        g.type("clear\n")
-        g.lines = [PROMPT]
-        g.verify("fresh-screen")
+        g.clear("fresh-screen")
         rows = editor_rows("axc\nb", column=1, status=RECOVERED)
         g.handoff("recover", "edit", *rows[:-1], reader=rows[-1])
         g.key("delete")
@@ -2149,9 +2162,7 @@ def check_durable_drafts():
                 g.submit(path+"-result", "read "+path, *expected)
                 # Leave room for a six-row progress frame even on a slow copy.
                 # This also proves recovery does not depend on scrollback.
-                g.type("clear\n")
-                g.lines = [PROMPT]
-                g.verify(path+"-cleared")
+                g.clear(path+"-cleared")
                 rows = editor_rows("minex", column=5, status=f"Prior save {verdict}. ^S Save As")
                 g.handoff(path+"-recover", "edit", *rows[:-1], reader=rows[-1])
                 g.key("ctrl", "s")

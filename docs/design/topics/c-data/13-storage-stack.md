@@ -64,7 +64,7 @@ Under [ADR 146](../../decisions.md#146--protect-boot-storage-at-command-submissi
 
 For example, a grant starting at block 3 and spanning 90 blocks maps relative block 89 to block 92. With eight 512-byte sectors per block the issuer accesses sectors 736 through 743. On a 4 KiB namespace it accesses sector 92. Relative block 90 fails before submission. A flush requires write authority and takes no address. It can flush a wider device cache and cannot settle an uncertain write by itself.
 
-**Limits.** The issuer itself can still make a mistake. Use independently verified protection below it when available. Require it when the profile must tolerate issuer faults, including after reset. The [current block service](../../../../user/block/range.odin) checks a trusted boot record for one fixed data device and child. It cannot establish boot origin, validate a partition map or safely revoke live hardware access. The boot image remains separate and read-only.
+**Limits.** The issuer itself can still make a mistake. Use independently verified protection below it when available. Require it when the profile must tolerate issuer faults, including after reset. The [current block service](../../../../user/block/range.odin) checks a trusted boot record for one selected data device and child. It cannot establish boot origin, validate a partition map or safely revoke live hardware access. The boot image remains separate and read-only.
 
 ## Design decisions
 
@@ -118,6 +118,7 @@ For example, a grant starting at block 3 and spanning 90 blocks maps relative bl
 - [126 · Bind storage to the selected installation](../../decisions.md#126--bind-storage-to-the-selected-installation)
 - [146 · Protect boot storage at command submission](../../decisions.md#146--protect-boot-storage-at-command-submission)
 - [147 · Preserve the origin of the opened boot volume](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume)
+- [149 · Stage essential boot drivers before firmware exit](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit)
 - [HW-09 · Minimum storage](../../hardware-profiles.md#accepted-choices)
 - [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
 

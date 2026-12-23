@@ -1177,7 +1177,7 @@ The [authorized issuer](#054--construct-related-grants-from-one-authorized-sessi
 
 ## 063 · Limit process control to authorized commands
 
-**M4 implementation under [019](#019--define-native-tools-by-their-actions), [033](#033--give-each-terminal-one-foreground-job-at-a-time) and [062](#062--scope-terminal-output-to-the-command).** [Verification](../../tools/test_grid.py#L1038)
+**M4 implementation under [019](#019--define-native-tools-by-their-actions), [033](#033--give-each-terminal-one-foreground-job-at-a-time) and [062](#062--scope-terminal-output-to-the-command).** [Verification](../../tools/test_grid.py#L1043)
 
 **Authority.** During construction the creator can derive separate inspection and termination rights to that task. [The kernel](../../kernel/process.odin) enforces both checks and invalidates the grant on abort or exit. It conveys neither memory access nor completion ownership. A wait handle, a foreground controller and a numeric ID are each insufficient to stop a task.
 
@@ -1231,7 +1231,7 @@ The [authorized issuer](#054--construct-related-grants-from-one-authorized-sessi
 
 ## 067 · Bind declared actions to caller-selected resources
 
-**Accepted · Implemented for boot applications** · [Tests](../../tools/test_grid.py#L2578)
+**Accepted · Implemented for boot applications** · [Tests](../../tools/test_grid.py#L2607)
 
 **Rule.** A declaration describes the action an executable understands. The user or authorized caller selects the object and access mode. An ordinary argument always remains data. Match the selected build and action before starting a process. Never substitute a different app or silently expand a grant to accommodate an update. The provider enforces actual operations. A label describes a role and cannot attest to the authority of an arbitrary offered endpoint.
 
@@ -1241,7 +1241,7 @@ The [authorized issuer](#054--construct-related-grants-from-one-authorized-sessi
 
 ## 068 · Publish new documents on first save
 
-**Accepted · Implemented on the grid and serial path** · [Tests](../../tools/test_grid.py#L2348)
+**Accepted · Implemented on the grid and serial path** · [Tests](../../tools/test_grid.py#L2359)
 
 **Rule.** Publish the name, new identity and complete contents in one transaction. Opening an editor, abandoning a draft, a refused launch or a failed staging write leaves no entry from that attempt. Explicitly saving a new empty document publishes revision 1. An unchanged existing document still exits without publishing. Keep [ADR 025](#025--publish-complete-saves-and-preserve-volume-bindings) for existing revisions, barriers and uncertain results.
 
@@ -1251,7 +1251,7 @@ The [authorized issuer](#054--construct-related-grants-from-one-authorized-sessi
 
 ## 069 · Keep the working directory by grant
 
-**Accepted · Implemented for graphical and serial shells** · [Tests](../../tools/test_grid.py#L1730)
+**Accepted · Implemented for graphical and serial shells** · [Tests](../../tools/test_grid.py#L1735)
 
 **Rule.** Retain the selected binding and the live directory. Resolve relative paths from that directory, including nested paths. Resolve an explicit `@name` from its binding every time. A rename of the directory or its ancestors preserves the working context. Deletion, withdrawal or provider loss requires explicit reselection. Never retry through a remembered spelling or match an ID against a replacement provider.
 
@@ -1263,7 +1263,7 @@ The [authorized issuer](#054--construct-related-grants-from-one-authorized-sessi
 
 ## 070 · Move documents atomically within a volume
 
-**Accepted · Implemented in the graphical and serial shells** · [Tests](../../tools/test_grid.py#L2433)
+**Accepted · Implemented in the graphical and serial shells** · [Tests](../../tools/test_grid.py#L2449)
 
 **Rule.** On one volume, a successful document move changes the parent and name of the selected object in one publication. Preserve its identity, content revision, bytes, save token and existing sessions. An editor can finish its save through the same grant. The new parent authorizes future opens. Existing scoped grants remain in their original withdrawal groups. A directory can still be renamed only inside its own parent.
 
@@ -1277,7 +1277,7 @@ The worker calls through the first grant and offers the second. [ACCEPT_LOCAL](.
 
 ## 071 · Let the shell authorize Save As
 
-**Accepted · Implemented for the grid and serial diagnostic** · [Tests](../../tools/test_grid.py#L1800)
+**Accepted · Implemented for the grid and serial diagnostic** · [Tests](../../tools/test_grid.py#L1811)
 
 **Rule.** Offer Save As during editing and after a failed or uncertain save. The editor keeps the draft, caret, original grant and base revision while the user selects a destination. The [launching shell](../../user/shell/save_as.odin) suggests a sibling name from the original command without querying storage. Only the path the user confirms in the picker authorizes a new name. Use the current shell’s [working directory and explicit bindings](#069--keep-the-working-directory-by-grant), including the limits of a nested workspace. Never grant the editor a directory, collection resolver or foreground controller.
 
@@ -1289,7 +1289,7 @@ The worker calls through the first grant and offers the second. [ACCEPT_LOCAL](.
 
 ## 072 · Keep the editor responsive during publication
 
-**Accepted · Implemented for the grid and serial editor** · [Tests](../../tools/test_grid.py#L1900)
+**Accepted · Implemented for the grid and serial editor** · [Tests](../../tools/test_grid.py#L1915)
 
 **Rule.** Publish one immutable snapshot at a time. The [editor](../../user/files/saving.odin) continues to accept navigation and text edits while storage is busy. Show progress during a delay. Close on success if the user has made no further edits. Keep the editor open after further editing, including an edit later undone or refused at a limit. Defer the decision to close until input ready alongside completion has been handled. Never queue a second save, replace the draft by reloading, open another picker or discard changes during publication.
 
@@ -1898,7 +1898,7 @@ Let the user split a chosen pane for a new launch or move an existing window int
 
 **Why.** Two copies can share all stored identifiers and revision numbers while containing different work. A lone exact copy is indistinguishable from the original using those bytes alone. A slot, filename, matching ID or higher revision cannot authorize a choice. Using the selected drive avoids routine prompts on a move. Separate media may require the user to identify the correct copy.
 
-**Scope.** The [Q35 kit](../manual/14-storage.md#148-placement-and-host-tools) relies on a trusted image pair, fixed slots and a volume ID check. Keep the entire boot image read-only. Each new workspace created from a template should receive its own pairing and reuse it on later launches. The current [builder](../../tools/mvp.py) provisions once per archive. The [origin diagnostic](../../tools/test_uefi.py) identifies a candidate controller. Live disk and partition verification, shared-drive enforcement, separate media verification and independent clone provisioning remain open.
+**Scope.** The [Q35 kit](../manual/14-storage.md#148-placement-and-host-tools) relies on a trusted image pair, an unambiguous [controller match](../../shared/drivers/paired.odin) and a volume ID check. Multiple eligible data controllers leave persistent storage offline. Keep the entire boot image read-only. Each new workspace created from a template should receive its own pairing and reuse it on later launches. The current [builder](../../tools/mvp.py) provisions once per archive. The [origin diagnostic](../../tools/test_uefi.py) identifies a candidate controller. Live disk and partition verification, shared-drive enforcement, separate media verification and independent clone provisioning remain open.
 
 ## 127 · Reconcile presentation after window closure
 
@@ -1968,11 +1968,11 @@ Let the user split a chosen pane for a new launch or move an existing window int
 
 **Why.** Checking only the requested path can miss a competing range or a sibling able to bypass the expected isolation boundary. A restartable bus service would contain more parser faults. With the current firmware handoff the kernel would still have to reconstruct the missing coverage to enforce a grant. Accept the cost of a small privileged walk and require a protection reason for each additional field or operation. Reconsider moving more discovery out if independent coverage and isolation checks become smaller without duplicating the walk.
 
-**Scope.** The [diagnostic boot inventory](../../kernel/pci.odin) checks a single PC or Q35 root, conventional function headers and bridge bus ranges. [Existing grants](../../kernel/device.odin) still require specific root slots. Static entries survive for one boot without reuse. The [guest comparison](../../tools/test_pci.py) exercises discovery separately from driver eligibility. General firmware roots, complete resource and group checks, boot provenance, general service enumeration, dynamic binding, live removal and hardware-enforced DMA and interrupt isolation remain open. The trusted diagnostic exception still applies.
+**Scope.** The [static walk](../../kernel/pci.odin) covers one PC or Q35 root and configured bridges. The [paired Q35 kernel](../../kernel/paired_pci.odin) checks segment zero against the live host bridge, selects unique role candidates by header and checks the supported keyboard bridge windows. The [diagnostics](../../tools/test_pci.py) retain fixed grants. General roots, complete resource extents, group discovery, live changes and enforced DMA and interrupt isolation remain open.
 
 ## 132 · Select drivers from approved declarations
 
-**Rule.** A supervised user-space service selects a driver for one live device and requested role. Each approved build supplies bounded compatibility data. Include reviewed defaults and the essential drivers and declarations in the offline boot set, available before the storage they serve. Apply the same selection rules to authorized replacements. Keep matching out of [init's service loop](#037--keep-init-minimal-and-responsive) and ordinary input, rendering and I/O.
+**Rule.** A supervised user-space service selects a driver for one live device and requested role. Each approved build supplies bounded compatibility data. Include reviewed defaults and the essential drivers and declarations in the [offline boot set](#149--stage-essential-boot-drivers-before-firmware-exit), available before the storage they serve. Apply the same selection rules to authorized replacements. Keep matching out of [init's service loop](#037--keep-init-minimal-and-responsive) and ordinary input, rendering and I/O.
 
 **Selection.** The system binds declarations to exact builds and determines who can use each one. Filter for authorization and compatibility before applying an explicit approved preference, then a reviewed system default, then a sole remaining candidate. Refuse an unresolved tie. A declaration cannot supply its own authority or priority. Keep the language small and data-only. Never resolve a tie by discovery order, declaration order, or running each candidate against the hardware. Report why a candidate was selected or why the device is unavailable.
 
@@ -1982,7 +1982,7 @@ Let the user split a chosen pane for a new launch or move an existing window int
 
 **Why.** A central table works for a fixed boot set but forces coordinated OS updates as independent drivers evolve. Declarations let authors describe support without adding executable probes to discovery. They cannot describe every protocol quirk. Even [querying Virtio input modes](../../shared/virtio/input.odin) writes device selectors. Validate the chosen driver during startup. Revisit controlled probing only where real hardware regularly defeats static matching and safe cleanup is demonstrated.
 
-**Scope.** The [selector](../../shared/drivers/match.odin) and [compiled rules](../../shared/drivers/boot.odin) cover a bounded PCI subset. The [Q35 diagnostic](../../tools/test_pci.py) isolates the matcher and checks readiness before exposing an optional pointer. Normal launches still use fixed roles and trusted diagnostic grants. Block, Virtio GPU and input drivers recheck the supplied description before using the device. General inventory access, driver package ingestion, staged hardware rights, supervised activation across roles, safe replacement and hardware-enforced isolation remain open.
+**Scope.** The [paired coordinator](../../user/hwcoord/main.odin) uses [compiled declarations](../../shared/drivers/paired.odin) and one approved build per role in the verified set. Init checks the session, build, role and lifetime before requesting a grant. Drivers validate their own modes. The [pointer diagnostic](../../tools/test_pci.py) exercises a different selection path. Installed alternatives, revocation, independent package authentication and safe DMA replacement remain open.
 
 ## 133 · Identify live PCI functions by lifetime
 
@@ -1994,7 +1994,7 @@ Let the user split a chosen pane for a new launch or move an existing window int
 
 **Why.** A single inventory revision lets a flapping optional device repeatedly cancel unrelated work. Per-function names avoid that dependency and consume no task handles for enumeration. The cost is tracking dependencies and checking authority on each use. Reconsider narrowly delegated handles for individual proposals if a manager needs independently revocable rights before a grant.
 
-**Scope.** [Init](../../user/init/main.odin) receives [boot observations](../../shared/abi/pci.odin) for fixed roles. The kernel checks the expected lifetime on attachment and keeps it with DMA grants. The [pointer diagnostic](../../tools/test_pci.py) checks one isolated selection. The static walk cannot detect a silent identical swap. General enumeration, policy changes during matching, live removal, remapping and safe reuse remain open.
+**Scope.** [Init](../../user/init/main.odin) receives [boot observations](../../shared/abi/pci.odin) for logical roles, including the paired boot observation. The [paired selection](../../user/init/hardware.odin) lasts one coordinator session. The kernel checks the expected lifetime on attachment and keeps it with DMA grants. The [pointer diagnostic](../../tools/test_pci.py) checks one isolated selection. The static walk cannot detect a silent identical swap. General enumeration, policy changes during matching, live removal, remapping and safe reuse remain open.
 
 ## 134 · Keep one security owner per isolation group
 
@@ -2006,7 +2006,7 @@ Let the user split a chosen pane for a new launch or move an existing window int
 
 **Why.** On a card with graphics and audio functions, separate processes let existing drivers work together without combining their code. A fault in audio can leave graphics running if its access and recovery are independent. Keep the owner out of ordinary frame, input and audio delivery. The cost is tracking several related grants through partial failure. Prefer a joint driver where the components cannot be safely operated separately.
 
-**Scope.** The [diagnostic claim](../../kernel/pci_claim.odin) pins the eligible functions of one trusted PC or Q35 fixture to critical init for the boot. [Direct grants](../../kernel/device.odin) bind separate building children. The kernel quarantines a DMA role after exit or launch abort. The pixel-only Bochs service can be replaced. This fixture trusts init to select driver code. It establishes neither physical isolation groups nor DMA or interrupt remapping. Supervised owner replacement, joint build authorization, shared reset and independent live recovery remain open.
+**Scope.** The [boot claim](../../kernel/pci_claim.odin) pins the eligible functions of the trusted paired kit or diagnostic fixture to critical init for the boot. [Direct grants](../../kernel/device.odin) bind separate building children. The kernel quarantines a DMA role after exit or launch abort. The pixel-only Bochs service can be replaced. This fixture trusts init to select driver code. It establishes neither physical isolation groups nor DMA or interrupt remapping. Supervised owner replacement, joint build authorization, shared reset and independent live recovery remain open.
 
 ## 135 · Share one audio graph across desktop and professional workloads
 
@@ -2112,7 +2112,7 @@ Let the user split a chosen pane for a new launch or move an existing window int
 
 **Why.** An adapter with one usable queue can preserve connectivity when extra vectors are scarce. Discovering a missing essential vector after programming the controller can instead force disruptive recovery. Plans add maintenance for driver authors and can hold scarce capacity too early. Prefer shared templates and short reservations. Reconsider incremental admission if real controllers routinely discover essential needs too late for bounded changes.
 
-**Scope.** The [trusted boot drivers](../../shared/drivers/resources.odin) use compiled templates. The [kernel](../../kernel/device.odin) checks the fixed budget and reserves interrupt resources at attachment, then checks the requested mode before enabling bus mastering. The fixture still uses reversible BAR probes, fixed slots and trusted DMA. Independent build authorization, general resource arbitration, dynamic amendments, interruption-safe replacement and remapping remain open.
+**Scope.** The [trusted boot drivers](../../shared/drivers/resources.odin) use compiled templates. The [kernel](../../kernel/device.odin) checks the fixed budget and reserves interrupt resources at attachment, then checks the requested mode before enabling bus mastering. Paired grants follow discovered functions. All fixtures still use reversible BAR probes and trusted DMA. Independent build authorization, general resource arbitration, dynamic amendments, interruption-safe replacement and remapping remain open.
 
 ## 143 · Protect time-sensitive audio with bounded CPU reservations
 
@@ -2160,7 +2160,7 @@ Let the user split a chosen pane for a new launch or move an existing window int
 
 **Why.** A filesystem check alone cannot prevent a later component from changing a sector address. Keeping the last check and command construction in the same small service avoids an additional process crossing on every I/O and supports more machines than requiring independently locked ranges everywhere. A defect in that service remains a risk. Prefer an independent barrier if it becomes reliable across the target machines and survives resets and moves.
 
-**Scope.** The [trusted block task](../../user/block/main.odin) serves one fixed data device with a [private range grant](../../shared/storage/block.odin). The ordinary images still use a separate, wholly read-only boot device. No shared system disk is enabled. The [origin record](#147--preserve-the-origin-of-the-opened-boot-volume) confers no write access. Live binding and replacement, partition validation, independent hardware enforcement and maintenance authority remain open.
+**Scope.** The [trusted block task](../../user/block/main.odin) serves one selected data device with a [private range grant](../../shared/storage/block.odin). The ordinary images still use a separate, wholly read-only boot device. No shared system disk is enabled. The [origin record](#147--preserve-the-origin-of-the-opened-boot-volume) confers no write access. Live binding and replacement, partition validation, independent hardware enforcement and maintenance authority remain open.
 
 ## 147 · Preserve the origin of the opened boot volume
 
@@ -2172,7 +2172,7 @@ Let the user split a chosen pane for a new launch or move an existing window int
 
 **Why.** Reducing every device path to one controller description inside the loader would simplify the handoff but require privileged updates as new routes appear. Retaining bounded evidence keeps detailed interpretation replaceable. It adds an early service and a parser that must reject ambiguous inputs. Reconsider a compact loader-only description if it preserves every required distinction across the supported hardware.
 
-**Scope.** The [loader](../../loader/origin.odin) captures the opened volume and checks for changes during file reads. The [kernel](../../kernel/pci.odin) relays evidence to init. A separate [diagnostic resolver](../../user/origin/main.odin) recognizes a limited direct Virtio path. Normal storage still uses a trusted pair with the entire boot image read-only. The diagnostic cannot prove the live medium or partition, grant writes, replace boot exclusions or select recovery policy.
+**Scope.** The [loader](../../loader/origin.odin) captures the opened volume and checks for changes during file reads. The [kernel](../../kernel/pci.odin) relays evidence to init. A separate [diagnostic resolver](../../user/origin/main.odin) recognizes a limited direct Virtio path. The [paired coordinator](../../shared/drivers/paired.odin) requires a direct whole-disk path and matching boot observation before selecting data storage. This excludes the transitional boot device even when relocated. The launcher must still supply the trusted pair and keep the entire boot image read-only. The diagnostic cannot prove the live medium or partition, grant writes, replace boot exclusions or select recovery policy.
 
 ## 148 · Separate driver ownership from coordination
 
@@ -2188,4 +2188,18 @@ Let the user split a chosen pane for a new launch or move an existing window int
 
 This private operation couples the kernel to the trusted Q35 pair. The active CPU cannot switch tasks during commitment. Physical removal can still follow a check. Revisit this boundary with independently changing groups, concurrent kernel execution or a general grant transaction.
 
-**Scope.** The [desktop](../../user/init/desktop.odin) requires an active keyboard grant at startup and [rechecks it on input service exit](../../user/init/reports.odin). The [Q35 diagnostic](../manual/10-devices-and-drivers.md#driver-supervision) restarts a separate coordinator while critical init still holds the single trusted claim. [Host tests](../../shared/drivers/supervision_test.odin) model independent owners. The normal boot path has no independent owner processes or live claim replacement.
+**Scope.** The [desktop](../../user/init/desktop.odin) requires an active keyboard grant at startup and [rechecks it on input service exit](../../user/init/reports.odin). On paired Q35 keep the single trusted claim pinned to critical init until independent protection is proved. [Restart the coordinator](../../user/init/hardware.odin) from boot memory without changing active grants. Moving this claim to another process would still require stopping input, display and storage together on loss, with no safe regrant. Losing init remains fatal. Revisit when a surviving group can offer useful recovery. [Host tests](../../shared/drivers/supervision_test.odin) model independent owners. The normal boot path has no independent owner processes or live claim replacement.
+
+## 149 · Stage essential boot drivers before firmware exit
+
+**Rule.** Before leaving firmware boot services, the [loader](../../loader/main.odin) stages one verified, versioned set covering every supported boot and recovery route of the target profile. A person must be able to [move an installation](hardware-profiles.md#moving-an-installation) offline without preparing the old machine or rebuilding the image. Neither firmware hints nor the last machine’s configuration may prune a required route. No component may depend on mounting the volume it is needed to reach.
+
+**Contents.** Include the exact approved builds, [declarations and reviewed defaults](#132--select-drivers-from-approved-declarations), required firmware and all dependencies for discovery, supervision, installation verification, safe storage access, basic display, keyboard input and trusted recovery. Identify components separately when assembling a compatible generation. Check for missing, incompatible or circular dependencies and capacity limits. Never silently drop a supported route. Load optional services such as accelerated graphics, advanced audio and networking locally after verifying storage unless a supported boot or recovery route requires them earlier.
+
+**Activation and restart.** Staging grants no device rights. Supervised user space matches the current device and role. The [kernel](#131--keep-pci-ownership-checks-in-the-kernel) enforces ownership and grants. Keep selection out of applications and init’s service loop. Preserve the exact restart sources and [replacement capacity](#056--reserve-recovery-capacity-for-each-supervised-role) needed through loss of storage or the [coordinator](#148--separate-driver-ownership-from-coordination). Reclaim surplus staging memory only after securing those sources and establishing [last use](#085--release-each-buffer-after-its-last-use). A successful mount alone cannot establish either condition.
+
+**Failure and updates.** Keep a known-good compatible fallback independently reachable before mounting the installation. After an [interrupted update](#122--keep-system-updates-voluntary), use a complete verified generation. Never mix incompatible components or roll back the user’s saved work. If a required route fails, identify the missing dependency and safe recovery action through the surviving trusted interface. Refuse unsafe startup and preserve independent functions. Retain [opened-volume evidence](#147--preserve-the-origin-of-the-opened-boot-volume). Keep affected storage offline when the [selected installation](#126--bind-storage-to-the-selected-installation) or [write protection](#146--protect-boot-storage-at-command-submission) cannot be established. Allow cancellation without changing either copy.
+
+**Why.** After firmware exit a skipped driver may be stranded behind its own controller. Staging all essential routes avoids depending on early hardware guesses or a second boot after a move. It can increase reads and peak memory, and damage to an unused component can invalidate a generation. Reconsider selective staging only if representative profiles show material savings or cannot fit the complete set, and a bounded automatic offline recovery works even with misleading hints, interrupted updates and storage loss.
+
+**Scope.** The [paired builder](../../tools/bundle.py) checks the closed dependency graph. The [loader](../manual/03-boot.md#offline-driver-availability) checks the kernel and complete archive against digests in the trusted EFI build and can retry a second full copy of that generation. The 4 MiB archive reservation remains through reboot. The [paired journey](../../tools/test_offline.py) covers storage interruption, service restart and a changed route. Authenticating the EFI application, independent update generations, arbitrary driver replacement and physical controllers remain open. This implementation keeps the existing archive format and placement limits.

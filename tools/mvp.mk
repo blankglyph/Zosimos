@@ -20,6 +20,9 @@ mvp-programs mvp-paired-programs:
 	$(MAKE) local-app APP=examples/greet PACKAGE=build/$(if $(filter paired,$(PROFILE)),mvp-paired/)greet.pkg
 
 .PHONY: mvp-binaries
+ifeq ($(MVP_BUILD),paired)
+mvp-binaries: $(GUEST)/hwcoord.elf
+endif
 mvp-binaries: $(GUEST)/BOOTX64.EFI $(GUEST)/kernel.elf \
               $(addprefix $(GUEST)/,$(addsuffix .elf,$(PROGRAMS) block workspace))
 
@@ -75,7 +78,7 @@ endif
 
 # Paired storage regressions, including two controlled guest variants.
 .PHONY: test-save-recovery
-test-save-recovery: mvp-paired-programs
+test-save-recovery: test-files mvp-paired-programs
 	$(MAKE) MVP_BUILD=paired build/mvp-paired/retry-block.elf build/mvp-paired/scroll-shell.elf
 	python3 tools/test_save_recovery.py
 
@@ -83,6 +86,10 @@ test-save-recovery: mvp-paired-programs
 .PHONY: test-system
 test-system: mvp-paired-image
 	python3 tools/test_system.py
+
+.PHONY: test-slow-save
+test-slow-save: image build/block.elf mvp-paired-image
+	python3 tools/test_system.py --slow-save
 
 test-mvp-paired: mvp-paired-image mvp-paired-probes
 	python3 tools/test_profiles.py
@@ -166,3 +173,9 @@ mvp-timing-programs:
 
 measure-mvp-timing: mvp-timing-programs mvp-cadence-app build/presenter-vulkan $(if $(filter 0,$(MVP_SAMPLE)),,build/observe-window)
 	python3 tools/mvp_cadence.py --window --vulkan --feedback $(if $(filter 0,$(MVP_SAMPLE)),,--sample) $(MVP_CADENCE_FLAGS) $(ACCEL_OPTION)
+
+.PHONY: test-offline
+test-offline: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
+	python3 -u tools/test_offline.py

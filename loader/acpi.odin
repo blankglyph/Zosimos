@@ -51,11 +51,19 @@ platform :: proc "contextless" (system: ^System_Table, boot: ^abi.Boot) {
 		   read_le(rsdp, 20, 4) != 36 || !valid_sum(rsdp) { continue }
 		xsdt := sdt(boot, read_le(rsdp, 24, 8))
 		if len(xsdt) < 36 || string(xsdt[:4]) != "XSDT" || (len(xsdt)-36)%8 != 0 { continue }
+		seen_mcfg := false
 		for at := 36; at < len(xsdt); at += 8 {
 			b := sdt(boot, read_le(xsdt, at, 8))
 			if len(b) < 44 { continue }
 			switch string(b[:4]) {
 			case "MCFG":
+				when abi.OFFLINE_KIT {
+					// Only the single, complete segment-zero Q35 aperture.
+					duplicate := seen_mcfg
+					seen_mcfg = true
+					boot.ecam = 0
+					if duplicate || len(b) != 60 || b[55] != 255 || read_le(b, 44, 8)&0xfffffff != 0 { continue }
+				}
 				if len(b) >= 60 && b[54] == 0 && read_le(b, 52, 2) == 0 { boot.ecam = read_le(b, 44, 8) }
 			case "FACP":
 				timer := read_le(b, 76, 4)

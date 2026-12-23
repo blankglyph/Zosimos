@@ -91,6 +91,64 @@ def media(folder, retry):
     cold_check(folder, name, v, 2, {"other": "other bytes", "note": "my old", "seed": "ready"})
 
 
+def older_unknown(folder):
+    # Both publications reach the root. Fail each final flush and its
+    # immediate recheck. Only the newest receipt survives for recovery.
+    name = "older-unknown"
+    v = append(provision(folder, DATA+10), "home/note", b"old")
+    config = folder/"two-saves.conf"
+    rules = '[set-state]\nevent = "write_aio"\nstate = "1"\nnew_state = "2"\n'
+    for state in range(2, 8):
+        rules += (f'[set-state]\nevent = "flush_to_disk"\nstate = "{state}"\n'
+                  f'new_state = "{state+1}"\n')
+        if state in (3, 4, 6, 7):
+            rules += (f'[inject-error]\nevent = "flush_to_disk"\nstate = "{state}"\n'
+                      'errno = "5"\nonce = "on"\nimmediately = "on"\n')
+    config.write_text(rules)
+    with guest(folder, name, A, data=f"blkdebug:{config}:{v.path.name}") as (g, vm):
+        g.edit("edit", "edit note", "old")
+        g.type("my ")
+        g.key("ctrl", "s")
+        g.lines[-6:] = editor_rows("my old", column=3, status="Save unknown. ^S Check  ^K Save As")
+        g.verify("unknown")
+        g.type("new ")
+        g.key("ctrl", "k")
+        g.lines[-6:] = picker_rows("note-copy")
+        g.verify("picker")
+        g.type("@home/copy\n")
+        g.lines[-2:] = ["Save As > @home/copy"] + editor_rows(
+            "my new old", column=7, status="Copy unknown. ^S Check  ^K Save As")
+        g.lines = g.lines[-8:]
+        g.verify("copy-unknown")
+        g.key("ctrl", "c")
+        left = (g.lines + ["Command stopped. Check for changes.", DRAFT_NOTICE, PROMPT])[-8:]
+        g.lines = left
+        g.verify("stopped")
+        right = [BANNER, PROMPT]
+        g.key("ctrl", "ret")
+        g.verify_pair("open", 1, left, right)
+        g.type("read @home/note\n")
+        right[-1] += "read @home/note"
+        right.extend(["my old", PROMPT])
+        g.verify_pair("sibling", 1, left, right)
+        g.key("ctrl", "bracket_right")
+        g.verify_pair("back", 0, left, right)
+        g.type("edit\n")
+        left[-1] += "edit"
+        left = left[-2:] + editor_rows("my new old", column=7, status="Durable. Older unknown. ^S Save As")
+        g.verify_pair("first-result", 0, left, right)
+        g.key("left")
+        left[-6:] = editor_rows("my new old", column=6, status="Prior save unknown. ^S Save As")
+        g.verify_pair("still-unknown", 0, left, right)
+        g.key("ctrl", "q")
+        g.key("ctrl", "q")
+        left[-6:] = ["Closed. Check uncertain saves.", PROMPT]
+        g.verify_pair("closed", 0, left, right)
+        g.type("shutdown\n")
+        assert vm.wait(timeout=15) == 0
+    cold_check(folder, name, v, 2, {"note": "my old", "copy": "my new old"})
+
+
 def delivery(folder, copy):
     # One free page. The first publication consumes it, so the second
     # picker succeeds but its Begin must refuse the nonempty rescue.
@@ -211,6 +269,8 @@ def refused_writer(folder, name):
 
 
 if __name__ == "__main__":
+    with TemporaryDirectory(dir=BUILD) as tmp:
+        older_unknown(Path(tmp))
     for journey in (media, delivery):
         for variant in (False, True):
             with TemporaryDirectory(dir=BUILD) as tmp:

@@ -368,7 +368,7 @@ def refused(g, read, kernel, code, name):
     if code in ("B4", "B5"):
         assert not live, live
         return
-    assert live == ["block", "init", "persistent", "temporary"], live
+    assert live == ["block", "hwcoord", "init", "persistent", "temporary"], live
     reservations = struct.iter_unpack("<4Q", read(kernel["kernel::reservations"], 32*32))
     assert all(key != 5 for key, *_ in reservations), "display reservation retained"
     claim = read(kernel["kernel::pci_claim"], 304)
