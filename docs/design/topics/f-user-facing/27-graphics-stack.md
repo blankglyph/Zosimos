@@ -172,6 +172,7 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 - [152 · Size frame stacks by admitted memory](../../decisions.md#152--size-frame-stacks-by-admitted-memory)
 - [153 · Map managed RAM through a sparse supervisor region](../../decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region)
 - [154 · Limit device addresses to verified paths](../../decisions.md#154--limit-device-addresses-to-verified-paths)
+- [155 · Preserve independent evidence for each regression case](../../decisions.md#155--preserve-independent-evidence-for-each-regression-case)
 - [HW-08 · Minimum memory](../../hardware-profiles.md#accepted-choices)
 - [HW-10 · Graphics, resolution, memory](../../hardware-profiles.md#accepted-choices)
 - [HW-11 · Graphics API, Vulkan version, surface transport](../../hardware-profiles.md#accepted-choices)

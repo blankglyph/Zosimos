@@ -1,0 +1,460 @@
+# Expected results in execution order. Each heading gives a Make target and its guest test command.
+# Labels are the stable part of PASS lines. Keep independent observations such as reopen results.
+
+[test-boot test_boot.py]
+boot nx
+boot tsc
+boot msr
+boot apic
+boot scarce
+boot ecam
+boot root
+boot version
+boot bad-map
+boot short-dma
+boot short-pair
+boot short-keyboard
+boot missing
+boot frozen
+boot masked
+boot incomplete
+boot stale
+boot unread
+boot accepted
+boot late
+boot keyboard
+boot key-delay
+boot serial
+boot reply-crash
+boot serial-crash
+boot key-reply
+boot first-transfer
+boot key-crash
+boot desktop-stop
+boot storage
+boot slow-reader
+boot lost
+
+[test-boot test_startup_memory.py]
+refused 64M
+refused 80M
+refused 81M
+refused 82M
+refused 83M
+refused 84M
+refused 85M
+refused 86M
+refused 87M
+boundary
+journey 88M
+journey 96M
+journey 256M
+journey 2G
+
+[test-activation test_activation.py]
+before 8
+before 5
+before 9
+after 9
+withdraw 0
+exhaust 0
+polling 0
+bridge 0
+
+[test-pressure test_pressure.py]
+pressure-512M-split repaint, replacement, sibling, escape and cold save under pressure
+pressure-96M-flat repaint, replacement, sibling, escape and cold save under pressure
+pressure-256M-flat repaint, replacement, sibling, escape and cold save under pressure
+
+[test-recovery test_recovery.py]
+recovery submit
+recovery accept
+recovery commit
+recovery barrier
+recovery reply
+recovery collect
+reopen crash 'my base' revision 2
+recovery crash
+reopen root 'base' revision 1
+recovery root
+reopen late 'my base' revision 2
+recovery late
+recovery handshake
+recovery read
+recovery collection
+recovery mount
+recovery driver-read
+recovery driver-irq
+recovery driver-write
+recovery driver-flush
+recovery exhaust
+recovery irq
+recovery timer
+recovery both
+
+[test-compute test_compute.py]
+compute overlap
+compute late-save
+
+[test-grid test_grid.py]
+grid
+grid-recovery
+grid-sessions
+grid-shells
+grid-independent
+grid-command-output
+grid-history
+grid-completion
+grid-paged-completion
+grid-clear
+grid-errors
+grid-jobs
+grid-processes
+grid-editor-stop
+grid-operations
+grid-desktop
+grid-capacity
+grid-focus
+grid-stalled-view
+grid-view-budget
+grid-background-failure
+grid-services
+grid-service-capacity
+grid-document-action
+grid-save
+grid-reopen
+grid-offline
+grid-full
+grid-directory
+grid-document-edits
+grid-read-retry
+grid-read-retry-reboot
+grid-read-draft
+grid-save-as
+grid-workspace-save-as
+grid-live-save
+grid-live-copy
+grid-save-stop
+grid-draft-faults
+grid-draft-scope
+grid-durable-drafts
+grid-live-save-fault
+grid-lost-save
+grid-lost-save-scoped
+grid-guest-power
+grid-power-flush-failure
+grid-power-readonly
+grid-power-timeout
+grid-cut-root
+grid-cut-root-reboot
+grid-cut-flush
+grid-cut-flush-reboot
+grid-first-save
+grid-move
+grid-move-cut-root
+grid-move-cut-root-reboot
+grid-move-cut-flush
+grid-move-cut-flush-reboot
+grid-create-cut-root
+grid-create-cut-root-reboot
+grid-create-cut-flush
+grid-create-cut-flush-reboot
+grid-command-capacity
+grid-refused-creation
+grid-close
+grid-close-capacity
+grid-wrapped
+grid-status
+grid-release
+grid-repeat
+grid-routing
+
+[test-grid test_contention.py]
+contention
+contention-stall
+contention-layout
+
+[test-system test_system.py]
+cancel while sibling blocked
+collision while sibling blocked
+save while sibling blocked
+start application, guest power, file identities and contents
+unrelated volume unchanged, temporary work available
+changed application, guest power, file identities and contents
+back application, guest power, file identities and contents
+
+[test-offline test_offline.py]
+changed
+storage refused absent
+return
+storage refused origin
+storage refused twins
+storage refused block
+storage refused memory
+stalled match, interrupted replacement, exhausted budget
+critical owner loss
+missing keyboard BOOT
+missing keyboard SAFE
+
+[test test.py]
+normal
+isolation
+events
+scheduler
+recovery
+recovery-capacity-live
+recovery-capacity-exits
+unread-reports
+crash-loop
+missing-shell
+shell-reclaim
+fatal-console
+fatal-init
+missing
+corrupt
+
+[test-q35 test.py --local-timer]
+normal
+isolation
+events
+scheduler
+recovery
+recovery-capacity-live
+recovery-capacity-exits
+unread-reports
+crash-loop
+missing-shell
+shell-reclaim
+fatal-console
+fatal-init
+missing
+corrupt
+
+[test-pci test_pci.py]
+pci-premature-keyboard
+pci-supervision
+pci-claim
+pci-behind-bridge
+pci-twins
+pci-matcher
+pci-ambiguous-matcher
+pci-stall-matcher
+pci-stale-matcher
+pci-stalled-activation
+pci-budget
+pci-plan
+pci-replace-pointer
+pci-replace-other
+
+[test-uefi test_uefi.py]
+uefi-direct
+uefi-retry
+uefi-clone-5
+uefi-clone-6
+uefi-clone-unknown
+uefi-grub-clone
+
+[test-storage test_storage.py]
+ram-fs
+directory-restart
+fsprobe
+lost-reply
+range-virtio
+range-capacity
+range-overrun
+range-stale
+range-readonly
+virtio-write
+virtio-reopen
+damaged
+range-sata
+range-nvme
+range-nvme-4k
+sata-write
+sata-reopen
+ssd-write
+ssd-reopen
+mixed-write
+mixed-reopen
+migrated
+missing-volume
+
+[test-memory-objects test_memory_objects.py]
+memory-objects
+memory-objects-high
+
+[test-slow-save test_system.py --slow-save]
+grid-save-as
+grid Save As at 30 writes/s
+cancel while sibling blocked
+collision while sibling blocked
+save while sibling blocked
+start application, guest power, file identities and contents
+unrelated volume unchanged, temporary work available
+changed application, guest power, file identities and contents
+back application, guest power, file identities and contents
+
+[test-save-recovery test_save_recovery.py]
+older-unknown cold restart and exact contents
+sector cold restart and exact contents
+retry cold restart and exact contents
+delivery-save cold restart and exact contents
+delivery-copy cold restart and exact contents
+full cold restart and exact contents
+lost-begin cold restart and exact contents
+lost-rescue cold restart and exact contents
+
+[test-hardware-move test_hardware_move.py]
+a cold boot, application, revision 1 and shutdown
+b cold boot, application, revision 2 and shutdown
+return cold boot, application, revision 3 and shutdown
+
+[test-hardware-move-matrix test_hardware_move.py --matrix]
+matrix-1-a cold boot, application, revision 1 and shutdown
+matrix-2-ram cold boot, application, revision 2 and shutdown
+matrix-3-a cold boot, application, revision 3 and shutdown
+matrix-4-cpu cold boot, application, revision 4 and shutdown
+matrix-5-a cold boot, application, revision 5 and shutdown
+matrix-6-storage cold boot, application, revision 6 and shutdown
+matrix-7-a cold boot, application, revision 7 and shutdown
+
+[test-mvp-paired test_mvp.py]
+interrupted setup, workspace reuse, profile isolation and missing disk refusal
+mvp-1 (16 steps, guest reboot and shutdown, disk verified)
+mvp-2 (16 steps, guest reboot and shutdown, disk verified)
+
+[test-mvp-paired test_paired_mvp.py]
+paired-layout-tcg
+paired-flush-tcg
+paired-flush-tcg-restart
+
+[test-local-app test_application.py]
+grid-local-package
+grid-package-validation
+grid-package-change
+grid-private-seal
+grid-private-seal-reboot
+grid-seal-change
+grid-seal-full
+grid-seal-cut-root
+grid-seal-cut-root-reboot
+grid-seal-cut-flush
+grid-seal-cut-flush-reboot
+grid-registration
+grid-registration-update
+grid-registration-prune
+grid-registration-damage
+grid-update-approval
+grid-update-approval-race
+grid-review-controls
+grid-register-root-stage
+grid-register-root
+grid-register-root-reboot
+grid-register-flush-stage
+grid-register-flush
+grid-register-flush-reboot
+grid-register-reply-stage
+grid-register-reply
+grid-register-reply-reboot
+grid-register-update-stage
+grid-register-update
+grid-register-update-reboot
+grid-installed
+grid-installed-restart
+grid-installed-priority
+grid-installed-live-setup
+grid-installed-live
+grid-uninstall-live
+grid-installed-faults-setup
+grid-installed-faults
+grid-installed-faults-restart
+grid-uninstall-install
+grid-uninstall
+grid-uninstall-restart
+grid-uninstall-final
+grid-uninstall-edit
+grid-uninstall-setup
+grid-uninstall-root
+grid-uninstall-flush
+grid-uninstall-recover
+grid-recover-remove
+grid-recover-remove-damaged
+grid-recover-save
+grid-recover-save-damaged
+grid-example-elf
+
+[test-lifecycle test_lifecycle.py]
+boot-stalled-display
+boot-stalled-keyboard
+power-stalled-queued
+power-stalled-accepted
+grid-rollback
+limit-i
+limit-i-normal
+limit-ret
+limit-ret-normal
+limit-t
+limit-t-normal
+grid-rebinding
+grid-generation-limit
+grid-wait-pressure
+grid-app-crash
+grid-provider-limit
+grid-provider-limit-flush
+grid-provider-limit-disk
+grid-shell-retry
+grid-shell-retry-takeover
+grid-both-shells-stopped
+grid-desktop-rescue
+grid-session-loss
+grid-session-jobs
+
+[test-pointer test_pointer.py]
+pointer-absolute
+pointer-relative
+pointer-visible-absolute
+pointer-visible-relative
+pointer-absent
+pointer-pressure
+pointer-visible-stall
+pointer-visible-fault
+pointer-keyboard-stall
+pointer-visible-both-stalled
+
+[test-virtio-grid virtio_grid.py --test]
+gpu-device-loss
+gpu-reset-stall
+gpu-output-delay
+gpu-limit
+gpu-focus
+gpu-sessions
+gpu-scroll
+gpu-stalled-view
+gpu-services
+gpu-edit
+
+[test-terminal-session test_terminal_session.py]
+terminal-session
+
+[test-display test_display.py]
+display-1920x1080
+display-3440x1440
+display-serial
+gpu-1080
+gpu-isolation
+gpu-absent
+gpu-oversize
+display-missing
+display-fault
+display-recover
+display-scene
+display-terminal
+display-wrong-slot
+display-headless
+display-ramfb
+display-virtio
+
+[test-contention test_contention.py]
+contention
+contention-stall
+contention-layout

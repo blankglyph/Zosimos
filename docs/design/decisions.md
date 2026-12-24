@@ -2265,3 +2265,11 @@ This private operation couples the kernel to the trusted Q35 pair. The active CP
 **Why.** One common limit can consume scarce reachable pages on a device that can safely use other memory. Per-path limits require more tests but allow independent qualification without forcing copies into every transfer. Revisit common placement if all paths require the same limit. Consider explicit staging when a demonstrated streaming workload needs it.
 
 **Scope.** The [trusted device paths](../../shared/abi/dma.odin) currently require whole transfers below 256 MiB. The [kernel](../../kernel/device.odin) reserves eligible pages before issue. Identity DMA is a fixture property. Wider access, remapping and live revocation remain disabled.
+
+## 155 · Preserve independent evidence for each regression case
+
+**Rule.** Keep normal user actions, environmental conditions, controlled failures and independent observations distinct. Record each expected case with its target, configuration, attempt and source identity. Retain the raw log and incomplete attempts. A result becomes verified only after its enclosing checks and cleanup succeed. A retry starts a fresh attempt. Never assemble a passing run from partial attempts.
+
+**Why.** A duplicated success can hide an omitted case. An editor can display the expected bytes after the wrong operation, and a correct repaint can hide premature buffer reuse. Compare visible behavior, ownership, resource accounting, independent progress and durable data as applicable. Prefer ordinary configuration when it reproduces the same failure. Replace an existing fixture only after matched runs demonstrate equivalent timing, assertions, recovery and negative controls. Keep precise checks where that proof is missing.
+
+**Scope.** The [functional report](../manual/16-testing.md#functional-regression-report) checks the host-side plan, named observations and completed Make batches on frozen inputs. It preserves existing tests and distinguishes pressure configurations. Further separation of reusable fixtures remains open. Functional reports confer no hardware or performance qualification.

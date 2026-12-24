@@ -10,6 +10,21 @@ Run the feature scenario and `make test-system` against the same revision. The s
 
 The [shared scenario](../../tools/test_system.py) boots a fresh extraction of the paired kit. Check guest key repeat and release. Install an app, leave a draft in one terminal and block the app in the other. Cancel Save As, refuse a name collision and save a copy before stopping the app. Reboot from inside Zosimos. Read both files and run the installed app again. [Change the machine](#moving-the-same-installation), edit the copy on NVMe and shut down. In a separate boot with only an unrelated data volume, require write refusal, unchanged disk bytes and working temporary storage. Return to Virtio with the real volume. Check the screen, guest power events, boot image, volume, both file identities and bytes, and the installed build. This uses a separate read-only boot disk and a fixed data slot. It measures functional behavior only.
 
+### Functional regression report
+
+From the development checkout, choose a new directory under the ignored output tree. The [reporter](../../tools/regression.py) copies the Git working files, including pending and nonignored new files, into a local snapshot. Review the input list with `git ls-files -co --exclude-standard` first. Keep private material out of the source set. Allow about 25 GiB for a full run plus room for retries.
+
+```sh
+python3 tools/regression.py run docs/outputs/regression-01 --jobs 4
+python3 tools/regression.py verify docs/outputs/regression-01
+```
+
+The [case plan](../../tools/regression_cases.txt) covers 26 functional targets. Each batch has its own build directory. The default is one lane. With up to four lanes, the standalone display and contention batches run alone after the others. The system and offline checks share one invocation and must agree on boot and volume identity. Keep interactive, timing and hardware qualification separate.
+
+Every attempt retains its start record, Make log and working copy. The final JSON records observed labels, log lines, identity evidence, selected artifact hashes and the batch verdict. A PASS line can describe an intermediate check. Require the complete ordered sequence, successful Make exit and unchanged sources. Verification reads the latest attempt of every batch. A missing final record leaves the batch open. To repeat a failed batch on the same snapshot, run `python3 tools/regression.py retry docs/outputs/regression-01 kit` with the reported batch name. Earlier evidence stays available. Use a new run for changed sources.
+
+When a scenario changes, review the expected labels and [reporting checks](../../tools/test_regression.py) alongside the assertions. Keep measurements separate from case identity. Preserve [independent evidence](../design/decisions.md#155--preserve-independent-evidence-for-each-regression-case) for each variation, including the split 512 MiB and flat 96 and 256 MiB pressure runs.
+
 ## 16.1 Suites
 
 Run [decision lookup](../../CONTRIBUTING.md) before implementation. Both `make test` and `make test-system` include `make check-decisions`. It checks the records, subsystem indexes and links, then [tests the contributor workflow](../../tools/test_decisions.py) in a temporary tree. The [shared journey](../../tools/test_system.py) also checks that its test entry leads back to the rules for the behavior it exercises. This host check cannot establish guest behavior.

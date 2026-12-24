@@ -85,6 +85,7 @@ flowchart LR
 
 - [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
 - [089 · Verify presentation by displayed content](../../decisions.md#089--verify-presentation-by-displayed-content)
+- [155 · Preserve independent evidence for each regression case](../../decisions.md#155--preserve-independent-evidence-for-each-regression-case)
 
 **Diagnostic**
 

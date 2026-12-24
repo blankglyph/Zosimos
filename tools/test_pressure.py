@@ -59,10 +59,10 @@ def replace_scene(g, folder, k, read, counts, display_credit, available):
         time.sleep(.01)
 
 
-def pressure(folder, images, args, high=False):
+def pressure(folder, images, args, variation, high=False):
     k = images["kernel"]
     short = "96M" in args
-    with machine(folder, "pressure", args, debug=True, wait=not short) as (g, vm):
+    with machine(folder, variation, args, debug=True, wait=not short) as (g, vm):
         if short:
             withdraw(folder, images, 2)
             g.verify("boot")
@@ -162,12 +162,14 @@ def exercise(size):
             # Same amount of low RAM as the small guest, then a hole
             # through 4 GiB and 256 MiB of high RAM.
             args[args.index("-machine")+1] += ",max-ram-below-4g=256M"
-        pressure(folder, images, args, high)
-        with guest(folder, "pressure-cold") as g:
+        variation = f"pressure-{size}-{'split' if high else 'flat'}"
+        print("Starting", variation, flush=True)
+        pressure(folder, images, args, variation, high)
+        with guest(folder, variation+"-cold") as g:
             g.submit("saved", f"read @{NOTE}", "my base")
         check_saved(before, stored(folder/"volume-0.img"))
         assert sha256((folder/"boot.img").read_bytes()).digest() == digest
-        print("PASS repaint, replacement, sibling, escape and cold save under pressure")
+        print("PASS", variation, "repaint, replacement, sibling, escape and cold save under pressure", flush=True)
 
 
 if __name__ == "__main__":

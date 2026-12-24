@@ -32,9 +32,10 @@ FINAL = {*FAILURES, INTERACTIVE}
 
 
 @contextmanager
-def boot(folder, size):
+def boot(folder, size, *, cold=False):
     notices, stages = [], []
-    with test_boot.machine(folder, "ram-"+size, None, notices, stages, ram=size) as (g, vm, _):
+    label = "ram-"+size+("-cold" if cold else "")
+    with test_boot.machine(folder, label, None, notices, stages, ram=size) as (g, vm, _):
         end = time.monotonic()+20
         while not FINAL & set(stages) and vm.poll() is None and time.monotonic() < end:
             time.sleep(.02)
@@ -124,7 +125,7 @@ def journey(folder, k, before, size):
         g.type("shutdown\n")
         assert vm.wait(timeout=15) == 0
     check_saved(before, stored(folder/"volume-0.img"))
-    with boot(folder, size) as (g, vm, notices, stages):
+    with boot(folder, size, cold=True) as (g, vm, notices, stages):
         assert stages == PROMPTED, stages
         g.verify("boot")
         g.submit("cold", f"read @{NOTE}", "my base")

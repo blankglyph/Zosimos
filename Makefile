@@ -72,6 +72,7 @@ test-files: | build
 check-decisions:
 	python3 tools/decisions.py check
 	python3 tools/test_decisions.py
+	python3 tools/test_regression.py
 
 index-decisions:
 	python3 tools/decisions.py index

@@ -150,7 +150,7 @@ def exercise(folder, images, name, slot):
         args = [a.replace("addr=09.0", "bus=p1,addr=00.0") for a in args]
         args[:0] = ["-device", "pcie-root-port,id=p1,chassis=1,slot=3,addr=03.0"]
     k = images["kernel"]
-    with machine(folder, name, args, debug=True, wait=False, stages=stages) as (g, vm):
+    with machine(folder, f"activation-{name}-{slot}", args, debug=True, wait=False, stages=stages) as (g, vm):
         if name == "bridge":
             g.execute("cont")
         elif name == "exhaust":
@@ -211,6 +211,7 @@ def main():
         print("Kit and data", before)
         for case, slot in (("before", 8), ("before", 5), ("before", 9), ("after", 9),
                            ("withdraw", 0), ("exhaust", 0), ("polling", 0), ("bridge", 0)):
+            print("Starting activation", case, slot, flush=True)
             exercise(folder, images, case, slot)
             assert hashes() == before
 

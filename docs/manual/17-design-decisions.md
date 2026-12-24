@@ -174,6 +174,7 @@ Status labels: **Implemented** (tested in the indicated configuration), **Partia
 | [152](../design/decisions.md#152--size-frame-stacks-by-admitted-memory) | Size protected 64-bit frame stacks to actual usable memory and guarantee every return. | [4](04-memory.md) | Partial. 64-bit frame stack with preallocated returns. | Authority, State, Progress, Capacity, Recovery, Hardware, Performance |
 | [153](../design/decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region) | Share a sparse, supervisor-only direct map of admitted RAM across tasks. | [4](04-memory.md) | Partial. Sparse supervisor map and local invalidation. | Authority, State, Progress, Capacity, Recovery, Interfaces, Hardware, Performance |
 | [154](../design/decisions.md#154--limit-device-addresses-to-verified-paths) | Bind device-visible addresses to verified reachability and current grants for the full transfer. | [4](04-memory.md) | Partial. Checked low identity DMA on trusted fixtures. | Identity, Authority, State, Capacity, Recovery, Data, Interfaces, Hardware, Performance |
+| [155](../design/decisions.md#155--preserve-independent-evidence-for-each-regression-case) | Keep each scenario and configuration identifiable through failures, checks and retries. | [16](16-testing.md#functional-regression-report) | Partial. Functional reports and separate pressure artifacts. | Identity, State, Progress, Recovery, Data, Interfaces, Hardware, Experience |
 
 ## 17.3 Hardware decisions
 
