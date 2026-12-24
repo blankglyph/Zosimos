@@ -2,7 +2,7 @@ package abi
 
 // The upper word versions the private loader layout. Reject older handoffs
 // before reading the new field, without changing the native syscall ABI.
-BOOT_VERSION :: (1<<32) | VERSION
+BOOT_VERSION :: (2<<32) | VERSION
 ORIGIN_VERSION :: 1
 
 Origin_Status :: enum u8 {

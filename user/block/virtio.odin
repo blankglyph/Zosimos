@@ -46,7 +46,7 @@ virtio_start :: proc "contextless" (recovering := false) -> u64 {
 	put(c+24, u16(8))
 	for i in 0..<3 {
 		put(c+32+uintptr(i*8), u32(info.dma[i]))
-		put(c+36+uintptr(i*8), u32(0))
+		put(c+36+uintptr(i*8), u32(info.dma[i]>>32))
 	}
 	if irq > 0 {
 		put(c+26, u16(0))

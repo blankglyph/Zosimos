@@ -6,8 +6,8 @@ import rt "os:native"
 import "os:protocol"
 import "os:virtio"
 
-COUNT :: protocol.KEY_RING
-#assert(COUNT == virtio.INPUT_COUNT)
+COUNT :: virtio.INPUT_COUNT
+#assert(COUNT <= protocol.KEY_RING)
 Ring :: virtio.Input_Ring
 
 // A nil destination discards the current snapshot on reset.
@@ -56,6 +56,9 @@ await_retry :: proc "contextless" (ring: ^Ring, irq: int) -> bool {
 user_main :: proc "c" () -> ! {
 	info := cast(^abi.Device_Info)uintptr(abi.DEVICE_INFO)
 	if !drivers.accepts(info, drivers.keyboard[:]) { rt.exit(1) }
+	when abi.OFFLINE_KIT {
+		if (cast(^u64)uintptr(abi.DEVICE_INFO+abi.PAIRED_MODE_OFFSET))^ != COUNT { rt.exit(1) }
+	}
 	irq := drivers.activate(info)
 	if irq <= 0 { rt.exit(1) }
 	r, ring, available := virtio.prepare_input()

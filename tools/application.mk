@@ -26,6 +26,7 @@ test-boot: mvp-paired-image
 	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
 	python3 tools/test_profiles.py
 	python3 tools/test_boot.py
+	python3 -u tools/test_startup_memory.py
 
 .PHONY: test-recovery
 test-recovery: mvp-paired-image

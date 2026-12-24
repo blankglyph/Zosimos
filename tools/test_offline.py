@@ -56,11 +56,21 @@ def machine(folder, name, args, *, debug=False, wait=True, stages=None):
                     vm.kill()
 
 
-def grant_check(g, read, k, changed=False, storage=True, failed=False):
+def region_inventory(devices):
+    for device in devices:
+        address = 0x80000000 | device["bus"] << 16 | device["slot"] << 11 | device["function"] << 8
+        yield address, {r["bar"]: (r["address"], r["address"] + r["size"])
+                        for r in device["regions"] if r["type"] == "memory" and r["address"] >= 0}
+        if "pci_bridge" in device:
+            yield from region_inventory(device["pci_bridge"].get("devices", []))
+
+
+def grant_check(g, read, k, changed=False, storage=True, failed=False, bridge=False):
     bus, = g.execute("query-pci")
     inventory = list(pci_inventory(bus["devices"]))
+    regions = dict(region_inventory(bus["devices"]))
     expected = {8: (0, 14 if changed else 8, 0x10501af4),
-                9: (1, 0, 0x10521af4) if changed else (0, 9, 0x10521af4)}
+                9: (1, 0, 0x10521af4) if changed or bridge else (0, 9, 0x10521af4)}
     if storage:
         expected[5] = (0, 10, 0x00101b36) if changed else (0, 5, 0x10421af4)
     claim = read(k["kernel::pci_claim"], 304)
@@ -82,19 +92,48 @@ def grant_check(g, read, k, changed=False, storage=True, failed=False):
         member, lifetime, info = struct.unpack_from("<QQQ", dev)
         assert member == k["kernel::pci_claim"]+8+24*slot and dev[88] == 1
         assert lifetime and lifetime == struct.unpack("<Q", read(f, 8))[0]
+        bar = 0 if ident == 0x00101b36 else 4
+        irq = 0 if bar == 0 else 1
+        for number, offset in ((bar, 32), (irq, 64)):
+            base, end = struct.unpack_from("<QQ", dev, offset)
+            assert (base, end) == regions[address][number]
+            for other, blocks in regions.items():
+                for reg, (lo, hi) in blocks.items():
+                    if (other, reg) != (address, number):
+                        assert end <= lo or hi <= base, (address, number, other, reg)
         grants[slot] = (address, task, lifetime, info)
     assert grants.keys() == expected.keys(), grants
     print("QMP inventory", inventory, "direct grants", grants, flush=True)
     return grants
 
 
-def coordinator(read, k):
+def coordinator(read, k, *, replacing=False):
     records = struct.iter_unpack("<4Q", read(k["kernel::reservations"], 32*32))
     slot, = [slot for key, _, _, slot in records if key == 17]
     root = k["kernel::tasks"]
     target, = struct.unpack("<Q", read(root+736+40*slot+16, 8))
+    if replacing and not target:
+        return None, 0
+    assert root <= target < root+32*3424 and (target-root) % 3424 == 0
     assert read(target+3088, 8) == b"hwcoord\0"
     return target, struct.unpack("<Q", read(root+2016+8*slot, 8))[0]
+
+
+def wait_coordinator(g, read, k, first):
+    # Init may collect the old task between reads. Take one coherent
+    # snapshot before following the replacement control capability.
+    end = time.monotonic()+2
+    while time.monotonic() < end:
+        g.execute("stop")
+        try:
+            table = dict(tasks(read, k))
+            if ("hwcoord" in table and table["hwcoord"][728] == 3 and
+                    coordinator(read, k, replacing=True)[1] > first):
+                return table
+        finally:
+            g.execute("cont")
+        time.sleep(.01)
+    raise AssertionError("no receiving replacement coordinator")
 
 
 def interrupted(folder, images, before):
@@ -106,6 +145,9 @@ def interrupted(folder, images, before):
         original = grant_check(g, read, k)
         old = generation(read, k)
         coord, first = coordinator(read, k)
+        # As in test-system, leave a row for the optional Save As progress
+        # frame so a slow write cannot scroll the banner out of the result.
+        g.clear("before-copy")
         left, running, _ = open_pair(g)
         g.key("ctrl", "bracket_right")
         g.verify_pair("return", 0, left, running)
@@ -122,12 +164,7 @@ def interrupted(folder, images, before):
             left[-6:] = editor_rows("my base", column=3, status=progress)
             g.verify_pair("checking", 0, left, running, timeout=5)
             token = proof(folder, before)
-            end = time.monotonic()+2
-            while True:
-                assert time.monotonic() < end
-                table = dict(tasks(read, k))
-                if "hwcoord" in table and table["hwcoord"][728] == 3 and coordinator(read, k)[1] > first:
-                    break
+            table = wait_coordinator(g, read, k, first)
             assert table["persistent"][728] == 6 and generation(read, k) > old
             assert grant_check(g, read, k) == original
             print("Offline replacement", first, "->", coordinator(read, k)[1],
@@ -231,7 +268,7 @@ def unavailable(folder, images, case):
         args += ["-drive", "if=none,format=raw,id=copy,file=copy.img", "-device",
                  "virtio-blk-pci,disable-legacy=on,drive=copy,addr=0b.0"]
     stages = []
-    inject = case in ("origin", "block")
+    inject = case in ("origin", "block", "memory")
     with machine(folder, case, args, debug=inject, wait=False, stages=stages) as (g, vm):
         if inject:
             plan = Schedule(images)
@@ -242,12 +279,22 @@ def unavailable(folder, images, case):
             elif case == "block":
                 plan.stop("block", "$rdi == 4 && *(long long*)0x401fe000 == 0x534711")
                 plan.commands.append("set $pc = 0")
+            elif case == "memory":
+                # Withhold every general frame across the disk attachment.
+                # The real capacity check refuses it. Then give them back.
+                free, held = (f"*(long long*){k['kernel::'+n]}" for n in ("free_count", "held_frames"))
+                plan.stop("init", "$rdi == 28 && $rdx == 5 && $rcx == 0")
+                plan.commands += [f"set $spare = {free} - {held}", "if $spare <= 0", "quit 5", "end",
+                                  f"set {held} += $spare"]
+                plan.stop("init", "1")
+                plan.commands.append(f"set {held} -= $spare")
             debug(folder, plan.commands)
         g.verify("boot")
         g.submit("refusal", f"read @{NOTE}", "provider unavailable", "Check available volumes with storage.")
         g.submit("temporary", "write @temporary/note safe", "saved revision 1 (volatile)")
         g.submit("read", "read @temporary/note", "safe")
-        assert 0xc3 in stages and 0xbd in stages, stages
+        reason = {"absent": 0xc9, "twins": 0xca, "origin": 0xcb, "block": 0xcc, "memory": 0xcd}[case]
+        assert stages == [0xb0, 0xb3, 0xb6, reason, 0xba, 0xbd], stages
         if case == "absent":
             media = [b["inserted"]["file"] for b in g.execute("query-block") if "inserted" in b]
             assert media == ["boot.img"], media
@@ -336,7 +383,7 @@ def main():
             assert Volume(folder/"volume-0.img").read("projects/final") == b"my new base"
             assert sha256((folder/"boot.img").read_bytes()).digest() == digest
             print("PASS changed" if changed else "PASS return", flush=True)
-        for case in ("origin", "twins", "block"):
+        for case in ("origin", "twins", "block", "memory"):
             unavailable(folder, images, case)
         supervision(folder, images)
         damaged(folder)

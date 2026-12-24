@@ -39,7 +39,7 @@ Everything else, including the shell, `files`, `echo` and any new application, i
 
 - Each task has its own page tables. User pages live only in the task's private window. Kernel mappings are supervisor-only. The null page is unmapped.
 - W^X: pages are R, RW or RX, never writable and executable. NX is required at boot.
-- The kernel's identity-map alias of a read-only user page is also read-only, and CR0.WP makes the kernel honour it.
+- The kernel's direct-map alias of a read-only user page is also read-only, and CR0.WP makes the kernel honour it.
 - The stack has an unmapped guard page. The startup page is read-only.
 - Frames are zeroed when allocated, so no task sees another's old data. Device DMA pages are quarantined instead of recycled.
 - The TSS I/O bitmap denies user port access. Only a Port capability allows access, and only to the eight COM1 registers.

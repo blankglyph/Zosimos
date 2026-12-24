@@ -1,39 +1,40 @@
 # 4 · Memory
 
-Zosimos gives every task a private address space built eagerly at launch. There is no demand paging, no swap and no shared memory between ordinary programs. Data moves between tasks only by kernel-copied messages, plus a few explicit device mappings.
+Zosimos builds private address spaces eagerly at launch. There is no demand paging or swap. Programs communicate through kernel-copied messages, explicit device grants and protected CPU objects for authorized services.
 
 Source: [`kernel/memory.odin`](../../kernel/memory.odin), [`shared/abi/abi.odin`](../../shared/abi/abi.odin).
 
 ## 4.1 Physical memory
 
-[`memory_init`](../../kernel/memory.odin) builds the frame allocator from the UEFI memory map:
+[`memory_init`](../../kernel/physical.odin) checks the final UEFI map again before using any candidate frame.
 
-- Only descriptors of type **EfiConventionalMemory** (7) contribute frames.
-- Only frames between **1 MiB and 256 MiB** (`abi.RAM_LIMIT`) are used. RAM above 256 MiB is ignored in this prototype.
+- [Classification](../../shared/abi/placement.odin) accepts up to 1,024 aligned, nonempty, disjoint descriptors. It checks lengths and ends before sorting. Only non-runtime **EfiConventionalMemory** (7) with write-back capability contributes frames. Firmware descriptors covering PCI registers must allow uncached MMIO.
+- Start at 1 MiB. Reject unsupported spans and conflicting platform windows. Skip holes and all pages spent on page tables and metadata. Boot tables and the return stack need sufficient conventional RAM below 256 MiB.
 - Any page that overlaps the boot framebuffer is excluded, even partially.
 - Loader allocations (EfiLoaderData) are never freed: the kernel image, bundle, memory map and handoff stay reserved for the whole boot.
 
-Free 4 KiB frames sit on a stack of 32-bit entries (`free_list`, sized for 65,536 frames). `alloc` pops a frame and **zeroes it** before returning it. `release` pushes a frame back without clearing it, because the next `alloc` clears it. A retired [protected object](#protected-cpu-objects) can return a whole leaf table and its pages in one entry. Running out of frames makes the requesting operation fail with NO_SPACE. Only init can read the free-frame count, through its `FRAME_STATS` capability.
+Free 4 KiB frames sit on a stack of 64-bit byte addresses (`free_list`). Boot allows one entry per candidate frame. Device pins permanently remove a checked, increasing low prefix. General allocation uses the opposite end. `alloc` pops a frame and **zeroes it** before returning it. `release` pushes a frame back without clearing it, because the next `alloc` clears it. A retired [protected object](#protected-cpu-objects) can return a whole leaf table and its pages in one entry. Running out of frames makes the requesting operation fail with NO_SPACE. Only init can read the free-frame count, through its `FRAME_STATS` capability.
 
 > **Terminology.** A *frame* is physical RAM. A *page* is a virtual range seen by a program. Page tables connect them. In `kernel/task.odin` the type `Frame` instead means the saved CPU registers.
 
 ## 4.2 The kernel's view
 
-The kernel builds one set of tables during boot:
+[Boot](../../kernel/physical.odin) replaces the loader’s transition map with permanent four-level tables.
 
-- An **identity map** of the first 256 MiB using 4 KiB pages, supervisor-only and non-executable. Virtual address equals physical address, so the kernel reaches any frame through its physical address. Page zero is left unmapped so null pointer accesses fault.
+- Slot 256 maps admitted RAM at `0xffff800000000000 + physical`, supervisor-only and non-executable. Use `ram_address` only for a proven RAM frame or an explicitly mapped boot object. The sparse map omits page zero, scanout, firmware, MMIO, holes and kernel image frames.
 - The kernel's own segments get their ELF permissions: code is read-only and executable, read-only data is read-only and non-executable, data and BSS are writable and non-executable.
-- The bundle's frames are re-mapped read-only and non-executable in the identity map.
+- The handoff and the occupied archive pages have separate read-only, non-executable supervisor mappings. The temporary jump, raw file and firmware map disappear.
 
-The 1 GiB page directory that covers `0x00000000–0x3fffffff` (`kernel_pd`) is **shared by every address space**. Kernel-only mappings added later appear in all tasks but remain supervisor-only:
+Every task shares both the low supervisor directory (`kernel_pd`) and the high supervisor slot. The low directory includes these mappings.
 
 | Address | Mapping |
 |---|---|
-| `0x00001000–0x0fffffff` | Identity map of RAM below 256 MiB, including the kernel at `0x04000000` |
+| From `0x04000000` | Linked kernel segments within an 8 MiB window |
+| From `0x20000000` | Frame stack backed by charged low pages, up to the start of the APIC window |
 | `0x30000000` | Local APIC registers, uncached (Q35 only) |
 | `0x30200000 + 2 MiB × n` | One MSI-X table page per device slot `n`, uncached, created when a driver requests its interrupt |
 
-**Read-only aliases.** A user page mapped read-only is also reachable through the kernel's identity map. With CR0.WP set the kernel honours read-only pages, so `map_page` clears the write bit on the identity-map alias of every read-only user frame and flushes that TLB entry. `destroy_space` restores the bit before releasing the frame. The kernel therefore cannot be tricked into writing a user's read-only code or startup page through its alias.
+**Read-only aliases.** CR0.WP applies to supervisor writes. [`protect_alias`](../../kernel/memory.odin) checks the physical leaf, changes the direct alias and invalidates its local translation. Restore write access before zeroing and reassigning an ordinary frame. Detached leaves preserve protection until allocation. This relies on one active CPU.
 
 ## 4.3 A task's address space
 
@@ -42,7 +43,7 @@ Every task has its own top-level table (CR3). User memory lives in the second gi
 | Virtual range | Contents | Access |
 |---|---|---|
 | `0x00000000–0x00000fff` | Unmapped null page | none |
-| `0x00001000–0x3fffffff` | Shared kernel identity map and kernel-only mappings | supervisor only |
+| `0x00001000–0x3fffffff` | Shared kernel mappings and gaps | supervisor only |
 | `0x40000000–0x401ecfff` | **Image window**: the program's ELF segments (`USER_BASE` up to `IMAGE_LIMIT`, 2,019,328 bytes) | R, RX or RW |
 | `0x401ed000–0x401edfff` | Stack guard page (never mapped) | none |
 | `0x401ee000–0x401fdfff` | 16 stack pages (64 KiB), growing down from `0x401fe000` | RW, NX |
@@ -54,12 +55,14 @@ Every task has its own top-level table (CR3). User memory lives in the second gi
 | `0x48022000–0x48023fff` | Optional [display timing pages](10-devices-and-drivers.md#104-the-virtio-gpu-grant) in the timing experiment | R then RW, NX |
 | `0x50000000–0x503fffff` | The boot bundle, **init only** | R, NX |
 | `0x60000000–0x63ffffff` | Display window, only for the display service | RW, NX. Only the Bochs mapping is uncached. |
+| From `0xffff800000000000` | Sparse RAM slot, 512 GiB address span | supervisor only, NX |
 
 The image, stack and startup window `0x40000000–0x401fffff` is 2 MiB and is mapped by one leaf page table per task. Programs therefore share virtual addresses: `echo` and `shell` both run at `0x40000000`, in different address spaces.
 
 ```mermaid
 flowchart TB
-    PML4["PML4 (root)<br/>entry 0"] --> PDPT["PDPT (directory)"]
+    PML4["PML4 (root)"] -->|"entry 0"| PDPT["PDPT (directory)"]
+    PML4 -->|"entry 256"| RAM["Sparse supervisor RAM"]
     PDPT -->|"entry 0: 0–1 GiB"| KPD["kernel_pd<br/>shared, supervisor"]
     PDPT -->|"entry 1: 1–2 GiB"| UPD["user_pd<br/>private"]
     UPD -->|"entry 0: 0x40000000"| LEAF["leaves<br/>image, guard, stack,<br/>buffer, startup"]
@@ -128,7 +131,7 @@ Because the page is read-only and survives every IPC, the runtime can hand out s
 | Address | Contents |
 |---|---|
 | `0x48000000` | Up to 64 KiB of the device's register BAR, uncached |
-| `0x48010000` | Eight pinned DMA frames (`abi.DEVICE_DMA`), physical addresses listed in the info page |
+| `0x48010000` | Eight pinned DMA frames (`abi.DEVICE_DMA`), device addresses listed in the info page |
 | `0x48020000` | Read-only device information (`abi.DEVICE_INFO`) with PCI configuration, DMA frame addresses, BAR index and mapped size. The [GPU record](../../shared/abi/virtio_gpu.odin) also lists the backing ranges. |
 | `0x48021000` | Shared 4 KiB exchange page (`abi.EXCHANGE`), storage devices only |
 
@@ -150,7 +153,7 @@ The [paired grid](11-graphics-and-display.md#bulk-composition) has a private [ca
 
 A reply or reader exit withdraws read access and restores the original writer. Remote termination of the owner returns BUSY during a loan. Cancelling before mapping restores the writer immediately. Cancelling an active read detaches the reply but preserves protection through the reader’s eventual reply or exit. BUFFER_SELF reports BUSY while the mapping is suspended.
 
-For an asynchronous read from a reserved owner the kernel holds enough free capacity for a replacement allocation, including its leaf tables. It refuses the read if this capacity is unavailable. If the owner exits, the kernel detaches the object from the old task slot and returns the full restart budget. The old pages remain allocated until the reader finishes. The [loan tests](../../kernel/bulk_test.odin) exercise cancellation, insufficient capacity, reader loss and owner loss.
+For an asynchronous read from a reserved owner the kernel holds enough free capacity for a replacement allocation, including its leaf tables. The paired display already holds 334 frames for a 333-page front and one leaf. Move that credit to the loan once. A reader without this credit needs spare capacity. If the owner exits, the kernel detaches the object from the old task slot and returns the full restart budget. The old pages remain allocated until the reader finishes. The [loan tests](../../kernel/bulk_test.odin) exercise cancellation, insufficient capacity, reader loss and owner loss.
 
 The [frame handoff exercise](../../user/init/frame_probe.odin) uses two terminal-sized objects. A writer submits a complete image. The owner removes write access and registers both readers before they run. The producer waits for release while the owner copies pixels to a separate output. After the second reader faults and its mapping disappears, the source can be reused while the output remains protected. See [ADR 085](../design/decisions.md#085--release-each-buffer-after-its-last-use).
 
@@ -168,7 +171,7 @@ If any step fails, ABORT (or closing the control handle) destroys the partial sp
 
 **Teardown** (`destroy_space`) runs when a task exits or faults, or when an unstarted child is aborted:
 
-- Every leaf page is released. Read-only frames get their identity-map write bit restored first.
+- Ordinary private frames return after invalidating their aliases. A live reader can keep a detached object charged through owner exit.
 - The device and display **page tables** are released, but the frames they point to are not. Device registers are not RAM. DMA frames, device info, the exchange page and Virtio-GPU backing stay **quarantined until reboot**, because a bus-mastering device might still write to them.
 - Any private launch pages and their leaf tables return to the allocator along with the four structural table frames.
 
@@ -178,7 +181,7 @@ The scheduler test init verifies that 20 rounds of CREATE, MAP and CLOSE return 
 
 | Limit | Value | Source |
 |---|---|---|
-| Usable RAM | Conventional memory between 1 and 256 MiB | `abi.RAM_LIMIT` |
+| Usable RAM | One 512 GiB physical address span, at most 33,554,432 candidate 4 KiB pages, subject to low metadata capacity | [Boot tables and stack](../../kernel/physical.odin) |
 | Image per program | 2,019,328 bytes including code, data and BSS | `abi.IMAGE_LIMIT - abi.USER_BASE` |
 | Private launch memory | Up to 1,024 pages (4 MiB), with at most two additional leaf tables | `abi.PRIVATE_MAX_PAGES` |
 | Stack per program | 64 KiB with one guard page | `abi.STACK_PAGES` |
@@ -189,6 +192,6 @@ The scheduler test init verifies that 20 rounds of CREATE, MAP and CLOSE return 
 
 ### Boot and physical memory review (H2)
 
-[HW-08](../design/hardware-profiles.md#implications-for-implementation) calls for checked 64-bit physical addressing and discontiguous memory discovery, targeting an 8 GiB desktop without mandatory swap. The current 256 MiB allocator uses a single low identity map. Its [free stack](../../kernel/memory.odin) stores **byte addresses** in 32 bits, including the address of a detached leaf table with a count in the low bits. [Virtio GPU backing](../../kernel/virtio_gpu.odin) also passes frame addresses through 32-bit entries. The compile-time 4 GiB bound prevents truncation. Raising the ceiling alone cannot make high frames usable.
+[HW-08](../design/hardware-profiles.md#implications-for-implementation) targets an 8 GiB desktop without mandatory swap. [Object checks](../../tools/test_memory_objects.py) use a split guest to exercise actual data and detached tables above 4 GiB. [The normal kit](../../tools/test_layout.py) checks permissions during a held display read. Device reach is checked separately, including [GPU runs](../../kernel/virtio_gpu.odin).
 
-The rules for [buffer admission](../design/decisions.md#107--budget-protected-window-buffers-on-demand), [bounded preparation](../design/decisions.md#109--bound-protected-allocation-and-recovery-work) and [renderer grants](../design/decisions.md#110--grant-the-renderer-independent-read-access-to-surfaces) are accepted. Their hardware-dependent implementations and limits remain provisional pending H2. Qualification requires actual frames above 4 GiB, safe reuse after the last reader and separate checks of device reachability. Installed RAM alone cannot establish any of these.
+The rules for [buffer admission](../design/decisions.md#107--budget-protected-window-buffers-on-demand), [bounded preparation](../design/decisions.md#109--bound-protected-allocation-and-recovery-work) and [renderer grants](../design/decisions.md#110--grant-the-renderer-independent-read-access-to-surfaces) are accepted. Their hardware-dependent implementations and limits remain provisional for the desktop. Qualification requires actual frames above 4 GiB, safe reuse after the last reader and separate checks of device reachability. Installed RAM alone cannot establish any of these.

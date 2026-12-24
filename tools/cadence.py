@@ -39,7 +39,7 @@ def read_markers(execute, name):
     path = BUILD / f"{name}.bin"
     execute("stop")
     try:
-        execute("pmemsave", val=int(address, 16), size=int(size, 16), filename=str(path.resolve()))
+        execute("memsave", val=int(address, 16), size=int(size, 16), filename=str(path.resolve()))
     finally:
         execute("cont")
     data = path.read_bytes()

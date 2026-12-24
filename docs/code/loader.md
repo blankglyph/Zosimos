@@ -1,12 +1,12 @@
 # From firmware to the kernel
 
-Start at `efi_main` for the order of events. The loader has two jobs before it gives up firmware services. It must put the kernel at its linked address and leave enough information for the kernel to build the first user task.
+Start at `efi_main` for the order of events. The loader has two jobs before it gives up firmware services. It must map the kernel at its linked virtual addresses and leave enough information for the kernel to build the first user task.
 
 ## [loader/main.odin](../../loader/main.odin)
 
 ### [`efi_main`](../../loader/main.odin#L75)
 
-Opens the UEFI application’s own volume. The [allocator](../../loader/main.odin#L83-L105) requests 2,048 pages at `KERNEL_BASE` and separate storage below 256 MiB for the raw ELF, archive, boot record and memory map. Each successful allocation has cleanup on error so another firmware boot attempt can reuse the space.
+Opens the UEFI application’s own volume. [Early allocations](../../loader/main.odin) include separate input, archive, handoff, descriptor and table buffers. Each successful allocation has a matching return on failure.
 
 [`read_set`](../../loader/main.odin#L49-L71) checks the ELF against the destination range and the archive against its CRC32. In the [paired build](../../tools/bundle.py) the kernel and archive must also match the two digests in the EFI image. The loader validates essential service executables before accepting the set. Both attempts use the same volume and staging pages. Only after verification does the loader parse init and copy the kernel segments.
 
@@ -31,17 +31,9 @@ if !image.parse(init_base, init_size, abi.USER_BASE, abi.IMAGE_LIMIT, &b.init) {
 }
 ```
 
-**[Lines 124–130](../../loader/main.odin#L124-L130)** copy only the kernel segments. `file_size` bytes come from disk. Zeroing the rest through `memory_size` gives globals in BSS their initial values. The descriptors for `init` still point into the archive.
+[`place_kernel`](../../loader/placement.odin) tries the whole segment, reducing the request on shortage. Each recorded run binds a linked virtual interval to physical backing. Copy only the file bytes belonging to that run, then zero the remainder. On any later error `release_kernel` returns all recorded runs in reverse order.
 
-```odin
-for i in 0..<b.kernel.count {
-	s := b.kernel.segments[i]
-	dest := cast([^]u8)uintptr(s.address)
-	src := cast([^]u8)uintptr(s.source)
-	copy(dest[:s.file_size], src[:s.file_size])
-	for j in s.file_size..<s.memory_size { dest[j] = 0 }
-}
-```
+[`transition`](../../loader/placement.odin) checks [the complete layout](../../shared/abi/placement.odin) and builds temporary supervisor mappings, including the jump page and early RAM for kernel tables. Duplicate translations and table exhaustion fail before firmware exit.
 
 The [GOP lookup](../../loader/graphics.odin) copies the first available protocol's active linear mode before the final memory map. See [display discovery](../manual/03-boot.md#36-display-discovery) for accepted layouts and headless behavior.
 
@@ -51,15 +43,15 @@ After a successful exit, `enter_kernel` jumps to the ELF entry with `b`, the pop
 
 ### [`reserve`](../../loader/main.odin#L33)
 
-Asks UEFI for a contiguous block below the kernel's 256 MiB identity-map limit. Returns its physical base, or zero on allocation failure.
+Asks UEFI for a contiguous block below the 256 MiB early placement limit. Returns its physical base, or zero on allocation failure.
 
 On **[lines 33–38](../../loader/main.odin#L33-L38)**, `address` starts as the highest permitted byte. Allocation mode `1` lets firmware replace it with a suitable base. Type `2` keeps this loader data out of the kernel's free list. Integer division in `(bytes+4095)/4096` rounds a partial page up. For example, 4,097 bytes require two pages.
 
 ```odin
 reserve :: proc "contextless" (bs: ^Boot_Services, bytes: u64) -> u64 {
-	address: u64 = abi.RAM_LIMIT-1
+	address: u64 = abi.BOOT_LIMIT-1
 	if bs.allocate(1, 2, pages_for(bytes), &address) != 0 { return 0 }
-	if address == 0 { bs.free(address, pages_for(bytes)) }
+	if !abi.boot_extent(address, pages_for(bytes)*abi.PAGE) { bs.free(address, pages_for(bytes)); return 0 }
 	return address
 }
 ```
@@ -90,7 +82,7 @@ log :: proc "contextless" (s: string) {
 
 ### [`putc`](../../loader/main.odin#L9)
 
-Writes one diagnostic byte directly to COM1. In `loader/entry.asm` [lines 4–8](../../loader/entry.asm#L4-L8), the Win64 argument arrives in `CL`. The stub moves it to `AL`, puts port `0x3f8` in `DX` and executes `out dx, al`. This early path assumes a usable UART and does no readiness polling.
+Writes one diagnostic byte directly to COM1. In `loader/entry.asm` [lines 14–18](../../loader/entry.asm#L14-L18), the Win64 argument arrives in `CL`. The stub moves it to `AL`, puts port `0x3f8` in `DX` and executes `out dx, al`. This early path assumes a usable UART and does no readiness polling.
 
 ```nasm
 putc:
@@ -106,17 +98,7 @@ putc:
 
 Transfers control from the Win64 loader to the System V kernel entry. This call never returns.
 
-In `loader/entry.asm` [lines 11–15](../../loader/entry.asm#L11-L15), `cli` masks interrupts and `cld` sets forward string operations. The address of `abi.Boot` arrives in `RDX` and moves to `RDI`, the kernel's first argument register. `jmp rcx` branches to the supplied entry with no return address. The kernel's `_start` installs its own stack before calling Odin.
-
-```nasm
-enter_kernel:
-    cli
-    cld
-    mov rdi, rdx
-    jmp rcx
-```
-
-[Assembly implementation](../../loader/entry.asm#L11)
+The [entry stub](../../loader/entry.asm) masks interrupts and clears the direction flag. RDX carries the handoff’s supervisor pointer, which becomes RDI. The stub preserves the linked entry in R9 while enabling NX and write protection and clearing inherited global translations. The aligned jump page maps at the same address across `mov cr3, r8`. The following `jmp r9` needs no access to the old stack. The kernel’s `_start` installs its linked stack before calling Odin.
 
 ## [loader/uefi.odin](../../loader/uefi.odin)
 
@@ -285,7 +267,7 @@ System_Table :: struct {
 ### Routines called from Odin
 
 - [`putc`](../../loader/entry.asm#L4) · [Walkthrough](loader.md#putc)
-- [`enter_kernel`](../../loader/entry.asm#L11) · [Walkthrough](loader.md#enter_kernel)
+- [`enter_kernel`](../../loader/entry.asm#L26) · [Walkthrough](loader.md#enter_kernel)
 
 ### [`_fltused`](../../loader/entry.asm#L20)
 

@@ -23,6 +23,7 @@ Provider :: struct {
 providers: [protocol.POWER_SLOTS]Provider
 disk_index: int
 persistent, storage_enabled: bool
+storage_short: bool // a refused start ran out of memory
 
 provider_access :: proc "contextless" (p: Provider) -> int {
 	if p.control > 0 { return p.control }
@@ -52,7 +53,11 @@ launch_provider :: proc "contextless" (i: int) {
 	label := "temporary" if i == protocol.TEMPORARY_SLOT else "persistent" if persistent else "filesystem"
 	p.role = .Disk if persistent && i != protocol.TEMPORARY_SLOT else .Storage
 	child := launch_role("filesystem", label, p.role, PROVIDER_KEY+i)
-	if child <= 0 { retire(PROVIDER_KEY+i); return }
+	if child <= 0 {
+		if child == abi.NO_SPACE { storage_short = true }
+		retire(PROVIDER_KEY+i)
+		return
+	}
 	// Keep control in its reserved slot for issuing collection grants.
 	// A private endpoint closes on exit. If the provider has already
 	// exited, convert directly to a wait for the retained completion.
@@ -75,27 +80,46 @@ start_storage :: proc "contextless" (index: catalog.Index) {
 	} else if size == size_of(fs.Mounts) {
 		record := cast(^fs.Mounts)uintptr(config)
 		if record.version == fs.MOUNTS_VERSION { mounts = record^ }
+		retire(DRIVER_KEY)
 		for id, i in mounts.volumes {
-			if id == 0 || !fs.valid_region(mounts.regions[i]) { continue }
-			disk_index = i
-			stop: int
-			drivers[i] = launch_role("block", "block", .Driver, access=&stop if abi.OFFLINE_KIT else nil)
-			if drivers[i] <= 0 { continue }
-			when abi.OFFLINE_KIT {
-				ready := rt.invoke(abi.SYS_CONTROL_ENDPOINT, drivers[i], hw.BLOCK_READY)
-				ok := ready > 0 && probe(index, ready, hw.BLOCK_READY)
-				if ready > 0 { rt.close(ready) }
-				if !ok || !driver_active(drivers[i], 5+i) {
-					stop_unadmitted(drivers[i], stop)
-					drivers[i] = 0
-					continue
-				}
-				rt.close(stop)
-			}
-			launch_provider(i)
+			if id != 0 && fs.valid_region(mounts.regions[i]) && start_driver(index, i) { launch_provider(i) }
+			else { retire(PROVIDER_KEY+i) }
 		}
 	}
 	when !abi.OFFLINE_KIT { launch_provider(protocol.TEMPORARY_SLOT) }
+}
+
+start_driver :: proc "contextless" (index: catalog.Index, i: int) -> bool {
+	disk_index = i
+	stop: int
+	drivers[i] = launch_role("block", "block", .Driver, access=&stop if abi.OFFLINE_KIT else nil)
+	if drivers[i] <= 0 {
+		if drivers[i] == abi.NO_SPACE { storage_short = true }
+		return false
+	}
+	when abi.OFFLINE_KIT {
+		ready := rt.invoke(abi.SYS_CONTROL_ENDPOINT, drivers[i], hw.BLOCK_READY)
+		ok := ready > 0 && probe(index, ready, hw.BLOCK_READY)
+		if ready > 0 { rt.close(ready) }
+		if !ok || !driver_active(drivers[i], 5+i) {
+			stop_unadmitted(drivers[i], stop)
+			drivers[i] = 0
+			return false
+		}
+		rt.close(stop)
+	}
+	return true
+}
+
+when abi.OFFLINE_KIT {
+	// A selected disk belongs to the startup set. Without a selection the
+	// desktop still starts and reports why storage is offline.
+	reserve_storage :: proc "contextless" () -> int {
+		if selection.builds[2] == 0 { return 0 }
+		if rc := reserve_role("block", .Driver, DRIVER_KEY); !reserved(rc) { return rc }
+		rc := reserve_role("filesystem", .Disk, PROVIDER_KEY)
+		return 0 if reserved(rc) else rc
+	}
 }
 
 // The same boot observation binds both the kernel attachment and the

@@ -124,6 +124,7 @@ The diagram is simplified. The shell's foreground ticket covers the whole sequen
 - [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
 - [067 · Bind declared actions to caller-selected resources](../../decisions.md#067--bind-declared-actions-to-caller-selected-resources)
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [150 · Separate kernel virtual addresses from boot placement](../../decisions.md#150--separate-kernel-virtual-addresses-from-boot-placement)
 - [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
 - [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
 

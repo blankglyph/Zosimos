@@ -79,7 +79,7 @@ Follow [Getting started](../guides/getting-started.md) to boot the kit or run `m
 | Area | Limit |
 |---|---|
 | CPUs | 1 (others ignored) |
-| RAM | QEMU supplies 2 GiB to the release guest. The frame allocator uses conventional memory between 1 MiB and 256 MiB. |
+| RAM | The paired guest starts with 2 GiB. Conventional RAM above 1 MiB can include high frames. Early metadata and trusted DMA need low pages. |
 | Tasks | 32 including init |
 | Handle slots | 32 per task (slot 0 unused, slot 1 self) |
 | Program image | 2,019,328 bytes, eight load segments |

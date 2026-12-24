@@ -47,11 +47,11 @@ sequenceDiagram
 **Loader.** The UEFI loader `BOOTX64.EFI` runs while firmware services are still available:
 
 1. Require NX support, then open the volume it was loaded from.
-2. Reserve 8 MiB at 64 MiB for the kernel and buffers below 256 MiB.
+2. Allocate early buffers and transition tables below 256 MiB.
 3. [Record the opened volume](../../../manual/03-boot.md#boot-origin-evidence) before reading `KERNEL.ELF`, `BOOT.TAR` and `BOOT.CRC`. Recheck it after the reads. Check the bundle’s CRC32 and validate the kernel and init images.
-4. Copy the kernel segments into place and record the current GOP display mode.
-5. Fetch the final memory map, read ACPI tables (MCFG, FADT, MADT) and call `ExitBootServices`, retrying up to three times if the map changed.
-6. Jump to the kernel with the `Boot` record.
+4. [Place the segments](../../../../loader/placement.odin) in available physical runs, keeping the linked addresses. Record the GOP mode.
+5. Fetch the final memory map, check coverage and permissions, rebuild the temporary supervisor tables, read ACPI tables (MCFG, FADT, MADT) and call `ExitBootServices`, retrying up to three times if the map changed.
+6. Switch to those tables and enter the kernel with the handoff record at its supervisor address.
 
 **Kernel.** The kernel installs its GDT, task state segment and interrupt table, and enables NX and write protection. It then builds the frame allocator and page tables and creates init in task slot 0 with three bootstrap capabilities: `FACTORY`, `PORT` and `FRAME_STATS`. Init is *essential*, so its failure halts the machine. On Q35 the kernel calibrates a local APIC timer to replace the PIT, then enters the scheduler.
 
@@ -80,7 +80,7 @@ The separate Virtio-GPU console uses the serial path. The [paired Virtio-GPU ima
 | [ADR 001](../../decisions.md#001--own-the-kernel-and-boot-path) | The loader reads the kernel and a read-only boot bundle, validates the initial images, takes the final memory map, exits boot services and passes a versioned handoff. |
 | [ADR 147](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume) | Preserve the actual boot source before firmware exit. Resolve it in isolated user space and check the live binding before granting writes. |
 | [ADR 149](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit) | Stage every essential route before firmware exit and keep restart sources independent of mounted storage. |
-| [ADR 002](../../decisions.md#002--one-reproducible-machine-shape) | Diagnostic QEMU machines: PC with PIT and serial, Q35 without PIT and HPET. The kernel starts at 64 MiB. |
+| [ADR 002](../../decisions.md#002--one-reproducible-machine-shape) | Diagnostic QEMU machines: PC with PIT and serial, Q35 without PIT and HPET. The kernel links at virtual 64 MiB. |
 | [ADR 014](../../decisions.md#014--separate-executable-selection-from-boot-packaging) | A read-only boot index maps public command selectors to archive keys. |
 | [ADR 037](../../decisions.md#037--keep-init-minimal-and-responsive) | Init bootstraps trusted services, holds process creation authority and distributes explicit grants. |
 | [ADR 078](../../decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes) | Verify current providers and commands before reboot or shutdown. |
@@ -125,6 +125,11 @@ The separate Virtio-GPU console uses the serial path. The [paired Virtio-GPU ima
 - [147 · Preserve the origin of the opened boot volume](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume)
 - [148 · Separate driver ownership from coordination](../../decisions.md#148--separate-driver-ownership-from-coordination)
 - [149 · Stage essential boot drivers before firmware exit](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit)
+- [150 · Separate kernel virtual addresses from boot placement](../../decisions.md#150--separate-kernel-virtual-addresses-from-boot-placement)
+- [151 · Check physical ranges and live claims together](../../decisions.md#151--check-physical-ranges-and-live-claims-together)
+- [152 · Size frame stacks by admitted memory](../../decisions.md#152--size-frame-stacks-by-admitted-memory)
+- [153 · Map managed RAM through a sparse supervisor region](../../decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region)
+- [154 · Limit device addresses to verified paths](../../decisions.md#154--limit-device-addresses-to-verified-paths)
 - [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
 - [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)

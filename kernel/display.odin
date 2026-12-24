@@ -27,7 +27,7 @@ attach_display :: proc "contextless" (child: ^Task, f: ^PCI_Function) -> int {
 	if command&2 == 0 || bar&15 != 8 { return abi.NOT_FOUND }
 	size := pci_bar_size(addr, addr+16, bar, command)
 	pages := display_pages(boot_display, bar, size)
-	if pages == 0 { return abi.NOT_FOUND }
+	if pages == 0 || !abi.mmio_compatible(&physical_map,boot_display.base,size) { return abi.NOT_FOUND }
 	count := (pages+len(Table)-1)/len(Table)
 	pd := table(child.space.user_pd)
 	if available_frames(&child.space) < count+abi.STACK_PAGES+2 { return abi.NO_SPACE }

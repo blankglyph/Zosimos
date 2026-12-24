@@ -111,7 +111,7 @@ Storage-specific status codes:
 | −27 | `UNCERTAIN` | Publication started but its outcome is unknown |
 | −28 | `AT_ROOT` | The requested parent would be above the granted root |
 | −29 | `MOVE_UNCERTAIN` | The client cannot confirm a move. Inspect both names before retrying. |
-| −30 | `RESTART_LIMIT` | The [provider](../../user/init/storage.odin#L27) has exhausted its restart attempts. |
+| −30 | `RESTART_LIMIT` | The [provider](../../user/init/storage.odin#L28) has exhausted its restart attempts. |
 
 ## 14.4 Sessions
 

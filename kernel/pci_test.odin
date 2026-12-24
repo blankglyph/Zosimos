@@ -284,8 +284,45 @@ paired_ranges_cover_whole_bar_and_reject_other_claims :: proc(t: ^testing.T) {
 	testing.expect(t, paired_window(h, true, 0xc000000000, 16384))
 	testing.expect(t, !paired_window(h, true, 0xc000200000, 4096))
 	inv: PCI_Inventory
-	f := pci_append(&inv, PORT, {bars={0x80000000,0,0,0,0,0}}, nil)
+	f := pci_append(&inv, PORT, {id=0x00101b36,class_revision=0x01080000,bars={0x80000004,0,0,0,0,0}}, nil)
 	testing.expect(t, paired_mapping(&inv, f, 0, 0x80000000, 16384))
 	pci_append(&inv, ROOT+2048, {bars={0x80002004,0,0,0,0,0}}, nil)
 	testing.expect(t, !paired_mapping(&inv, f, 0, 0x80000000, 16384))
+}
+
+@(test)
+paired_whole_regions_include_earlier_unknown_bars :: proc(t: ^testing.T) {
+	inv: PCI_Inventory
+	f := pci_append(&inv, PORT, {id=abi.VIRTIO_INPUT, class_revision=0x09000000,
+	                             bars={0,0x80001000,0,0,0xc,0xc0}}, nil)
+	testing.expect(t, paired_mapping(&inv,f,1,0x80001000,4096))
+	testing.expect(t, paired_mapping(&inv,f,4,0xc000000000,16384))
+	testing.expect(t, !paired_mapping(&inv,f,4,0xc000000000,8192))
+	testing.expect(t, !paired_mapping(&inv,f,4,0xc000004000,16384))
+	testing.expect(t, !paired_mapping(&inv,f,5,0xc0,32))
+	p := pci_append(&inv,ROOT+2048,{bars={0x80000000,0,0,0,0,0}},nil)
+	testing.expect(t, !paired_mapping(&inv,f,1,0x80001000,4096))
+	p.header.id, p.header.class_revision, p.header.bars = 0x29228086,0x01060000,{0,0,0,0,0,0x80000000}
+	testing.expect(t, paired_mapping(&inv,f,1,0x80001000,4096))
+	p.header.bars[5] = 0x80000004
+	testing.expect(t, !paired_mapping(&inv,f,1,0x80001000,4096))
+	testing.expect(t, !pci_range_free(0xfee00000,4096,nil))
+	testing.expect(t, !pci_range_free(0xfec00000,4096,nil))
+}
+
+@(test)
+paired_unclaimed_region_change_invalidates_exclusion :: proc(t: ^testing.T) {
+	fixture_root()
+	fixture_add(ROOT+2048, {id=0x12345678, bars={0x80000000,0,0,0,0,0}})
+	fixture_bridge(PORT,0x010100)
+	fixture_add(TABLET,{id=abi.VIRTIO_INPUT, class_revision=0x09000000})
+	inv: PCI_Inventory
+	testing.expect(t,fixture_scan(t,&inv) == .Ready && paired_regions_current(&inv,fixture_read))
+	fixture.rows[1].header.bars[0] += abi.PAGE
+	before := fixture.downstream_reads
+	testing.expect(t,!paired_regions_current(&inv,fixture_read))
+	testing.expect(t,fixture.downstream_reads == before)
+	for p in inv.functions[:inv.count] { testing.expect(t,p.retired) }
+	fixture.rows[1].header.bars[0] -= abi.PAGE
+	testing.expect(t,!paired_regions_current(&inv,fixture_read))
 }

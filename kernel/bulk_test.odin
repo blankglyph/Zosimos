@@ -67,68 +67,79 @@ when abi.BULK {
 	@(test)
 	request_buffer_withdrawal_and_abandonment :: proc(t: ^testing.T) {
 		End :: enum { Withdraw, Pressure, Reply, Reader_Loss, Cancel, Owner_Loss }
-		for mode in End {
-			a, b: Peer
-			owner, reader := request_pair(loan_peers[:], &a, &b)
-			owner_pd, reader_pd, leaves: Table
-			reservation: Reservation
-			owner.space.reservation = &reservation
-			owner.space.user_pd, reader.space.user_pd = u64(uintptr(&owner_pd)), u64(uintptr(&reader_pd))
-			o := &bulk_store.objects[0]
-			o^ = {owner=&owner.space, id=1, pages=1, first_pd=OBJECT_PD, leaves={u64(uintptr(&leaves)),0,0,0}}
-			bulk_store.last_id = 1
-			old_free, old_held, old_entry := free_count, held_frames, free_list[3]
-			defer {
-				free_count, held_frames, free_list[3] = old_free, old_held, old_entry
-				loan_peers, bulk_store, loans = {}, {}, {}
-			}
-			free_count, held_frames = 2, 0
-			testing.expect_value(t, map_object(&bulk_store, o.owner, 1, o.owner, abi.R|abi.W), 2)
-			before := owner_pd
-			testing.expect_value(t, submit_buffer(owner, 0), abi.DENIED)
-			testing.expect(t, owner_pd == before && loans[0] == {})
-			h := submit_buffer(owner, 4)
-			testing.expect(t, h > 0 && owner.state == .Ready && owner_pd == {})
-			testing.expect_value(t, submit_buffer(owner, 4), abi.BUSY)
-			testing.expect_value(t, read_buffer(reader, 1), abi.DENIED)
-			if mode != .Withdraw {
-				testing.expect_value(t, deliver(reader, owner), 0)
-				if mode == .Pressure {
-					free_count = 1
-					testing.expect_value(t, read_buffer(reader, 1), abi.NO_SPACE)
-				} else {
-					testing.expect_value(t, read_buffer(reader, 1), OBJECT_BASE)
-					testing.expect(t, owner_pd == {} && reader_pd[OBJECT_PD]&WRITABLE == 0 && held_frames == 2)
-					testing.expect_value(t, read_buffer(reader, 1), abi.BUSY)
+		for prepaid in ([2]bool{false, true}) {
+			for mode in End {
+				a, b: Peer
+				owner, reader := request_pair(loan_peers[:], &a, &b)
+				owner_pd, reader_pd, leaves: Table
+				reservation: Reservation
+				owner.space.reservation = &reservation
+				owner.space.user_pd, reader.space.user_pd = u64(uintptr(&owner_pd)), u64(uintptr(&reader_pd))
+				o := &bulk_store.objects[0]
+				o^ = {owner=&owner.space, id=1, pages=1, first_pd=OBJECT_PD, leaves={u64(uintptr(&leaves)),0,0,0}}
+				bulk_store.last_id = 1
+				old_free, old_held, old_entry := free_count, held_frames, free_list[3]
+				defer {
+					free_count, held_frames, free_list[3] = old_free, old_held, old_entry
+					loan_peers, bulk_store, loans = {}, {}, {}
 				}
-			}
-			switch mode {
-			case .Withdraw:
-				testing.expect_value(t, collect_request(owner, u64(h), 1), 0)
-				testing.expect(t, request_result(owner).kind == .Rejected)
-			case .Reply, .Pressure:
-				testing.expect_value(t, reply(reader, 0, 0), 0)
-				testing.expect_value(t, collect_request(owner, u64(h), 0), 0)
-			case .Reader_Loss:
-				detach_loans(reader)
-				notify_exit(reader, {kind=.Exited}, loan_peers[:])
-				testing.expect_value(t, collect_request(owner, u64(h), 0), 0)
-				testing.expect(t, request_result(owner).kind == .Unknown)
-			case .Cancel:
-				testing.expect_value(t, collect_request(owner, u64(h), 1), 0)
-				testing.expect(t, owner_pd == {} && reader_pd != {} && held_frames == 2)
+				free_count, held_frames = 2, 0
+				credit := Reservation{limit=2, held=2}
+				if prepaid {
+					reader.space.reservation = &credit
+					held_frames = credit.held
+					if mode == .Pressure { credit.held, held_frames = 1, 1 }
+				}
+				initial := held_frames
+				testing.expect_value(t, map_object(&bulk_store, o.owner, 1, o.owner, abi.R|abi.W), 2)
+				before := owner_pd
+				testing.expect_value(t, submit_buffer(owner, 0), abi.DENIED)
+				testing.expect(t, owner_pd == before && loans[0] == {})
+				h := submit_buffer(owner, 4)
+				testing.expect(t, h > 0 && owner.state == .Ready && owner_pd == {})
 				testing.expect_value(t, submit_buffer(owner, 4), abi.BUSY)
-				testing.expect_value(t, reply(reader, 0, 0), abi.ABANDONED)
-			case .Owner_Loss:
-				detach_loans(owner)
-				testing.expect(t, owned_buffer(&owner.space) == nil && held_frames == 0 && reader_pd != {})
-				drop_request(owner, abi.slot_of(u64(h)))
-				testing.expect_value(t, reply(reader, 0, 0), abi.ABANDONED)
-				// The detached leaf returns both its frame and the data page.
-				testing.expect(t, reader_pd == {} && o.owner == nil && free_count == 4)
-				continue
+				testing.expect_value(t, read_buffer(reader, 1), abi.DENIED)
+				if mode != .Withdraw {
+					testing.expect_value(t, deliver(reader, owner), 0)
+					if mode == .Pressure {
+						free_count = 1
+						testing.expect_value(t, read_buffer(reader, 1), abi.NO_SPACE)
+					} else {
+						testing.expect_value(t, read_buffer(reader, 1), OBJECT_BASE)
+						testing.expect(t, owner_pd == {} && reader_pd[OBJECT_PD]&WRITABLE == 0 && held_frames == 2)
+						testing.expect_value(t, read_buffer(reader, 1), abi.BUSY)
+						if prepaid { testing.expect_value(t, credit.held, 0) }
+					}
+				}
+				switch mode {
+				case .Withdraw:
+					testing.expect_value(t, collect_request(owner, u64(h), 1), 0)
+					testing.expect(t, request_result(owner).kind == .Rejected)
+				case .Reply, .Pressure:
+					testing.expect_value(t, reply(reader, 0, 0), 0)
+					testing.expect_value(t, collect_request(owner, u64(h), 0), 0)
+				case .Reader_Loss:
+					detach_loans(reader)
+					notify_exit(reader, {kind=.Exited}, loan_peers[:])
+					testing.expect_value(t, collect_request(owner, u64(h), 0), 0)
+					testing.expect(t, request_result(owner).kind == .Unknown)
+				case .Cancel:
+					testing.expect_value(t, collect_request(owner, u64(h), 1), 0)
+					testing.expect(t, owner_pd == {} && reader_pd != {} && held_frames == 2)
+					testing.expect_value(t, submit_buffer(owner, 4), abi.BUSY)
+					testing.expect_value(t, reply(reader, 0, 0), abi.ABANDONED)
+				case .Owner_Loss:
+					detach_loans(owner)
+					testing.expect(t, owned_buffer(&owner.space) == nil && held_frames == 0 && reader_pd != {})
+					drop_request(owner, abi.slot_of(u64(h)))
+					testing.expect_value(t, reply(reader, 0, 0), abi.ABANDONED)
+					// The detached leaf returns both its frame and the data page.
+					testing.expect(t, reader_pd == {} && o.owner == nil && free_count == 4)
+				}
+				if mode != .Owner_Loss { testing.expect(t, owner_pd == before && reader_pd == {}) }
+				testing.expect_value(t, held_frames, initial)
+				if prepaid { testing.expect_value(t, credit.held, initial) }
 			}
-			testing.expect(t, owner_pd == before && reader_pd == {} && held_frames == 0)
 		}
 	}
 

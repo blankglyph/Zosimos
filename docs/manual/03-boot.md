@@ -12,7 +12,7 @@ sequenceDiagram
     L->>FW: open boot volume, allocate memory
     L->>FW: read KERNEL.ELF, BOOT.TAR, BOOT.CRC
     L->>L: validate kernel and init ELF, check CRC32
-    L->>L: copy kernel segments to 64 MiB
+    L->>L: place kernel in physical runs, linked at virtual 64 MiB
     L->>FW: query GOP mode, final memory map
     L->>L: read ACPI tables (MCFG, FADT, MADT)
     L->>FW: ExitBootServices(map key)
@@ -40,18 +40,18 @@ The kernel never parses ELF or tar. The loader turns `init` into a list of valid
 2. **Require NX.** CPUID leaf `0x80000001` must report the execute-disable bit. Otherwise: `NX required`.
 3. **Open the boot volume.** The Loaded Image protocol identifies the device the loader came from. Its Simple File System protocol opens the root directory. Otherwise: `cannot open boot volume`.
 4. **Reserve memory.**
-   - 8 MiB at exactly `0x04000000` for the kernel (AllocateAddress, EfiLoaderData). Otherwise: `kernel address unavailable`.
-   - Below 256 MiB (AllocateMaxAddress): 4 MiB to read the kernel file, 4 MiB for the bundle, one page for the `Boot` record and 128 KiB for the memory map. Otherwise: `out of memory`.
+   - Use `AllocateMaxAddress` for loader data below 256 MiB. Reserve 4 MiB each for kernel input and archive, a page for the boot record, 128 KiB for the map and 160 pages for transition tables.
+   - Reserve kernel backing separately after parsing the file. The 8 MiB kernel window limits virtual addresses. The pages at physical 64 MiB can be occupied.
 5. **Read and validate the kernel.** `KERNEL.ELF` must fit in 4 MiB. [`read_file`](../../loader/uefi.odin) reads up to the capacity and then tries one more byte to prove it reached the end of the file. The ELF must pass the [acceptance rules](#33-elf-acceptance-rules) with every segment between 64 MiB and 72 MiB. Otherwise: `missing or unreadable kernel` or `invalid kernel ELF`.
 6. **Read and check the bundle.** `BOOT.TAR` (at most 4 MiB) and the 4-byte `BOOT.CRC`. The firmware's CRC32 service must reproduce the stored value. On the paired kit also check the [offline set](#offline-driver-availability) and retry once with the complete recovery copy on failure. Other images report `damaged boot bundle` on a failed check.
 7. **Validate init.** The [tar reader](#34-boot-bundle-reader) finds the member named `init`. It must pass the ELF rules within the user image window (`0x40000000` up to `0x401ed000`). The resulting segment list is stored in the `Boot` record. Otherwise: `invalid init ELF`.
-8. **Install the kernel.** Copy each kernel segment's file bytes to its address and zero the rest of the segment, which covers BSS.
+8. **Install the kernel.** [Placement](../../loader/placement.odin) first requests a whole page-rounded segment. On shortage halve the request and repeat for the remainder, up to 32 runs in total. Copy each part and zero through the last page. Report `kernel placement unavailable` if the image cannot fit.
 9. **Capture the display.** Look up the first Graphics Output Protocol instance and copy its current mode (see [3.6](#36-display-discovery)). The loader never changes the mode.
-10. **Exit the firmware**, up to three attempts. Each attempt fetches the memory map into the reserved buffer, reads the ACPI metadata again (see [3.7](#37-platform-discovery)) and calls `ExitBootServices` with the map key. A stale key (EFI_INVALID_PARAMETER) triggers another attempt. Any other failure, or three stale keys, prints `firmware handoff failed`.
+10. **Exit the firmware**, up to three attempts. Each attempt fetches the memory map into the reserved buffer, [validates](../../shared/abi/placement.odin) allocation coverage, disjointness, version, segment permissions and exact run order, rebuilds temporary tables, reads the ACPI metadata again (see [3.7](#37-platform-discovery)) and calls `ExitBootServices` with the map key. A stale key (EFI_INVALID_PARAMETER) triggers another attempt. Any other failure, or three stale keys, prints `firmware handoff failed`.
 11. **Check the paired CPU.** After firmware exit, the [paired loader](../../loader/entry.asm) requires CPUID leaf 1 to report x87, TSC, MSR, local APIC, FXSR, SSE and SSE2. It rejects CR4.LA57, FSGSBASE, PCIDE, OSXSAVE, SMAP, PKE, CET and PKS. These can change paging or access rules or expose state the scheduler cannot switch. On failure the loader reports BC and halts. Firmware services are gone. The check assumes a working x64 UEFI environment capable of running the loader itself.
-12. **Enter the kernel.** The assembly [`enter_kernel`](../../loader/entry.asm) disables interrupts, clears the direction flag, moves the `Boot` pointer from the Win64 argument register RDX to the System V register RDI and jumps to the kernel entry point.
+12. **Enter the kernel.** [Assembly](../../loader/entry.asm) masks interrupts, clears the direction flag, enables NX and supervisor write protection, clears global translations and switches CR3. One identity-mapped jump page reaches the linked entry. RDI carries the supervisor address of the boot record.
 
-All loader page allocations are EfiLoaderData. On success the kernel treats them as reserved for the whole boot, so the kernel image, the bundle, the memory map and the handoff stay valid. If the loader rejects an image, it closes the boot directory and frees its pages before returning. This lets a boot manager try another image at the same kernel address. A failed `ExitBootServices` attempt can leave firmware partially shut down. The [retry test](../../tools/test_uefi.py) covers rejection before that boundary.
+All loader page allocations are EfiLoaderData. On success the kernel treats them as reserved for the whole boot, so the kernel image, the bundle, the memory map and the handoff stay valid. If the loader rejects an image, it closes the boot directory and frees its pages before returning. This lets a boot manager try another image without inheriting those allocations. A failed `ExitBootServices` attempt can leave firmware partially shut down. The [retry test](../../tools/test_uefi.py) covers rejection before that boundary.
 
 ### Booting through a menu
 
@@ -99,8 +99,10 @@ The loader fills one page with an [`abi.Boot`](../../shared/abi/abi.odin) record
 | Field | Meaning |
 |---|---|
 | `magic` | `0x4f44494e4f533031`. Read as ASCII from the high byte, the hex digits spell `ODINOS01`, a remnant of the project's former name. |
-| `version` | [`abi.BOOT_VERSION`](../../shared/abi/origin.odin) combines loader layout 1 in the upper 32 bits and native ABI 22 in the lower 32 bits. Both must match. |
+| `version` | [`abi.BOOT_VERSION`](../../shared/abi/origin.odin) combines loader layout 2 in the upper 32 bits and native ABI 22 in the lower 32 bits. Both must match. |
 | `memory_map`, `map_size`, `stride` | Physical address, byte length and descriptor stride of the final UEFI memory map. |
+| `info`, `raw`, `raw_size`, `tables` | Physical handoff, kernel input and transition table locations, with the file length in bytes. |
+| `map_version`, `run_count`, `runs` | Descriptor version 1 and a bounded list of linked addresses, physical bases and byte counts. |
 | `bundle`, `bundle_size` | Physical address and length of `BOOT.TAR` in memory. |
 | `kernel`, `init` | Two `Image` records: entry point, segment count and up to eight segment recipes each. `source` addresses point into loader memory. |
 | `local_apic` | The local APIC address from the MADT, or zero. |
@@ -146,12 +148,12 @@ The Q35 timer needs `ecam`, `local_apic` and `pm_timer`. [Section 3.10](#310-int
 
 ## 3.8 Kernel entry
 
-The kernel is linked at 64 MiB. [`_start`](../../arch/x86_64/cpu.asm) disables interrupts, loads a 64 KiB static stack and calls [`kernel_main`](../../kernel/main.odin):
+The kernel is linked at virtual address 64 MiB. [`_start`](../../arch/x86_64/cpu.asm) disables interrupts, loads a 64 KiB static stack and calls [`kernel_main`](../../kernel/main.odin):
 
 1. Log `Zosimos kernel: firmware exited`.
 2. `setup_cpu` (see [3.9](#39-cpu-setup)).
-3. Validate the handoff: magic, version, and either an empty or a valid display descriptor. Otherwise `PANIC: bad handoff`.
-4. [`memory_init`](../../kernel/memory.odin): build the free-frame stack and the kernel page tables, then switch to them (see [Memory](04-memory.md)).
+3. Validate the handoff: magic, version, and either an empty or a valid display descriptor. Otherwise `PANIC: bad handoff`. On paired Q35 require a complete segment-zero aperture (C5 if absent) and live root agreement (C6 on mismatch).
+4. [`memory_init`](../../kernel/physical.odin) rechecks the physical map, handoff and recipes before building permanent tables and the frame stack. C7 indicates an unusable handoff or memory layout. See [Memory](04-memory.md).
 5. Record and log the display descriptor.
 6. [`discover_pci`](../../kernel/pci.odin): walk PCI configuration space once and record each function. Nothing is activated.
 7. [`init_timer`](../../kernel/task.odin): program the legacy interrupt controllers and the PIT.
@@ -204,7 +206,7 @@ The kernel sets up its clock before building init. PC uses 10 ms turns. Q35 with
 
 **Paired Q35 admission.** The paired kernel requires calibration and [an interrupt from a real one-shot alarm](../../kernel/clock.odin) before starting init. It arms a 1 ms alarm, opens short interrupt windows with the PIC masked and checks for vector 32, a drained count and a later counter value. A 100 ms reference check and a finite loop prevent a dead timer from hanging the probe. A long host pause can cause refusal. A successful test establishes one wakeup, with no guarantee against subsequent hardware failure.
 
-**Without COM1.** The [paired launcher](../../tools/mvp_vm.py) receives fixed guest stage bytes through QEMU's diagnostic port at 0xe9. Clock calibration and wakeup failures stop before init or storage. A [display or keyboard refusal](11-graphics-and-display.md#paired-scanout) leaves storage under supervision. Init requests BA with both driver controls before launching the input service or sessions. The kernel reports admission only if both grants are still active. The launcher continues watching until the [first focused prompt](../design/decisions.md#104--ship-one-paired-kit-with-two-host-windows) is confirmed with BD or a failure is reported. A guest acknowledgement cannot establish delivery to the host monitor. See [the user instructions](../guides/getting-started.md#if-the-desktop-never-appears) for explicit refusals and a separate warning about silence.
+**Without COM1.** The [paired launcher](../../tools/mvp_vm.py) receives fixed guest stage bytes through QEMU's diagnostic port at 0xe9. Clock calibration and wakeup failures stop before init or storage. A [display or keyboard refusal](11-graphics-and-display.md#paired-scanout) leaves storage under supervision. A [memory shortage](09-init-and-supervision.md#paired-startup-capacity) has its own code (CE) and normally refuses before the display is attached. Init requests BA with both driver controls before launching the input service or sessions. The kernel reports admission only if both grants are still active. The launcher continues watching until the [first focused prompt](../design/decisions.md#104--ship-one-paired-kit-with-two-host-windows) is confirmed with BD or a failure is reported. A guest acknowledgement cannot establish delivery to the host monitor. See [the user instructions](../guides/getting-started.md#if-the-desktop-never-appears) for explicit refusals and a separate warning about silence.
 
 **Serial diagnostic.** The unpaired kernel keeps the PIT path if calibration fails. A Q35 started with `pit=off` then has no tick even if a shell answers over serial. The COM1 line `Zosimos kernel: Q35 local timer` confirms calibration only. [The serial suite](16-testing.md#163-the-guest-test-harness) checks that line, a blocking deadline and worker overlap.
 
@@ -241,5 +243,5 @@ The scheduler then resumes init in ring 3 with interrupts enabled. Init's view o
 | `loader: firmware handoff failed` | The memory map changed three times or `ExitBootServices` failed. |
 | `PANIC: bad handoff` | Loader and kernel built from different ABI versions. Rebuild with `make -B image`. |
 | `PANIC: invalid memory map or bundle size` | Malformed memory map or bundle over 4 MiB. |
-| `PANIC: insufficient boot memory` | Too few free frames below 256 MiB to build kernel tables. |
+| `PANIC: insufficient boot memory` | Too few reachable frames to build the tables or prepare initial tasks. Early metadata needs RAM below 256 MiB. |
 | `essential service failed: init` | Init exited, for example because the `apps` index is missing or invalid. |

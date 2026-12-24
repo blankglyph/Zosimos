@@ -233,6 +233,16 @@ class Profiles(unittest.TestCase):
                     runpy.run_path(str(launcher), run_name="__main__")
             start.assert_not_called()
 
+    def test_every_boot_stage_has_a_launcher_meaning(self):
+        source = Path("shared/abi/boot_status.odin").read_text().split("enum u8 {")[1].split("}")[0]
+        names = [line.split("=")[0].strip(" \t,") for line in source.splitlines() if line.strip()]
+        codes = {name: 0xb0+i for i, name in enumerate(names)}
+        handled = {*mvp_vm.PROGRESS, *mvp_vm.FAILURES, *mvp_vm.STORAGE_NOTICES, mvp_vm.INTERACTIVE, 0xc1, 0xc4}
+        self.assertEqual([n for n, code in codes.items() if code not in handled], [])
+        self.assertEqual((codes["Storage_Memory"], codes["Startup_Memory"]), (0xcd, 0xce))
+        self.assertIn("memory", mvp_vm.FAILURES[0xce])
+        self.assertIn("memory", mvp_vm.STORAGE_NOTICES[0xcd])
+
     def test_query_requires_active_accelerator(self):
         for accel, enabled in [("kvm", True), ("tcg", False)]:
             execute = Mock(return_value=dict(present=True, enabled=enabled))

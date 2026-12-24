@@ -84,7 +84,7 @@ when #config(SUPERVISION_TEST, false) {
 
 	exercise_supervision :: proc "contextless" () -> ! {
 		// Reserve replacement capacity before admitting the optional driver.
-		reserve_window("hwcoord", .App, 0, DESKTOP_KEY)
+		if reserve_role("hwcoord", .App, DESKTOP_KEY) != 0 { rt.exit(1) }
 		keys := Probe_Service{slot=abi.KEYBOARD_SLOT, control=grid.keyboard}
 		ptr := Probe_Service{slot=abi.POINTER_SLOT}
 		keys.watch.binding = {1,1,1,abi.pci_observation(rt.startup(), keys.slot).lifetime}

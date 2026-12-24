@@ -30,7 +30,7 @@ Init selects the [grid path](../code/services.md#normal-grid-startup) when the d
 
 Read [the loader](../../loader/main.odin) alongside [the UEFI declarations](../../loader/uefi.odin). The firmware hands `efi_main` an image handle and system table. The loaded-image protocol identifies the boot device. The filesystem protocol opens its root directory. This is why the OS can read boot files before it has a disk driver.
 
-The loader reserves 8 MiB starting at 64 MiB for the fixed-address kernel. It reads up to 4 MiB each for the kernel file and archive. [The shared ELF reader](../../shared/image/image.odin) accepts static little-endian x86-64 executables with up to eight nonempty load segments. It checks bounds, page-aligned virtual starts, non-overlap, permissions and the entry point. The loader copies the kernel's initialized bytes and zeros the remainder of each segment, including the uninitialized data section called BSS.
+The kernel links at virtual 64 MiB. [The loader](../../loader/placement.odin) backs each segment with available low physical runs. It reads up to 4 MiB each for the kernel file and archive. [The shared ELF reader](../../shared/image/image.odin) accepts static little-endian x86-64 executables with up to eight nonempty load segments. It checks bounds, page-aligned virtual starts, non-overlap, permissions and the entry point. The loader copies the kernel's initialized bytes and zeros the remainder of each segment, including the uninitialized data section called BSS.
 
 The loader parses the first program, `init`, into a list of segments. The kernel receives those recipes and the archive location in [the versioned Boot structure](../../shared/abi/abi.odin). Init parses later boot executables. A [private loader](../code/storage.md#installed-command-selection) reads installed builds and sends page descriptions and data to init. This keeps both ELF and tar parsing outside the kernel.
 
@@ -53,12 +53,13 @@ The loader copies optional [linear display metadata](../manual/03-boot.md#36-dis
 
 The CPU is already in 64-bit mode. [The CPU entry code](../../arch/x86_64/cpu.asm) sets a 64 KiB kernel stack. It installs privilege descriptors, a task state segment containing the ring 0 stack pointer, and interrupt gates, including a separate emergency stack for double faults. It enables supervisor write protection, non-executable pages and x87/SSE context switching. The kernel programs the PC's interrupt controllers and timer before enabling interrupts on entry into user mode.
 
-[Memory initialization](../../kernel/memory.odin) takes only firmware-classified conventional memory between 1 MiB and 256 MiB. It records free 4 KiB frames in a stack. A frame is a physical block of RAM. A page is a virtual block seen by a program. Page tables connect the two. Popping a frame zeros its contents before reuse. Loader allocations stay reserved throughout this release.
+[Memory initialization](../../kernel/physical.odin) checks firmware-classified conventional memory from 1 MiB across holes, including above 4 GiB. It charges permanent tables and metadata to available low memory. It records free 4 KiB frames in a stack. A frame is a physical block of RAM. A page is a virtual block seen by a program. Page tables connect the two. Popping a frame zeros its contents before reuse. Loader allocations stay reserved throughout this release.
 
 | Virtual address interval | Meaning |
 |---|---|
 | `0x00000000–0x00000fff` | Unmapped null page |
-| `0x00001000–0x0fffffff` | Supervisor-only identity map, including the kernel at `0x04000000` |
+| From `0x04000000` | Linked supervisor kernel, with frame stack at `0x20000000` |
+| From `0xffff800000000000` | Sparse, non-executable supervisor RAM map |
 | `0x40000000–0x401ecfff` | Private user executable, data and unused space |
 | `0x401ed000–0x401edfff` | Unmapped stack guard |
 | `0x401ee000–0x401fdfff` | 16 stack pages, growing downward |
@@ -85,7 +86,7 @@ The [ABI declarations](../../shared/abi/abi.odin) reserve distinct regions of th
 
 Init can overwrite the entire buffer while staging a MAP. It saves an incoming launch request first. START copies a separate [startup record](../code/abi.md#program-entry) into the child's read-only page at `abi.STARTUP`. Arguments and grant labels there remain valid across IPC. The native wait wrapper copies the completion before returning.
 
-Each task starts with four private page-table frames and shares supervisor mappings. Device grants may add private page tables. The kernel can access a frame at its physical address using the identity map. The CPU forbids user access through that mapping. Two tasks can execute at the same virtual address because switching the CR3 register selects different page tables.
+Each task starts with four private page-table frames and shares supervisor mappings. Device grants may add private page tables. The kernel can access a frame through its checked supervisor alias at a fixed offset. The CPU forbids user access through that mapping. Two tasks can execute at the same virtual address because switching the CR3 register selects different page tables.
 
 Code is executable and read-only, data is writable and non-executable, and constant data is read-only and non-executable. The kernel also makes its physical alias of a read-only user page read-only, then restores write permission when releasing the frame. Local translation-cache entries are invalidated on those permission changes.
 

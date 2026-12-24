@@ -6,7 +6,7 @@ import "os:abi"
 
 @(test)
 paired_selection_is_scoped_and_storage_requires_origin :: proc(t: ^testing.T) {
-	v := Paired_View{version=PAIRED_POLICY, session=1, boot_address=0x80002800,
+	v := Paired_View{version=PAIRED_POLICY, session=1, keyboard_modes=abi.KEYBOARD_MODES, boot_address=0x80002800,
 	                 boot={2,0x10011af4,0x01000000},
 	                 origin={version=abi.ORIGIN_VERSION, status=.Captured, length=22, unit=512, blocks=131072},
 	                 devices={{3,0x10501af4,0x03800000},{4,abi.VIRTIO_INPUT,0x09000000},{5,0x10421af4,0x01000000}}}
@@ -38,4 +38,16 @@ paired_selection_is_scoped_and_storage_requires_origin :: proc(t: ^testing.T) {
 		got := select_boot(&bad)
 		testing.expect(t, got.builds == [3]Build{1,2,0} && got.devices[2] == 0)
 	}
+}
+
+@(test)
+keyboard_selection_obeys_current_approvals :: proc(t: ^testing.T) {
+	device := Device{abi.VIRTIO_INPUT,0x09000000}
+	testing.expect_value(t, select_keyboard(device,abi.KEYBOARD_MODES).build,FULL_KEYS)
+	testing.expect_value(t, select_keyboard(device,abi.KEYBOARD_32).build,SHORT_KEYS)
+	testing.expect_value(t, select_keyboard(device,abi.KEYBOARD_64).build,FULL_KEYS)
+	testing.expect_value(t, select_keyboard(device,0).build,Build(0))
+	testing.expect_value(t, select_keyboard(device,7).build,Build(0))
+	device.class_revision = 0x09800000
+	testing.expect_value(t, select_keyboard(device,abi.KEYBOARD_MODES).build,Build(0))
 }

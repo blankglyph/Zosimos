@@ -14,7 +14,7 @@ select_mode :: proc "contextless" (modes: []Resource_Mode, available: Resource_M
 	if len(modes) == 0 || len(modes) > MAX_MODES { return {}, false }
 	for m in modes {
 		if m.bar > 5 || m.bytes == 0 || m.bytes%abi.PAGE != 0 || m.bytes > 16*abi.PAGE ||
-		   m.dma_pages == 0 || m.dma_pages > abi.RAM_LIMIT/abi.PAGE || m.vectors > 2048 {
+		   m.dma_pages == 0 || m.dma_pages > len(abi.Device_Info{}.dma)+abi.GPU_PAGES || m.vectors > 2048 {
 			return {}, false
 		}
 		if !ok && m.bar == available.bar && m.bytes == available.bytes &&
@@ -51,6 +51,7 @@ boot_mode :: proc "contextless" (info: ^abi.Device_Info, offer: abi.PCI_Offer) -
 }
 
 activate :: proc "contextless" (info: ^abi.Device_Info) -> int {
+	if !abi.valid_dma_pages(info) { return abi.DENIED }
 	offer := (cast(^abi.PCI_Offer)(uintptr(info)+abi.PCI_OFFER_OFFSET))^
 	mode, ok := boot_mode(info, offer)
 	if !ok { return abi.DENIED }

@@ -7,8 +7,10 @@ Quick lookup for numbers, methods, labels and messages. Definitions live in [`sh
 | Constant | Value | Meaning |
 |---|---|---|
 | `PAGE` | 4,096 | Page and frame size |
-| `RAM_LIMIT` | `0x10000000` (256 MiB) | Highest RAM the kernel uses |
-| `KERNEL_BASE` | `0x04000000` (64 MiB) | Kernel load address, 8 MiB reserved |
+| `BOOT_LIMIT` | `0x10000000` (256 MiB) | Exclusive early staging limit |
+| `LOW_DMA_END` | `0x10000000` | Exclusive device reach on trusted fixtures |
+| `DIRECT_BASE` | `0xffff800000000000` | Supervisor RAM offset |
+| `KERNEL_BASE` | `0x04000000` (64 MiB) | Linked virtual base, 8 MiB window |
 | `USER_BASE` | `0x40000000` | Start of every program image |
 | `IMAGE_LIMIT` | `0x401ed000` | End of the image window (also the stack guard page) |
 | `STACK_TOP` | `0x401fe000` | Initial stack top. `RSP` starts 8 bytes below. |

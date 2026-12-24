@@ -40,7 +40,15 @@ paired :: proc "contextless" () -> ! {
 	if v.version != drivers.PAIRED_POLICY || v.session == 0 { rt.exit(abi.DENIED) }
 	choice := drivers.select_boot(v)
 	for state, i in v.grants {
-		if state == .Active && choice.devices[i] != v.devices[i].lifetime { rt.exit(abi.DENIED) }
+		if state != .Active { continue }
+		// Refuse a replacement session with unexpected authority. Even a
+		// confirmed live name confers no claim or reset rights here.
+		slot, id := drivers.PAIRED_ROLES[i], int(v.devices[i].lifetime)
+		if choice.devices[i] != v.devices[i].lifetime ||
+		   rt.invoke(abi.PCI_GRANT_STATE, 0, slot, id) != abi.DENIED ||
+		   rt.invoke(abi.SYS_ATTACH, abi.SELF, slot, 0, id) != abi.DENIED ||
+		   rt.invoke(abi.PCI_CHECK_LOCAL_RESET, slot) != abi.INVALID ||
+		   rt.invoke(abi.PCI_CHECK_LOCAL_RESET) != abi.DENIED { rt.exit(abi.DENIED) }
 	}
 	sent := false
 	for {

@@ -61,11 +61,21 @@ kernel_main :: proc "c" (boot: ^abi.Boot) -> ! {
 	paired_status(.Kernel)
 	log("Zosimos kernel: firmware exited\r\n")
 	setup_cpu()
-	if !valid_handoff(boot) { panic_kernel("bad handoff") }
+	if !valid_handoff(boot) { paired_status(.Memory_Layout); panic_kernel("bad handoff") }
+	when abi.OFFLINE_KIT {
+		if boot.ecam == 0 {
+			paired_status(.Missing_ECAM)
+			panic_kernel("no complete PCI configuration aperture")
+		}
+		paired_ecam = boot.ecam
+		if !paired_root(paired_ecam,pci_read) {
+			paired_status(.Root_Mismatch)
+			panic_kernel("PCI root disagrees with firmware")
+		}
+	}
 	memory_init(boot)
 	boot_display = boot.display
 	log_display(boot.display)
-	when abi.OFFLINE_KIT { paired_ecam = boot.ecam }
 	discover_pci()
 	init_timer()
 	local_timer(boot)

@@ -24,6 +24,11 @@ from test_compute import check_saved, overlap, prepare, stored
 from test import Serial
 
 
+# Both readers must still be asleep after the host has obtained a full
+# prompt frame and sent the early keys. Leave room for slow screendumps.
+READER_HOLD_SECONDS = 8
+
+
 def symbols(folder, name):
     kernel = name == "kernel"
     elf = folder / name
@@ -66,7 +71,35 @@ def inject(folder, name, kernel, display, init, keyboard, shell, grid, filesyste
         commands.append(f"set {{long long}}($task+3408) += {seconds*1_000_000_000}")
 
     check("*(unsigned long long*)$rdi == 0x4f44494e4f533031")
-    if name in ("missing", "frozen"):
+    if name in ("ecam", "root"):
+        check("*(unsigned long long*)($rdi+736) != 0")
+        commands.append(f"set {{unsigned long long}}($rdi+736) = {0 if name == 'ecam' else 0x10000000}")
+    elif name in ("short-dma", "short-pair"):
+        stop(init["invoke"], "*(unsigned int*)0x401ff020 == 0x74696e69 && $rdi == 28 && $rdx == 8")
+        # One reachable page short for the GPU alone, or for the whole
+        # set. All ordinary RAM and every entry on the stack remain intact.
+        check(f"*(long long*){kernel['kernel::unissued']} >= 4120")
+        cap = 4103 if name == "short-dma" else 4119
+        commands.append(f"set {{long long}}{kernel['kernel::unissued']} = {cap}")
+    elif name == "short-keyboard":
+        # Take the general frames after the display is attached. Nothing in
+        # the ordinary startup can do this. The late refusal must keep its
+        # reason. Return them once the driver's launch has been undone.
+        caller = "*(unsigned int*)0x401ff020 == 0x74696e69"
+        stop(init["invoke"], f"{caller} && $rdi == 28 && $rdx == 9 && $rcx == 0")
+        free, held = (f"*(long long*){kernel['kernel::'+n]}" for n in ("free_count", "held_frames"))
+        commands.append(f"set $spare = {free} - {held}")
+        check("$spare > 0")
+        commands.append(f"set {{long long}}{kernel['kernel::held_frames']} += $spare")
+        stop(init["invoke"], caller)
+        commands.append(f"set {{long long}}{kernel['kernel::held_frames']} -= $spare")
+    elif name == "bad-map":
+        # Fail closed on a partial descriptor, before accepting frames.
+        check("*(unsigned long long*)($rdi+24) > 40")
+        commands.append("set {unsigned long long}($rdi+24) -= 1")
+    elif name == "version":
+        commands.append("set {unsigned long long}($rdi+8) = 0x100000016")
+    elif name in ("missing", "frozen"):
         # abi.Boot.pm_timer. Port 0x3f8 reads a constant with no UART.
         check("*(unsigned int*)($rdi+744) != 0")
         commands.append(f"set {{unsigned int}}($rdi+744) = {0 if name == 'missing' else 0x3f8}")
@@ -116,7 +149,7 @@ def inject(folder, name, kernel, display, init, keyboard, shell, grid, filesyste
                  "*(long long*)0x401fe000 == 1 && *(long long*)0x401fe008 == 1")
             check("$rdx == 0 && $rcx == 1 && $r8 == 0")
             commands.append("set $input = $rsi")
-            delay()
+            delay(READER_HOLD_SECONDS)
             check("*(long long*)($task+656)%4 == 3")
             commands.extend(["set {long long}($task+592) = 2", "set {long long}($task+584) = $input",
                              "set {long long}($task+600) = 0", "set {long long}($task+608) = 1",
@@ -145,15 +178,36 @@ def inject(folder, name, kernel, display, init, keyboard, shell, grid, filesyste
             if driver is keyboard:
                 owner = "*(unsigned long long*)0x401ff020 == 0x6472616f6279656b"
             stop(driver["invoke"], f"$rdi == 4 && $rsi == 0 && {owner}")
-            stop(driver["invoke"]+17, owner)
-            check("$rax == 0")
+            # Verify publication at the dispatch boundary. Init can
+            # otherwise run before the replying driver returns to user mode.
+            stop(kernel["trap"], f"*(long long*)($rdi+120) == 128 && *(long long*)($rdi+112) == 4 && {owner}")
+            stop(kernel["kernel::dispatch"])
+            commands.append(f"set $driver = {kernel['kernel::tasks']} + 3424 * *(long long*){kernel['kernel::current']}")
+            check("*(long long*)($driver+624) == 0")
+            check(f"*(long long*)($driver+648) == {driver['invoke']+17}")
             if driver is display:
                 check("*(unsigned short*)0x48012002 == 5")
                 check(f"*(unsigned long long*){kernel['kernel::pci_claim']+16+24*9} == 0")
-            fault()
+            # Allow init to finish collecting the real probe reply. Delaying
+            # an arbitrary syscall here can interfere with the probe deadline.
+            # If init wins the race to admission, park it only at BOOT_STATUS.
             caller = "*(unsigned int*)0x401ff020 == 0x74696e69"
-            stop(init["invoke"], f"$rdi == 0x425301 && $rdx == 0xba && {caller}")
-            check("$rcx > 0 && $r8 > 0 && $rcx != $r8")
+            report = f"$rdi == 0x425301 && {caller}"
+            commands.extend([f"hbreak *{driver['invoke']+17} if {owner}", f"hbreak *{init['invoke']} if {report}",
+                             "continue", "delete breakpoints", f"if {caller}"])
+            check("$rdx == 0xba && $rcx > 0 && $r8 > 0 && $rcx != $r8")
+            # The syscall wrapper preserves R8. Resume the original call.
+            for reg in ("rdi", "rsi", "rdx", "rcx", "rip"):
+                commands.append(f"set $saved_{reg} = ${reg}")
+            delay(1)
+            for reg, offset in zip(("rdi", "rsi", "rdx", "rcx", "rip"), (592, 584, 600, 608, 648)):
+                commands.append(f"set {{long long}}($task+{offset}) = $saved_{reg}")
+            stop(driver["invoke"]+17, owner)
+            commands.append("end")
+            check(f"$pc == {driver['invoke']+17} && $rax == 0 && {owner}")
+            fault()
+            stop(init["invoke"], report)
+            check("$rdx == 0xba && $rcx > 0 && $r8 > 0 && $rcx != $r8")
             stop(init["invoke"]+17, caller)
             check(f"$rax == 0x{CASES[name]}")
             check(f"*(unsigned char*){kernel['kernel::admission_reported']} == 0")
@@ -225,8 +279,12 @@ def inject(folder, name, kernel, display, init, keyboard, shell, grid, filesyste
 
 
 @contextmanager
-def machine(folder, name, images, notices, stages):
+def machine(folder, name, images, notices, stages, ram=None):
     profile = flags(FUNCTIONAL, paired=True, headless=True)
+    if ram:
+        profile[profile.index("-m")+1] = ram
+    if name == "scarce":
+        profile[profile.index("-m")+1] = "56M"
     if name in MASKS:
         profile[profile.index("max")] = f"max,-{name}"
     if name in ("keyboard", "serial"):
@@ -234,7 +292,7 @@ def machine(folder, name, images, notices, stages):
         del profile[at-1:at+1]
     if name in ("serial", "serial-crash"):
         profile[profile.index("-serial")+1] = "stdio"
-    debug = name not in MASKS and name not in ("keyboard", "serial")
+    debug = images and name not in MASKS and name not in ("keyboard", "serial", "scarce")
     if debug:
         profile += ["-S", "-gdb", "unix:debug,server=on,wait=off"]
     with monitor() as (qmp, execute), boot_channel(notices.append, observe=stages.append) as channel, \
@@ -253,9 +311,9 @@ def machine(folder, name, images, notices, stages):
 
 
 # These offsets are checked against the paired structures by boot_layout.
-def memory(g, folder, address, size):
+def memory(g, folder, address, size, *, physical=False):
     path = folder/"sample"
-    g.execute("pmemsave", val=address, size=size, filename=str(path))
+    g.execute("pmemsave" if physical else "memsave", val=address, size=size, filename=str(path))
     raw = path.read_bytes()
     assert len(raw) == size
     return raw
@@ -289,8 +347,8 @@ def worker_sample(g, read, kernel):
 
 def block_completions(read, devices):
     block, = struct.unpack_from("<Q", devices, 16)
-    used, = struct.unpack("<Q", read(block+256+16, 8))
-    return struct.unpack("<H", read(used+2, 2))[0]
+    used, = struct.unpack("<Q", read(block+256+16, 8, physical=True))
+    return struct.unpack("<H", read(used+2, 2, physical=True))[0]
 
 
 @dataclass(frozen=True)
@@ -347,9 +405,29 @@ def check_storage_recovery(g, read, kernel):
     raise AssertionError(("no storage recovery after B8", before, current))
 
 
+def check_withheld(read, kernel, pinned):
+    """No quarantined page may be available for another allocation."""
+    count, = struct.unpack("<Q", read(kernel["kernel::free_count"], 8))
+    name = "kernel::free_list"
+    if name in kernel:
+        stack, capacity = struct.unpack("<QQ", read(kernel[name], 16))
+    else:
+        # The optimizer may split a slice into two independent globals.
+        stack, capacity = (struct.unpack("<Q", read(kernel[f"{name}.{i}"], 8))[0]
+                           for i in range(2))
+    assert 0 < count <= capacity
+
+    # No protected leaf groups exist yet. Fail if the free stack changes shape.
+    for first in range(0, count, 65536):
+        n = min(65536, count-first)
+        free = struct.unpack(f"<{n}Q", read(stack+first*8, n*8))
+        assert all(frame and frame % 4096 == 0 for frame in free)
+        assert pinned.isdisjoint(free)
+
+
 def refused(g, read, kernel, code, name):
     # Give any pending probes or spurious input a chance to wake a task.
-    if code in ("B1", "BC"):
+    if code in ("B1", "BC", "B2"):
         return  # Loader refused before kernel entry.
     held_keyboard = name in ("key-delay", "reply-crash", "key-reply")
     if held_keyboard:
@@ -365,24 +443,37 @@ def refused(g, read, kernel, code, name):
             assert actual & mask == mask, (reg, actual)
     g.execute("stop")
     live = sorted(label for label, _ in tasks(read, kernel))
-    if code in ("B4", "B5"):
+    if code in ("B4", "B5", "C5", "C6", "C7"):
         assert not live, live
         return
     assert live == ["block", "hwcoord", "init", "persistent", "temporary"], live
-    reservations = struct.iter_unpack("<4Q", read(kernel["kernel::reservations"], 32*32))
-    assert all(key != 5 for key, *_ in reservations), "display reservation retained"
+    # Only the running services keep a share. The desktop's holds and every
+    # setup hold must have been returned.
+    reservations = {key: held for key, _, held, _ in
+                    struct.iter_unpack("<4Q", read(kernel["kernel::reservations"], 32*32)) if key}
+    assert reservations.keys() == {9, 12, 17}, reservations
+    assert struct.unpack("<Q", read(kernel["kernel::held_frames"], 8))[0] == sum(reservations.values()), reservations
+    assert read(kernel["kernel::paired_hold"], 24) == bytes(24)
+    withheld = name in ("short-dma", "short-pair") or name.startswith("ram-")
     claim = read(kernel["kernel::pci_claim"], 304)
     for slot in (8, 9):
         driver, quarantined = struct.unpack_from("<QB", claim, 8+24*slot+8)
-        assert driver == 0 and quarantined == (slot == 8 or held_keyboard), (slot, driver, quarantined)
+        assert driver == 0 and quarantined == ((slot == 8 and not withheld) or held_keyboard), (slot, driver, quarantined)
     devices = read(kernel["kernel::devices"], 6*104)
     # Ordinary idle refusals may have completed all their I/O before refusal.
     reads = block_completions(read, devices)
     assert reads > 0
     gpu = devices[4*104:5*104]
     assert not any(gpu[92:96]) and gpu[100] == 0
+    if withheld:
+        assert not any(gpu)
+        if name.startswith("short-"):
+            remaining, = struct.unpack("<Q", read(kernel["kernel::unissued"], 8))
+            assert remaining == (4103 if name == "short-dma" else 4119)-8  # Only the working disk received a queue.
+        print("GPU withheld before issue, storage served", reads, "completions")
+        return
     info, = struct.unpack_from("<Q", gpu, 16)
-    grant = read(info, 4096)
+    grant = read(info, 4096, physical=True)
     pinned = {info, *struct.unpack_from("<8Q", grant, 256)}
     runs, = struct.unpack_from("<I", grant, 340)
     for i in range(runs):
@@ -393,23 +484,24 @@ def refused(g, read, kernel, code, name):
         keys = devices[3*104:4*104]
         assert not any(keys[92:96]) and keys[100] == 0
         info, = struct.unpack_from("<Q", keys, 16)
-        pinned.update([info, *struct.unpack("<8Q", read(info+256, 64))])
+        pinned.update([info, *struct.unpack("<8Q", read(info+256, 64, physical=True))])
         assert len(pinned) == 4114 and 0 not in pinned
-    count, = struct.unpack("<Q", read(kernel["kernel::free_count"], 8))
-    free = struct.unpack(f"<{count}I", read(kernel["kernel::free_list"], count*4))
-    # No protected leaf groups exist yet. Fail if the free stack changes shape.
-    assert all(frame and frame % 4096 == 0 for frame in free)
-    assert pinned.isdisjoint(free)
+    check_withheld(read, kernel, pinned)
     print(f"Idle, {reads} block completions, {len(pinned)} pages quarantined, tasks {live}")
 
 
 MASKS = {"nx": "B1", "tsc": "BC", "msr": "BC", "apic": "BC"}
-CASES = {**MASKS, "missing": "B4", "frozen": "B4", "masked": "B5",
+CASES = {**MASKS, "scarce": "B2", "ecam": "C5", "root": "C6", "version": "C7", "bad-map": "C7",
+         "short-dma": "CE", "short-pair": "CE", "short-keyboard": "CE", "missing": "B4", "frozen": "B4", "masked": "B5",
          "incomplete": "B7", "stale": "B7", "unread": "B8", "accepted": "B8",
          "late": "B8", "keyboard": "B9", "key-delay": "B9", "serial": "B9",
          "reply-crash": "B7", "serial-crash": "B7", "key-reply": "B9",
          "first-transfer": "BE", "key-crash": "BF", "desktop-stop": "C0",
          "storage": "B8", "slow-reader": None, "lost": None}
+
+# What each device or memory refusal tells the user to look at. A notice
+# must not send them to another part.
+SUBJECT = {"CE": "usable memory", "B7": "Virtio GPU", "B8": "GPU interrupts", "B9": "Virtio keyboard"}
 
 
 def main(names):
@@ -427,17 +519,22 @@ def main(names):
             old = sha256(disk.read_bytes()).digest()
             start = time.monotonic()
             with machine(folder, name, images, notices, stages) as (g, vm, serial):
-                def read(address, size):
-                    return memory(g, folder, address, size)
+                def read(address, size, *, physical=False):
+                    return memory(g, folder, address, size, physical=physical)
 
                 if not code:
                     g.verify("boot")
                     if name == "slow-reader":
+                        def check_readers():
+                            states = [t[728] for label, t in tasks(read, kernel) if label == "shell"]
+                            assert states == [6, 6] and stages == [0xb0, 0xb3, 0xb6, 0xba], (states, stages)
+
+                        check_readers()
                         g.type("abc")
-                        g.verify("early-input")
-                        assert [t[728] for label, t in tasks(read, kernel) if label == "shell"] == [6, 6]
-                        assert stages == [0xb0, 0xb3, 0xb6, 0xba], stages
-                    end = time.monotonic()+6
+                        check_readers()
+                        g.verify("early-input", timeout=2)
+                        check_readers()
+                    end = time.monotonic() + (READER_HOLD_SECONDS+4 if name == "slow-reader" else 6)
                     while 0xbd not in stages and time.monotonic() < end:
                         time.sleep(.02)
                     assert stages == [0xb0, 0xb3, 0xb6, 0xba, 0xbd], stages
@@ -456,6 +553,8 @@ def main(names):
                     while not notices and time.monotonic() < end:
                         time.sleep(.05)
                     assert len(notices) == 1 and f"({code})" in notices[0], notices
+                    if code in SUBJECT:
+                        assert [c for c, subject in SUBJECT.items() if subject in notices[0]] == [code], notices
                     print(f"After {time.monotonic()-start:.3f}s including firmware and injection", notices[0], flush=True)
                     if code in ("BE", "BF", "C0"):
                         g.type("\nwrite @projects/new.txt wrong\n")
@@ -473,9 +572,9 @@ def main(names):
                             check_storage_recovery(g, read, kernel)
                         refused(g, read, kernel, code, name)
             expected = [0xb0]
-            if code not in ("B1", "BC"):
+            if code not in ("B1", "BC", "B2"):
                 expected.append(0xb3)
-                if code not in ("B4", "B5"):
+                if code not in ("B4", "B5", "C5", "C6", "C7"):
                     expected.append(0xb6)
             if not code or code in ("BE", "BF", "C0"):
                 expected.append(0xba)

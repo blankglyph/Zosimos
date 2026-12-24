@@ -89,7 +89,7 @@ backing_splits_runs_at_image_boundary :: proc(t: ^testing.T) {
 	testing.expect(t, backing(ranges[:], dst[:1], 2, 2) == 0)
 	testing.expect(t, backing(ranges[:2], dst[:], 1, 2) == 0)
 	testing.expect(t, backing(ranges[:], dst[:], 3, 2) == 0)
-	for bad in ([]abi.GPU_Range{{p,0,0},{1,n-p,0},{p,n,0},{p,n-p,1},{abi.RAM_LIMIT,n-p,0},{p,max(u32),0}}) {
+	for bad in ([]abi.GPU_Range{{p,0,0},{1,n-p,0},{p,n,0},{p,n-p,1},{abi.dma_limit(0x10501af4),n-p,0},{0,n-p,0},{1<<32,n-p,0},{p,max(u32),0}}) {
 		ranges[0] = bad
 		testing.expect(t, backing(ranges[:], dst[:], 1, 2) == 0)
 	}

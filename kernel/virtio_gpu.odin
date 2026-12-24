@@ -7,50 +7,37 @@ import "os:abi"
 GPU_TABLES :: abi.GPU_PAGES/len(Table)
 #assert(abi.GPU_PAGES%len(Table) == 0 && GPU_TABLES <= DISPLAY_TABLES)
 
-// Describe a snapshot of the free stack in virtual page order. A fragmented
-// stack may need too many runs. Commit only after validating the ranges.
-gpu_ranges :: proc "contextless" (frames: []u32, info: ^abi.GPU_Info) -> bool {
+// Coalesce a checked set of device-visible pages in virtual mapping order.
+gpu_ranges :: proc "contextless" (frames: []u64, info: ^abi.GPU_Info) -> bool {
 	info.count = 0
+	if len(frames) > abi.GPU_PAGES { return false }
 	for frame in frames {
+		if !abi.dma_reachable(abi.dma_limit(0x10501af4),frame,abi.PAGE) { return false }
 		if info.count > 0 {
 			prev := &info.ranges[info.count-1]
-			if prev.address+u64(prev.bytes) == u64(frame) {
+			if prev.address+u64(prev.bytes) == frame {
 				prev.bytes += abi.PAGE
 				continue
 			}
 		}
 		if info.count == len(info.ranges) { return false }
-		info.ranges[info.count] = {u64(frame), abi.PAGE, 0}
+		info.ranges[info.count] = {frame, abi.PAGE, 0}
 		info.count += 1
 	}
 	return info.count != 0
 }
 
-// The common device admission path already checked the budget and
-// destination slots. A fragmented backing may still fail to fit the grant.
-gpu_backing :: proc "contextless" (pd: ^Table) -> u64 {
-	grant := alloc()
-	info := cast(^abi.GPU_Info)uintptr(grant)
-	frames := free_list[free_count-abi.GPU_PAGES:free_count]
-	// The free stack may contain whole retired leaf tables. Materialize
-	// frames in the vacated slots before inspecting physical runs.
-	for i := len(frames)-1; i >= 0; i -= 1 { frames[i] = u32(alloc()) }
-	if !gpu_ranges(frames, info) {
-		free_count += len(frames)
-		release(grant)
-		return 0
-	}
-	// No fallible operations after reserving the whole allocation.
+// Admission validated every run before touching hardware. These pages
+// have already left the allocator and remain pinned on uncertain exit.
+gpu_backing :: proc "contextless" (pd: ^Table, frames: []u64) {
 	for i in 0..<GPU_TABLES {
 		pt := alloc()
 		pd[DISPLAY_PD+i] = pt|BRANCH
 		for &entry, j in table(pt)^ {
-			frame := u64(frames[i*len(Table)+j])
+			frame := frames[i*len(Table)+j]
 			entry = frame|BRANCH|NX
 		}
 	}
-	info.version = abi.GPU_GRANT_VERSION
-	return grant
 }
 
 when abi.GPU_TIMING {
@@ -70,7 +57,7 @@ when abi.GPU_TIMING {
 		if lo&7 != 4 || command&2 == 0 { return false }
 		base := u64(lo&0xfffffff0) | u64(f.header.bars[3])<<32
 		size := pci_bar_size(addr, reg, lo, command)
-		if size != 2*abi.PAGE || base < 2<<30 || base > ADDRESS-size || base%size != 0 { return false }
+		if !abi.device_range(&physical_map,base,size) || size != 2*abi.PAGE || base < 2<<30 || base > ADDRESS-size || base%size != 0 { return false }
 		for other in devices {
 			if base < other.end && base+size > other.base || base < other.irq_end && base+size > other.irq_base { return false }
 		}

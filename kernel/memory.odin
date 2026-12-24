@@ -24,26 +24,30 @@ Space :: struct {
 	root, directory, user_pd, leaves: u64,
 	reservation: ^Reservation,
 }
-// UEFI defines Type as 32 bits. Padding before physical may hold anything.
-Descriptor :: struct {
-	kind: u32,
-	physical, virtual, pages, attributes: u64,
-}
+Descriptor :: abi.Firmware_Descriptor
 
-free_list: [abi.RAM_LIMIT / abi.PAGE]u32
+when ODIN_OS == .Freestanding {
+	free_list: []u64
+} else {
+	free_list: [abi.BOOT_LIMIT / abi.PAGE]u64
+}
 free_count: int
+// The untouched prefix remains sorted and contains no detached leaves.
+// Never recruit returned pages to DMA. Retiring an uncertain device leaves
+// its pages pinned, so no later driver can inherit them.
+unissued: int
 kernel_root, kernel_pd: u64
 bundle_tables: [2]u64
 
 table :: proc "contextless" (frame: u64) -> ^Table {
-	return cast(^Table)uintptr(frame)
+	return cast(^Table)uintptr(ram_address(frame))
 }
 
 // A detached object leaf represents its dense prefix of data frames
 // plus the table itself. Only the stack top of that group is valid.
 // Its low bits count remaining data pages. No task can map the table,
 // and each data alias stays read-only until that frame is popped.
-#assert(len(Table) < abi.PAGE && abi.RAM_LIMIT <= 1<<32)
+#assert(len(Table) < abi.PAGE && abi.DIRECT_SPAN-abi.PAGE <= ADDRESS)
 release_leaf :: proc "contextless" (pt: u64, count: int) {
 	free_count += count
 	release(pt|u64(count))
@@ -52,21 +56,22 @@ release_leaf :: proc "contextless" (pt: u64, count: int) {
 alloc :: proc "contextless" () -> u64 {
 	if free_count <= held_frames { return 0 }
 	free_count -= 1
-	frame := u64(free_list[free_count])
+	unissued = min(unissued,free_count)
+	frame := free_list[free_count]
 	when abi.BULK || abi.OBJECT_TEST {
 		if count := frame&(abi.PAGE-1); count != 0 {
 			// Leave the plain table frame on top after the last page.
-			free_list[free_count-1] = u32(frame-1)
+			free_list[free_count-1] = frame-1
 			frame = table(frame&ADDRESS)[count-1]&ADDRESS
 			protect_alias(frame, true)
 		}
 	}
-	(cast(^Page)uintptr(frame))^ = {}
+	(cast(^Page)uintptr(ram_address(frame)))^ = {}
 	return frame
 }
 
 release :: proc "contextless" (frame: u64) {
-	free_list[free_count] = u32(frame)
+	free_list[free_count] = frame
 	free_count += 1
 }
 
@@ -77,66 +82,24 @@ boot_frame :: proc "contextless" () -> u64 {
 }
 
 direct_entry :: proc "contextless" (frame: u64) -> ^u64 {
-	pt := table(table(kernel_pd)[frame >> 21] & ADDRESS)
+	directory := table(kernel_root)[DIRECT_SLOT]&ADDRESS
+	pd := table(directory)[frame>>30]&ADDRESS
+	pt := table(table(pd)[frame>>21&511] & ADDRESS)
 	return &pt[(frame >> 12)&511]
 }
 
 protect_alias :: proc "contextless" (frame: u64, writable: bool) {
 	entry := direct_entry(frame)
+	when ODIN_OS == .Freestanding {
+		if entry^&(ADDRESS|PRESENT|USER|NX) != frame|PRESENT|NX { panic_kernel("invalid frame alias") }
+	}
 	if writable { entry^ |= WRITABLE } else { entry^ &~= WRITABLE }
-	when ODIN_OS == .Freestanding { flush_page(frame) }
+	when ODIN_OS == .Freestanding { flush_page(ram_address(frame)) }
 }
 
 // For a validated handoff, exclude even partial pages of RAM-backed scanout.
 display_page :: proc "contextless" (fb: abi.Framebuffer, address: u64) -> bool {
-	return address < fb.base+fb.bytes && address+abi.PAGE > fb.base
-}
-
-memory_init :: proc "contextless" (boot: ^abi.Boot) {
-	if boot.stride < size_of(Descriptor) || boot.map_size % boot.stride != 0 ||
-	   boot.map_size > 128<<10 || boot.bundle_size > abi.MAX_BUNDLE {
-		panic_kernel("invalid memory map or bundle size")
-	}
-	// Only EfiConventionalMemory is free. Loader data (including the kernel,
-	// map, handoff and boot archive) stays reserved for this entire boot.
-	for offset: u64 = 0; offset < boot.map_size; offset += boot.stride {
-		d := cast(^Descriptor)uintptr(boot.memory_map+offset)
-		if d.kind != 7 { continue }
-		for i in 0..<d.pages {
-			address := d.physical+i*abi.PAGE
-			if address >= abi.RAM_LIMIT { break }
-			if display_page(boot.display, address) { continue }
-			if address >= 0x10_0000 { release(address) }
-		}
-	}
-
-	kernel_root = boot_frame()
-	directory := boot_frame()
-	kernel_pd = boot_frame()
-	table(kernel_root)[0] = directory | PRESENT | WRITABLE
-	table(directory)[0] = kernel_pd | PRESENT | WRITABLE
-	for i in 0..<abi.RAM_LIMIT/(2<<20) {
-		leaf := boot_frame()
-		table(kernel_pd)[i] = leaf | PRESENT | WRITABLE
-		for j in 0..<512 {
-			address := u64(i*512+j)*abi.PAGE
-			if address != 0 { table(leaf)[j] = address | PRESENT | WRITABLE | NX }
-		}
-	}
-	for i in 0..<boot.kernel.count {
-		s := boot.kernel.segments[i]
-		for offset: u64 = 0; offset < s.memory_size; offset += abi.PAGE {
-			address := s.address+offset
-			direct_entry(address)^ = address | page_flags(s.flags)
-		}
-	}
-	for &t in bundle_tables { t = boot_frame() }
-	for offset: u64 = 0; offset < boot.bundle_size; offset += abi.PAGE {
-		frame := boot.bundle+offset
-		table(bundle_tables[offset>>21])[(offset>>12)&511] = frame | PRESENT | USER | NX
-		direct_entry(frame)^ = frame | PRESENT | NX
-	}
-	load_tables(kernel_root)
+	return abi.intersects_display(fb,address,address+abi.PAGE)
 }
 
 page_flags :: proc "contextless" (flags: u64) -> u64 {
@@ -153,6 +116,7 @@ new_space :: proc "contextless" (s: ^Space, root_task: bool) -> bool {
 	s.user_pd = private_frame(s)
 	s.leaves = private_frame(s)
 	table(s.root)[0] = s.directory | BRANCH
+	table(s.root)[DIRECT_SLOT] = table(kernel_root)[DIRECT_SLOT]
 	table(s.directory)[0] = kernel_pd | PRESENT | WRITABLE
 	table(s.directory)[1] = s.user_pd | BRANCH
 	table(s.user_pd)[0] = s.leaves | BRANCH
@@ -172,7 +136,7 @@ map_page :: proc "contextless" (s: ^Space, address, flags, source, bytes: u64) -
 	frame := private_frame(s)
 	if frame == 0 { return false }
 	if bytes > 0 {
-		dest := cast([^]u8)uintptr(frame)
+		dest := cast([^]u8)uintptr(ram_address(frame))
 		src := cast([^]u8)uintptr(source)
 		copy(dest[:bytes], src[:bytes])
 	}

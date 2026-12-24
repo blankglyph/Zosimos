@@ -40,6 +40,16 @@ input_class :: proc "contextless" (slot: u64, class: u32) -> bool {
 	return slot == abi.POINTER_SLOT && (class == 0x0902 || class == 0x0980)
 }
 
+// The paired kit uses a closed set of measured Q35 profiles. It never
+// writes a sizing mask or toggles decoding to learn an extent.
+device_extent :: proc "contextless" (f: ^PCI_Function, bar: u32, command: u16) -> u64 {
+	when abi.OFFLINE_KIT {
+		return paired_extent(f.header, bar)
+	} else {
+		return pci_bar_size(f.address, f.address+16+4*bar, f.header.bars[bar], command)
+	}
+}
+
 // Probe only a known, idle PCI function. Restore the BAR before decoding it again.
 pci_bar_size :: proc "contextless" (addr, reg, lo: u32, command: u16) -> u64 {
 	pci_command(addr+4, command&~6)
@@ -58,7 +68,9 @@ device_current :: proc "contextless" (dev: ^Device) -> bool {
 // A queued vector may arrive after the route was disabled. No bus reads
 // or group walk on the interrupt path.
 device_signal :: proc "contextless" (dev: ^Device) {
-	if dev.irq_reg != 0 && dev.member != nil && dev.member.driver != nil && !dev.member.function.retired {
+	m := dev.member
+	if dev.active && dev.irq_reg != 0 && m != nil && m.driver != nil && !m.quarantined &&
+	   m.function != nil && dev.lifetime != 0 && dev.lifetime == m.function.lifetime && !m.function.retired {
 		dev.pending = true
 	}
 }
@@ -90,19 +102,39 @@ attach :: proc "contextless" (caller, child: ^Task, slot, source: u64, expected:
 		table(pt)[33] = dev.exchange|BRANCH|NX
 		return 0
 	}
+	queue: u64
+	when abi.OFFLINE_KIT {
+		request := (cast(^abi.Paired_Attachment)uintptr(buffer(caller)+abi.ATTACHMENT_OFFSET))^
+		variant, status := paired_authority(caller,slot,request)
+		if status != 0 { return status }
+		queue = variant
+	}
 	member, rc := pci_direct_member(&pci_claim, caller, child, slot, expected)
 	if rc != 0 { return rc }
 	if pde^ != 0 { return abi.BUSY }
 	if !pci_current(&pci_inventory, member.function, expected, pci_read) { return abi.NOT_FOUND }
 	switch slot {
 	case abi.BOOT_DISPLAY_SLOT: rc = attach_display(child, member.function)
-	case: rc = attach_device(child, slot, member, pde)
+	case: rc = attach_device(child, slot, member, pde, queue)
 	}
 	if rc == 0 { member.driver = child }
 	return rc
 }
 
-attach_device :: proc "contextless" (child: ^Task, slot: u64, member: ^PCI_Member, pde: ^u64) -> int {
+// Only the factory's checked grant can pin these frames. The trusted
+// profile uses identity device addresses. Keep the physical list local to
+// the kernel and publish device-visible values only in the read-only grant.
+dma_candidate :: proc "contextless" (frames: []u64, count: int, limit: u64) -> bool {
+	if count <= 0 || count > len(frames) { return false }
+	previous: u64
+	for p in frames[:count] {
+		if p <= previous || !abi.dma_reachable(limit,p,abi.PAGE) { return false }
+		previous = p
+	}
+	return true
+}
+
+attach_device :: proc "contextless" (child: ^Task, slot: u64, member: ^PCI_Member, pde: ^u64, queue: u64) -> int {
 	gpu := slot == abi.GPU_SLOT
 	index := GPU_INDEX if gpu else device_index(slot)
 	if index < 0 { return abi.INVALID }
@@ -129,7 +161,18 @@ attach_device :: proc "contextless" (child: ^Task, slot: u64, member: ^PCI_Membe
 	}
 	// Check all known costs before even the fixture's reversible BAR
 	// sizing. The launch stack comes from the child's own budget if held.
-	available := free_count-held_frames
+	// This trap runs through commitment without a scheduling point.
+	// A prepared child spends its own hold or releases it upon refusal.
+	// An expired reservation conveys no authority. The full check below
+	// still applies, including all remaining protected roles.
+	next: Paired_Hold
+	when abi.OFFLINE_KIT {
+		if gpu {
+			if paired_hold.until != 0 { return abi.BUSY }
+			next = paired_minimum(&pci_claim)
+		} else { release_pending(slot) }
+	}
+	available := free_count-held_frames-next.keyboard-next.disk
 	if child.space.reservation == nil { available -= abi.STACK_PAGES+2 }
 	else if available_frames(&child.space) < abi.STACK_PAGES+2 { return abi.NO_SPACE }
 	route, status := pci_route(f, pci_read)
@@ -146,14 +189,18 @@ attach_device :: proc "contextless" (child: ^Task, slot: u64, member: ^PCI_Membe
 		}
 		return rc
 	}
+	if !dma_candidate(free_list[:unissued], pages+pending_dma(next), abi.dma_limit(id)) { return abi.NO_SPACE }
+	pinned := free_list[:pages]
+	queue_pages := len(abi.Device_Info{}.dma)
+	backing: abi.GPU_Info
+	if gpu && !gpu_ranges(pinned[queue_pages:], &backing) { return abi.NO_SPACE }
 	if use_irq && route.control&255 == 0x11 && table(kernel_pd)[385+index] != 0 { return abi.BUSY }
 	base, valid := pci_memory_bar(f, bar)
 	if !valid { return abi.INVALID }
 	command := u16(pci_read(addr+4))
 	if gpu && (f.header.bars[bar]&7 != 4 || command&2 == 0 || base < 2<<30) { return abi.INVALID }
-	reg := addr+16+bar*4
-	size := pci_bar_size(addr, reg, f.header.bars[bar], command)
-	if !pci_range_free(base, size, devices[:]) { return abi.DENIED }
+	size := device_extent(f, bar, command)
+	if !abi.device_range(&physical_map,base,size) || !pci_range_free(base, size, devices[:]) { return abi.DENIED }
 	when abi.OFFLINE_KIT {
 		if !paired_mapping(&pci_inventory, f, bar, base, size) { return abi.DENIED }
 	}
@@ -178,8 +225,8 @@ attach_device :: proc "contextless" (child: ^Task, slot: u64, member: ^PCI_Membe
 		} else {
 			t, ok := pci_memory_bar(f, b)
 			if !ok { return abi.INVALID }
-			n := pci_bar_size(addr, addr+16+4*b, f.header.bars[b], command)
-			if !pci_range_free(t, n, devices[:]) || t < base+size && base < t+n ||
+			n := device_extent(f, b, command)
+			if !abi.device_range(&physical_map,t,n) || !pci_range_free(t, n, devices[:]) || t < base+size && base < t+n ||
 			   !msix_regions(route, n, 0) { return abi.DENIED }
 			when abi.OFFLINE_KIT {
 				if !paired_mapping(&pci_inventory, f, b, t, n) { return abi.DENIED }
@@ -188,22 +235,34 @@ attach_device :: proc "contextless" (child: ^Task, slot: u64, member: ^PCI_Membe
 		}
 	}
 	if !pci_current(&pci_inventory, f, d.lifetime, pci_read) { return abi.NOT_FOUND }
+	when abi.OFFLINE_KIT {
+		if !paired_regions_current(&pci_inventory,pci_read) { return abi.NOT_FOUND }
+	}
+	// Commit exactly once, after all fallible checks. Page-table and
+	// information pages may come from general RAM, including high RAM.
+	when abi.OFFLINE_KIT { if gpu { hold_pending(next,monotonic_ns()) } }
+	when ODIN_OS == .Freestanding { free_list = free_list[pages:] }
+	unissued -= pages
+	free_count -= pages
+	for p in pinned { (cast(^Page)uintptr(ram_address(p)))^ = {} }
+	d.info = alloc()
 	if gpu {
-		d.info = gpu_backing(pd)
-		if d.info == 0 { return abi.NO_SPACE }
-	} else { d.info = alloc() }
+		backing.version = abi.GPU_GRANT_VERSION
+		(cast(^abi.GPU_Info)uintptr(ram_address(d.info)))^ = backing
+		gpu_backing(pd,pinned[queue_pages:])
+	}
 	// All remaining allocations fit. Nothing can consume another
 	// reservation, and no allocation is left for the driver to race.
 	pt := alloc()
 	pde^=pt|BRANCH
 	if storage { d.exchange = alloc() }
-	info := cast(^abi.Device_Info)uintptr(d.info)
+	info := cast(^abi.Device_Info)uintptr(ram_address(d.info))
 	info.bar, info.bytes = u64(bar), exposed
 	for &word, i in info.config { word = pci_read(addr+u32(i*4)) }
 	for i: u64 = 0; i < exposed/abi.PAGE; i += 1 { table(pt)[i] = (base+i*abi.PAGE)|BRANCH|NX|0x18 }
 	for &frame, i in info.dma {
-		frame = alloc()
-		table(pt)[16+i] = frame|BRANCH|NX
+		frame = pinned[i]
+		table(pt)[16+i] = pinned[i]|BRANCH|NX
 	}
 	table(pt)[32] = d.info|PRESENT|USER|NX
 	if storage { table(pt)[33] = d.exchange|BRANCH|NX }
@@ -211,7 +270,8 @@ attach_device :: proc "contextless" (child: ^Task, slot: u64, member: ^PCI_Membe
 		child.irq_slot = irq
 		if d.irq_base != 0 { d.irq_page = alloc() }
 	}
-	(cast(^abi.PCI_Lifetime)uintptr(d.info+abi.PCI_LIFETIME_OFFSET))^ = d.lifetime
+	(cast(^abi.PCI_Lifetime)uintptr(ram_address(d.info)+abi.PCI_LIFETIME_OFFSET))^ = d.lifetime
+	(cast(^u64)uintptr(ram_address(d.info)+abi.PAIRED_MODE_OFFSET))^ = queue
 	resource_offer(&d)^ = {abi.PCI_RESOURCE_VERSION, u64(pages), u64(use_irq)}
 	devices[index] = d
 	pci_command(addr+4, (command|0x402)&~4)
@@ -271,11 +331,14 @@ activate_device :: proc "contextless" (task: ^Task, bar, bytes, pages, vectors: 
 	for &d, i in devices {
 		if d.member == nil || d.member.driver != task { continue }
 		if d.active { return abi.BUSY }
-		info := cast(^abi.Device_Info)uintptr(d.info)
-		if !activation_matches(info, resource_offer(&d)^, bar, bytes, pages, vectors) { return abi.DENIED }
+		info := cast(^abi.Device_Info)uintptr(ram_address(d.info))
+		if !abi.valid_dma_pages(info) || !activation_matches(info, resource_offer(&d)^, bar, bytes, pages, vectors) { return abi.DENIED }
 		if !device_current(&d) { return abi.NOT_FOUND }
 		f := d.member.function
 		if !pci_route_current(&pci_inventory, &d, pci_read) { return abi.NOT_FOUND }
+		when abi.OFFLINE_KIT {
+			if !paired_regions_current(&pci_inventory,pci_read) { return abi.NOT_FOUND }
+		}
 		command := u16(pci_read(f.address+4))
 		if command&0x406 != 0x402 { return abi.DENIED }
 		handle := 0

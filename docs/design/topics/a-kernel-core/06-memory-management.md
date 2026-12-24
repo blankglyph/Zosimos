@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [A · Kernel core](README.md) · Previous: [5 · CPU scheduling](05-cpu-scheduling.md) · Next: [7 · Inter-process communication](07-inter-process-communication.md)
 
-**Status: Partial.** Private address spaces with eager allocation and strong page permissions. The normal image has no demand paging, swap or general shared memory and uses only RAM below 256 MiB. The paired grid uses [protected CPU objects](../../../manual/04-memory.md#protected-cpu-objects) for synchronous view updates and [asynchronous output staging](../../../manual/11-graphics-and-display.md#scheduling).
+**Status: Partial.** Private address spaces with eager allocation and strong page permissions. The normal image has no demand paging, swap or general shared memory. The paired grid uses [protected CPU objects](../../../manual/04-memory.md#protected-cpu-objects) for synchronous view updates and [asynchronous output staging](../../../manual/11-graphics-and-display.md#scheduling).
 
 ## Overview
 
@@ -10,9 +10,9 @@ Memory management gives each program its own view of memory. Programs use *virtu
 
 ## How it works
 
-**Physical frames.** At boot, [`memory_init`](../../../../kernel/memory.odin) takes conventional RAM between 1 MiB and 256 MiB from the UEFI memory map. It puts every free 4 KiB frame on a stack. Allocation pops a frame and zeroes it, so no task ever sees another's old data. Running out returns NO_SPACE to the operation that asked ([manual 4.1](../../../manual/04-memory.md#41-physical-memory)).
+**Physical frames.** At boot, [`memory_init`](../../../../kernel/physical.odin) takes eligible conventional RAM from 1 MiB across disjoint ranges from the UEFI memory map. It puts every free 4 KiB frame on a preallocated 64-bit stack. Allocation pops a frame and zeroes it, so no task ever sees another's old data. Running out returns NO_SPACE to the operation that asked ([manual 4.1](../../../manual/04-memory.md#41-physical-memory)).
 
-**The kernel's view.** The kernel identity-maps the first 256 MiB, so virtual address equals physical address. These mappings are supervisor-only and non-executable, and page zero is left unmapped so null pointers fault. Every address space shares this kernel portion. When a user page is read-only, the kernel's alias of the same frame is made read-only too. With CR0.WP set, the kernel cannot be tricked into writing it ([manual 4.2](../../../manual/04-memory.md#42-the-kernels-view)).
+**The kernel's view.** The kernel maps admitted RAM at a checked offset across holes. These mappings are supervisor-only and non-executable, and page zero is left unmapped so null pointers fault. Every address space shares this kernel portion. When a user page is read-only, the kernel's alias of the same frame is made read-only too. With CR0.WP set, the kernel cannot be tricked into writing it ([manual 4.2](../../../manual/04-memory.md#42-the-kernels-view)).
 
 **A task's address space.** User memory lives in the second gigabyte ([manual 4.3](../../../manual/04-memory.md#43-a-tasks-address-space)). Low addresses are at the top of this map:
 
@@ -66,7 +66,7 @@ flowchart LR
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Free: boot adds conventional RAM between 1 and 256 MiB
+    [*] --> Free: boot adds eligible conventional RAM
     Free --> InUse: alloc pops a frame and zeroes it
     InUse --> Free: task exits or construction aborts
     InUse --> Quarantined: DMA frame of an exited driver
@@ -79,7 +79,7 @@ stateDiagram-v2
 
 | Record | Choice |
 |---|---|
-| [ADR 002](../../decisions.md#002--one-reproducible-machine-shape) | Supervisor-only identity mapping, page zero unmapped, usable RAM between 1 and 256 MiB. |
+| [ADR 002](../../decisions.md#002--one-reproducible-machine-shape) | Shared supervisor mappings with page zero unmapped and independently placed kernel backing. |
 | [ADR 004](../../decisions.md#004--allocate-at-launch-and-take-turns) | Eager zeroed 4 KiB frames. W^X page permissions, enforced on aliases. A guarded 64 KiB stack. |
 | [ADR 039](../../decisions.md#039--allocate-private-memory-separately-at-launch) | An authorized process can receive a bounded private region at launch, separate from its image. |
 | [HW-07, HW-08](../../hardware-profiles.md#capacity-targets) | Support unified, discrete and hybrid memory. Use checked 64-bit physical addresses and discontiguous memory. Target an 8 GiB desktop without mandatory swap. |
@@ -90,7 +90,7 @@ stateDiagram-v2
 - **Paging.** No demand paging, swap or copy-on-write process memory.
 - **Sharing.** No memory-mapped files or general shared memory between processes.
 - **Growth.** Private memory cannot grow after launch, and applications have no heap ([manual 8.12](../../../manual/08-native-runtime-and-apps.md#812-what-the-platform-does-for-you-and-what-it-does-not-yet)).
-- **Capacity.** RAM above 256 MiB is ignored. No NUMA awareness.
+- **Capacity.** The direct map spans one 512 GiB slot. Table and stack backing need low frames. No NUMA awareness.
 
 ## Related topics
 
@@ -124,6 +124,11 @@ stateDiagram-v2
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
 - [142 · Reserve device resources before activation](../../decisions.md#142--reserve-device-resources-before-activation)
 - [149 · Stage essential boot drivers before firmware exit](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit)
+- [150 · Separate kernel virtual addresses from boot placement](../../decisions.md#150--separate-kernel-virtual-addresses-from-boot-placement)
+- [151 · Check physical ranges and live claims together](../../decisions.md#151--check-physical-ranges-and-live-claims-together)
+- [152 · Size frame stacks by admitted memory](../../decisions.md#152--size-frame-stacks-by-admitted-memory)
+- [153 · Map managed RAM through a sparse supervisor region](../../decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region)
+- [154 · Limit device addresses to verified paths](../../decisions.md#154--limit-device-addresses-to-verified-paths)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
 - [HW-08 · Minimum memory](../../hardware-profiles.md#accepted-choices)
 - [HW-10 · Graphics, resolution, memory](../../hardware-profiles.md#accepted-choices)

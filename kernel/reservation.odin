@@ -18,7 +18,7 @@ reserved_slots: u64
 // Select a slot without modifying state. A busy role cannot be created again
 // in a second slot, even if an earlier free slot exists.
 admit :: proc "contextless" (peers: []Task, entries: []Reservation, key, pages: u64, available: int) -> int {
-	if (key == 0) != (pages == 0) || pages > len(free_list) ||
+	if (key == 0) != (pages == 0) || pages > u64(len(free_list)) ||
 	   (key != 0 && pages < abi.LAUNCH_FRAMES) { return abi.INVALID }
 	slot := -1
 	for r, i in entries {

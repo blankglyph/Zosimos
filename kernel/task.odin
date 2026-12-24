@@ -112,7 +112,7 @@ bootstrap :: proc "contextless" (boot: ^abi.Boot) {
 		for offset: u64 = 0; offset < s.memory_size; offset += abi.PAGE {
 			n: u64
 			if offset < s.file_size { n = min(u64(abi.PAGE), s.file_size-offset) }
-			if !map_page(&root.space, s.address+offset, s.flags, s.source+offset, n) {
+			if !map_page(&root.space, s.address+offset, s.flags, ram_address(s.source)+offset, n) {
 				panic_kernel("init segment")
 			}
 		}
@@ -298,6 +298,7 @@ dispatch :: proc "contextless" (rotate: bool, preferred: ^Task = nil, change: Wa
 	for {
 		scan := monotonic_ns()
 		selected, due := select_task(tasks[:], current, &first, scan, &chain, hint, check)
+		when abi.OFFLINE_KIT { due = pending_deadline(scan, due) }
 		if chain.until == 0 { hint = nil }
 		now := monotonic_ns()
 		when TRACE_SCHEDULER { schedule_log.scans += 1; schedule_log.scan_ns += now-scan }

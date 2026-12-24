@@ -32,17 +32,16 @@ when abi.BULK {
 	REUSE_SENTINEL :: u64(0x5e47_0000) // Not present, so nothing may follow it.
 	REUSE_REGIONS :: 3
 	REGION :: 2<<20
-	// Stay below the smallest bound of physical memory, direct_entry's single
-	// directory and the free list's 32-bit entries.
-	REUSE_TOP :: min(abi.RAM_LIMIT, len(Table)*REGION, 1<<32)
+	// Put every pool page above 4 GiB. Truncation must fail this fixture.
+	REUSE_TOP :: (1<<32)+(256<<20)
 
 	Reuse_Fixture :: struct {
-		pd: Table,
+		root, directory, pd: Table,
 		aliases: [REUSE_REGIONS]Table,
 		pool: [REUSE_POOL]Page,
-		saved_list: [len(free_list)]u32,
-		saved_count, saved_held: int,
-		saved_pd: u64,
+		saved_list: [len(free_list)]u64,
+		saved_count, saved_held, saved_unissued: int,
+		saved_pd, saved_root: u64,
 		saved_store: Object_Store,
 		saved_loans: type_of(loans),
 		child: Task, // bulk_store may point here until the globals are restored.
@@ -58,11 +57,11 @@ when abi.BULK {
 	Reuse_Stop :: enum { Unprepared, First_Step, Leaf_Full, Leaf_Crossed, Complete }
 	Reuse_Role :: enum { Unknown, Untouched, Taken, Space, Data, Leaf, Reused }
 
-	// Ask for unused low addresses only. Older kernels ignore the flag and
+	// Ask for unused high addresses only. Older kernels ignore the flag and
 	// may map elsewhere, so give such a mapping back.
 	map_reuse_fixture :: proc() -> ^Reuse_Fixture {
 		size := uint(size_of(Reuse_Fixture))
-		for base := uintptr(16<<20); base+uintptr(size) <= REUSE_TOP; base += REGION {
+		for base := uintptr((1<<32)+(16<<20)); base+uintptr(size) <= REUSE_TOP; base += REGION {
 			p, err := linux.mmap(base, size, {.READ, .WRITE}, {.PRIVATE, .ANONYMOUS, .FIXED_NOREPLACE})
 			if err != .NONE { continue }
 			if uintptr(p) == base { return cast(^Reuse_Fixture)p }
@@ -76,6 +75,7 @@ when abi.BULK {
 	restore_reuse :: proc(data: rawptr) {
 		f := cast(^Reuse_Fixture)data
 		free_list = f.saved_list
+		unissued, kernel_root = f.saved_unissued, f.saved_root
 		free_count, held_frames, kernel_pd = f.saved_count, f.saved_held, f.saved_pd
 		bulk_store, loans = f.saved_store, f.saved_loans
 		linux.munmap(f, size_of(Reuse_Fixture))
@@ -85,15 +85,19 @@ when abi.BULK {
 	start_reuse :: proc(t: ^testing.T) -> ^Reuse_Fixture {
 		testing.set_fail_timeout(t, 5*time.Second) // Only a stall inside the kernel code gets this far.
 		f := map_reuse_fixture()
-		if !testing.expect(t, f != nil, "No private low host memory for the frame pool. This case did not run.") { return nil }
+		if !testing.expect(t, f != nil, "No private high host memory for the frame pool. This case did not run.") { return nil }
 		f.saved_list = free_list
+		f.saved_unissued, f.saved_root = unissued, kernel_root
 		f.saved_count, f.saved_held, f.saved_pd = free_count, held_frames, kernel_pd
 		f.saved_store, f.saved_loans = bulk_store, loans
 		testing.cleanup(t, restore_reuse, f)
 
 		first := u64(uintptr(f))/REGION
+		unissued, kernel_root = 0, u64(uintptr(&f.root))
+		f.root[DIRECT_SLOT] = u64(uintptr(&f.directory))|PRESENT|WRITABLE
+		f.directory[kernel_root>>30] = u64(uintptr(&f.pd))|PRESENT|WRITABLE
 		for &pt, i in f.aliases {
-			f.pd[first+u64(i)] = u64(uintptr(&pt))|PRESENT|WRITABLE
+			f.pd[(first+u64(i))&511] = u64(uintptr(&pt))|PRESENT|WRITABLE
 			for &entry, j in pt { entry = ((first+u64(i))*REGION+u64(j)*abi.PAGE)|PRESENT|WRITABLE|NX }
 		}
 		free_count, held_frames, kernel_pd = 0, 0, u64(uintptr(&f.pd))

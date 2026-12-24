@@ -21,7 +21,11 @@ mvp-programs mvp-paired-programs:
 
 .PHONY: mvp-binaries
 ifeq ($(MVP_BUILD),paired)
-mvp-binaries: $(GUEST)/hwcoord.elf
+mvp-binaries: $(GUEST)/hwcoord.elf $(GUEST)/keyboard32.elf
+
+$(GUEST)/keyboard32.elf: $(wildcard user/keyboard/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
+	$(ODIN) build user/keyboard $(ELF) -define:SHORT_INPUT_RING=true -out:$(@:.elf=.o)
+	$(LINK_USER)
 endif
 mvp-binaries: $(GUEST)/BOOTX64.EFI $(GUEST)/kernel.elf \
               $(addprefix $(GUEST)/,$(addsuffix .elf,$(PROGRAMS) block workspace))
@@ -179,3 +183,14 @@ test-offline: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
 	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
 	python3 -u tools/test_offline.py
+
+.PHONY: test-pressure
+test-pressure: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
+	python3 -u tools/test_pressure.py
+
+.PHONY: test-activation
+test-activation: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	python3 -u tools/test_activation.py

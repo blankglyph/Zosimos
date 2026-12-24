@@ -33,8 +33,8 @@ sata_start :: proc "contextless" () -> u64 {
 	if !wait_reg(p+0x18, 1<<15, 0) { return 0 }
 	put(p+0x18, get(p+0x18, u32)&~16)
 	if !wait_reg(p+0x18, 1<<14, 0) { return 0 }
-	put(p, u32(info.dma[0])); put(p+4, u32(0))
-	put(p+8, u32(info.dma[1])); put(p+12, u32(0))
+	put(p, u32(info.dma[0])); put(p+4, u32(info.dma[0]>>32))
+	put(p+8, u32(info.dma[1])); put(p+12, u32(info.dma[1]>>32))
 	put(p+0x30, u32(0xffffffff))
 	put(p+0x18, u32(0x16)); put(p+0x18, u32(0x17))
 	if irq > 0 {

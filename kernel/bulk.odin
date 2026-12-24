@@ -23,6 +23,7 @@ when abi.BULK {
 		request: ^Request,
 		reader: ^Task,
 		reserve: int,
+		reader_credit: int,
 		orphan: Space,
 	}
 	loans: [OBJECT_SLOTS]Buffer_Loan
@@ -100,9 +101,17 @@ when abi.BULK {
 			// even while this reader finishes. Hold capacity, never a copy.
 			if o.owner.reservation != nil {
 				cost := object_cost(pages)
-				if free_count-held_frames < cost { return abi.NO_SPACE }
-				held_frames += cost
-				loan.reserve = cost
+				// A running reader can commit its own unused role credit.
+				// It stays globally held until the read ends or the owner's
+				// restart consumes it. No second allocation during repaint.
+				if credit := server.space.reservation; credit != nil && credit.held >= cost {
+					credit.held -= cost
+					loan.reader_credit = cost
+				} else {
+					if free_count-held_frames < cost { return abi.NO_SPACE }
+					held_frames += cost
+					loan.reserve = cost
+				}
 			}
 			loan.reader = server
 		} else {
@@ -133,6 +142,9 @@ when abi.BULK {
 		o, loan := &bulk_store.objects[slot], &loans[slot]
 		if o.owner == &loan.orphan {
 			destroy_object(o)
+			// The replacement used the overlap. The orphan's actual
+			// retirement restores it before the reader can take more work.
+			held_frames += loan.reader_credit
 		} else {
 			m := &o.mappings[0]
 			if m.space != nil { remove_mapping(o, m) }
@@ -141,6 +153,10 @@ when abi.BULK {
 				entry = o.leaves[i]|BRANCH|NX
 			}
 			m^ = loan.writer
+		}
+		if loan.reader_credit != 0 {
+			// release_reader runs before the reader loses its address space.
+			loan.reader.space.reservation.held += loan.reader_credit
 		}
 		held_frames -= loan.reserve
 		loan^ = {}
@@ -171,7 +187,7 @@ when abi.BULK {
 			// No stale task pointers. The held capacity now covers the
 			// owner's replacement, while the old pages stay allocated.
 			o.owner = &loan.orphan
-			held_frames -= loan.reserve
+			held_frames -= loan.reserve + loan.reader_credit
 			loan.writer, loan.request, loan.reserve = {}, nil, 0
 		} else { loan^ = {} }
 	}

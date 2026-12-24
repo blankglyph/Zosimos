@@ -35,6 +35,10 @@ check_boot_status :: proc "contextless" (task: ^Task, cap: Cap, stage, c, d: u64
 		if c == 0 || d == 0 || c == d { return abi.INVALID }
 		return 0
 	}
+	when abi.OFFLINE_KIT {
+		if stage == u64(abi.Boot_Stage.Selection_Unavailable) && c == 0 && d == 0 { return 0 }
+	}
+	if stage == u64(abi.Boot_Stage.Startup_Memory) && c == 0 && d == 0 { return 0 }
 	if c != 0 || d != 0 || stage < u64(abi.Boot_Stage.Display) || stage > u64(abi.Boot_Stage.Keyboard) {
 		return abi.INVALID
 	}
@@ -66,8 +70,10 @@ report_admission :: proc "contextless" (task: ^Task, cap: Cap, stage, c, d: u64)
 		when abi.OFFLINE_KIT {
 			// Advisory reports leave the one-shot admission and first
 			// prompt state untouched, including after coordinator loss.
-			if stage == u64(abi.Boot_Stage.Storage_Offline) || stage == u64(abi.Boot_Stage.Coordinator_Stopped) {
+			if stage == u64(abi.Boot_Stage.Storage_Offline) || stage == u64(abi.Boot_Stage.Coordinator_Stopped) ||
+			   stage >= u64(abi.Boot_Stage.Disk_Absent) && stage <= u64(abi.Boot_Stage.Storage_Memory) {
 				if task != &tasks[0] || cap.kind != .Factory || c != 0 || d != 0 { return abi.DENIED }
+				if stage != u64(abi.Boot_Stage.Coordinator_Stopped) { release_pending(PAIRED_DISK) }
 				paired_status(abi.Boot_Stage(stage))
 				return 0
 			}
@@ -81,6 +87,7 @@ report_admission :: proc "contextless" (task: ^Task, cap: Cap, stage, c, d: u64)
 		}
 		// Only admission opens a second, final report. COM1 may already
 		// have been delegated by the time a later stage arrives.
+		when abi.OFFLINE_KIT { release_pending() }
 		first := !admission_reported
 		admission_reported = true
 		prompt_pending = stage == u64(abi.Boot_Stage.Admitted)

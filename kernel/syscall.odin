@@ -31,7 +31,7 @@ empty_slot :: proc "contextless" (task: ^Task, for_wait := false) -> int {
 }
 
 buffer :: proc "contextless" (task: ^Task) -> u64 {
-	return frame_at(&task.space, abi.BUFFER)
+	return ram_address(frame_at(&task.space, abi.BUFFER))
 }
 
 message :: proc "contextless" (task: ^Task) -> ^abi.Message {

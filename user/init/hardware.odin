@@ -7,10 +7,15 @@ import rt "os:native"
 
 when abi.OFFLINE_KIT {
 	COORD_KEY :: SESSION_KEY+2
+	#assert(COORD_KEY == abi.COORDINATOR_KEY)
+	coord_stop, pending_display: int
+	boot_index: catalog.Index
 	coord: hw.Coordinator
 	coord_control: int
 	coord_exit: abi.Completion
 	selection: hw.Selection
+	match_failed: bool
+	keyboard_modes: u32
 
 	start_hardware :: proc "contextless" (access: ^int = nil) -> bool {
 		if !hw.start_coordinator(&coord, 3) { return false }
@@ -20,11 +25,13 @@ when abi.OFFLINE_KIT {
 			hw.lose_coordinator(&coord, coord.session)
 			return false
 		}
-		v := hw.Paired_View{version=hw.PAIRED_POLICY, session=coord.session, boot_address=view.boot_address,
+		if coord.session == 1 { keyboard_modes = view.keyboard_modes }
+		v := hw.Paired_View{keyboard_modes=keyboard_modes&view.keyboard_modes,version=hw.PAIRED_POLICY, session=coord.session, boot_address=view.boot_address,
 		                    boot=view.slots[0], origin=view.origin}
 		for slot, i in hw.PAIRED_ROLES {
 			v.devices[i] = view.slots[slot]
 			control := ([3]int{grid.display, grid.keyboard, drivers[0]})[i]
+			if i == 0 && control <= 0 { control = pending_display }
 			if control <= 0 { continue }
 			status := rt.invoke(abi.PCI_GRANT_STATE, control, slot, int(v.devices[i].lifetime))
 			if status > 0 { v.grants[i] = abi.PCI_Grant_State(status) }
@@ -51,7 +58,7 @@ when abi.OFFLINE_KIT {
 					s := (cast(^hw.Selection)&rt.message().bytes[0])^
 					if s.version == hw.PAIRED_POLICY && s.session == coord.session {
 						selection = s
-						rt.close(stop)
+						coord_stop = stop
 						return
 					}
 				}
@@ -62,10 +69,58 @@ when abi.OFFLINE_KIT {
 		}
 	}
 
-	matched :: proc "contextless" (slot: int, lifetime: abi.PCI_Lifetime) -> bool {
-		if !coord.online || !hw.selected(selection, coord.session, slot, lifetime) { return false }
+	// Review the current grant before asking the kernel to commit it.
+	// An expired control is checked again inside ATTACH, with no scheduling
+	// point between validation and the first possible hardware effect.
+	prepare_selection :: proc "contextless" (slot: int, lifetime: abi.PCI_Lifetime) -> int {
+		if !coord.online || !hw.selected(selection, coord.session, slot, lifetime) {
+			if slot != 5 { match_failed = true }
+			return abi.DENIED
+		}
 		events, rc := rt.wait_events([]int{coord_control}, 0)
-		return rc == 0 && !rt.is_ready(&events, coord_control)
+		if rc != 0 { return abi.DENIED }
+		if rt.is_ready(&events, coord_control) { return abi.SELECT_AGAIN }
+		if slot == abi.KEYBOARD_SLOT && selection.keyboard_modes != keyboard_modes { return abi.SELECT_AGAIN }
+		for role, i in hw.PAIRED_ROLES {
+			if role != slot { continue }
+			request := cast(^abi.Paired_Attachment)uintptr(abi.BUFFER+abi.ATTACHMENT_OFFSET)
+			request^ = {hw.PAIRED_POLICY, u64(coord_control), u32(selection.builds[i]), keyboard_modes}
+			return 0
+		}
+		return abi.DENIED
+	}
+
+	// Only called after aborting an inert child. Discard the old session
+	// and any pending results. Each attempt consumes the same bounded
+	// restart allowance as ordinary supervision.
+	rematch :: proc "contextless" () -> bool {
+		if coord_stop <= 0 || coord_control <= 0 { return false }
+		stop_unadmitted(coord_control,coord_stop)
+		coord_stop, coord_control, selection = 0, 0, {}
+		hw.lose_coordinator(&coord,coord.session)
+		select_hardware(boot_index)
+		return coord.online
+	}
+
+	finish_selection :: proc "contextless" () {
+		if coord_stop > 0 { rt.close(coord_stop) }
+		coord_stop, pending_display, selection = 0, 0, {}
+	}
+
+	keyboard_key :: proc "contextless" () -> string {
+		return "keyboard32" if selection.builds[1] == hw.SHORT_KEYS else "keyboard"
+	}
+
+	storage_notice :: proc "contextless" () -> abi.Boot_Stage {
+		view := cast(^abi.PCI_View)&rt.startup().data[0]
+		if view.version != abi.PCI_VIEW_VERSION { return .Storage_Offline }
+		if storage_short { return .Storage_Memory }
+		if view.data_candidates == 0 { return .Disk_Absent }
+		if view.data_candidates == 2 { return .Disk_Ambiguous }
+		if view.data_candidates != 1 || !coord.online { return .Storage_Offline }
+		if view.boot_address == 0 || view.origin.status != .Captured { return .Origin_Unverified }
+		if selection.builds[2] == 0 { return .Storage_Offline }
+		return .Issuer_Unavailable
 	}
 
 	hardware_stopped :: proc "contextless" () {

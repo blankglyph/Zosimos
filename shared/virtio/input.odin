@@ -4,7 +4,7 @@ import "os:abi"
 
 // Modern Q35 Virtio input, queue zero. Each writable descriptor holds
 // one little-endian event. The diagnostic VM trusts device DMA.
-INPUT_COUNT :: 64
+INPUT_COUNT :: 32 when #config(SHORT_INPUT_RING, false) else 64
 Input_Event :: struct { kind, code: u16, value: u32 }
 Input_Descriptor :: struct { address: u64, bytes: u32, flags, next: u16 }
 Input_Ring :: struct {

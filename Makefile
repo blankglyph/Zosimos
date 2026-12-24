@@ -338,6 +338,9 @@ $(GUEST)/grid.elf: $(READER) | $(GUEST)
 	$(ODIN) build user/compositor $(ELF) -define:BOOT_GRID=true -out:$(@:.elf=.o)
 	$(LINK_USER)
 
+# Keep the full diagnostic grid archive inside the loader limit even
+# in long checkout paths. The object retains DWARF for source debugging.
+build/grid-view.elf: private LINK_ELF += --strip-debug
 $(GUEST)/grid-view.elf: $(READER) | $(GUEST)
 	$(ODIN) build user/compositor $(READER_FLAGS) -define:BOOT_GRID=true -out:$(@:.elf=.o)
 	$(LINK_USER)

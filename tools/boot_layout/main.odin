@@ -5,6 +5,7 @@ import "os:abi"
 import k "../../kernel"
 import d "../../user/display"
 
+#assert(offset_of(abi.Boot, ecam) == 736 && offset_of(abi.Boot, version) == 8)
 #assert(abi.GPU_GRID && offset_of(abi.Boot, pm_timer) == 744)
 #assert(abi.STARTUP+offset_of(abi.Startup, label) == 0x401ff020)
 #assert(abi.BUFFER == 0x401fe000 && offset_of(abi.Message, op) == 0 && offset_of(abi.Message, length) == 8)
@@ -52,3 +53,26 @@ import "os:protocol"
 #assert(offset_of(abi.Boot, origin)+offset_of(abi.Boot_Origin, status) == 788)
 #assert(abi.SYS_ATTACH == 28)
 #assert(offset_of(k.Device, active) == 88 && offset_of(k.Device, lifetime) == 8)
+
+// Paired repaint under pressure.
+#assert(abi.BUFFER_SUBMIT == 0x425506 && abi.BUFFER_READ == 0x425503)
+#assert(protocol.FRONT_PAGES == 333 && abi.LEAF_PAGES == 512)
+
+// Walk the ordinary guest's own page tables during the held display read.
+#assert(offset_of(k.Task, space) == 688 && offset_of(k.Space, root) == 0)
+#assert(size_of(k.Memory_Object) == 840 && offset_of(k.Object_Store, objects) == 8)
+#assert(k.OBJECT_SLOTS == 12 && offset_of(k.Memory_Object, leaves) == 40)
+#assert(abi.USER_BASE == 0x40000000 && abi.DIRECT_BASE == 0xffff800000000000)
+#assert(abi.KERNEL_BASE == 0x4000000 && abi.PAGE == 4096)
+#assert(size_of(abi.Physical_Range) == 24 && offset_of(abi.Physical_Map, count) == 24576)
+
+import hw "os:drivers"
+#assert(offset_of(hw.Selection, builds) == 16 && size_of(hw.Build) == 4)
+#assert(offset_of(hw.Selection, keyboard_modes) == 28 && abi.PAIRED_MODE_OFFSET == 4056)
+#assert(int(k.State.Exited) == 8 && offset_of(k.Task, space)+offset_of(k.Space, leaves) == 712)
+#assert(offset_of(k.Device, base) == 32 && offset_of(k.Device, irq_base) == 64)
+#assert(size_of(k.Paired_Hold) == 24 && offset_of(k.Paired_Hold, disk) == 8)
+#assert(k.PAIR_KEY_MIN == 11 && k.PAIR_DISK_MIN == 11 && abi.STACK_PAGES == 16)
+#assert(abi.PCI_OFFER_OFFSET == 4072)
+#assert(offset_of(abi.Boot, map_size) == 24 && int(k.State.Watching) == 7)
+#assert(offset_of(abi.Device_Info, bytes) == 328 && abi.DEVICE_BASE == 0x48000000)

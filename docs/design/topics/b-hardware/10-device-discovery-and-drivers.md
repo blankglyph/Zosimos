@@ -66,7 +66,7 @@ This is the intended [microkernel boundary](../a-kernel-core/01-kernel-architect
 
 The [boot inventory](../../../../kernel/pci.odin) recognizes a single PC or Q35 host bridge. Each step checks one possible function. The walk checks all eight functions at each slot, follows only increasing secondary bus numbers within their parent range and rejects overlapping sibling routes. It supports up to 32 buses including the root and 128 functions. A malformed route, unsupported header or exhausted table prevents publication of the entire inventory. All grants dependent on it then fail. The [guest scenarios](../../../../tools/test_pci.py) compare the inventory with QEMU and check keyboard delivery with a tablet behind a bridge.
 
-This run happens once before scheduling. It reads endpoint base address registers (BARs) without changing device state. A separate grant check still sizes the requested BAR on known fixtures. The inventory supplies one internal record per function for this boot. A changed ID, class, revision, header type, endpoint BAR or bridge bus route detected during revalidation retires that path for the boot. An identical replacement between checks is undetectable here. There is no live rescan.
+This run happens once before scheduling. It reads endpoint base address registers (BARs) without changing device state. Paired grants compare read-only model extents against all recorded functions. Only the separate fixed-slot diagnostics size BARs by writing. The inventory supplies one internal record per function for this boot. A changed ID, class, revision, header type, endpoint BAR or bridge bus route detected during revalidation retires that path for the boot. An identical replacement between checks is undetectable here. There is no live rescan.
 
 The kernel reads configuration space through the legacy I/O ports, which reach only the first 256 bytes of each function. PCIe features such as error reporting and access control between devices live in the extended space beyond that. Reaching it needs ECAM, which the target requires and the kernel does not use yet.
 
@@ -90,7 +90,7 @@ The [selector](../../../../shared/drivers/match.odin) evaluates at most 16 build
 
 **Two different timeouts.** A stalled matcher has no hardware access. A stalled driver may already have written registers or prepared DMA. The diagnostic stops the failed task, withholds the pointer endpoint and retains the existing one-attachment limit. A general supervisor can try another driver only after a proven refusal before hardware effects or verified safe retirement. A process exit alone cannot establish that the device has stopped.
 
-**Current boot.** The [compiled declarations](../../../../shared/drivers/boot.odin) also run inside the block, keyboard, pointer and Virtio GPU drivers. Each checks the read-only grant before requesting interrupts or programming hardware. The [paired boot](../../../../user/init/hardware.odin) requests one session-bound selection before direct grants. The kernel projects only unique candidates for each logical role. The profile still assumes trusted DMA.
+**Current boot.** The [compiled declarations](../../../../shared/drivers/boot.odin) also run inside the block, keyboard, pointer and Virtio GPU drivers. Each checks the read-only grant before requesting interrupts or programming hardware. The [paired boot](../../../../user/init/hardware.odin) requests one session-bound selection before direct grants. A clean loss before commitment permits a bounded rematch of an unissued role. The default 64-descriptor keyboard and separate 32-entry build compete in the same sealed set. The kernel projects only unique candidates for each logical role. The profile still assumes trusted DMA.
 
 ### Shared hardware ownership
 
@@ -297,6 +297,10 @@ The authority boundary is settled. These questions remain open.
 - [147 · Preserve the origin of the opened boot volume](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume)
 - [148 · Separate driver ownership from coordination](../../decisions.md#148--separate-driver-ownership-from-coordination)
 - [149 · Stage essential boot drivers before firmware exit](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit)
+- [151 · Check physical ranges and live claims together](../../decisions.md#151--check-physical-ranges-and-live-claims-together)
+- [152 · Size frame stacks by admitted memory](../../decisions.md#152--size-frame-stacks-by-admitted-memory)
+- [153 · Map managed RAM through a sparse supervisor region](../../decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region)
+- [154 · Limit device addresses to verified paths](../../decisions.md#154--limit-device-addresses-to-verified-paths)
 - [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
 - [HW-12 · GPU driver strategy](../../hardware-profiles.md#accepted-choices)

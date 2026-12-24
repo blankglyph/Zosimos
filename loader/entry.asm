@@ -17,12 +17,31 @@ putc:
     out dx, al
     ret
 
-; The PE application passes arguments in RCX/RDX. The ELF entry expects RDI.
+; Keep both instructions on one executable page. The loader maps that
+; page at its current address and the kernel replaces the transition root.
+global bridge_address
+bridge_address:
+    lea rax, [rel switch_root]
+    ret
 enter_kernel:
     cli
     cld
+    mov r9, rcx
     mov rdi, rdx
-    jmp rcx
+    mov ecx, 0xc0000080
+    rdmsr
+    or eax, 1<<11                 ; NXE before walking NX entries
+    wrmsr
+    mov rax, cr0
+    or rax, 1<<16                 ; supervisor writes obey read-only pages
+    mov cr0, rax
+    mov rax, cr4
+    and rax, ~(1<<7)              ; discard inherited global translations
+    mov cr4, rax
+    align 16
+switch_root:
+    mov cr3, r8
+    jmp r9
 
 ; Check the final firmware state after ExitBootServices. The paired
 ; kernel uses four-level paging, xAPIC, RDTSC, MSRs and FXSAVE64.

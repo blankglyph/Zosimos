@@ -118,7 +118,7 @@ Buffer_Account :: struct {
 
 // Match the object store's per-allocation rounding, including leaf tables.
 buffer_frames :: proc "contextless" (pages: int) -> int {
-	if pages <= 0 || pages > abi.RAM_LIMIT/abi.PAGE { return 0 }
+	if pages <= 0 || pages > max(int)/2 { return 0 }
 	return pages + abi.private_tables(pages)
 }
 

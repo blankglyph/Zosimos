@@ -49,7 +49,9 @@ attach_device :: proc "contextless" (child, slot: int, source := 0) -> int {
 	lifetime := abi.pci_observation(rt.startup(), slot).lifetime
 	if lifetime == 0 { return abi.NOT_FOUND }
 	when abi.OFFLINE_KIT {
-		if source == 0 && !matched(slot, lifetime) { return abi.DENIED }
+		if source == 0 {
+			if rc := prepare_selection(slot,lifetime); rc != 0 { return rc }
+		}
 	}
 	return rt.invoke(abi.SYS_ATTACH, child, slot, source, int(lifetime))
 }
@@ -265,6 +267,12 @@ SESSION_KEY :: COMMAND_KEY+protocol.GRID_WINDOWS
 // use the ordinary pool. Only the ticket's method supplies the slot.
 COMMAND_FRAMES :: abi.LAUNCH_FRAMES + 8
 
+// Setup holds for the two drivers that launch after the display. Each is
+// released just before its launch. Until the first image is shared only
+// init takes general frames, so nothing can claim that space in between.
+KEYBOARD_KEY :: SESSION_KEY+protocol.GRID_WINDOWS+1 // after COORD_KEY
+DRIVER_KEY :: KEYBOARD_KEY+1
+
 command_reservation :: proc "contextless" (method: u64, pages: int) -> int {
 	if !protocol.is_execution(method) || pages > COMMAND_FRAMES { return 0 }
 	return COMMAND_KEY + int(method-protocol.EXECUTE_FIRST)
@@ -281,8 +289,32 @@ launch_frames :: proc "contextless" (elf: ^abi.Image, role: Role, private_pages:
 		pages += int((segment.memory_size+abi.PAGE-1)/abi.PAGE)
 	}
 	if role == .Disk { pages += 1 } // exchange mapping
-	if role == .Display { pages += abi.DISPLAY_LIMIT/(2<<20) }
+	if role == .Display {
+		// One outstanding staging read can retain the entire scene across
+		// its replacement. Reserve that overlap before admitting the grid.
+		// The GPU's pinned backing and page tables are charged at attach.
+		when abi.BULK { pages += protocol.FRONT_PAGES + abi.private_tables(protocol.FRONT_PAGES) }
+		else { pages += abi.DISPLAY_LIMIT/(2<<20) }
+	}
 	return pages + private_pages + abi.private_tables(private_pages)
+}
+
+// Only a desktop's instance-checked service request selects Scene. Public
+// selectors, arguments and offers cannot request a page count.
+role_pages :: proc "contextless" (role: Role, reserve: int) -> int {
+	when abi.BULK {
+		if role == .Scene { return protocol.FRONT_PAGES }
+		if role == .App && reserve >= VIEW_KEY && reserve < DISPLAY_KEY { return protocol.VIEW_PAGES }
+	} else {
+		if role == .Scene { return protocol.GRID_PAGES }
+	}
+	return 0
+}
+
+role_frames :: proc "contextless" (key: string, role: Role) -> int {
+	elf: abi.Image
+	if find_image(key, &elf) != 0 { return 0 }
+	return launch_frames(&elf, role, 0)
 }
 
 create :: proc "contextless" (elf: ^abi.Image, role: Role, private_pages, reserve: int, execution: u64 = 0) -> int {
@@ -297,18 +329,34 @@ create :: proc "contextless" (elf: ^abi.Image, role: Role, private_pages, reserv
 }
 
 spawn :: proc "contextless" (entry: catalog.Entry, launch: []u8, role: Role, peer: int, names: []string = nil, reserve := 0, access: ^int = nil, execution: u64 = 0) -> int {
-	base, size := image.find(abi.BUNDLE, rt.startup().bundle_size, transmute([]u8)entry.key)
-	if size == 0 { return abi.NOT_FOUND }
-	elf: abi.Image
-	if !image.parse(base, size, abi.USER_BASE, abi.IMAGE_LIMIT, &elf) { return abi.BAD_IMAGE }
-	// Only a desktop's instance-checked service request selects Scene. Public
-	// selectors, arguments and offers cannot request a page count.
-	private_pages := 0
-	if role == .Scene { private_pages = protocol.GRID_PAGES }
-	when abi.BULK {
-		if role == .Scene { private_pages = protocol.FRONT_PAGES }
-		if role == .App && reserve >= VIEW_KEY && reserve < DISPLAY_KEY { private_pages = protocol.VIEW_PAGES }
+	for {
+		candidate := entry
+		when abi.OFFLINE_KIT {
+			if role == .Keyboard { candidate.key = keyboard_key() }
+		}
+		rc := try_spawn(candidate,launch,role,peer,names,reserve,access,execution)
+		when abi.OFFLINE_KIT {
+			if rc == abi.SELECT_AGAIN && (role == .Keyboard || role == .Driver || role == .Display) {
+				if rematch() { continue }
+				match_failed = true
+				return abi.DENIED
+			}
+		}
+		return rc
 	}
+}
+
+find_image :: proc "contextless" (key: string, elf: ^abi.Image) -> int {
+	base, size := image.find(abi.BUNDLE, rt.startup().bundle_size, transmute([]u8)key)
+	if size == 0 { return abi.NOT_FOUND }
+	if !image.parse(base, size, abi.USER_BASE, abi.IMAGE_LIMIT, elf) { return abi.BAD_IMAGE }
+	return 0
+}
+
+try_spawn :: proc "contextless" (entry: catalog.Entry, launch: []u8, role: Role, peer: int, names: []string = nil, reserve := 0, access: ^int = nil, execution: u64 = 0) -> int {
+	elf: abi.Image
+	if rc := find_image(entry.key, &elf); rc != 0 { return rc }
+	private_pages := role_pages(role, reserve)
 	child := create(&elf, role, private_pages, reserve, execution)
 	if child < 0 { return child }
 	if rc := load(child, &elf); rc != 0 { rt.invoke(abi.SYS_ABORT, child); return rc }
@@ -619,16 +667,25 @@ user_main :: proc "c" () -> ! {
 	when #config(SCHEDULER_TEST, false) { exercise_private_launch(index) }
 	when abi.OFFLINE_KIT {
 		launch_provider(protocol.TEMPORARY_SLOT)
+		boot_index = index
 		select_hardware(index)
 	}
 	// No supported scanout or no display program leaves a serial-only boot.
 	display, display_stop: int
+	short: bool // the startup set does not fit in memory
 	_, gpu_size := image.find(abi.BUNDLE, rt.startup().bundle_size, transmute([]u8)string("virtio-display"))
 	if gpu_size > 0 {
 		display = launch_role("virtio-display", "virtio-display", .Virtio_Display)
 	} else {
-		display = boot_service(.Display, 0, access=&display_stop if abi.GPU_GRID else nil)
-		if display <= 0 { retire(DISPLAY_KEY) }
+		when abi.GPU_GRID { short = reserve_desktop() == abi.NO_SPACE }
+		if !short {
+			display = boot_service(.Display, 0, access=&display_stop if abi.GPU_GRID else nil)
+			if display <= 0 { retire(DISPLAY_KEY) }
+			short = display == abi.NO_SPACE
+		}
+		// Storage can still serve a verified serial console. Return the
+		// desktop's share before it starts.
+		when abi.GPU_GRID { if short { release_desktop() } }
 	}
 	when #config(COMPOSITOR_TEST, false) {
 		// The test supervisor delegates presentation to one compositor at
@@ -639,9 +696,10 @@ user_main :: proc "c" () -> ! {
 		rt.close(display)
 		display = 0
 	}
+	when abi.OFFLINE_KIT { pending_display = display }
 	start_storage(index)
 	when abi.OFFLINE_KIT {
-		if providers[0].watch == 0 { rt.invoke(abi.BOOT_STATUS, abi.FACTORY, int(abi.Boot_Stage.Storage_Offline)) }
+		if providers[0].watch == 0 { rt.invoke(abi.BOOT_STATUS, abi.FACTORY, int(storage_notice())) }
 	}
 	console_display := display
 	refusal := abi.Boot_Stage.Display
@@ -663,6 +721,7 @@ user_main :: proc "c" () -> ! {
 						prompt_pending = true
 						rt.close(keyboard_stop)
 						rt.close(display_stop)
+						when abi.OFFLINE_KIT { finish_selection() }
 						start_grid(index, display)
 					}
 					if rc != int(abi.Boot_Stage.Display) && rc != int(abi.Boot_Stage.Keyboard) { rt.exit(1) }
@@ -670,18 +729,26 @@ user_main :: proc "c" () -> ! {
 					stop_unadmitted(grid.keyboard, keyboard_stop)
 					grid.keyboard = 0
 				} else { start_grid(index, display) }
+			} else {
+				short = grid.keyboard == abi.NO_SPACE
+				grid.keyboard = 0
 			}
 		}
 	}
 	when #config(BOOT_PROGRESS_TEST, false) { if !probe_verified { rt.exit(1) } }
 	when abi.GPU_GRID {
+		when abi.OFFLINE_KIT {
+			if match_failed { refusal = .Selection_Unavailable }
+			finish_selection()
+		}
+		if short { refusal = .Startup_Memory }
 		// Serial fallback cannot drive the scene's batched display protocol.
 		console_display = 0
 		if display > 0 && gpu_size == 0 {
 			stop_unadmitted(display, display_stop)
-			retire(DISPLAY_KEY)
 			display = 0
 		}
+		release_desktop()
 		// Only a verified UART can carry a fallback console. With no
 		// console, retain storage supervision without a blind input route.
 		if rt.invoke(abi.BOOT_STATUS, abi.FACTORY, int(refusal)) != 0 {

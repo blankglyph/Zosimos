@@ -4,13 +4,15 @@ import "os:abi"
 
 // Private to one sealed Q35 kit. Build keys refer to exactly one ELF
 // and compiled declaration each in that generation. No runtime updates.
-PAIRED_POLICY :: 1
+PAIRED_POLICY :: abi.PAIRED_POLICY
+FULL_KEYS :: Build(2)
+SHORT_KEYS :: Build(4)
 SELECT_BOOT :: 0x534710
 BLOCK_READY :: 0x534711
 PAIRED_ROLES := [3]int{abi.GPU_SLOT, abi.KEYBOARD_SLOT, 5}
 Paired_View :: struct {
 	version, session: u64,
-	boot_address: u32,
+	boot_address, keyboard_modes: u32,
 	boot: abi.PCI_Observation,
 	origin: abi.Boot_Origin,
 	devices: [3]abi.PCI_Observation,
@@ -19,6 +21,7 @@ Paired_View :: struct {
 Selection :: struct {
 	version, session: u64,
 	builds: [3]Build,
+	keyboard_modes: u32,
 	devices: [3]abi.PCI_Lifetime,
 }
 #assert(size_of(Paired_View) <= size_of(abi.Payload))
@@ -39,12 +42,39 @@ paired_source :: proc "contextless" (v: ^Paired_View) -> bool {
 	       string(p[18:22]) == "\x7f\xff\x04\x00"
 }
 
+keyboard_mode :: proc "contextless" (build: Build) -> u32 {
+	if build == FULL_KEYS { return abi.KEYBOARD_64 }
+	if build == SHORT_KEYS { return abi.KEYBOARD_32 }
+	return 0
+}
+
+// Exact keys are scoped to one sealed catalogue. The default is
+// independent of catalogue order. A withdrawal can only narrow the set.
+select_keyboard :: proc "contextless" (device: Device, modes: u32) -> Decision {
+	if modes&~abi.KEYBOARD_MODES != 0 { return {reason=.Invalid} }
+	candidates := [2]Candidate{{SHORT_KEYS, keyboard[:]}, {FULL_KEYS, keyboard[:]}}
+	allowed: [2]Build
+	n := 0
+	for c in candidates {
+		if modes&keyboard_mode(c.build) == 0 { continue }
+		allowed[n] = c.build
+		n += 1
+	}
+	return choose(device, candidates[:], {allowed=allowed[:n], default_build=FULL_KEYS})
+}
+
 select_boot :: proc "contextless" (v: ^Paired_View) -> Selection {
 	if v.version != PAIRED_POLICY || v.session == 0 { return {} }
 	s := Selection{version=v.version, session=v.session}
 	for device, i in v.devices {
 		if device.lifetime == 0 || device.lifetime == v.boot.lifetime { continue }
 		if i == 2 && !paired_source(v) { continue }
+		if i == 1 {
+			s.keyboard_modes = v.keyboard_modes
+			d := select_keyboard({device.id, device.class_revision}, v.keyboard_modes)
+			if d.build != 0 { s.builds[i], s.devices[i] = d.build, device.lifetime }
+			continue
+		}
 		rules := ([3][]Rule{gpu[:], keyboard[:], block[:]})[i]
 		build := Build(i+1)
 		candidates := [1]Candidate{{build, rules}}
@@ -58,7 +88,11 @@ select_boot :: proc "contextless" (v: ^Paired_View) -> Selection {
 selected :: proc "contextless" (s: Selection, session: u64, role: int, id: abi.PCI_Lifetime) -> bool {
 	if session == 0 || s.session != session || s.version != PAIRED_POLICY || id == 0 { return false }
 	for slot, i in PAIRED_ROLES {
-		if slot == role { return s.builds[i] == Build(i+1) && s.devices[i] == id }
+		if slot != role || s.devices[i] != id { continue }
+		if slot == abi.KEYBOARD_SLOT {
+			return s.keyboard_modes&~abi.KEYBOARD_MODES == 0 && s.keyboard_modes&keyboard_mode(s.builds[i]) != 0
+		}
+		return s.builds[i] == Build(i+1)
 	}
 	return false
 }

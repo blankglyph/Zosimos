@@ -106,7 +106,7 @@ A [coordinated reset](10-device-discovery-and-drivers.md#reset-authority) can af
 
 With an IOMMU, a device uses *device addresses* that the kernel maps to physical memory, much as a program uses virtual addresses. This has uses beyond protection. Scattered frames can look contiguous to the device, and a device limited to 32-bit addresses can reach memory above 4 GiB.
 
-Today drivers receive physical addresses. All managed RAM lies below 256 MiB, so no address limit can show up yet.
+The [trusted grants](../../../../shared/abi/dma.odin) carry low device addresses. The fixture uses identity DMA. Other CPU memory may be above 4 GiB and holes are excluded.
 
 ### Interrupts are DMA writes
 
@@ -146,7 +146,7 @@ These questions are open. The accepted target above says what must hold, not how
 - **Isolation.** No IOMMU domains, isolation groups, interrupt remapping or safe DMA revocation.
 - **Discovery.** The loader does not read the tables that describe an IOMMU ([39 · Firmware and platform tables](39-firmware-and-platform-tables.md)).
 - **Virtio.** The virtio drivers ([shared setup](../../../../shared/virtio/pci.odin), [block driver](../../../../user/block/virtio.odin)) do not negotiate the feature that makes a virtio device use platform DMA translation. They need it before an emulated IOMMU can protect against those devices.
-- **Address width.** The [virtio block](../../../../user/block/virtio.odin) and [AHCI](../../../../user/block/drives.odin) drivers program only the low 32 bits of their queue addresses. They cannot yet use DMA memory above 4 GiB.
+- **Address width.** [Virtio block](../../../../user/block/virtio.odin) and [AHCI](../../../../user/block/drives.odin) program both words where applicable. Wider grants still require verification of every transfer and recovery path.
 - **Within a GPU.** Isolating clients that share one GPU needs protected contexts and checked submission, beyond an IOMMU domain for the device ([GPU driver strategy](../../hardware-profiles.md#gpu-driver-strategy)).
 
 ## Related topics
@@ -175,6 +175,10 @@ These questions are open. The accepted target above says what must hold, not how
 - [138 · Coordinate resets across affected owners](../../decisions.md#138--coordinate-resets-across-affected-owners)
 - [142 · Reserve device resources before activation](../../decisions.md#142--reserve-device-resources-before-activation)
 - [146 · Protect boot storage at command submission](../../decisions.md#146--protect-boot-storage-at-command-submission)
+- [151 · Check physical ranges and live claims together](../../decisions.md#151--check-physical-ranges-and-live-claims-together)
+- [152 · Size frame stacks by admitted memory](../../decisions.md#152--size-frame-stacks-by-admitted-memory)
+- [153 · Map managed RAM through a sparse supervisor region](../../decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region)
+- [154 · Limit device addresses to verified paths](../../decisions.md#154--limit-device-addresses-to-verified-paths)
 - [HW-12 · GPU driver strategy](../../hardware-profiles.md#accepted-choices)
 
 **Design**

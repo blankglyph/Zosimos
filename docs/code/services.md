@@ -17,7 +17,7 @@ Init chooses the terminal before starting the supervised shell. On the paired Q3
 
 ## [user/init/main.odin](../../user/init/main.odin)
 
-### [`init.user_main`](../../user/init/main.odin#L557)
+### [`init.user_main`](../../user/init/main.odin#L627)
 
 After checking the ABI and running any scheduler fixture, init validates the read-only [application index](../guides/boot-and-memory.md#boot-application-index). Its entries borrow bytes from the bundle throughout init's lifetime. [The boot probes](../../user/init/probe.odin) wait on the submitted request, the receive endpoint and the storage monitors. A failed display query excludes that endpoint from serial fallback. The console signals setup with CONSOLE_READY and no offers in the normal receive loop. It drains diagnostics through a separate INIT_LOG grant.
 
@@ -63,15 +63,15 @@ if display > 0 {
 if console < 0 { rt.exit(1) }
 ```
 
-A successful [`start_grid`](../../user/init/desktop.odin#L28) never returns to this path. On the serial path init instead [supervises one shell](../../user/init/main.odin#L635) on the console.
+A successful [`start_grid`](../../user/init/desktop.odin#L28) never returns to this path. On the serial path init instead [supervises one shell](../../user/init/main.odin#L782) on the console.
 
-### [`serve_launch`](../../user/init/main.odin#L357)
+### [`serve_launch`](../../user/init/main.odin#L419)
 
 Handle at most one caller. A revoked call can disappear after WAIT_ANY, so poll before using the message. Save the request before `spawn` reuses the staging page. Decode the offers and launch vector, resolve the exact selector and return either a negative status or a fresh wait handle. Public launches use `.App`. A [read-document action](abi.md#opening-a-document) must match the selected boot entry, two exact offers and zero arguments. The private window method uses `window_role` for its two view selectors.
 
 [Service requests](../../user/init/reports.odin), diagnostic pulls, exit reports and collection resolution have separate methods. For the scene, init derives the control endpoint before converting control to a wait. It keeps the root for future desktops. For input, init watches the control directly and issues fresh action, focus and session grants on demand. [A service exit stays pending](../manual/12-terminal-and-input.md#128-recovery) until its replacement is monitored. An occupied role rejects another launch. A stale instance cannot clear a newer exit.
 
-### [`boot_service`](../../user/init/main.odin#L342)
+### [`boot_service`](../../user/init/main.odin#L404)
 
 Only trusted startup code chooses a boot role. For the console, shell and framebuffer service, init builds a zero-argument launch vector and uses the fixed service name for both the archive key and diagnostic label.
 
@@ -90,11 +90,11 @@ boot_service :: proc "contextless" (role: Role, peer: int, slot := 0) -> int {
 }
 ```
 
-### [`spawn`](../../user/init/main.odin#L290)
+### [`spawn`](../../user/init/main.odin#L331)
 
 The resolved key selects the ELF. In paired builds [`build_object`](../../user/init/main.odin#L12) advances a reserved CPU object through separate system calls before the sender can start. Init validates its segments before reserving a task. Only trusted roles supply a nonzero reservation key. [Factory admission](abi.md#factory-reservations) includes the image, address space, private startup and extra mapping tables. [The loader loop](#load) copies pages and reuses the temporary buffer.
 
-[`create`](../../user/init/main.odin#L279) charges the full cost of a protected role, including additional leaf tables. The [desktop setup](../../user/init/desktop.odin) uses a reserved CREATE followed by ABORT to hold the scene, both view budgets and [two command reservations](../design/decisions.md#066--protect-one-foreground-command-per-terminal) before any ordinary launch. The command budget is fixed at 30 frames. Round each validated segment separately and use ordinary capacity when the sum plus launch overhead exceeds the budget. Only the execution ticket selects the terminal. A helper with LAUNCH cannot claim the reservation by choosing a command name.
+[`create`](../../user/init/main.odin#L320) charges the full cost of a protected role, including additional leaf tables. The [desktop setup](../../user/init/desktop.odin) uses a reserved CREATE followed by ABORT to hold the scene, both view budgets, on the paired grid [every other startup role](../manual/09-init-and-supervision.md#paired-startup-capacity), and [two command reservations](../design/decisions.md#066--protect-one-foreground-command-per-terminal) before any ordinary launch. The command budget is fixed at 30 frames. Round each validated segment separately and use ordinary capacity when the sum plus launch overhead exceeds the budget. Only the execution ticket selects the terminal. A helper with LAUNCH cannot claim the reservation by choosing a command name.
 
 ```odin
 spawn :: proc "contextless" (entry: catalog.Entry, launch: []u8, role: Role, peer: int, names: []string = nil, reserve := 0, access: ^int = nil, execution: u64 = 0) -> int {
@@ -278,7 +278,7 @@ rt.close(source)
 if rc != 0 { return rc }
 ```
 
-Init closes each temporary copy immediately after the grant attempt. If configuration fails, [`start_image`](../../user/init/main.odin#L318-L340) aborts the partial child, including earlier grants. The kernel installs each task's own receive handle during `prepare`.
+Init closes each temporary copy immediately after the grant attempt. If configuration fails, [`start_image`](../../user/init/main.odin#L375-L400) aborts the partial child, including earlier grants. The kernel installs each task's own receive handle during `prepare`.
 
 ### Launch policy
 

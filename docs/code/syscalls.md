@@ -160,17 +160,17 @@ The search returns `NO_SPACE` when full. It only inspects the table, so a succes
 
 ### [`buffer`](../../kernel/syscall.odin#L33)
 
-Returns the physical frame base for `abi.BUFFER` in one task's private address space. Two tasks both use virtual address `0x401fe000`, usually backed by different frames. The shared identity map lets the kernel access either frame while keeping the current page tables active.
+Returns the supervisor address for `abi.BUFFER` in one task's private address space. Two tasks both use virtual address `0x401fe000`, usually backed by different frames. The shared direct map lets the kernel access either frame while keeping the current page tables active.
 
 ```odin
 buffer :: proc "contextless" (task: ^Task) -> u64 {
-	return frame_at(&task.space, abi.BUFFER)
+	return ram_address(frame_at(&task.space, abi.BUFFER))
 }
 ```
 
 ### [`message`](../../kernel/syscall.odin#L37)
 
-Views the first 528 bytes of the task's buffer as an `abi.Message` through the identity mapping. This cast does no copying. Assignments through the returned pointer change that task's message page. MAP and START interpret the underlying 4 KiB page differently.
+Views the first 528 bytes of the task's buffer as an `abi.Message` through the direct mapping. This cast does no copying. Assignments through the returned pointer change that task's message page. MAP and START interpret the underlying 4 KiB page differently.
 
 ```odin
 message :: proc "contextless" (task: ^Task) -> ^abi.Message {

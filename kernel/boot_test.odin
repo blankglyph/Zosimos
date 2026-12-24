@@ -105,6 +105,11 @@ paired_status_allows_one_outcome_only_after_admission :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, check_boot_status(root, factory, stage, 1, 0), abi.INVALID)
 	testing.expect_value(t, check_boot_status(root, factory, stage, 0, 1), abi.INVALID)
+	short := u64(abi.Boot_Stage.Startup_Memory)
+	testing.expect_value(t, check_boot_status(root, factory, short, 0, 0), 0)
+	testing.expect_value(t, check_boot_status(root, factory, short, 1, 0), abi.INVALID)
+	testing.expect_value(t, check_boot_status(root, factory, short, 0, 1), abi.INVALID)
+	testing.expect_value(t, check_boot_status(root, factory, short+1, 0, 0), abi.INVALID)
 	ready := u64(abi.Boot_Stage.Interactive)
 	admit := u64(abi.Boot_Stage.Admitted)
 	testing.expect_value(t, check_boot_status(root, factory, admit, 0, 0), abi.INVALID)
@@ -120,6 +125,8 @@ paired_status_allows_one_outcome_only_after_admission :: proc(t: ^testing.T) {
 	testing.expect_value(t, check_boot_status(root, factory, ready, 1, 0), abi.INVALID)
 	testing.expect_value(t, check_boot_status(root, factory, ready+256, 0, 0), abi.INVALID)
 	testing.expect_value(t, check_boot_status(root, factory, admit, 5, 6), abi.INVALID)
+	// A shortage can refuse admission. It cannot follow it.
+	testing.expect_value(t, check_boot_status(root, factory, short, 0, 0), abi.INVALID)
 	prompt_pending = false
 	testing.expect_value(t, check_boot_status(root, factory, ready, 0, 0), abi.DENIED)
 	testing.expect_value(t, check_boot_status(root, factory, stage, 0, 0), abi.DENIED)

@@ -75,7 +75,7 @@ flowchart LR
     B --> IMG["build/zosimos.img<br/>64 MiB FAT"]
 ```
 
-A generic rule builds `build/NAME.elf` from `user/NAME/`. Some executables come from the same package with different compile-time definitions (see [2.7](#27-compile-time-variants)). `build/workspace.elf` is a byte-for-byte copy of `build/shell.elf`. The program selects workspace behaviour from the selector it was launched with.
+A generic rule builds `build/NAME.elf` from `user/NAME/`. Some executables come from the same package with different compile-time definitions (see [2.7](#27-compile-time-variants)). `build/workspace.elf` is a byte-for-byte copy of `build/shell.elf`. The program selects workspace behaviour from the selector it was launched with. The diagnostic grid-view link omits debug sections to keep the full archive inside the loader limit. Use `build/grid-view.o` for source debugging.
 
 ## 2.4 The boot image
 

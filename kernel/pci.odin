@@ -204,6 +204,12 @@ pci_boot_view :: proc "contextless" (inv: ^PCI_Inventory, start: ^abi.Startup, o
 	// No device claim or PCI exclusion is derived from firmware bytes.
 	if origin != nil && origin.version == abi.ORIGIN_VERSION { view.origin = origin^ }
 	when abi.OFFLINE_KIT {
+		view.keyboard_modes = abi.KEYBOARD_MODES
+		if inv.state == .Ready {
+			for &f in inv.functions[:inv.count] {
+				if paired_role(&f,PAIRED_DISK) { view.data_candidates = min(2,view.data_candidates+1) }
+			}
+		} else { view.data_candidates = max(u32) }
 		for member, role in pci_claim.slots {
 			if f := member.function; f != nil { view.slots[role] = {f.lifetime, f.header.id, f.header.class_revision} }
 		}

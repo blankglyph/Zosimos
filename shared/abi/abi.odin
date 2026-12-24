@@ -1,7 +1,6 @@
 package abi
 
 PAGE :: 4096
-RAM_LIMIT :: 256 * 1024 * 1024
 KERNEL_BASE :: 0x0400_0000
 USER_BASE :: 0x4000_0000
 USER_END :: USER_BASE + 2 * 1024 * 1024
@@ -32,6 +31,8 @@ Boot :: struct {
 	pm_timer, cpus: u32,
 	display: Framebuffer,
 	origin: Boot_Origin,
+	info, raw, raw_size, tables, map_version, run_count: u64,
+	runs: [BOOT_RUNS]Boot_Run,
 }
 #assert(size_of(Boot) <= PAGE)
 

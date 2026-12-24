@@ -11,15 +11,20 @@ PCI_Observation :: struct {
 // Independently versioned kernel-to-init payload. The paired image uses
 // role indices even when the physical address changes. Only slot zero
 // describes the excluded boot controller and conveys no grant.
-PCI_VIEW_VERSION :: 4
+PCI_VIEW_VERSION :: 6
+KEYBOARD_64 :: u32(1)
+KEYBOARD_32 :: u32(2)
+KEYBOARD_MODES :: KEYBOARD_64 | KEYBOARD_32
 // Private driver operation v1. No operands, target selector or reset
 // authority. Check the caller's existing local Virtio recovery boundary.
 PCI_CHECK_LOCAL_RESET :: 0x504301
 PCI_View :: struct {
-	version: u64,
+	version: u32,
+	data_candidates: u32, // Saturates at two. No unrelated identities.
 	slots: [POINTER_SLOT+1]PCI_Observation,
 	origin: Boot_Origin,
 	boot_address: u32, // Paired slot zero describes the excluded boot transport.
+	keyboard_modes: u32,
 }
 
 // Only this projection goes to the isolated one-shot matcher.
@@ -56,3 +61,18 @@ PCI_LIFETIME_OFFSET :: PCI_OFFER_OFFSET-size_of(PCI_Lifetime)
 // evidence that a stopped device has drained DMA.
 PCI_GRANT_STATE :: 0x504303
 PCI_Grant_State :: enum int { Unknown, Prepared, Active, Quarantined }
+
+// Private to sealed Q35 init. Pass the live control handle, including its
+// generation, in the same trap as the child and device lifetime. The
+// coordinator gets no authority to call this operation.
+PAIRED_POLICY :: 2
+COORDINATOR_KEY :: 17
+SELECT_AGAIN :: -0x504304 // A clean refusal before the first hardware effect.
+Paired_Attachment :: struct {
+	version, control: u64,
+	build, keyboard_modes: u32,
+}
+ATTACHMENT_OFFSET :: 2048
+#assert(size_of(Startup) <= ATTACHMENT_OFFSET && ATTACHMENT_OFFSET+size_of(Paired_Attachment) <= REQUEST_RESULT_OFFSET)
+PAIRED_MODE_OFFSET :: PCI_LIFETIME_OFFSET-8
+#assert(size_of(GPU_Info) <= PAIRED_MODE_OFFSET)

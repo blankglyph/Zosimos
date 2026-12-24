@@ -13,10 +13,10 @@ import time
 
 from bundle import BUILD
 from mvp_vm import FUNCTIONAL, flags, select_profile
-from test_boot import memory, symbols, tasks
-from test_compute import NOTE, STOPPED, check_saved, guest, open_pair, prepare, stored
-from test_display import monitor, verify_accel
-from test_grid import BANNER, PROMPT, Grid, editor_rows, picker_rows, publication_fault
+from test_boot import check_withheld, memory, symbols, tasks, worker_sample
+from test_compute import NOTE, STOPPED, check_saved, guest, launch, open_pair, prepare, settle, stored
+from test_display import monitor, terminal_grid, verify_accel
+from test_grid import BANNER, PROMPT, Grid, editor_caret, editor_rows, picker_rows, publication_fault
 from volume import Volume
 
 
@@ -99,7 +99,7 @@ def generation(read, kernel):
 DELAYS = ("submit", "accept", "commit", "barrier", "reply", "collect")
 RECOVERY = ("crash", "root", "late")
 STALLED = ("handshake", "read", "collection", "mount")
-FAILED = ("driver-read", "driver-write", "driver-flush", "exhaust")
+FAILED = ("driver-read", "driver-irq", "driver-write", "driver-flush", "exhaust")
 OFFLINE = STALLED + FAILED
 UNPUBLISHED = ("root", "driver-write", "driver-flush")
 WAKE = ("irq", "timer", "both")
@@ -151,6 +151,117 @@ def wake_fault(plan, case):
                 "quit 8", "end"])
     if case != "timer":
         cmd.append("set {int}0x3020000c = 0")
+
+
+def late_interrupt(plan, case):
+    """Fault the driver while its own completion interrupt is still latched.
+
+    The driver rings its ordinary doorbell in one debugger step and faults
+    in the next. A step holds interrupts off, so the vector stays in the
+    local APIC until the kernel has retired the driver and returned to
+    another task. The request, device and guest code are all unchanged.
+    """
+    k = plan.images["kernel"]
+    cmd = plan.commands
+    service = k["kernel::service_interrupt"]
+    log = f"../../recovery-{case}.log"
+
+    def require(condition, code):
+        cmd.extend([f"if !({condition})", f"quit {code}", "end"])
+
+    def record(name):
+        cmd.extend([f"dump binary memory {name}-device {k['kernel::devices']} {k['kernel::devices']+104}",
+                    f"dump binary memory {name}-claim {k['kernel::pci_claim']} {k['kernel::pci_claim']+304}"])
+        cmd.extend([f"echo APIC {name}\\n", "monitor info lapic", "echo APIC end\\n"])
+
+    def stop(address, condition, code):
+        cmd.extend([f"thbreak *{address} if {condition}", "continue"])
+        require(f"$pc == {address}", code)
+
+    def deliver(name, code):
+        # Slot 05 owns vector 48. Return from the kernel's own handler.
+        stop(service, "$rdi == 48", code)
+        cmd.append(f"set $task = {k['kernel::tasks']} + 3424 * *(long long*){k['kernel::current']}")
+        record(name)
+        cmd.extend(["set $back = *(unsigned long long*)$rsp", "thbreak *$back", "continue"])
+        require("$pc == $back", code)
+        record(name+"-served")
+
+    # Control. The same probes must see an ordinary completion accepted.
+    deliver("ordinary", 20)
+    bell, = re.findall(r"mov\s+WORD PTR ds:0x48011002,ax\n.*\n.*<block::doorbell>\n\s*([0-9a-f]+):\s+mov\s+WORD PTR \[rax\],0x0\n",
+                       plan.images["block_code"])
+    bell = int(bell, 16)
+    # The last metadata page of the new bank, as in driver-read.
+    stop(bell, f"{label('block')} && *(long long*)0x401fe010 == 0 && *(long long*)0x401fe018 == 41", 21)
+    cmd.append("set $expected = *(unsigned short*)0x48011002")
+    require("(unsigned short)(*(unsigned short*)0x48012002+1) == $expected", 22)
+    cmd.extend([f"shell cp {log} earlier", "stepi"])
+    require(f"$pc == {bell+5}", 23)
+    cmd.extend(["set $tries = 0", "while *(unsigned short*)0x48012002 != $expected && $tries < 200",
+                "shell sleep .01", "set $tries = $tries+1", "end"])
+    require("*(unsigned short*)0x48012002 == $expected", 24)
+    require("($cs & 3) == 3 && ($eflags & 0x200) != 0", 25)
+    cmd.append(f"shell cp {log} trace")
+    record("latched")
+    cmd.extend(["set $pc = 0", "stepi"])
+    require(f"$pc == {k['isr14']} && ($eflags & 0x200) == 0", 26)
+    stop(k["trap"], f"*(long long*)($rdi+120) == 14 && *(long long*)($rdi+136) == 0 && {label('block')}", 27)
+    stop(k["kernel::dispatch"], "1", 28)
+    record("retired")
+    deliver("late", 29)
+    cmd.extend(['printf "Interrupted %s\\n", (char*)($task+3088)', "shell touch retired"])
+
+
+def check_late(folder, case, read, kernel):
+    """Compare the recorded states, then the machine after the whole journey."""
+    def state(device, claim):
+        driver, quarantined = struct.unpack_from("<QB", claim, 16+24*5)
+        return dict(driver=driver != 0, quarantined=bool(quarantined), active=bool(device[88]),
+                    routed=any(device[92:96]), pending=bool(device[100]))
+
+    def recorded(name):
+        return state((folder/(name+"-device")).read_bytes(), (folder/(name+"-claim")).read_bytes())
+
+    notes = (folder/"gdb.log").read_text()
+
+    def apic(name):
+        section, = re.findall(rf"^APIC {name}$(.*?)^APIC end$", notes, re.M | re.S)
+        return tuple("48" in re.search(rf"^{reg}\s+(.*)$", section, re.M)[1].replace("(level)", "").split()
+                     for reg in ("IRR", "ISR"))
+
+    live = dict(driver=True, quarantined=False, active=True, routed=True, pending=False)
+    gone = dict(driver=False, quarantined=True, active=True, routed=False, pending=False)
+    waiting, serving, clear = (True, False), (False, True), (False, False)
+    # Name, driver state, then vector 48 requested and in service.
+    for name, expected, vector in (("ordinary", live, serving), ("ordinary-served", {**live, "pending": True}, clear),
+                                   ("latched", live, waiting), ("retired", gone, waiting),
+                                   ("late", gone, serving), ("late-served", gone, clear)):
+        actual = recorded(name), apic(name)
+        print("Interrupt", name, *actual, flush=True)
+        if name == "latched":
+            # The driver polls first and only acknowledges after a wait. An
+            # earlier completion may still be marked. Retirement clears it.
+            expected = {**expected, "pending": actual[0]["pending"]}
+        assert actual == (expected, vector), (name, actual)
+    earlier, trace = ((folder/name).read_text() for name in ("earlier", "trace"))
+    final = (BUILD/f"recovery-{case}.log").read_text()
+    assert trace.startswith(earlier) and final.startswith(trace)
+    raised = trace[len(earlier):]
+    assert raised.count("virtio_blk_req_complete") == 1 and "status 0" in raised, raised
+    assert raised.count("vector 48 ") == 1, raised
+    # The retired function stays silent and its pages stay charged. The
+    # keyboard still delivers its own interrupts for the typing that follows.
+    after = final[len(trace):]
+    assert "vector 48 " not in after and "virtio_blk_req_complete" not in after and "vector 51 " in after
+    device = read(kernel["kernel::devices"], 104)
+    assert device == (folder/"retired-device").read_bytes()
+    assert state(device, read(kernel["kernel::pci_claim"], 304)) == gone
+    info, exchange = struct.unpack_from("<2Q", device, 16)
+    pinned = {info, exchange, *struct.unpack("<8Q", read(info+256, 64, physical=True))}
+    assert len(pinned) == 10 and 0 not in pinned
+    check_withheld(read, kernel, pinned)
+    print(re.search(r"^Interrupted (.+)$", notes, re.M)[0], "with", len(pinned), "storage pages still withheld", flush=True)
 
 
 def schedule(images, case):
@@ -218,6 +329,8 @@ def schedule(images, case):
             for index in (0, 42, 1):
                 driver(0, f"*(long long*)0x401fe018 == {index}")
                 plan.delay(5.6)
+        elif case == "driver-irq":
+            late_interrupt(plan, case)
         elif case in ("read", "collection", "driver-read"):
             # Last metadata page of the newly published odd bank.
             driver(0, "*(long long*)0x401fe018 == 41")
@@ -340,11 +453,93 @@ def request_slot(path):
     return slot, struct.unpack_from("<Q", task, 2016+8*slot)[0]
 
 
+def reopen(g, read, kernel, left, right, case, before, replaced):
+    """Open the original durable note in a new editor on the same desktop.
+
+    The debugger has detached. Nothing here edits, saves or injects a fault.
+    """
+    text = "base" if case == "root" else "my base"
+    revision = 1 if case == "root" else 2
+
+    def sample(step, since=None, *, reads=None):
+        now = stats(g)
+        change = tuple(b-a for a, b in zip(since or now, now))
+        print("Reopen", step, "counters", now, "change", change, flush=True)
+        assert generation(read, kernel) == replaced
+        assert change[1:] == (0, 0), change
+        assert reads is None or (change[0] > 0) == reads, change
+        return now
+
+    # Load the worker before sampling. Its package comes from this disk.
+    g.key("ctrl", "bracket_right")
+    g.verify_pair("reopen-sibling", 1, left, right)
+    running, done = launch(g, left, right, 2)
+    g.key("ctrl", "bracket_right")
+    settle(g, "reopen-return", 0, left, running, done)
+    turns = worker_sample(g, read, kernel)
+    # Type the command without Enter. An idle interval is the control.
+    line = f"edit @{NOTE}"
+    g.type(line)
+    left[-1] += line
+    settle(g, "reopen-typed", 0, left, running, done)
+    idle = sample("before idle")
+    time.sleep(.3)
+    ready = sample("after idle", idle, reads=False)
+
+    started = time.monotonic()
+    g.type("\n")
+    left[:] = (left + editor_rows(text))[-8:]
+    frame = settle(g, "reopen-editor", 0, left, running, done, timeout=5)
+    print("Reopen editor visible", time.monotonic()-started, "showing", repr(text), flush=True)
+    opened = sample("editor open", ready, reads=True)
+    # The same frame must reject both other versions of the text.
+    for other in {"base", "my base", "my new base"} - {text}:
+        rows = left[:-6] + editor_rows(other)
+        wrong = terminal_grid(rows, True, caret=editor_caret(rows), area=(270, 368, 660, 344))
+        assert any(frame[at:at+len(row)] != row for at, row in wrong), other
+    later = worker_sample(g, read, kernel)
+    print("Reopen compute turns", turns, later, flush=True)
+    assert later > turns
+    # Only the focused editor moves its caret. This leaves the draft clean.
+    g.key("right")
+    left[-6:] = editor_rows(text, column=1)
+    settle(g, "reopen-caret", 0, left, running, done, timeout=5)
+
+    # The worker finishes with its exact result while the editor stays open.
+    g.key("ctrl", "bracket_right")
+    g.verify_pair("reopen-finished", 1, left, done, timeout=30)
+    print("Reopen compute finished", done[-2], flush=True)
+    right[:] = done
+    started = time.monotonic()
+    g.type("echo fresh\n")
+    right[-1] += "echo fresh"
+    right[:] = (right + ["fresh", PROMPT])[-8:]
+    g.verify_pair("reopen-echo", 1, left, right, timeout=5)
+    print("Reopen sibling reply", time.monotonic()-started, flush=True)
+    g.key("ctrl", "bracket_right")
+    g.verify_pair("reopen-back", 0, left, right)
+    # A clean editor closes on one Ctrl+Q. A changed draft asks again.
+    g.key("ctrl", "q")
+    left[-6:] = ["Closed without saving.", PROMPT]
+    g.verify_pair("reopen-closed", 0, left, right)
+    closed = sample("editor closed", opened)
+
+    info = f"volume {before['volume']} object {before['object']} revision {revision} bytes {len(text)}"
+    for step, line, output in (("read", f"read @{NOTE}", [text]),
+                               ("info", f"info @{NOTE}", [info[i:i+44] for i in range(0, len(info), 44)])):
+        g.type(line+"\n")
+        left[-1] += line
+        left[:] = (left + output + [PROMPT])[-8:]
+        g.verify_pair("reopen-"+step, 0, left, right)
+        closed = sample("shell "+step, closed)
+    print("PASS reopen", case, repr(text), "revision", revision, "provider generation", replaced, flush=True)
+
+
 def journey(g, folder, images, case, before):
     kernel = images["kernel"]
 
-    def read(address, size):
-        return memory(g, folder, address, size)
+    def read(address, size, *, physical=False):
+        return memory(g, folder, address, size, physical=physical)
 
     old = generation(read, kernel)
     left, running, _ = open_pair(g)
@@ -356,7 +551,7 @@ def journey(g, folder, images, case, before):
     progress = "Saving... You can keep editing." if saving else "Checking save... Keep editing."
     with plan.run(folder):
         g.key("ctrl", "s")
-        if case != "driver-read":
+        if case not in ("driver-read", "driver-irq"):
             while not (folder/"delayed").exists() or not g.execute("query-status")["running"]:
                 assert time.monotonic()-started < 12
                 time.sleep(.01)
@@ -392,9 +587,23 @@ def journey(g, folder, images, case, before):
             assert not closed and (expired or ready) and (irq or not ready)
             left[-6:] = editor_rows("my new base", column=7, status="Saved (durable). New edits unsaved.")
             g.verify_pair("wake", 0, left, running)
+        if case == "driver-irq":
+            while not (folder/"retired").exists():
+                assert time.monotonic()-started < 12
+                time.sleep(.01)
+            turns = worker_sample(g, read, kernel)
+            time.sleep(.3)
+            assert worker_sample(g, read, kernel) > turns
         right = stop_sibling(g, read, kernel, left, running)
         if case in OFFLINE:
-            return offline(g, left, right, case, started, token, read, kernel)
+            offline(g, left, right, case, started, token, read, kernel)
+            if case == "driver-irq":
+                g.execute("stop")
+                try:
+                    check_late(folder, case, read, kernel)
+                finally:
+                    g.execute("cont")
+            return token
         if case in RECOVERY:
             new = generation(read, kernel)
             assert new > old
@@ -429,6 +638,8 @@ def journey(g, folder, images, case, before):
     left[-1] += "read @temporary/rescue"
     left[:] = (left + ["my new base", PROMPT])[-8:]
     g.verify_pair("rescue-text", 0, left, right)
+    if case in RECOVERY:
+        reopen(g, read, kernel, left, right, case, before, new)
     g.type("reboot\n")
     g.lines = [BANNER, PROMPT]
     g.verify("boot", timeout=25)
@@ -480,7 +691,7 @@ def main(cases):
             events = []
             with monitor(events=events) as (qmp, execute), (BUILD/f"recovery-{case}.log").open("wb") as log:
                 cmd = [os.environ["QEMU"], *profile, *qmp, "-gdb", "unix:debug,server=on,wait=off"]
-                if case in WAKE:
+                if case in WAKE + ("driver-irq",):
                     cmd += ["-trace", "apic_deliver_irq", "-trace", "virtio_blk_req_complete", "-msg", "timestamp=on"]
                 with subprocess.Popen(cmd, cwd=folder, stdout=log, stderr=subprocess.STDOUT) as vm:
                     try:

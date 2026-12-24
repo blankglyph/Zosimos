@@ -46,7 +46,7 @@ when #config(POINTER_TEST, false) {
 		grid.keyboard = start_keyboard({})
 		if grid.keyboard <= 0 { rt.exit(1) }
 		// Reserve the observer before admitting the optional device.
-		reserve_window("grid", .Input_Probe, 0, INPUT_KEY)
+		if reserve_role("grid", .Input_Probe, INPUT_KEY) != 0 { rt.exit(1) }
 		when #config(SUPERVISION_TEST, false) { exercise_supervision() }
 		when #config(POINTER_PRESSURE_TEST, false) {
 			// Occupy all ordinary factory capacity. The observer still

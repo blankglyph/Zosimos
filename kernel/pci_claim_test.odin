@@ -105,10 +105,23 @@ pci_claim_drops_late_vectors_without_disturbing_peers :: proc(t: ^testing.T) {
 	key := Device{member=&claim.slots[abi.KEYBOARD_SLOT], irq_reg=1}
 	ptr := Device{member=&claim.slots[abi.POINTER_SLOT]}
 	key.member.driver, ptr.member.driver = &keys, &pointer
+	key.lifetime, ptr.lifetime = key.member.function.lifetime, ptr.member.function.lifetime
+	key.active = true
 	before := fixture.reads
 	device_signal(&ptr)
 	testing.expect(t, !ptr.pending)
 	ptr.irq_reg = 2
+	device_signal(&ptr)
+	testing.expect(t, !ptr.pending)
+	ptr.active = true
+	ptr.lifetime += 1
+	device_signal(&ptr)
+	testing.expect(t, !ptr.pending)
+	ptr.lifetime -= 1
+	ptr.member.quarantined = true
+	device_signal(&ptr)
+	testing.expect(t, !ptr.pending)
+	ptr.member.quarantined = false
 	device_signal(&ptr)
 	testing.expect(t, ptr.pending && !key.pending)
 	ptr.pending = false

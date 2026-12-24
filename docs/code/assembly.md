@@ -203,7 +203,7 @@ SECTIONS {
 
 | Symbol | Meaning |
 | --- | --- |
-| [`_start`](../../arch/x86_64/kernel.ld#L1) | Sets the kernel ELF entry to the assembly label `_start`. The loader jumps there after copying the kernel segments to the region beginning at `0x04000000`. |
+| [`_start`](../../arch/x86_64/kernel.ld#L1) | Sets the kernel ELF entry to the assembly label `_start`. The loader jumps there after mapping the kernel segments at linked virtual addresses beginning at `0x04000000`. |
 | [`code`](../../arch/x86_64/kernel.ld#L3) | Readable and executable load segment. `FLAGS(5)` combines ELF read (4) and execute (1) for instructions. |
 | [`ro`](../../arch/x86_64/kernel.ld#L4) | Read-only load segment. `FLAGS(4)` keeps constant bytes separate from executable code and writable storage. |
 | [`rw`](../../arch/x86_64/kernel.ld#L5) | Readable and writable load segment. `FLAGS(6)` combines read and write. It includes both initialized data and zero-filled memory. |

@@ -41,7 +41,7 @@ def capture_trace(execute, step):
     path = BUILD / f"schedule-{step}.bin"
     execute("stop")
     try:
-        execute("pmemsave", val=int(address, 16), size=int(size, 16), filename=str(path.resolve()))
+        execute("memsave", val=int(address, 16), size=int(size, 16), filename=str(path.resolve()))
     finally:
         execute("cont")
     return Sample(path.read_bytes())

@@ -67,7 +67,11 @@ INTERACTIVE = 0xbd
 FAILURES = {
     0xc2: "Both boot sets failed verification. Restore the complete paired boot image for this workspace.",
     0xb1: "The CPU lacks NX protection. Use a CPU profile with NX enabled.",
-    0xb2: "The loader refused this boot. Check the boot image and combined x64 OVMF firmware.",
+    0xb2: "The loader refused this boot. Check available low memory, the boot image and combined x64 OVMF firmware.",
+    0xc5: "The complete PCI configuration range is missing. Check the Q35 firmware and ACPI MCFG table.",
+    0xc6: "The PCI root disagrees with the firmware configuration range. Check the Q35 machine and firmware.",
+    0xc7: "The kernel refused the memory layout or loader version. Check low RAM and the paired boot image.",
+    0xc8: "No live approved selection for a required driver. Check the sealed boot kit and coordinator status.",
     0xb4: "Clock calibration failed. Check Q35, ACPI and OVMF. Retry with less host load.",
     0xb5: "The timer wakeup check failed. Check local APIC interrupts and the CPU profile.",
     0xb7: "Display setup failed. Check the Virtio GPU and its interrupt route.",
@@ -77,7 +81,19 @@ FAILURES = {
     0xbb: "An essential guest service stopped. Check that the boot files belong to the same build.",
     0xbe: "The display stopped before the first prompt. Do not type commands into a blank or frozen window.",
     0xbf: "The keyboard stopped before the first prompt. Check the Virtio keyboard.",
+    0xce: "There is not enough usable memory for the desktop, its drivers and required services. "
+          "Start the VM with 2 GiB of RAM, the standard size.",
     0xc0: "The desktop stopped before the first prompt. Check the guest window for recovery instructions.",
+}
+
+
+STORAGE_NOTICES = {
+    0xc3: "Check the boot source, coordinator and data disk.",
+    0xc9: "No eligible data controller was found. Connect the paired data disk.",
+    0xca: "More than one data controller matched. Connect only the paired data disk.",
+    0xcb: "The boot source could not be verified. Start from the original paired boot image.",
+    0xcd: "There was not enough free memory to start the disk service. Start the VM with 2 GiB of RAM.",
+    0xcc: "The selected storage path did not become ready. Check the data controller and driver.",
 }
 
 
@@ -141,9 +157,9 @@ def read_stages(stream, stop, notify, timeout, observe):
                 elif code == 0xc1:
                     print("Zosimos used the recovery copy. Restore the paired boot image before the next boot.",
                           file=sys.stderr, flush=True)
-                elif code == 0xc3:
-                    print("Zosimos kept persistent storage offline. Check the boot source and connect only the "
-                          "paired data disk. @temporary work is lost at shutdown.", file=sys.stderr, flush=True)
+                elif code in STORAGE_NOTICES:
+                    print(f"Zosimos kept persistent storage offline ({code:02X}). {STORAGE_NOTICES[code]} "
+                          "@temporary work is lost at shutdown.", file=sys.stderr, flush=True)
                 elif code == 0xc4:
                     print("Zosimos hardware coordinator stopped. New attachments are disabled. "
                           "Save accessible work and check the boot kit.", file=sys.stderr, flush=True)

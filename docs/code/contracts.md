@@ -10,7 +10,8 @@ See the [ABI 22 syscall table](abi.md#calls-into-the-kernel) and [storage contra
 
 ```odin
 PAGE :: 4096
-RAM_LIMIT :: 256 * 1024 * 1024
+BOOT_LIMIT :: 256<<20
+DIRECT_BASE :: u64(0xffff_8000_0000_0000)
 KERNEL_BASE :: 0x0400_0000
 USER_BASE :: 0x4000_0000
 USER_END :: USER_BASE + 2 * 1024 * 1024
@@ -28,8 +29,9 @@ MAGIC :: 0x4f44494e4f533031
 | Symbol | Meaning |
 | --- | --- |
 | [`PAGE`](../../shared/abi/abi.odin#L3) | One 4,096-byte page. The low 12 address bits select a byte within it. Page mapping, file copies and stack sizing use this unit. |
-| [`RAM_LIMIT`](../../shared/abi/abi.odin#L4) | Exclusive 256 MiB ceiling for the low identity map and allocator. `reserve` passes one less to firmware as the highest acceptable byte. |
-| [`KERNEL_BASE`](../../shared/abi/abi.odin#L5) | Fixed load address `0x04000000` (64 MiB). The kernel linker script starts here and the loader reserves 8 MiB from this address. |
+| [`BOOT_LIMIT`](../../shared/abi/placement.odin) | Exclusive upper bound for staging and early tables. [`LOW_DMA_END`](../../shared/abi/dma.odin) separately bounds the trusted device paths. |
+| `DIRECT_BASE` | Offset of the kernel’s sparse supervisor RAM slot. |
+| [`KERNEL_BASE`](../../shared/abi/abi.odin) | Linked virtual address `0x04000000` (64 MiB). The loader places segments in independently allocated runs. |
 | [`USER_BASE`](../../shared/abi/abi.odin#L6) | Beginning of each private image at `0x40000000` (1 GiB). Subtract this before calculating a private leaf-table index. |
 | [`USER_END`](../../shared/abi/abi.odin#L7) | Exclusive end `0x40200000` of the 2 MiB private window. One 512-entry leaf table covers this entire range. |
 | [`STARTUP`](../../shared/abi/abi.odin#L8) | Read-only final page at `0x401ff000`. Contains `Startup`, which remains available after the message buffer is overwritten. |
@@ -61,6 +63,9 @@ Boot :: struct {
 	local_apic, ecam: u64,
 	pm_timer, cpus: u32,
 	display: Framebuffer,
+	origin: Boot_Origin,
+	info, raw, raw_size, tables, map_version, run_count: u64,
+	runs: [BOOT_RUNS]Boot_Run,
 }
 ```
 
@@ -103,12 +108,13 @@ Message :: struct {
 | [`Boot`](../../shared/abi/abi.odin#L26) | Loader-to-kernel handoff passed in RDI. It identifies the memory map and archive and describes the kernel already copied into RAM and the first task still to be mapped. |
 | [`Boot.magic`](../../shared/abi/abi.odin#L27) | Record identifier initialized by `efi_main` and compared to `abi.MAGIC` before memory initialization. |
 | [`Boot.version`](../../shared/abi/abi.odin#L27) | Layout version expected to equal [`abi.BOOT_VERSION`](../../shared/abi/origin.odin). A mismatch stops the kernel before it interprets the map. |
-| [`Boot.memory_map`](../../shared/abi/abi.odin#L28) | Physical base of the firmware descriptor buffer. The loader reserves it below `RAM_LIMIT`. |
+| [`Boot.memory_map`](../../shared/abi/abi.odin#L28) | Physical base of the firmware descriptor buffer. The loader reserves it below `BOOT_LIMIT`. |
+| `Boot.info`, `raw`, `raw_size`, `tables`, `map_version`, `run_count`, `runs` | [Private version 2 layout](../manual/03-boot.md#35-the-boot-handoff) with physical staging and exact kernel backing. |
 | [`Boot.map_size`](../../shared/abi/abi.odin#L28) | Actual byte count of the final map. The loader resets this field to the buffer capacity before each attempt. |
 | [`Boot.stride`](../../shared/abi/abi.odin#L28) | Distance in bytes from one descriptor to the next. Firmware may return more bytes per entry than the fields the kernel reads. |
 | [`Boot.bundle`](../../shared/abi/abi.odin#L29) | Physical start of the verified archive in loader-owned memory. The kernel maps these frames into `init` at `BUNDLE`. |
 | [`Boot.bundle_size`](../../shared/abi/abi.odin#L29) | Exact number of bytes in the archive. Bounds the map loop and the file searches performed by `init`. |
-| [`Boot.kernel`](../../shared/abi/abi.odin#L30) | Describes the loaded kernel. Its entry drives the handoff and its segments tell the kernel which identity pages may execute or be written. |
+| [`Boot.kernel`](../../shared/abi/abi.odin#L30) | Describes the loaded kernel. Its entry drives the handoff and its segments tell the kernel which linked pages may execute or be written. |
 | [`Boot.init`](../../shared/abi/abi.odin#L30) | Load plan for the launcher. Sources still point into the archive when `bootstrap` copies the first task's private pages. |
 | [`Boot.display`](../../shared/abi/framebuffer.odin) | Optional 32-byte descriptor. Physical base and byte capacity are 64-bit. Width, height, pitch in pixels and RGBX/BGRX tag are 32-bit. All zero means no usable linear mode. |
 | [`Boot.origin`](../../shared/abi/origin.odin) | Bounded [volume observations](../manual/03-boot.md#boot-origin-evidence) for early resolution. They confer no device rights. |
@@ -118,7 +124,7 @@ Message :: struct {
 | [`Startup.label_len`](../../shared/abi/abi.odin#L46) | Bytes in the diagnostic label, at most 32. |
 | [`Startup.data_len`](../../shared/abi/abi.odin#L46) | Bytes of startup data, at most 512. |
 | [`Startup.label`](../../shared/abi/abi.odin#L47) | Display text for diagnostics. Labels can repeat. |
-| [`Startup.data`](../../shared/abi/abi.odin#L48) | The launcher stores the counted selector and argument vector here for applications. The kernel gives init a [version 3 PCI view](../../shared/abi/pci.odin) with fixed-role observations and private boot evidence. Only the pointer observation goes to the diagnostic matcher. |
+| [`Startup.data`](../../shared/abi/abi.odin#L48) | The launcher stores the counted selector and argument vector here for applications. The kernel gives init a [version 6 PCI view](../../shared/abi/pci.odin) with fixed-role observations and private boot evidence. Only the pointer observation goes to the diagnostic matcher. |
 | [`Startup.grants`](../../shared/abi/abi.odin#L49) | Labels indexed by original slot. `rt.handle` checks that the original grant still occupies the slot. |
 | [`Startup.display`](../../shared/abi/framebuffer.odin) | The kernel supplies four 32-bit fields for an attached display. Width, height, stride and format are zero for all other children. |
 | [`Startup.private_pages`](../../shared/abi/abi.odin#L51) | Kernel-approved count at offset 1616. A positive count maps private RAM at `0x40400000`. |

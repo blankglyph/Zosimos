@@ -124,6 +124,8 @@ sequenceDiagram
 - [037 · Keep init minimal and responsive](../../decisions.md#037--keep-init-minimal-and-responsive)
 - [111 · Close a window independently of its process](../../decisions.md#111--close-a-window-independently-of-its-process)
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [152 · Size frame stacks by admitted memory](../../decisions.md#152--size-frame-stacks-by-admitted-memory)
+- [153 · Map managed RAM through a sparse supervisor region](../../decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region)
 
 **Tentative**
 

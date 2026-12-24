@@ -10,7 +10,7 @@ Terms as they are used in Zosimos. Where a word has a general meaning, the entry
 | **ADR** | Architecture decision record, in [decisions.md](../design/decisions.md). |
 | **Address space** | The page tables and private pages of one task. |
 | **Alias (shell)** | A local name such as `@repo` created with `bind`, holding a directory grant until the shell exits. |
-| **Alias (memory)** | The kernel's identity-map view of a frame that is also mapped into a user task. Read-only user pages have read-only aliases. |
+| **Alias (memory)** | The kernel's direct-map view of a frame that is also mapped into a user task. Read-only user pages have read-only aliases. |
 | **Application index** | The `apps` member of the boot bundle, mapping public selectors to private archive keys. |
 | **ATTACH** | The system call by which init gives a building child a device, display or exchange-page mapping. |
 | **Backpressure** | A receiver refusing more data for now. WRITE returns WOULD_BLOCK or accepts a prefix. |

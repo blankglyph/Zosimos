@@ -69,12 +69,15 @@ pci_memory_bar :: proc "contextless" (f: ^PCI_Function, bar: u32) -> (u64, bool)
 		if bar == 5 { return 0, false }
 		base |= u64(f.header.bars[bar+1])<<32
 	}
-	return base, base >= abi.RAM_LIMIT && base < ADDRESS
+	return base, base >= 1<<20 && base < ADDRESS
 }
 
 pci_range_free :: proc "contextless" (base, size: u64, grants: []Device) -> bool {
 	if size < abi.PAGE || size > 65536 || size&(size-1) != 0 ||
-	   base < abi.RAM_LIMIT || base > ADDRESS-size || base%size != 0 { return false }
+	   base < 1<<20 || base > ADDRESS-size || base%size != 0 { return false }
+	// The fixed platform owns the I/O and local APIC, chipset and
+	// firmware window even when a descriptor does not list them.
+	if base < 1<<32 && base+size > 0xfec00000 { return false }
 	for d in grants {
 		if base < d.end && d.base < base+size || base < d.irq_end && d.irq_base < base+size { return false }
 	}
@@ -108,7 +111,7 @@ irq_slot :: proc "contextless" (child: ^Task) -> int {
 }
 
 resource_offer :: proc "contextless" (d: ^Device) -> ^abi.PCI_Offer {
-	return cast(^abi.PCI_Offer)uintptr(d.info+abi.PCI_OFFER_OFFSET)
+	return cast(^abi.PCI_Offer)uintptr(ram_address(d.info)+abi.PCI_OFFER_OFFSET)
 }
 
 // No requests for addresses, counts above the approved shape or changes

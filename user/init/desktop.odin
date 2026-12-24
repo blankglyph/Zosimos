@@ -41,15 +41,75 @@ accept_prompt :: proc "contextless" (m: ^abi.Message, offers, desktop: int) -> i
 	return 0
 }
 
+// Admit a fixed role with the same image and budget its launch will use.
+// ABORT releases construction but preserves the budget.
+reserve_role :: proc "contextless" (key: string, role: Role, reserve: int) -> int {
+	elf: abi.Image
+	if rc := find_image(key, &elf); rc != 0 { return rc }
+	return hold(create(&elf, role, role_pages(role, reserve), reserve))
+}
+
+hold :: proc "contextless" (child: int) -> int {
+	if child <= 0 { return child }
+	return rt.invoke(abi.SYS_ABORT, child)
+}
+
 // The desktop launches these roles later through its private method. Admit
 // them before serving ordinary requests, including the second view while
-// only one is visible. ABORT releases construction but preserves the budget.
-reserve_window :: proc "contextless" (key: string, role: Role, pages, reserve: int) {
-	base, size := image.find(abi.BUNDLE, rt.startup().bundle_size, transmute([]u8)key)
-	elf: abi.Image
-	if size == 0 || !image.parse(base, size, abi.USER_BASE, abi.IMAGE_LIMIT, &elf) { rt.exit(1) }
-	child := create(&elf, role, pages, reserve)
-	if child <= 0 || rt.invoke(abi.SYS_ABORT, child) != 0 { rt.exit(1) }
+// only one is visible.
+reserve_windows :: proc "contextless" () -> int {
+	if rc := reserve_role("grid", .Scene, SCENE_KEY); rc != 0 { return rc }
+	when !ROUTING_TEST {
+		for i in 0..<len(grid.sessions) {
+			if rc := reserve_role("grid-view", .App, VIEW_KEY+i); rc != 0 { return rc }
+			if rc := hold(rt.invoke(abi.SYS_CREATE_RESERVED, abi.FACTORY, COMMAND_KEY+i, COMMAND_FRAMES)); rc != 0 { return rc }
+		}
+	}
+	return 0
+}
+
+when abi.GPU_GRID {
+	// Hold every launch the first prompt needs before the display commits
+	// its hardware. The kernel then checks device pages against what is
+	// left, so a refusal leaves every device untouched. Launches spend
+	// these same holds and cannot run out of frames after admission.
+	reserve_desktop :: proc "contextless" () -> int {
+		roles := []struct { image: string, role: Role, key: int }{
+			{"keyboard", .Keyboard, KEYBOARD_KEY},
+			{"grid", .Input, INPUT_KEY},
+			{"grid", .Desktop, DESKTOP_KEY},
+			{"grid", .Terminal, SESSION_KEY},
+			{"grid", .Terminal, SESSION_KEY+1},
+			{"shell", .Shell, SHELL_KEY},
+			{"shell", .Shell, SHELL_KEY+1},
+		}
+		#assert(protocol.GRID_WINDOWS == 2)
+		when abi.OFFLINE_KIT {
+			// A late rematch can choose either approved build. Hold the larger.
+			if role_frames("keyboard32", .Keyboard) > role_frames("keyboard", .Keyboard) { roles[0].image = "keyboard32" }
+			if rc := reserve_storage(); rc != 0 { return rc }
+		}
+		for r in roles {
+			if rc := reserve_role(r.image, r.role, r.key); !reserved(rc) { return rc }
+		}
+		rc := reserve_windows()
+		return 0 if reserved(rc) else rc
+	}
+
+	// A missing image keeps its own diagnosis where it is first used. A
+	// damaged one stops init before any device is attached.
+	reserved :: proc "contextless" (rc: int) -> bool {
+		if rc != 0 && rc != abi.NO_SPACE && rc != abi.NOT_FOUND { rt.exit(1) }
+		return rc != abi.NO_SPACE
+	}
+
+	// Storage spends or releases its own holds as it starts.
+	release_desktop :: proc "contextless" () {
+		for key in ([]int{DISPLAY_KEY, KEYBOARD_KEY, INPUT_KEY, SCENE_KEY, DESKTOP_KEY}) { retire(key) }
+		for i in 0..<protocol.GRID_WINDOWS {
+			for key in ([]int{SHELL_KEY, VIEW_KEY, COMMAND_KEY, SESSION_KEY}) { retire(key+i) }
+		}
+	}
 }
 
 start_grid :: proc "contextless" (index: catalog.Index, display: int) -> ! {
@@ -61,15 +121,10 @@ start_grid :: proc "contextless" (index: catalog.Index, display: int) -> ! {
 	grid.input = launch_role("grid", "input", .Input, INPUT_KEY)
 	if grid.input <= 0 { rt.exit(1) }
 	monitor(&input_service, grid.input)
-	reserve_window("grid", .Scene, protocol.FRONT_PAGES if abi.BULK else protocol.GRID_PAGES, SCENE_KEY)
+	when !abi.GPU_GRID { if reserve_windows() != 0 { rt.exit(1) } }
 	for &session, i in grid.sessions {
 		label := "terminal"
 		when ROUTING_TEST { label = "left" if i == 0 else "right" }
-		else {
-			reserve_window("grid-view", .App, protocol.VIEW_PAGES if abi.BULK else 0, VIEW_KEY+i)
-			child := rt.invoke(abi.SYS_CREATE_RESERVED, abi.FACTORY, COMMAND_KEY+i, COMMAND_FRAMES)
-			if child <= 0 || rt.invoke(abi.SYS_ABORT, child) != 0 { rt.exit(1) }
-		}
 		session = launch_role("grid", label, .Terminal, SESSION_KEY+i, i)
 		if session <= 0 { rt.exit(1) }
 	}
@@ -105,8 +160,9 @@ stop_unadmitted :: proc "contextless" (owner, stop: int) {
 
 start_keyboard :: proc "contextless" (index: catalog.Index, pending_stop: ^int = nil) -> int {
 	stop: int
+	retire(KEYBOARD_KEY)
 	owner := launch_role("keyboard", "keyboard", .Keyboard, access=&stop if abi.GPU_GRID else nil)
-	if owner <= 0 { return 0 }
+	if owner <= 0 { return owner }
 	check := rt.invoke(abi.SYS_CONTROL_ENDPOINT, owner, protocol.KEY_READY)
 	if check > 0 {
 		defer rt.close(check)

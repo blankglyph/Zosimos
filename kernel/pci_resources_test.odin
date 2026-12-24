@@ -113,3 +113,64 @@ pci_activation_requires_the_reserved_mode :: proc(t: ^testing.T) {
 		testing.expect(t, !activation_matches(&info, offer, request[0], request[1], request[2], request[3]))
 	}
 }
+
+@(test)
+paired_minima_retire_once_and_expire_without_a_client :: proc(t: ^testing.T) {
+	saved, held := paired_hold, held_frames
+	defer { paired_hold, held_frames = saved, held }
+	paired_hold, held_frames = {}, 73
+	claim: PCI_Claim
+	keys, disk: PCI_Function
+	claim.slots[abi.KEYBOARD_SLOT].function = &keys
+	claim.slots[PAIRED_DISK].function = &disk
+	h := paired_minimum(&claim)
+	testing.expect(t, pending_dma(h) == 16 && h.keyboard+h.disk == 22)
+	hold_pending(h,1)
+	deadline := paired_hold.until
+	testing.expect(t, held_frames == 95 && pending_deadline(2,-1) == deadline)
+	release_pending(PAIRED_DISK)
+	release_pending(PAIRED_DISK)
+	testing.expect(t, held_frames == 84 && pending_deadline(3,4) == 4)
+	testing.expect(t, pending_deadline(deadline, -1) == -1 && held_frames == 73 && paired_hold == {})
+	release_pending()
+	testing.expect(t, held_frames == 73)
+	keys.retired, claim.slots[PAIRED_DISK].quarantined = true,true
+	testing.expect(t, paired_minimum(&claim) == {})
+}
+
+@(test)
+paired_authority_requires_current_session_build_and_mode :: proc(t: ^testing.T) {
+	old, entry := tasks[1].state, reservations[1]
+	defer { tasks[1].state, reservations[1] = old, entry }
+	owner: Task
+	owner.caps[7] = {kind=.Control,target=&tasks[1]}
+	owner.generations[7] = 42
+	tasks[1].state = .Ready
+	reservations[1] = {key=abi.COORDINATOR_KEY, slot=7}
+	r := abi.Paired_Attachment{abi.PAIRED_POLICY,u64(handle_at(&owner,7)),2,abi.KEYBOARD_MODES}
+	q, rc := paired_authority(&owner,abi.KEYBOARD_SLOT,r)
+	testing.expect(t, q == 64 && rc == 0)
+	r.keyboard_modes = abi.KEYBOARD_32
+	_, rc = paired_authority(&owner,abi.KEYBOARD_SLOT,r)
+	testing.expect(t, rc == abi.DENIED)
+	r.build = 4
+	q, rc = paired_authority(&owner,abi.KEYBOARD_SLOT,r)
+	testing.expect(t, q == 32 && rc == 0)
+	_, rc = paired_authority(&owner,PAIRED_DISK,r)
+	testing.expect(t, rc == abi.DENIED)
+	r.version -= 1
+	_, rc = paired_authority(&owner,abi.KEYBOARD_SLOT,r)
+	testing.expect(t, rc == abi.DENIED)
+	r.version += 1
+	tasks[1].state = .Exited
+	_, rc = paired_authority(&owner,abi.KEYBOARD_SLOT,r)
+	testing.expect(t, rc == abi.SELECT_AGAIN)
+	tasks[1].state = .Ready
+	owner.generations[7] += 1
+	_, rc = paired_authority(&owner,abi.KEYBOARD_SLOT,r)
+	testing.expect(t, rc == abi.DENIED)
+	r.control = u64(handle_at(&owner,7))
+	reservations[1].key += 1
+	_, rc = paired_authority(&owner,abi.KEYBOARD_SLOT,r)
+	testing.expect(t, rc == abi.DENIED)
+}

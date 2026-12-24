@@ -12,7 +12,8 @@ foreign {
 	nx_supported :: proc "c" () -> u32 ---
 	putc :: proc "c" (c: u8) ---
 	boot_status :: proc "c" (stage: abi.Boot_Stage) ---
-	enter_kernel :: proc "c" (entry: u64, boot: ^abi.Boot) -> ! ---
+	bridge_address :: proc "c" () -> u64 ---
+	enter_kernel :: proc "c" (entry, info, root: u64) -> ! ---
 }
 
 log :: proc "contextless" (s: string) {
@@ -31,9 +32,9 @@ pages_for :: proc "contextless" (bytes: u64) -> u64 {
 }
 
 reserve :: proc "contextless" (bs: ^Boot_Services, bytes: u64) -> u64 {
-	address: u64 = abi.RAM_LIMIT-1
+	address: u64 = abi.BOOT_LIMIT-1
 	if bs.allocate(1, 2, pages_for(bytes), &address) != 0 { return 0 }
-	if address == 0 { bs.free(address, pages_for(bytes)) }
+	if !abi.boot_extent(address, pages_for(bytes)*abi.PAGE) { bs.free(address, pages_for(bytes)); return 0 }
 	return address
 }
 
@@ -53,6 +54,7 @@ read_set :: proc "contextless" (bs: ^Boot_Services, root: ^File, b: ^abi.Boot, r
 		if digest(raw, n) != approved_kit()[0] { return "wrong kernel build" }
 	}
 	if !image.parse(raw, n, abi.KERNEL_BASE, abi.KERNEL_BASE+kernel_bytes, &b.kernel) { return "invalid kernel ELF" }
+	b.raw_size = n
 	b.bundle_size = read_file(root, "SAFE.TAR" if recovery else "BOOT.TAR", b.bundle, abi.MAX_BUNDLE)
 	crc, expected: u32
 	if b.bundle_size == 0 ||
@@ -62,7 +64,7 @@ read_set :: proc "contextless" (bs: ^Boot_Services, root: ^File, b: ^abi.Boot, r
 	}
 	when abi.OFFLINE_KIT {
 		if digest(b.bundle, b.bundle_size) != approved_kit()[1] { return "wrong offline generation" }
-		for key in ([?]string{"hwcoord", "display", "keyboard", "block", "filesystem", "console", "grid", "grid-view", "shell", "appload"}) {
+		for key in ([?]string{"hwcoord", "display", "keyboard", "keyboard32", "block", "filesystem", "console", "grid", "grid-view", "shell", "appload"}) {
 			address, size := image.find(b.bundle, b.bundle_size, transmute([]u8)key)
 			elf: abi.Image
 			if !image.parse(address, size, abi.USER_BASE, abi.IMAGE_LIMIT, &elf) { return key }
@@ -70,6 +72,8 @@ read_set :: proc "contextless" (bs: ^Boot_Services, root: ^File, b: ^abi.Boot, r
 	}
 	return ""
 }
+
+firmware_ranges: abi.Physical_Map
 
 @(export)
 efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
@@ -83,12 +87,9 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 	defer { if root != nil { root.close(root) } }
 	// A boot manager can try another image without restarting firmware.
 	// Only errors return through these defers. enter_kernel never returns.
-	KERNEL_BYTES :: 8<<20
-	RAW_BYTES :: 4<<20
-	MAP_BYTES :: 128<<10
-	kernel: u64 = abi.KERNEL_BASE
-	if bs.allocate(2, 2, pages_for(KERNEL_BYTES), &kernel) != 0 { return fail("kernel address unavailable") }
-	defer bs.free(kernel, pages_for(KERNEL_BYTES))
+	RAW_BYTES :: abi.RAW_BYTES
+	MAP_BYTES :: abi.MAP_BYTES
+	KERNEL_BYTES :: abi.KERNEL_WINDOW
 	raw := reserve(bs, RAW_BYTES)
 	if raw == 0 { return fail("out of memory") }
 	defer bs.free(raw, pages_for(RAW_BYTES))
@@ -101,8 +102,12 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 	memory_map := reserve(bs, MAP_BYTES)
 	if memory_map == 0 { return fail("out of memory") }
 	defer bs.free(memory_map, pages_for(MAP_BYTES))
+	tables := reserve(bs,abi.BOOT_TABLE_PAGES*abi.PAGE)
+	if tables == 0 { return fail("no transition tables") }
+	defer bs.free(tables,abi.BOOT_TABLE_PAGES)
 	b := cast(^abi.Boot)uintptr(info)
-	b^ = abi.Boot{magic=abi.MAGIC, version=abi.BOOT_VERSION, bundle=bundle, memory_map=memory_map}
+	b^ = abi.Boot{magic=abi.MAGIC, version=abi.BOOT_VERSION, bundle=bundle, memory_map=memory_map,
+	              info=info, raw=raw, tables=tables}
 	capture_origin(bs, source, &b.origin)
 	if problem := read_set(bs, root, b, raw, RAW_BYTES, KERNEL_BYTES, false); problem != "" {
 		when abi.OFFLINE_KIT {
@@ -121,13 +126,8 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 	if !image.parse(init_base, init_size, abi.USER_BASE, abi.IMAGE_LIMIT, &b.init) {
 		return fail("invalid init ELF")
 	}
-	for i in 0..<b.kernel.count {
-		s := b.kernel.segments[i]
-		dest := cast([^]u8)uintptr(s.address)
-		src := cast([^]u8)uintptr(s.source)
-		copy(dest[:s.file_size], src[:s.file_size])
-		for j in s.file_size..<s.memory_size { dest[j] = 0 }
-	}
+	defer release_kernel(bs,b)
+	if !place_kernel(bs,b) { return fail("kernel placement unavailable") }
 	b.display = boot_display(bs)
 	key: u64
 	version: u32
@@ -136,6 +136,9 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 		if bs.get_map(&b.map_size, rawptr(uintptr(memory_map)), &key, &b.stride, &version) != 0 {
 			return fail("memory map unavailable")
 		}
+		b.map_version = u64(version)
+		if !abi.classify(&firmware_ranges,rawptr(uintptr(memory_map)),b.map_size,b.stride,b.map_version,b.display) ||
+		   !transition(b,&firmware_ranges,bridge_address()) { return fail("unsupported boot memory layout") }
 		platform(system, b)
 		status := bs.exit_boot_services(handle, key)
 		if status == 0 {
@@ -146,7 +149,7 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 					stop_loader()
 				}
 			}
-			enter_kernel(b.kernel.entry, b)
+			enter_kernel(b.kernel.entry, abi.DIRECT_BASE+info, tables)
 		}
 		if status != 0x8000_0000_0000_0002 { break }
 	}

@@ -75,7 +75,7 @@ backing :: proc "contextless" (ranges, dst: []abi.GPU_Range, resource, images: u
 	pos, count: u32
 	for r in ranges {
 		if r.reserved != 0 || r.address%abi.PAGE != 0 || r.bytes%abi.PAGE != 0 ||
-		   r.bytes == 0 || r.bytes > limit-pos || r.address > abi.RAM_LIMIT-u64(r.bytes) { return 0 }
+		   r.bytes == 0 || r.bytes > limit-pos || !abi.dma_reachable(abi.dma_limit(0x10501af4),r.address,u64(r.bytes)) { return 0 }
 		a, b := max(pos, lo), min(pos+r.bytes, hi)
 		if a < b {
 			if int(count) == len(dst) { return 0 }

@@ -10,14 +10,14 @@ import tarfile
 import zlib
 
 BUILD = Path("build")
-BOOT_ROLES = {"init", "console", "display", "virtio-display", "shell", "filesystem", "block", "grid", "grid-view", "keyboard", "pointer", "appload", "matcher", "boot-origin", "hwcoord"}
+BOOT_ROLES = {"init", "console", "display", "virtio-display", "shell", "filesystem", "block", "grid", "grid-view", "keyboard", "keyboard32", "pointer", "appload", "matcher", "boot-origin", "hwcoord"}
 
 
 # Closed paired Q35 profile. Edges are offline prerequisites, including
 # compiled-in declarations and defaults in hwcoord. No firmware blobs.
 PAIRED_SET = {
     "init": (), "hwcoord": ("init",), "display": ("hwcoord",),
-    "keyboard": ("hwcoord",), "console": ("init",),
+    "keyboard": ("hwcoord",), "keyboard32": ("hwcoord",), "console": ("init",),
     "grid": ("display", "keyboard"), "grid-view": ("grid",),
     "block": ("hwcoord",), "filesystem": ("block",),
     "shell": ("grid-view", "filesystem"), "files": ("shell",),
@@ -111,7 +111,7 @@ def make_image(path, programs, *, labels=None, missing_kernel=False, corrupt=Fal
     if paired:
         if not mounts:
             raise ValueError("missing paired mount policy")
-        programs = {"hwcoord": "hwcoord", **programs}
+        programs = {"hwcoord": "hwcoord", "keyboard32": "keyboard32", **programs}
         check_set(programs, PAIRED_SET)
     archive = pack(programs, labels, mounts, notices, binaries=binaries)
     if len(archive) > 4 * 1024 * 1024:

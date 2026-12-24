@@ -36,7 +36,7 @@ when MEMORY_TEST {
 		if free_count != r.before+r.frames || r.role.held != r.role.limit { panic_kernel("frame leak") }
 		for pt in r.tables {
 			found := 0
-			for frame in free_list[r.before:free_count] { if u64(frame) == pt { found += 1 } }
+			for frame in free_list[r.before:free_count] { if frame == pt { found += 1 } }
 			if found != 1 { panic_kernel("private table leak") }
 		}
 	}

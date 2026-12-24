@@ -46,7 +46,7 @@ The diagram shows the accepted rule. Today only the NX check exists.
 
 **Topology.** The loader counts enabled processors in the ACPI MADT. The kernel does not use the count and schedules only the processor that booted.
 
-**Side channels.** Every address space contains the kernel's [identity map](../../../manual/04-memory.md#42-the-kernels-view) of managed RAM, marked supervisor-only. That blocks ordinary access from programs. On processors affected by Meltdown, speculative execution can still leak data through such mappings. Some of those processors meet x86-64-v3. Linux addresses this with [page table isolation](https://docs.kernel.org/arch/x86/pti.html), and documents [other processor vulnerabilities](https://docs.kernel.org/admin-guide/hw-vuln/index.html) separately. Zosimos neither detects nor mitigates any of them.
+**Side channels.** Every address space contains the kernel's [sparse direct map](../../../manual/04-memory.md#42-the-kernels-view) of managed RAM, marked supervisor-only. That blocks ordinary access from programs. On processors affected by Meltdown, speculative execution can still leak data through such mappings. Some of those processors meet x86-64-v3. Linux addresses this with [page table isolation](https://docs.kernel.org/arch/x86/pti.html), and documents [other processor vulnerabilities](https://docs.kernel.org/admin-guide/hw-vuln/index.html) separately. Zosimos neither detects nor mitigates any of them.
 
 ### What a design must decide
 
@@ -105,6 +105,10 @@ These questions are open. No decision has been recorded.
 
 - [004 · Allocate at launch and take turns](../../decisions.md#004--allocate-at-launch-and-take-turns)
 - [024 · Qualify hardware by profile](../../decisions.md#024--qualify-hardware-by-profile)
+- [150 · Separate kernel virtual addresses from boot placement](../../decisions.md#150--separate-kernel-virtual-addresses-from-boot-placement)
+- [151 · Check physical ranges and live claims together](../../decisions.md#151--check-physical-ranges-and-live-claims-together)
+- [152 · Size frame stacks by admitted memory](../../decisions.md#152--size-frame-stacks-by-admitted-memory)
+- [153 · Map managed RAM through a sparse supervisor region](../../decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region)
 - [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
 - [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
 - [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
