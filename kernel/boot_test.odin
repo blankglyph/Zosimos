@@ -169,3 +169,44 @@ paired_admission_requires_both_live_grants :: proc(t: ^testing.T) {
 	grants[device_index(abi.KEYBOARD_SLOT)].lifetime += 1
 	testing.expect_value(t, check_boot_pair(&owner, 5, 6, &inv, &claim, &grants, fixture_read), keys)
 }
+
+@(test)
+release_request_names_only_a_granted_disk :: proc(t: ^testing.T) {
+	root, other := &tasks[0], &tasks[1]
+	factory := Cap{kind=.Factory}
+	ask, answer := u64(abi.Boot_Stage.Release_Disk), u64(abi.Boot_Stage.Release_Answer)
+	f := PCI_Function{address=0x80002800}
+	claim: PCI_Claim
+	claim.slots[PAIRED_DISK] = {function=&f, driver=other}
+	expect :: proc(t: ^testing.T, claim: ^PCI_Claim, task: ^Task, cap: Cap, stage, c, d: u64, address: u32, rc: int, loc := #caller_location) {
+		got, status := check_release(task, cap, stage, c, d, claim)
+		testing.expect_value(t, got, address, loc)
+		testing.expect_value(t, status, rc, loc)
+	}
+	expect(t, &claim, root, factory, ask, PAIRED_DISK, 7, f.address, 0)
+	expect(t, &claim, root, factory, ask, PAIRED_DISK, 3<<32|7, f.address, 0)
+	expect(t, &claim, other, factory, ask, PAIRED_DISK, 7, 0, abi.DENIED)
+	expect(t, &claim, root, Cap{kind=.Control}, ask, PAIRED_DISK, 7, 0, abi.DENIED)
+	// Without a token an old answer could pass for a new one.
+	expect(t, &claim, root, factory, ask, PAIRED_DISK, 3<<32, 0, abi.INVALID)
+	for slot in ([3]u64{0, PAIRED_DISK-1, PAIRED_DISK+PAIRED_DISKS}) { expect(t, &claim, root, factory, ask, slot, 7, 0, abi.INVALID) }
+	expect(t, &claim, root, factory, ask, PAIRED_DISK+1, 7, 0, abi.NOT_FOUND)
+	// Only a request to keep a disk carries a verb, and it always does.
+	keep := u64(abi.Boot_Stage.Keep_Disk)
+	expect(t, &claim, root, factory, keep, PAIRED_DISK|2<<8, 3<<32|7, f.address, 0)
+	expect(t, &claim, other, factory, keep, PAIRED_DISK|2<<8, 7, 0, abi.DENIED)
+	expect(t, &claim, root, factory, keep, PAIRED_DISK, 7, 0, abi.INVALID)
+	expect(t, &claim, root, factory, keep, PAIRED_DISK|1<<16, 7, 0, abi.INVALID)
+	expect(t, &claim, root, factory, ask, PAIRED_DISK|1<<8, 7, 0, abi.INVALID)
+	// No program and not even init can claim that Zosimos ended the VM itself.
+	for stage in ([2]abi.Boot_Stage{.Shutdown, .Restart}) {
+		testing.expect_value(t, check_boot_status(root, factory, u64(stage), 0, 0), abi.INVALID)
+	}
+	claim.slots[PAIRED_DISK].quarantined = true
+	expect(t, &claim, root, factory, ask, PAIRED_DISK, 7, 0, abi.NOT_FOUND)
+	claim.slots[PAIRED_DISK] = {function=&f}
+	expect(t, &claim, root, factory, ask, PAIRED_DISK, 7, 0, abi.NOT_FOUND)
+	expect(t, &claim, root, factory, answer, 0, 0, 0, 0)
+	expect(t, &claim, root, factory, answer, 1, 0, 0, abi.INVALID)
+	expect(t, &claim, other, factory, answer, 0, 0, 0, abi.DENIED)
+}

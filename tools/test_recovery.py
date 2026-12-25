@@ -4,20 +4,22 @@ from hashlib import sha256
 import os
 import re
 from pathlib import Path
-import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import time
 
+from fixture_io import copy_image
 from bundle import BUILD
 from mvp_vm import FUNCTIONAL, flags, select_profile
+from test import recorded_drive
 from test_boot import check_withheld, memory, symbols, tasks, worker_sample
 from test_compute import NOTE, STOPPED, check_saved, guest, launch, open_pair, prepare, settle, stored
 from test_display import monitor, terminal_grid, verify_accel
 from test_grid import BANNER, PROMPT, Grid, editor_caret, editor_rows, picker_rows, publication_fault
-from volume import Volume
+from test_mvp import report_kit
+from volume import Volume, append
 
 
 def label(name):
@@ -65,8 +67,13 @@ class Schedule:
                 while not (folder/"armed").exists():
                     assert debugger.poll() is None and time.monotonic() < end
                     time.sleep(.01)
-                yield
-                assert debugger.wait(timeout=10) == 0
+
+                def finish():
+                    # A script that stopped early has not set up its fault.
+                    code = debugger.wait(timeout=10)
+                    assert code == 0, f"debugger setup incomplete, exit {code}"
+                yield finish
+                finish()
             finally:
                 if debugger.poll() is None:
                     debugger.kill()
@@ -75,7 +82,7 @@ class Schedule:
 
 
 def stats(g):
-    result, = [d["stats"] for d in g.execute("query-blockstats") if d["device"] == "data0"]
+    result = next(d["stats"] for name in ("data0", "d1") for d in g.execute("query-blockstats") if d["device"] == name)
     return (result["rd_bytes"], result["wr_bytes"], result["flush_operations"])
 
 
@@ -97,13 +104,16 @@ def generation(read, kernel):
 
 
 DELAYS = ("submit", "accept", "commit", "barrier", "reply", "collect")
-RECOVERY = ("crash", "root", "late")
+RECOVERY = ("crash", "root", "late", "retry", "pages")
 STALLED = ("handshake", "read", "collection", "mount")
 FAILED = ("driver-read", "driver-irq", "driver-write", "driver-flush", "exhaust")
 OFFLINE = STALLED + FAILED
 UNPUBLISHED = ("root", "driver-write", "driver-flush")
+REFUSED = ("root", "retry")  # The root write fails and nothing is published.
 WAKE = ("irq", "timer", "both")
 CASES = DELAYS + RECOVERY + OFFLINE + WAKE
+# Three pages of distinct lines. A draft holds at most one page.
+LARGE = "\r\n".join(f"line {i:03} of a document over three pages" for i in range(1, 221)).encode()
 
 
 def wake_fault(plan, case):
@@ -317,7 +327,7 @@ def schedule(images, case):
                                   returned, "continue", "if (long long)$rax != -3", "quit 11", "end",
                                   "set $rax = $request"])
     else:
-        if case != "root":
+        if case not in REFUSED:
             provider(commit)
             plan.commands.append("set $pc = 0")
         if case == "handshake":
@@ -532,10 +542,15 @@ def reopen(g, read, kernel, left, right, case, before, replaced):
         left[:] = (left + output + [PROMPT])[-8:]
         g.verify_pair("reopen-"+step, 0, left, right)
         closed = sample("shell "+step, closed)
+    if case == "pages":
+        g.type("read @projects/large\n")
+        left[:] = (left + LARGE.decode().split("\r\n") + [PROMPT])[-8:]
+        g.verify_pair("reopen-pages", 0, left, right)
+        assert sample("all pages", closed, reads=True)[0]-closed[0] >= len(LARGE)
     print("PASS reopen", case, repr(text), "revision", revision, "provider generation", replaced, flush=True)
 
 
-def journey(g, folder, images, case, before):
+def journey(g, folder, images, case, before, lost=offline):
     kernel = images["kernel"]
 
     def read(address, size, *, physical=False):
@@ -596,7 +611,7 @@ def journey(g, folder, images, case, before):
             assert worker_sample(g, read, kernel) > turns
         right = stop_sibling(g, read, kernel, left, running)
         if case in OFFLINE:
-            offline(g, left, right, case, started, token, read, kernel)
+            lost(g, left, right, case, started, token, read, kernel)
             if case == "driver-irq":
                 g.execute("stop")
                 try:
@@ -613,13 +628,13 @@ def journey(g, folder, images, case, before):
             held = stats(g)
             print("Expiry", held, flush=True)
             g.key("ctrl", "s")
-        message = "Not saved. ^S to retry." if case == "root" else "Saved (durable). New edits unsaved."
+        message = "Not saved. ^S to retry." if case in REFUSED else "Saved (durable). New edits unsaved."
         left[-6:] = editor_rows("my new base", column=7, status=message)
         g.verify_pair("checked", 0, left, right, timeout=5)
         if case in RECOVERY:
             now = stats(g)
             assert (now[0] > held[0] or case == "late") and now[1] == held[1]
-            assert now[2] == held[2]+int(case != "root"), (held, now)
+            assert now[2] == held[2]+int(case not in REFUSED), (held, now)
             print("After Ctrl+S", now, flush=True)
             if case == "late":
                 old_slot, first = request_slot(folder/"first")
@@ -628,6 +643,21 @@ def journey(g, folder, images, case, before):
                 assert old_slot == new_slot and first < second
         else:
             assert generation(read, kernel) == old
+    if case == "retry":
+        # The draft is still open and the driver works again. One more
+        # ordinary save must publish all of it through the replacement.
+        g.key("ctrl", "s")
+        left[-6:] = ["saved revision 2 (durable)", PROMPT]
+        g.verify_pair("retried", 0, left, right, timeout=5)
+        done = stats(g)
+        print("After the second save", now, done, flush=True)
+        assert done[1] > now[1] and done[2] > now[2] and generation(read, kernel) == new
+        g.type("reboot\n")
+        g.lines = [BANNER, PROMPT]
+        g.verify("boot", timeout=25)
+        g.submit("disk", f"read @{NOTE}", "my new base")
+        g.type("shutdown\n")
+        return token
     g.key("ctrl", "k")
     left[-6:] = picker_rows("@projects/note-copy.txt")
     g.verify_pair("picker", 0, left, right)
@@ -676,28 +706,33 @@ def main(cases):
         images["code"] = subprocess.check_output(
             ["objdump", "-d", "-Mintel", "--no-show-raw-insn", root/"kernel"], text=True)
         print("Kit", digest.hex(), "data", sha256((base/"volume-0.img").read_bytes()).hexdigest(), flush=True)
+        report_kit(base)
         for case in cases:
             assert case in CASES
             print("Starting", case, flush=True)
             folder = root/case
             folder.mkdir()
             for name in ("boot.img", "volume-0.img"):
-                shutil.copyfile(base/name, folder/name)
+                copy_image(base/name, folder/name)
             disk = folder/"volume-0.img"
+            start = before
+            if case == "pages":
+                append(Volume(disk), "projects/large", LARGE)
+                start = stored(disk)
             profile = flags(FUNCTIONAL, paired=True, headless=True)
             profile = [arg.replace("file=volume-0.img", f"file={disk}") for arg in profile]
-            if case == "root":
+            if case in REFUSED:
                 profile = publication_fault(folder, profile, Volume(disk), False)
             events = []
             with monitor(events=events) as (qmp, execute), (BUILD/f"recovery-{case}.log").open("wb") as log:
-                cmd = [os.environ["QEMU"], *profile, *qmp, "-gdb", "unix:debug,server=on,wait=off"]
+                cmd = [os.environ["QEMU"], *recorded_drive(profile, folder/"boot.img"), *qmp, "-gdb", "unix:debug,server=on,wait=off"]
                 if case in WAKE + ("driver-irq",):
                     cmd += ["-trace", "apic_deliver_irq", "-trace", "virtio_blk_req_complete", "-msg", "timestamp=on"]
                 with subprocess.Popen(cmd, cwd=folder, stdout=log, stderr=subprocess.STDOUT) as vm:
                     try:
                         g = Grid(during_debug(execute), "recovery-"+case)
                         verify_accel(execute, FUNCTIONAL)
-                        token = journey(g, folder, images, case, before)
+                        token = journey(g, folder, images, case, start)
                         if case in OFFLINE:
                             assert vm.poll() is None
                         else:
@@ -714,8 +749,12 @@ def main(cases):
             else:
                 assert power == ["guest-reset", "guest-shutdown"], power
             after = stored(disk)
-            if case not in UNPUBLISHED:
-                check_saved(before, after)
+            if case == "retry":
+                # A new attempt has its own token. The first left no trace.
+                check_saved(start, after, b"my new base")
+                assert token != after["token"]
+            elif case not in UNPUBLISHED:
+                check_saved(start, after)
                 assert token == after["token"]
             else:
                 assert before == after

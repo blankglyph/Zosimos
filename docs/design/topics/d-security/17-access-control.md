@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [D · Security and isolation](README.md) · Previous: [16 · Identity and authentication](16-identity-and-authentication.md) · Next: [18 · Sandboxing and app isolation](18-sandboxing-and-app-isolation.md)
 
-**Implemented.** Tasks use capabilities to reach services. A name, number or path alone grants no access. [Try it in the shell](../../../guides/capabilities.md#try-it-in-the-shell).
+**Implemented.** Tasks use capabilities to reach services. A name, number or path alone grants no access. [Names and authority](../../../guides/capabilities.md#names-and-authority).
 
 ## Overview
 

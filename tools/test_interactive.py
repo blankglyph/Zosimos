@@ -12,6 +12,7 @@ from bundle import BUILD
 from interactive import attach, machine, status, window
 from mvp import ARCHIVE, PRESENTER
 from mvp_vm import GRAPHICAL, add_accel, flags, select_profile
+from test import recorded_drive
 from test_display import monitor, verify_accel
 from test_grid import Grid, BANNER, PROMPT, editor_rows
 from test_mvp import extract_kit, workflow
@@ -236,7 +237,8 @@ def exercise(accel):
         folder = Path(tmp)
         extract_kit(kit, folder)
         digest = sha256((folder/"boot.img").read_bytes()).digest()
-        with monitor(events=events) as (qmp, execute), machine(folder, flags(accel, paired=True), qmp) as session:
+        with monitor(events=events) as (qmp, execute), \
+                machine(folder, recorded_drive(flags(accel, paired=True), folder/"boot.img"), qmp) as session:
             g = Interactive(execute, "interactive", single=False)
             verify_accel(execute, accel)
             expected = recovery(session, g, folder / PRESENTER.name)

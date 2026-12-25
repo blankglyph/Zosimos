@@ -10,9 +10,11 @@ from unittest.mock import patch
 import zipfile
 
 from bundle import BUILD
+import provision
 from mvp import ARCHIVE, PRESENTER, PAIRED_BUILD, prepare_workspace
 from mvp_vm import FUNCTIONAL, add_accel, flags, paired_display, select_profile
 from storage import exclusive
+from test import recorded_drive
 from test_display import monitor, verify_accel
 from test_grid import BANNER, PROMPT, Grid, editor_rows
 from volume import NAMES, Volume, append, create
@@ -128,6 +130,8 @@ def check_kit(folder):
     assert binary == PRESENTER.read_bytes()
     assert binary.startswith(b"\x7fELF\x02\x01")
     assert os.fsencode(Path.cwd()) not in binary and os.fsencode(Path.home()) + b"/" not in binary
+    for name in ("pairing.py", "provision.py", "release.py"):
+        assert (folder / name).read_bytes() == (Path("tools") / name).read_bytes()
     assert (folder / "run.py").read_bytes() == Path("tools/mvp_vm.py").read_bytes()
     assert (folder / "README.md").read_bytes() == Path("docs/guides/getting-started.md").read_bytes()
     # A ZIP allowlist alone cannot detect developer paths inside guest binaries.
@@ -142,7 +146,10 @@ def check_kit(folder):
     initial.verify()
     manifest = json.loads((folder / "mounts.json").read_text())
     assert paired_display(manifest)
-    assert manifest["disks"] == [dict(name=disk.name, kind="virtio", id=initial.identity)]
+    serial = manifest["disks"][0]["serial"]
+    assert len(serial) == 20 and serial.encode() in (folder/"boot.img").read_bytes()
+    assert manifest["disks"] == [dict(name=disk.name, kind="virtio", id=initial.identity, serial=serial, blocks=4096,
+                                      template=sha256(disk.read_bytes()).hexdigest())]
     assert manifest["bindings"] == dict.fromkeys(NAMES, initial.identity)
     package = initial.read("downloads/greet.pkg")
     assert package == (PAIRED_BUILD / "greet.pkg").read_bytes()
@@ -159,8 +166,8 @@ def check_kit(folder):
 
 def extract_kit(kit, folder):
     assert sorted(kit.namelist()) == [
-        "README.md", "boot.img", "interactive.py", "mounts.json",
-        "presenter-interactive", "run.py", "volume-0.img"]
+        "README.md", "boot.img", "interactive.py", "mounts.json", "pairing.py",
+        "presenter-interactive", "provision.py", "release.py", "run.py", "volume-0.img"]
     assert not kit.comment and all(not info.comment and not info.extra for info in kit.infolist())
     assert (kit.getinfo(PRESENTER.name).external_attr >> 16) & 0o100
     kit.extractall(folder)
@@ -169,6 +176,16 @@ def extract_kit(kit, folder):
     package = check_kit(folder)
     (folder / PRESENTER.name).chmod(0o700)
     return package
+
+
+def report_kit(folder):
+    """Name the kit under test. Every extraction has its own identity, so fill the ZIP's back in. Any other difference fails."""
+    state = json.loads((folder/"mounts.json").read_text())
+    disk, kit = state["disks"][0], state["kit"]
+    data = provision.filled((folder/"boot.img").read_bytes(), kit["boot"], (disk["id"], disk["serial"]), (kit["id"], kit["serial"]))
+    with zipfile.ZipFile(ARCHIVE) as shipped:
+        assert data == shipped.read("boot.img"), "this is not the boot image of the kit"
+    print(f"Shipped kit {sha256(data).hexdigest()} volume {kit['id']}", flush=True)
 
 
 def acceptance(number, accel, *, window=False):
@@ -189,7 +206,7 @@ def acceptance(number, accel, *, window=False):
             # diagnostic harness. Extra idle CPUs can consume host cores.
             for option, value in (("-smp", "1"), ("-m", "2G"), ("-serial", "none"), ("-net", "none")):
                 assert profile.count(option) == 1 and profile[profile.index(option)+1] == value, option
-            cmd = [os.environ["QEMU"], *profile, *qmp]
+            cmd = [os.environ["QEMU"], *recorded_drive(profile, boot), *qmp]
             with subprocess.Popen(cmd, cwd=folder, stdout=log, stderr=subprocess.STDOUT) as vm:
                 try:
                     grid = Grid(execute, name)

@@ -42,8 +42,10 @@ end_operation :: proc "contextless" (consumed := false) -> bool {
 }
 
 finish_preparation :: proc "contextless" (rc: int) {
-	if end_operation() {
-		activate(.Restart)
+	asked := foreground > 0 && keyboard == 0 // The shell read an answer itself.
+	cancelled := end_operation()
+	if asked { activate(.Resume) } else if cancelled { activate(.Restart) }
+	if cancelled {
 		print("Command cancelled before launch.\r\n")
 	} else if rc < 0 { report_storage(rc) }
 }

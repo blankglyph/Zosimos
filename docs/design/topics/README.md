@@ -4,7 +4,7 @@ This section documents the design of Zosimos by what an operating system does, f
 
 The [decision records](../decisions.md) and [hardware profiles](../hardware-profiles.md) are authoritative. These pages explain and link to them. If a page disagrees with a record, the record is right. For the same decisions listed by number, see the [decision index](../../manual/17-design-decisions.md).
 
-Status uses native ABI 22 and the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) baseline. The [diagnostic PCI walk](b-hardware/10-device-discovery-and-drivers.md#diagnostic-boot-walk) describes subsequent development. See [the tested configuration and limits](../../manual/18-roadmap-and-limits.md).
+Implementation notes describe the current source, which uses native ABI 22. The [published v0.1.0 kit](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) predates some of the [device selection](b-hardware/10-device-discovery-and-drivers.md) and [storage checks](c-data/13-storage-stack.md). The [roadmap](../../manual/18-roadmap-and-limits.md) distinguishes release behavior, work in progress and design goals.
 
 ## How the pages are organized
 

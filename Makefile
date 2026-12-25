@@ -223,6 +223,10 @@ storage-run: image build/block.elf
 
 test-storage: build/stale-grant-init.elf build/range-filesystem.elf test-block image build/block.elf build/fsprobe.elf build/test-filesystem.elf build/test-block.elf
 	python3 tools/test_storage.py
+	python3 -u tools/test_migrate.py
+	python3 -u tools/test_older.py grid serial
+	$(MAKE) local-app
+	python3 -u tools/test_older.py converted-grid converted-serial
 
 .PHONY: test-uefi
 test-uefi: image build/origin-init.elf build/boot-origin.elf
@@ -288,6 +292,8 @@ build/gpu-grid.elf build/cadence-grid.elf build/cadence-paced-grid.elf build/gpu
 	$(LINK_USER)
 
 build/gpu-stalled-view.elf: GPU_TEST_FLAGS := -define:VIEW_STALL_TEST=true
+# As for grid-view.elf below. The objects retain DWARF for source debugging.
+build/gpu-view.elf build/gpu-stalled-view.elf build/cadence-view.elf: private LINK_ELF += --strip-debug
 build/gpu-view.elf build/gpu-stalled-view.elf build/cadence-view.elf: $(READER) | build
 	$(ODIN) build user/compositor $(READER_FLAGS) -define:BOOT_GRID=true -define:GPU_GRID=true $(GPU_TEST_FLAGS) -out:$(@:.elf=.o)
 	$(LINK_USER)
@@ -511,8 +517,11 @@ test-display: image build/virtio-display.img build/terminal.img build/probe.elf 
 	python3 tools/test_display.py
 
 build/zosimos.img: build/workspace.elf
+# The same program as the shell. As for grid-view.elf, leave debug sections
+# out of this second copy. Use shell.elf for source debugging.
+build/workspace.elf: private LINK_ELF += --strip-debug
 $(GUEST)/workspace.elf: $(GUEST)/shell.elf
-	cp $< $@
+	$(LINK_ELF) -T arch/x86_64/user.ld -o $@ $(<:.elf=.o) $(USER_OBJECTS)
 comma := ,
 
 build/operation-filesystem.elf: $(wildcard user/filesystem/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build

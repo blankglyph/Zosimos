@@ -16,6 +16,7 @@ from cadence import WARM, cpu_seconds, host_trials, idle_cost, line, observer, s
 from host_delivery import analyze_delivery, set_tracing
 from mvp import ARCHIVE
 from mvp_vm import FUNCTIONAL, GRAPHICAL, add_accel, flags, paired_display, select_profile
+from test import recorded_drive
 from test_display import monitor, terminal_grid, verify_accel
 from test_grid import BANNER, PROMPT, Grid
 from volume import Volume, append
@@ -317,7 +318,7 @@ def measure(accel, seconds, rate, window, sample, *, mode=None, trial=0, present
         assert not initial.read_registrations() and "home/note" not in initial.paths
         append(initial, "downloads/scrollbench.pkg", package).verify()
         with monitor() as (qmp, execute), (BUILD/f"{name}.log").open("wb") as log:
-            cmd = [os.environ["QEMU"], *flags(accel, paired=True, headless=not window), *qmp]
+            cmd = [os.environ["QEMU"], *recorded_drive(flags(accel, paired=True, headless=not window), boot), *qmp]
             if pages:
                 cmd.extend(["-object", "memory-backend-file,id=timing,size=8192,share=on,mem-path=timing.bin",
                             "-device", "ivshmem-plain,memdev=timing,addr=0a.0"])

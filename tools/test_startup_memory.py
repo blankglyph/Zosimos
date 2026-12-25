@@ -14,28 +14,32 @@ import sys
 import tempfile
 import time
 
+from regression_timeline import phase as report_phase
+from fixture_io import copy_image
 from bundle import BUILD
 from mvp_vm import FAILURES, FUNCTIONAL, INTERACTIVE, select_profile
 import test_boot
 from test_boot import SUBJECT, memory, refused, symbols, tasks
 from test_compute import NOTE, SAVED, check_saved, open_pair, prepare, stored
 from test_grid import PROMPT
-from test_offline import grant_check
+from test_mvp import report_kit
+from test_offline import data_media, grant_check
 from test_recovery import stop_sibling
 
 REFUSED = [0xb0, 0xb3, 0xb6, 0xce]
 PROMPTED = [0xb0, 0xb3, 0xb6, 0xba, 0xbd]
 SHORT = [f"{n}M" for n in range(80, 88)]
 JOURNEYS = ("88M", "96M", "256M", "2G")
+LIMITS = ("absent", "twins")
 # Every code that ends startup. B3, B6 and BA only mark progress.
 FINAL = {*FAILURES, INTERACTIVE}
 
 
 @contextmanager
-def boot(folder, size, *, cold=False):
+def boot(folder, size, *, cold=False, media=None):
     notices, stages = [], []
     label = "ram-"+size+("-cold" if cold else "")
-    with test_boot.machine(folder, label, None, notices, stages, ram=size) as (g, vm, _):
+    with test_boot.machine(folder, label, None, notices, stages, ram=size, media=media) as (g, vm, _):
         end = time.monotonic()+20
         while not FINAL & set(stages) and vm.poll() is None and time.monotonic() < end:
             time.sleep(.02)
@@ -71,7 +75,7 @@ def tiny(folder, k):
         read = lambda address, count: memory(g, folder, address, count)
         live = sorted(label for label, _ in tasks(read, k))
         assert "init" in live and not {"display", "keyboard", "persistent"} & set(live), live
-        assert not any(read(k["kernel::devices"]+4*104, 104))
+        assert not any(read(k["kernel::devices"]+4*120, 104))
     text = log.getvalue()
     assert len(notices) == 1 and SUBJECT["CE"] in notices[0], notices
     assert "(CD). There was not enough free memory" in text and "controller" not in text, text
@@ -103,6 +107,51 @@ def boundary(folder, k):
         else:
             low = mid
     print(f"PASS boundary {low}K refused, {high}K starts", flush=True)
+
+
+def limit(folder, k, case):
+    """At the first size that starts, name the disk problem that can be known there.
+
+    Nothing is left there to try the disk service. More memory cannot supply
+    a missing disk. Two attached drives must each be asked, so until both
+    fit the shortage is the answer. By 88 MiB the match itself is reported.
+    """
+    absent = case == "absent"
+    before = (folder/"volume-0.img").read_bytes()
+
+    def attempt(size):
+        with boot(folder, f"{size}K", media=lambda args: data_media(args, folder, case)) as (g, vm, notices, stages):
+            reason = stages[3] if len(stages) > 3 else 0
+            assert reason in ((0xc9,) if absent else (0xcd, 0xca)), (case, size, [hex(s) for s in stages])
+            assert stages in ([*REFUSED[:3], reason, 0xce], [*PROMPTED[:3], reason, 0xba, 0xbd]), \
+                (case, size, [hex(s) for s in stages])
+            if stages[-1] == 0xce:
+                return 0, 0
+            assert not notices, notices
+            g.verify("boot")
+            g.submit("offline", f"read @{NOTE}", "provider unavailable", "Check available volumes with storage.")
+            free, held = spare(lambda a, n: memory(g, folder, a, n), k)
+            return reason, free-held
+
+    def first(low, high, wanted):
+        # The known result at high is part of the claim, not an assumption.
+        found, spares = attempt(high)
+        assert wanted(found), (case, high, hex(found))
+        while high-low > 8:
+            size = (low+high)//16*8
+            reason, left = attempt(size)
+            if wanted(reason): high, spares = size, left
+            else: low = size
+        return low, high, spares
+
+    low, high, spares = first(85*1024, 88*1024, bool)
+    print(case, f"{low}K refused, {high}K starts, unreserved frames", spares, flush=True)
+    if not absent:
+        short, both, spares = first(low, 88*1024, lambda reason: reason == 0xca)
+        print(case, f"{short}K cannot ask both, {both}K names the match, unreserved frames", spares, flush=True)
+    assert all((folder/name).read_bytes() == before for name in
+               ("volume-0.img", *(() if absent else ("copy.img",))))
+    print("PASS limit", case, flush=True)
 
 
 def journey(folder, k, before, size):
@@ -140,18 +189,26 @@ def main(names):
         folder = Path(tmp).resolve()
         before, _, digest = prepare(folder)
         disk = folder/"volume-0.img"
-        shutil.copyfile(disk, folder/"pristine.img")
+        copy_image(disk, folder/"pristine.img")
         original = sha256(disk.read_bytes()).digest()
         print("Boot SHA-256", digest.hex(), "volume", before["volume"], flush=True)
+        report_kit(folder)
         k = symbols(folder, "kernel")
         for name in names:
             if name == "64M":
+                report_phase("refused "+name)
                 tiny(folder, k)
             elif name == "boundary":
+                report_phase(name)
                 boundary(folder, k)
+            elif name in LIMITS:
+                report_phase("limit "+name)
+                limit(folder, k, name)
             elif name in SHORT:
+                report_phase("refused "+name)
                 refuse(folder, k, name)
             else:
+                report_phase("journey "+name)
                 journey(folder, k, before, name)
                 shutil.copyfile(folder/"pristine.img", disk)
             assert sha256(disk.read_bytes()).digest() == original, name
@@ -161,4 +218,4 @@ def main(names):
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run with Python assertions enabled")
-    main(sys.argv[1:] or ["64M", *SHORT, "boundary", *JOURNEYS])
+    main(sys.argv[1:] or ["64M", *SHORT, "boundary", *LIMITS, *JOURNEYS])

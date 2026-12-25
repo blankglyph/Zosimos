@@ -6,7 +6,7 @@ Start with the ABI version your program uses and apply each later change. The se
 
 Rebuild the image with `make -B image` and update explicit version checks to 22. Calls 0–39 retain their numbers and page layouts. [Call 40](../code/abi.md#calls-into-the-kernel) lets a receiver consume proof that an offered endpoint targets itself. Use `rt.accept_local(expected)` when a service needs its own method back. Use `rt.accept_endpoint` for a transferable copy. Call 41, POWER, is private to init. Only the main graphical shells get the [guest power endpoint](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes).
 
-Rebuild storage clients and providers together for [wire version 11](../code/storage.md#protocol). Use matching [editor and shell save protocols](../code/storage.md#editor-save-recovery). The shell now obtains [replacement approval](../code/storage.md#installation-records) for an exact plan. Remove the writable flag from installation plans. Upgrade init and the main shell together for the separate [personal removal grant](../code/storage.md#personal-uninstall). Include the private `appload` role on persistent grid images. [Command selection and live build queries](../code/storage.md#installed-command-selection) use the existing ABI 22 mechanisms. Replace single-name directory Next calls with `fs.next_entry` on an `fs.Listing`. Ancestry Next is unchanged. Use the two narrow move grants for same-volume document moves. The approval change leaves the disk layout alone. Volumes predating [protected metadata](../design/decisions.md#074--recover-the-latest-committed-metadata) require a separate [offline upgrade](storage.md#upgrade-an-existing-workspace).
+Rebuild storage clients and providers together for [wire version 11](../code/storage.md#protocol). Use matching [editor and shell save protocols](../code/storage.md#editor-save-recovery). The shell now obtains [replacement approval](../code/storage.md#installation-records) for an exact plan. Remove the writable flag from installation plans. Upgrade init and the main shell together for the separate [personal removal grant](../code/storage.md#personal-uninstall). Include the private `appload` role on persistent grid images. [Command selection and live build queries](../code/storage.md#installed-command-selection) use the existing ABI 22 mechanisms. Replace single-name directory Next calls with `fs.next_entry` on an `fs.Listing`. Ancestry Next is unchanged. Use the two narrow move grants for same-volume document moves. The approval change leaves the disk layout alone. Volumes predating [protected metadata](../design/decisions.md#074--recover-the-latest-committed-metadata) need an [offline conversion](storage.md#convert-a-workspace-from-before-v010) with v0.1.0’s tools.
 
 ## Migrating from ABI 20
 
@@ -46,7 +46,7 @@ Direct callers of WAIT_ANY must pass the fourth argument explicitly. Use 0 for r
 
 ## Migrating from ABI 14
 
-Rebuild all components with `make -B image`. The startup record grows from 1600 to 1616 bytes. START fills the new display fields. Only init can request the optional [Q35 diagnostic display](../../tools/test_display.py#L113) for a building child with ATTACH slot 4. Existing programs need no new endpoint, and the message, handle and storage layouts are unchanged. Update numeric checks to version 15.
+Rebuild all components with `make -B image`. The startup record grows from 1600 to 1616 bytes. START fills the new display fields. Only init can request the optional [Q35 diagnostic display](../../tools/test_display.py#L118) for a building child with ATTACH slot 4. Existing programs need no new endpoint, and the message, handle and storage layouts are unchanged. Update numeric checks to version 15.
 
 ## Migrating from ABI 13
 
@@ -78,7 +78,7 @@ ABI 9 changes `Startup` and the boot bundle. Rebuild the loader, kernel, init an
 
 ## Updating a native program
 
-Rebuild the loader, kernel and applications together with `make -B image`. Run `make test` for the [host and QEMU checks](lab.md#1-trace-a-command). The shell banner identifies the release. The shared [`VERSION`](../../shared/abi/abi.odin#L15) identifies the binary interface.
+Rebuild the loader, kernel and applications together with `make -B image`. Run `make test` for the [host and QEMU checks](lab.md#serial-logs). The shell banner identifies the release. The shared [`VERSION`](../../shared/abi/abi.odin#L14) identifies the binary interface.
 
 1. **Resolve authority by name.** Use `rt.handle(protocol.OUTPUT)` and check for a negative result. An ordinary app receives output only by explicit delegation. A launcher can supply extra endpoints with `rt.launch_on`. The `os.` prefix belongs to init.
 2. **Pass arguments separately.** Use `rt.launch_with_output(output, "echo", "a  b", "")`. The child reads two arguments with `rt.args(&storage)`. The executable name comes from `rt.program()`. A caller with a custom launch grant uses `rt.launch_on` with that handle.

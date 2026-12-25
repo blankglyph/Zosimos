@@ -1,27 +1,29 @@
 # Zosimos documentation
 
-Download the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) kit and [verify the ZIP](guides/getting-started.md#start-from-the-image-kit), or run `make run-mvp` from source. Both start the same Q35 graphical system. [Choose a window](guides/getting-started.md#choose-an-execution-profile) for KVM or software emulation.
+Zosimos runs the desktop, shell, file services and most device control in separate processes. The [system overview](manual/01-introduction.md#13-design-in-one-page) shows what the kernel does for them. [How a command runs](guides/architecture.md) follows the requests between them, from keyboard input to the next prompt.
 
-For a first session, start with [the graphical walkthrough](guides/getting-started.md) or the [serial shell](../README.md#serial-shell). To see how it works, [follow `echo hello` from the shell to a new process](guides/architecture.md). For a complete description of the design and the running system, chapter by chapter, read [the Zosimos manual](manual/README.md).
+## Running Zosimos
 
-| Folder | What belongs here | Start with |
-| --- | --- | --- |
-| `manual/` | The complete system manual: design and working of every subsystem | [Manual home](manual/README.md) · [Introduction](manual/01-introduction.md) · [System calls](manual/07-system-call-reference.md) |
-| `code/` | Current interfaces and source walkthroughs | [Function index](code/README.md) · [Native ABI](code/abi.md) · [Shared data layouts](code/contracts.md) |
-| `guides/` | Explanations, experiments and migration steps | [Boot and memory](guides/boot-and-memory.md) · [Lab](guides/lab.md) · [ABI migration](guides/abi-migration.md) · [Glossary](guides/glossary.md) |
-| `design/` | Current choices, rationale and implementation status | [Architecture decisions](design/decisions.md) · [Hardware profiles](design/hardware-profiles.md) · [Design by topic](design/topics/README.md) · [Application installation](design/decisions.md#027--manage-installations-in-user-space) |
+- [Graphical startup](guides/getting-started.md) covers the [published v0.1.0 kit](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) and building the current source. Keep their workspaces separate.
+- [Boot profiles](manual/02-build-and-run.md#25-images-and-how-to-run-them) identify the display, input and storage available in each configuration. The [serial shell](../README.md#serial-shell) needs no graphical window.
+- [Keyboard controls](guides/getting-started.md#keyboard-reference), [shell commands](manual/13-shell-and-commands.md), [files and recovery](guides/storage.md) and [local applications](guides/local-applications.md) cover everyday use.
 
-## Follow a subsystem
+## How the system works
 
-- **Capabilities.** [Try two shell experiments and build a document reader](guides/capabilities.md). Then trace [how the kernel checks, copies and revokes handles](manual/06-capabilities-and-ipc.md).
-- **Storage.** Start with [using storage](guides/storage.md), then trace [a native save and recovery](code/storage.md). [ADR 021](design/decisions.md#021--resolve-names-from-granted-collections) explains application views and collection grants. For v2, see the [host record codec](code/storage-v2.md) and [object index design](design/decisions.md#026--index-complete-object-records-by-id).
-- **Applications.** [Build and install a local command](guides/local-applications.md), then follow [the runtime and launch process](manual/08-native-runtime-and-apps.md).
-- **Desktop.** See how [the compositor](manual/11-graphics-and-display.md#114-the-compositor) displays windows and [the terminal](manual/12-terminal-and-input.md) routes input.
-- **Supervision.** Read about [init’s responsibilities](manual/09-init-and-supervision.md), [desktop recovery](design/decisions.md#035--separate-exit-monitoring-from-desktop-recovery-policy) and [recovery capacity](manual/09-init-and-supervision.md#914-recovery-capacity).
-- **Access control.** The [security model](manual/15-security-model.md) describes the trust boundaries. See [how a service enforces a session's rights](manual/06-capabilities-and-ipc.md#how-a-service-limits-what-a-method-can-do).
+The [manual](manual/README.md) describes the current source. The [topic directory](design/topics/README.md) explains the operating system concepts behind each subsystem and distinguishes running code, diagnostics and future designs. The [glossary](manual/glossary.md) defines the terminology.
 
-## Design and testing
+| Subsystem | How it fits together | Implementation |
+|---|---|---|
+| Boot and memory | [From firmware to init](guides/boot-and-memory.md) | [Loader](manual/03-boot.md) · [Address spaces](manual/04-memory.md) |
+| Processes | [Scheduling and interrupts](manual/05-tasks-scheduling-interrupts.md) | [Task lifecycle](code/tasks.md) · [Supervision](manual/09-init-and-supervision.md) |
+| Isolation | [Capabilities](guides/capabilities.md) · [Trust boundaries](manual/15-security-model.md) | [Messages and grants](manual/06-capabilities-and-ipc.md) |
+| Devices | [Driver selection and access](manual/10-devices-and-drivers.md) | [Device grants](manual/10-devices-and-drivers.md#102-device-grants) · [DMA](design/topics/b-hardware/11-dma-and-iommu.md) |
+| Desktop | [Terminals and input](manual/12-terminal-and-input.md) | [Composition and display](manual/11-graphics-and-display.md) · [Host layout preview](guides/window-layout.md) |
+| Storage | [Collections, volumes and durability](manual/14-storage.md) | [Save and recovery](code/storage.md) · [Experimental v2 codec](code/storage-v2.md) |
+| Applications | [Native runtime](manual/08-native-runtime-and-apps.md) | [System calls](manual/07-system-call-reference.md) · [ABI 22](code/abi.md) · [Migration](guides/abi-migration.md) |
 
-The [decision index](manual/17-design-decisions.md) connects each rule to the subsystem it affects. [Design by topic](design/topics/README.md) groups the same decisions by operating system area, from the kernel to the user, and marks what is missing. See [release scope and limits](manual/18-roadmap-and-limits.md) for the supported environment.
+## Source, design and verification
 
-The [testing chapter](manual/16-testing.md) describes the host and guest suites. The [lab guide](guides/lab.md#1-trace-a-command) shows how to reproduce the QEMU transcripts in `build/*.log`.
+The [function index](code/README.md) connects source files to procedure descriptions and [shared layouts](code/contracts.md). The [decision index](manual/17-design-decisions.md) links to the design rules and their rationale. [Hardware profiles](design/hardware-profiles.md) and [roadmap and limits](manual/18-roadmap-and-limits.md) distinguish the tested VM from the intended platform.
+
+See [testing](manual/16-testing.md) for what each suite checks, [debugging](guides/lab.md) for serial logs and GDB, and [contributing](../CONTRIBUTING.md) for the decision lookup and review process.

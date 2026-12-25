@@ -115,7 +115,7 @@ class Session:
 
 
 @contextmanager
-def machine(folder, profile, extra=()):
+def machine(folder, profile, extra=(), keep=()):
     # Keep the privileged socket out of the workspace, even when its parent
     # is shared. The presenter receives only the private display endpoint.
     with tempfile.TemporaryDirectory(prefix="zosimos-") as directory:
@@ -124,7 +124,7 @@ def machine(folder, profile, extra=()):
         i = profile.index("-display")
         profile[i:i+2] = [*DISPLAY[:3], f"unix:{control}/present-control,server=on,wait=off"]
         cmd = [os.environ.get("QEMU", "qemu-system-x86_64"), *profile, "-S", *extra]
-        with subprocess.Popen(cmd, cwd=folder) as vm:
+        with subprocess.Popen(cmd, cwd=folder, pass_fds=keep) as vm:
             try:
                 yield Session(vm, control)
             finally:
@@ -137,9 +137,10 @@ def machine(folder, profile, extra=()):
                         vm.kill()
 
 
-def run(folder, profile, binary):
+def run(folder, profile, binary, keep=()):
+    """Return true after a successful QEMU exit and false after a forced power-off."""
     print("Zosimos · paired Vulkan · type shutdown in the guest to exit safely", flush=True)
-    with machine(folder, profile) as session:
+    with machine(folder, profile, keep=keep) as session:
         retries = 0
         while True:
             try:
@@ -147,7 +148,7 @@ def run(folder, profile, binary):
                     session.connect(ui, peer)
                     ui.wait()
                     if session.finished(ui):
-                        return
+                        return True
             except (RuntimeError, OSError, AssertionError) as exc:
                 if not retries or session.vm.poll() is not None:
                     raise
@@ -157,7 +158,7 @@ def run(folder, profile, binary):
                 while True:
                     action = input("Press Enter to reconnect or type poweroff to force exit: ")
                     if action == "poweroff":
-                        return
+                        return False
                     if not action:
                         break
             else:

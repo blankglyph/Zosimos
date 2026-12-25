@@ -1,5 +1,6 @@
 package block
 
+import fs "os:storage"
 import "os:store"
 import transport "os:virtio"
 
@@ -102,14 +103,25 @@ when #config(RETRY_TEST, false) {
 }
 
 virtio :: proc "contextless" (command: Command) -> Virtio_Result {
+	return virtio_request(u32(4) if command.op == .Flush else u32(command.op), command.lba, 4096, command)
+}
+
+// GET_ID returns up to 20 bytes and a device may leave it unsupported.
+virtio_identity :: proc "contextless" () {
+	data^ = {}
+	if virtio_request(8, 0, 20, {op=.Read}) != .Success { return }
+	reported = fs.drive_identity(.Virtio, 0, (cast(^[20]u8)data)^)
+}
+
+virtio_request :: proc "contextless" (kind: u32, lba: u64, size: u32, command: Command) -> Virtio_Result {
 	op := command.op
 	descs := cast(^[8]Descriptor)dma
 	header := dma+3*4096
-	put(header, u32(4) if op == .Flush else u32(op))
-	put(header+8, command.lba)
+	put(header, kind)
+	put(header+8, lba)
 	put(header+16, u8(255))
 	descs[0] = {info.dma[3], 16, 1, 2 if op == .Flush else 1}
-	descs[1] = {info.dma[7], 4096, 3 if op == .Read else 1, 2}
+	descs[1] = {info.dma[7], size, 3 if op == .Read else 1, 2}
 	descs[2] = {info.dma[3]+16, 1, 2, 0}
 	avail, used := dma+4096, dma+8192
 	slot := uintptr(sequence%8)

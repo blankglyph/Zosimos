@@ -45,7 +45,7 @@ when #config(COMPOSITOR_TEST, false) { scene_display: int }
 
 // Fixed roles use their original boot observation. The kernel rechecks
 // both the lifetime and independent authority before making a grant.
-attach_device :: proc "contextless" (child, slot: int, source := 0) -> int {
+attach_device :: proc "contextless" (child, slot: int, source := 0, page := 0) -> int {
 	lifetime := abi.pci_observation(rt.startup(), slot).lifetime
 	if lifetime == 0 { return abi.NOT_FOUND }
 	when abi.OFFLINE_KIT {
@@ -53,7 +53,7 @@ attach_device :: proc "contextless" (child, slot: int, source := 0) -> int {
 			if rc := prepare_selection(slot,lifetime); rc != 0 { return rc }
 		}
 	}
-	return rt.invoke(abi.SYS_ATTACH, child, slot, source, int(lifetime))
+	return rt.invoke(abi.SYS_ATTACH, child, slot|page<<abi.EXCHANGE_SHIFT, source, int(lifetime))
 }
 
 configure :: proc "contextless" (start: ^abi.Startup, child, peer: int, role: Role, names: []string, reserve: int) -> int {
@@ -156,6 +156,14 @@ configure :: proc "contextless" (start: ^abi.Startup, child, peer: int, role: Ro
 				prepare := protocol.add_grant(start, protocol.PREPARE_APP)
 				if prepare < 0 { return prepare }
 				if rc := rt.grant_endpoint(child, prepare, abi.SELF, protocol.PREPARE_INSTALLED, true); rc != 0 { return rc }
+				// Only a person at one of the two main terminals can choose a disk.
+				terminal := u64(reserve-SHELL_KEY)
+				facts := protocol.add_grant(start, protocol.CHOICE)
+				if facts < 0 { return facts }
+				if rc := rt.grant_endpoint(child, facts, abi.SELF, protocol.CHOICE_FIRST+terminal); rc != 0 { return rc }
+				rights := protocol.add_grant(start, protocol.CHOICE_GRANT)
+				if rights < 0 { return rights }
+				if rc := rt.grant_endpoint(child, rights, abi.SELF, protocol.CHOICE_GRANT_FIRST+terminal, true); rc != 0 { return rc }
 			}
 		}
 		if persistent {
@@ -471,6 +479,14 @@ serve_launch :: proc "contextless" (index: catalog.Index, desktop_wait := 0) {
 		if h > 0 { rt.reply(0, h) } else { rt.reply(h) }
 		return
 	}
+	if m.op >= protocol.CHOICE_FIRST && m.op < protocol.CHOICE_FIRST+len(commands) ||
+	   m.op >= protocol.CHOICE_GRANT_FIRST && m.op < protocol.CHOICE_GRANT_FIRST+len(commands) {
+		rc := choice_request(m, count)
+		if m.op < protocol.CHOICE_GRANT_FIRST { rt.reply(rc) }
+		else if rc > 0 { m^ = {}; rt.reply(0, rc) }
+		else { m^ = {}; rt.reply(rc if rc < 0 else abi.INVALID) }
+		return
+	}
 	if m.op == fs.LIVE_BUILDS { live_builds(m, count); return }
 	if m.op == protocol.PREPARE_INSTALLED {
 		wait := prepare_installed(index, m, count)
@@ -699,7 +715,7 @@ user_main :: proc "c" () -> ! {
 	when abi.OFFLINE_KIT { pending_display = display }
 	start_storage(index)
 	when abi.OFFLINE_KIT {
-		if providers[0].watch == 0 { rt.invoke(abi.BOOT_STATUS, abi.FACTORY, int(storage_notice())) }
+		if storage_missing() { rt.invoke(abi.BOOT_STATUS, abi.FACTORY, int(storage_notice())) }
 	}
 	console_display := display
 	refusal := abi.Boot_Stage.Display

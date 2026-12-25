@@ -31,7 +31,7 @@ probe :: proc "contextless" (index: catalog.Index, endpoint: int, op: u64, expir
 		watches: [2+len(providers)]int
 		watches[0], watches[1] = request, abi.SELF
 		n := 2
-		for p in providers { if p.watch > 0 { watches[n] = p.watch; n += 1 } }
+		for p in providers { if p.control > 0 { watches[n] = p.control; n += 1 } }
 		events, rc := rt.wait_until(watches[:n], deadline)
 		if rc != 0 { rt.close(request); return false }
 		if events.expired || rt.is_ready(&events, request) {

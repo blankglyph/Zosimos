@@ -1,6 +1,6 @@
 # 13 · Shell and commands
 
-The shell is an ordinary, unprivileged program. It edits one command line, splits it into words, handles navigation, help and screen clearing itself and launches everything else as a separate process through init. It runs one foreground command at a time and waits for it to finish.
+The shell is an ordinary user program. It edits the command line and splits it into words. Commands such as `cd` change the shell’s own state. Others, including `echo` and the editor, run in separate processes. Each shell waits for its own foreground command, so a busy command in one terminal can leave the other prompt available.
 
 Source: [`user/shell/main.odin`](../../user/shell/main.odin), [`namespace.odin`](../../user/shell/namespace.odin), [`user/files/main.odin`](../../user/files/main.odin), [`user/echo/main.odin`](../../user/echo/main.odin). Decisions: [008](../design/decisions.md#008--separate-the-executable-name-from-arguments), [019](../design/decisions.md#019--define-native-tools-by-their-actions), [021](../design/decisions.md#021--resolve-names-from-granted-collections).
 
@@ -13,6 +13,7 @@ Source: [`user/shell/main.odin`](../../user/shell/main.odin), [`namespace.odin`]
 | `os.launcher` | Launch programs |
 | `os.commands` | Register an operation and obtain a single-use launch ticket for this terminal |
 | `os.power` | Main graphical shell only. Request storage barriers and a guest power change through init. |
+| `os.disk_choice`, `os.disk_grant` | Main graphical shell with persistent storage. Ask init which volumes have no disk, and for the narrow right to look at a drive or admit a confirmed one. |
 | `os.inspect`, `os.stop` | Separate desktop shell grants to list and stop managed commands |
 | `os.collections` | Resolve `@home`, `@documents` and the other standard collections (when storage exists) |
 | `os.shell.start` | On the grid, register the shell with the terminal and request a [foreground controller](12-terminal-and-input.md#changing-the-reader). The shell acquires a fresh reader and line editor from that controller and requests a clear grant on demand. |
@@ -106,11 +107,13 @@ A storage command with the wrong number of arguments prints the same usage as `h
 | Command | What the shell does | What `files` receives |
 |---|---|---|
 | `ps` | List managed commands in both terminals from a desktop shell | Nothing |
-| `shutdown`, `reboot` | [Flush storage and power off or restart](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes). Finish active jobs and resolve retained drafts in both terminals first. [Permanent loss of temporary storage](../design/decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement) alone allows either command. | Nothing |
+| `shutdown`, `reboot` | [Flush storage and power off or restart](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes). Finish active jobs and resolve retained drafts in both terminals first. If a disk never started and `@temporary` holds anything, [answer one question](../guides/getting-started.md#shut-down-without-a-disk). [Permanent loss of temporary storage](../design/decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement) alone does not prevent either command. | Nothing |
 | `stop ID` | Stop that exact command from a desktop shell | Nothing |
 | `ls @` | Lists collection names and local aliases side by side. A workspace lists only its own names. | — |
 | `collections` | Lists aliases and starting points. Unavailable ones show `offline`. | — |
-| `storage` | Same, plus `persistent` or `volatile`, transport, volume ID, free and total 4 KiB blocks, and `read-only` for a read-only grant or a damaged volume | — |
+| `storage` | Same, plus `persistent` or `volatile`, transport, volume ID, free and total 4 KiB blocks, and `read-only` for a read-only grant or a damaged volume. Says when startup left out a disk, and whether a chosen one is only for this boot. | — |
+| `storage use` | From a main graphical shell, shows each disk that startup did not recognize, or why it cannot be used. After a fresh `yes` and Enter it uses one [for this boot](14-storage.md#choosing-an-unrecognized-disk). In a VM the launcher must agree first. | Nothing |
+| `storage keep` | For a disk chosen with `storage use`. After another fresh `yes` it [opens by itself](14-storage.md#keeping-a-chosen-disk) at later starts, once Zosimos has shut down or restarted. Asked again, it shows that this is pending. `storage keep --cancel` drops it. | Nothing |
 | `bind @NAME PATH` | Opens `PATH` and keeps it as alias `@NAME` | — |
 | `pwd` | Reads the current names up to the selected binding and prints the path | — |
 | `cd PATH` | Opens `PATH` and makes it current | — |

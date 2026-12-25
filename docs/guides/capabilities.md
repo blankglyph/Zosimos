@@ -4,11 +4,11 @@ How can a program print a line without being able to read what you type next? Th
 
 A **capability** combines a reference to a resource with permission to use it in specific ways. In Zosimos, each running program is a *task* with its own table of capabilities. The kernel protects that table. A task can use an entry, but it cannot edit the entry to give itself more rights.
 
-Start with [two shell experiments](#try-it-in-the-shell). To write code, go on to [use a grant in Odin](#use-a-grant-in-odin), [build a document reader](#build-a-document-reader) or [give a child access](#give-a-child-access). The examples use native ABI 22.
+The [native API](#use-a-grant-in-odin), [document reader](#build-a-document-reader) and [child launch](#give-a-child-access) examples use native ABI 22.
 
-## Try it in the shell
+## Names and authority
 
-From a [source checkout with the build tools installed](../../README.md#try-the-prototype), run `make run`. This starts the serial shell with disposable storage. Type the part after each prompt in the host terminal.
+On a fresh [serial boot](../../README.md#serial-shell), the following four commands all mention `note`. Each gives the program different access.
 
 ```text
 zosimos> write note "hello world"
@@ -21,14 +21,12 @@ zosimos> open note with files
 hello world
 ```
 
-The word `note` appears in every command. Who gets to use it as a filename?
-
 - **`write note "hello world"`** asks the shell to prepare a new document. The file tool gets [permission to create that one name](../design/decisions.md#068--publish-new-documents-on-first-save). It saves the text without needing access to the whole directory.
 - **`echo note`** gives [echo](../../user/echo/main.odin) the four letters `note` and a way to print. It has no directory in which to look up that name.
 - **`open note with echo`** asks the shell to launch a document reader. The launcher checks the selected program's [declared actions](../../shared/catalog/catalog.odin). It refuses this request before starting `echo`.
 - **`open note with files`** works because [files](../../user/files/actions) declares the read action. The [shell](../../user/shell/namespace.odin) looks up `note` in a directory it can already use and obtains read-only access to that document. The reader receives that access and output. It gets no path argument, parent directory or permission to save.
 
-Now try the **same path in two shells**. Continue in the same session.
+Even a full path such as `@home/note` depends on the shell resolving it. A workspace shell starts with a narrower set of names.
 
 ```text
 zosimos> mkdir demo
@@ -44,7 +42,7 @@ zosimos> read @home/note
 hello world
 ```
 
-The nested shell knows `demo` as `@project`. It has no `@home` binding. Here, “not found” tells you about the names available **in this workspace**. The document still exists. After `exit`, the parent shell resolves the same text using its own grants. Press **Ctrl+C** in the host terminal to stop this serial VM.
+The nested shell knows `demo` as `@project`. It has no `@home` binding. Here, “not found” tells you about the names available **in this workspace**. The document still exists. After `exit`, the parent shell resolves the same text using its own grants.
 
 This is **least authority** in practice. Give a reader one document, a project tool the directory it needs, and `echo` just an output destination. Consider combinations too. Read-only access protects the original from changes through that grant. A reader with output can still send anything it reads to that destination.
 
@@ -74,13 +72,13 @@ The service can accept just the first few bytes. `write_all` retries the remaind
 
 ## Build a document reader
 
-This optional exercise adds a **bundled** command. [Installed personal commands](local-applications.md#run-an-installed-command) currently receive output only. In a development checkout, create `user/peek/actions` containing this single line.
+The example reader, `peek`, is a **bundled** command. [Installed personal commands](local-applications.md#run-an-installed-command) currently receive output only. In a development checkout, create `user/peek/actions` containing this single line.
 
 ```text
 read-document-v1
 ```
 
-Create `user/peek/main.odin` alongside it. Start reading at `user_main`. It looks up the document, asks `show` to print it and closes the handle. For simplicity, `show` rejects documents larger than one storage reply (456 bytes).
+In `user/peek/main.odin`, the entry point `user_main` looks up the document, asks `show` to print it and closes the handle. For simplicity, `show` rejects documents larger than one storage reply (456 bytes).
 
 ```odin
 package peek
@@ -201,8 +199,8 @@ Revocation stops future calls and cancels queued calls through the affected copi
 | A copy or handle-returning call fails with `NO_SPACE` | Check for unclosed handles, including revoked ones. A handle reply needs a free slot before delivery. |
 | A parent waiting for a child gets `DEADLOCK` | Does the child need a reply from the parent? If the parent provides the output service, [handle writes while waiting](../code/abi.md#choosing-output). |
 
-## Check the boundaries
+## Regression coverage
 
-Run `make test` to exercise [an output-only program trying to read](../../user/probe/main.odin) and [a revoked branch beside a live sibling](../../user/exercise/lifetime.odin). The [lab](lab.md#1-trace-a-command) explains the log markers. The separate [grid tests](../../tools/test_grid.py) include `check_document_action` for write denial and `check_command_output` for a helper that outlives its parent.
+`make test` covers [an output-only program trying to read](../../user/probe/main.odin) and [a revoked branch beside a live sibling](../../user/exercise/lifetime.odin). The [serial log guide](lab.md#serial-logs) explains the log markers. The separate [grid tests](../../tools/test_grid.py) include `check_document_action` for write denial and `check_command_output` for a helper that outlives its parent.
 
 For the complete rules, see [Capabilities and IPC](../manual/06-capabilities-and-ipc.md). To implement the other side of a call, see [Writing a service](../manual/08-native-runtime-and-apps.md#89-writing-a-service). For the prototype's trust assumptions, see [Security model](../manual/15-security-model.md).

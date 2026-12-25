@@ -4,7 +4,7 @@
 
 The [Makefile](../../Makefile) calls Odin in freestanding mode. That means the compiler emits code for a machine where the usual operating-system services are absent. GNU Make links the firmware application with `lld-link` and the static ELF programs with `ld.lld`. NASM assembles the small sections that depend on the CPU calling convention or privileged instructions.
 
-[The image builder](../../tools/bundle.py) makes a 64 MiB FAT volume with mtools. It writes the removable-media boot path `EFI/BOOT/BOOTX64.EFI`, `KERNEL.ELF`, `BOOT.TAR` and `BOOT.CRC`. The default flat ustar archive contains `init`, `console`, `display`, `grid`, `grid-view`, `keyboard`, `shell`, `filesystem`, `appload`, the font notice and an `apps` index for `appcheck`, `appstage`, `echo`, `files` and `workspace`. [Persistent storage](../code/storage.md#access-and-lifetime) adds the block driver and a mount record. The CRC32 catches accidental corruption of the archive. Anyone able to replace the archive can also replace its checksum.
+[The image builder](../../tools/bundle.py) makes a 64 MiB FAT volume with mtools. It writes the removable-media boot path `EFI/BOOT/BOOTX64.EFI`, `KERNEL.ELF`, `BOOT.TAR` and `BOOT.CRC`. On the development image, the flat ustar archive contains `init`, `console`, `display`, `grid`, `grid-view`, `keyboard`, `shell`, `filesystem`, `appload`, the font notice and an `apps` index for `appcheck`, `appstage`, `echo`, `files` and `workspace`. [Persistent storage](../code/storage.md#access-and-lifetime) adds the block driver and a mount record. The paired kit also includes the [offline driver set](../manual/03-boot.md#offline-driver-availability) and hardware coordinator. The CRC32 catches accidental corruption of the archive. Anyone able to replace the archive can also replace its checksum.
 
 ```mermaid
 flowchart LR
@@ -24,7 +24,7 @@ flowchart LR
     I --> S["shell"]
 ```
 
-Init selects the [grid path](../code/services.md#normal-grid-startup) when the display and keyboard are available on the supported Q35 configuration. Other boots use the serial console.
+Init selects the [grid path](../code/services.md#normal-grid-startup) when the display and keyboard are available on the supported Q35 configuration. The PC development image uses the serial console. The paired kit has no serial fallback. If a required device is unavailable, [startup diagnostics](../manual/03-boot.md#312-boot-failures-at-a-glance) help distinguish a desktop failure from a failure to mount data.
 
 ## Where firmware ends
 
@@ -34,7 +34,7 @@ The kernel links at virtual 64 MiB. [The loader](../../loader/placement.odin) ba
 
 The loader parses the first program, `init`, into a list of segments. The kernel receives those recipes and the archive location in [the versioned Boot structure](../../shared/abi/abi.odin). Init parses later boot executables. A [private loader](../code/storage.md#installed-command-selection) reads installed builds and sends page descriptions and data to init. This keeps both ELF and tar parsing outside the kernel.
 
-The loader copies optional [linear display metadata](../manual/03-boot.md#36-display-discovery) before getting the final firmware memory map and key. It reads ACPI metadata without further firmware calls, then calls `ExitBootServices`. A stale key causes a new map request and retry, up to three attempts total. On success, the loader disables interrupts and jumps to the ELF entry with the boot pointer in RDI. The firmware application uses the Win64 calling convention and the kernel uses System V. [The handoff stub](../../loader/entry.asm) bridges the two.
+The loader copies optional [linear display metadata](../manual/03-boot.md#36-display-discovery) before getting the final firmware memory map and key. It reads ACPI metadata without further firmware calls, then calls `ExitBootServices`. A stale key causes a new map request and retry, up to three attempts total. On success, the loader disables interrupts and switches to temporary page tables. A page containing the switch and jump stays executable at the same address across the change. The kernel receives the boot pointer in RDI at its ELF entry. The firmware application uses the Win64 calling convention and the kernel uses System V. [The handoff stub](../../loader/entry.asm) bridges the two.
 
 ## Boot application index
 
@@ -43,7 +43,7 @@ The loader copies optional [linear display metadata](../manual/03-boot.md#36-dis
 | Field | Rule |
 | --- | --- |
 | Action | 0 for no declaration or 1 for `read-document-v1`. The builder reads `user/<binary>/actions` when present. Unknown values are rejected. |
-| Public selector | 1–255 bytes, no NUL. Records are strictly increasing in byte order. `init`, `console`, `display`, `virtio-display`, `grid`, `grid-view`, `keyboard` and `shell` are reserved. |
+| Public selector | 1–255 bytes, no NUL. Records are strictly increasing in byte order. The [builder](../manual/02-build-and-run.md#24-the-boot-image) and [guest](../manual/09-init-and-supervision.md#96-the-application-index) reserve service names. |
 | Archive key | A flat `app.` key with a nonempty suffix. Our reader requires a NUL terminator within the 100-byte tar name field, leaving 99 bytes. |
 | Diagnostic label | 1–32 bytes, no NUL. The builder defaults to the selector when it fits and `app` for longer selectors. An explicit label overrides the default. |
 
@@ -69,7 +69,7 @@ The CPU is already in 64-bit mode. [The CPU entry code](../../arch/x86_64/cpu.as
 | From `0x41000000` | [CPU objects](../manual/04-memory.md#protected-cpu-objects) for authorized owners and readers on the paired grid or in the object test |
 | From `0x48000000` | [Device mappings](../manual/10-devices-and-drivers.md#102-device-grants) for drivers and storage providers |
 | From `0x50000000` | Only init can read the page-rounded boot archive, at most 4 MiB |
-| From `0x60000000` | Only the display service maps the [Virtio-GPU backing pages](../manual/10-devices-and-drivers.md#104-the-virtio-gpu-grant) or the page-rounded scanout area on [Bochs](../../tools/test_display.py#L113) |
+| From `0x60000000` | Only the display service maps the [Virtio-GPU backing pages](../manual/10-devices-and-drivers.md#104-the-virtio-gpu-grant) or the page-rounded scanout area on [Bochs](../../tools/test_display.py#L118) |
 
 ### How the private buffer is shared between operations
 
@@ -90,8 +90,15 @@ Each task starts with four private page-table frames and shares supervisor mappi
 
 Code is executable and read-only, data is writable and non-executable, and constant data is read-only and non-executable. The kernel also makes its physical alias of a read-only user page read-only, then restores write permission when releasing the frame. Local translation-cache entries are invalidated on those permission changes.
 
-## A small experiment
+## Reading an ELF segment
 
-Run `readelf -Wl build/echo.elf`. Find the entry point and the LOAD rows. Compare each virtual address with the user range above. A segment with a memory size larger than its file size needs zero-filled bytes at the end. Follow `load` in [init](../../user/init/main.odin) to see the staging page cleared before each copy. Then follow `map_page` in the kernel to see a fresh frame installed.
+The program headers in an ELF file tell the loader which bytes need memory and what the CPU may do with them. For example, `readelf -Wl build/echo.elf` on a development build shows the following layout. Sizes can change with the compiler.
+
+| Virtual start | Permissions | Contents |
+|---|---|---|
+| `0x40000000` | Read and execute | Code, including the entry point |
+| `0x40001000` | Read only | Constant data |
+
+Each `LOAD` row begins on a new 4 KiB page, so constants need no execute permission. Both rows in this build have equal file and memory sizes. A program with uninitialized global data can instead have a larger `MemSiz` than `FileSiz`. [Init](../../user/init/main.odin) clears its staging page before copying the bytes present in the file. The rest starts at zero, without storing those zeros in the archive.
 
 The firmware interface and its map-key rules are defined in the [UEFI specification](https://uefi.org/sites/default/files/resources/UEFI_Spec_Final_2.11.pdf).

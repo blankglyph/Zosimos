@@ -1,6 +1,8 @@
 # 4 · Memory
 
-Zosimos builds private address spaces eagerly at launch. There is no demand paging or swap. Programs communicate through kernel-copied messages, explicit device grants and protected CPU objects for authorized services.
+Two instances of `echo` can start at the same address and still have separate stacks and arguments. A program uses **virtual addresses**. The CPU looks up each page in the current task’s page tables to find the physical memory behind it and check what the program may do there. Changing tasks can change what the same address means.
+
+Zosimos allocates the program image, stack and requested private memory when the task starts. This makes the cost visible at launch, even for pages the program never uses. There is no demand paging or swap. Ordinary requests use [copied messages](06-capabilities-and-ipc.md). Sharing memory for a device or a [window image](#protected-cpu-objects) needs an explicit grant.
 
 Source: [`kernel/memory.odin`](../../kernel/memory.odin), [`shared/abi/abi.odin`](../../shared/abi/abi.odin).
 

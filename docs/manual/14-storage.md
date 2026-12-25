@@ -1,6 +1,8 @@
 # 14 · Storage
 
-Zosimos has no filesystem in the kernel and no global virtual filesystem. Each volume is served by an independent user-space **provider** process. Clients hold capabilities to collections and documents and talk directly to the responsible provider. Names are resolved only relative to collections a client has been granted.
+A filesystem turns numbered blocks into named objects with contents, revisions and directories. In Zosimos each volume has its own user-space filesystem process, called a **provider**. A disk provider asks a separate driver to read or write blocks. A RAM provider keeps the blocks in memory.
+
+A path such as `@projects/note` starts at a collection the shell can access. The shell obtains a grant for `note` and can pass that grant to an editor. The editor can then talk directly to the provider. Neither a global directory tree nor a kernel file lookup is involved.
 
 Source: [`user/filesystem/`](../../user/filesystem/) (provider), [`shared/store/`](../../shared/store/) (v1 engine), [`shared/storage/`](../../shared/storage/) (protocol and client), [`user/block/`](../../user/block/) (drivers), [`user/init/storage.odin`](../../user/init/storage.odin), [`tools/storage.py`](../../tools/storage.py), [`tools/volume.py`](../../tools/volume.py). Guides: [Using storage](../guides/storage.md), [Storage v1 reference](../code/storage.md). See the [storage tests](16-testing.md#164-storage-scenarios). Decisions: [020](../design/decisions.md#020--use-independent-filesystem-services), [021](../design/decisions.md#021--resolve-names-from-granted-collections), [022](../design/decisions.md#022--store-extents-inline-and-grow-into-a-tree), [023](../design/decisions.md#023--encode-inline-v2-object-records), [025](../design/decisions.md#025--publish-complete-saves-and-preserve-volume-bindings), [026](../design/decisions.md#026--index-complete-object-records-by-id).
 
@@ -27,7 +29,7 @@ flowchart TB
 
 | Layer | Responsibility |
 |---|---|
-| Block driver | Owns one controller. Moves 4 KiB blocks through one exchange page. Knows nothing about files. |
+| Block driver | Owns one controller and serves up to three volumes behind it. Moves 4 KiB blocks through one exchange page per volume. Knows nothing about files. |
 | Provider | Owns one volume: metadata, allocation, sessions, rights, durability and recovery. |
 | Init | Starts drivers and providers, derives each authorized root on demand for the shell, restarts providers. |
 | Clients | Hold collection and document sessions and use them directly. A client can pass one document to a helper without exposing its siblings. |
@@ -111,7 +113,7 @@ Storage-specific status codes:
 | −27 | `UNCERTAIN` | Publication started but its outcome is unknown |
 | −28 | `AT_ROOT` | The requested parent would be above the granted root |
 | −29 | `MOVE_UNCERTAIN` | The client cannot confirm a move. Inspect both names before retrying. |
-| −30 | `RESTART_LIMIT` | The [provider](../../user/init/storage.odin#L28) has exhausted its restart attempts. |
+| −30 | `RESTART_LIMIT` | The [provider](../../user/init/storage.odin#L36) has exhausted its restart attempts. |
 
 ## 14.4 Sessions
 
@@ -151,7 +153,7 @@ Volumes use 4 KiB blocks ([`volume.odin`](../../shared/store/volume.odin), [`vol
 | 42, 43 | Second root pages for slots 0 and 1 respectively |
 | 44 onward | Document and private object data, one contiguous run per nonempty object |
 
-**Protected root page.** The first six little-endian 64-bit fields hold magic `DINOSFP1`, volume ID, generation, next object ID, block count and metadata digest. Twenty 64-bit page checksums follow, then the physical root block at byte 208. Bytes 216–2039 are reserved. Bytes 2040–4087 hold the first or second half of the XOR of the twenty metadata pages. The final eight bytes checksum the preceding 4,088 bytes. The checksums and bank digest use FNV-1a. [Upgrade legacy `DINOSFS1` images offline](../guides/storage.md#upgrade-an-existing-workspace).
+**Protected root page.** The first six little-endian 64-bit fields hold magic `DINOSFP1`, volume ID, generation, next object ID, block count and metadata digest. Twenty 64-bit page checksums follow, then the physical root block at byte 208. Bytes 216–2039 are reserved. Bytes 2040–4087 hold the first or second half of the XOR of the twenty metadata pages. The final eight bytes checksum the preceding 4,088 bytes. The checksums and bank digest use FNV-1a. An older image starts with `DINOSFS1` and stays offline until it is [converted](../guides/storage.md#convert-a-workspace-from-before-v010).
 
 **Entry** (320 bytes): object ID, parent ID, revision, size, first data block, FNV-1a content checksum, commit token, directory flag, name length, 255 name bytes.
 
@@ -159,7 +161,7 @@ Entries 0–4 are the five standard roots with IDs 1–5 (`home`, `documents`, `
 
 ## 14.6 Saving, durability and recovery
 
-The [provider](../../shared/store/session.odin) publishes a complete document on each save.
+A save has two separate properties. **Atomicity** means a reader sees a complete revision. **Durability** means the confirmed revision can survive a restart, assuming the storage device honors flush requests. The [provider](../../shared/store/session.odin) keeps the old data in place while it builds the replacement. This requires enough free space for the new contents even if the final file will be smaller.
 
 1. **Begin** with the expected revision and the new length. Revision 0 on a pending grant means the name must still be absent. The provider rejects a stale revision (CONFLICT), then reserves a contiguous run of free blocks (first fit, skipping blocks used by current documents and blocks pinned by other sessions' unfinished edits).
 2. **Write** the bytes in order, 456 bytes per request. Full blocks are written to the device as they fill.
@@ -170,7 +172,8 @@ The [provider](../../shared/store/session.odin) publishes a complete document on
    4. Write both root pages for the next generation in the slot selected by generation modulo two.
    5. Flush again.
    6. Only then report success, with `durable = 1` on a disk volume.
-4. **Discard** abandons the staged data and unpins its blocks.
+
+**Instead of committing**, a client can discard the staged data and unpin its blocks.
 
 The first flush makes the bank and its new data durable before either root can commit it. A write interrupted before the second flush may recover either complete revision. After success, a later save can reuse obsolete extents. A RAM provider uses a no-op flush and reports `volatile`.
 
@@ -203,14 +206,129 @@ An uncertain first save can leave the caller without an object ID. Inspect the n
 
 | Command | Storage |
 |---|---|
-| `make run-mvp` or the [extracted kit](../guides/getting-started.md#start-from-the-image-kit) | A 16 MiB Virtio disk with `@downloads/greet.pkg` in a new workspace. The default source directory is `.zosimos-mvp-paired/`. The kit keeps its disk beside `run.py`. Only `@temporary` uses RAM. |
+| `make run-mvp` or the [extracted kit](../guides/getting-started.md#start-from-the-image-kit) | A 16 MiB disk with `@downloads/greet.pkg` in a new workspace, on Virtio or with `--controller sata` on a [separate SATA controller](../design/decisions.md#sata-data-disks). The default source directory is `.zosimos-mvp-paired/`. The kit keeps its disk beside `run.py`. Only `@temporary` uses RAM. |
 | `make run-display` | A persistent 16 MiB data drive in `.zosimos-grid/` and a separate RAM `@temporary`. |
 | `make run`, `make run-volatile-display`, `make run-virtio-grid` | Two RAM providers. Everything is lost at shutdown. |
 | `make storage-init` then `make storage-run` | One to three data images in `.zosimos-data/`, plus a RAM `@temporary` |
 
-**The `mounts` record.** The [private boot record](../../shared/storage/block.odin) is 168 bytes, or 21 little-endian 64-bit words. Version 2 precedes three volume IDs in PCI slot order (5, 6, 7, zero for an empty slot) and five volume bindings for `home`, `documents`, `projects`, `downloads` and `archive`. Each of the three slots then has four words giving the expected medium size, first authorized block, authorized block count and rights (1 for read, 3 for read and write). Quantities use 4 KiB blocks. The [builder](../../tools/storage.py) selects the full validated data image for each occupied slot. Empty slots have zero ranges. Rebuild the boot bundle with matching binaries. The on-disk volume format and host inventory are unchanged. Init starts a driver and a provider for each present volume and routes each collection to the provider with the matching ID. A collection whose volume is missing shows `offline`. With distinct volume IDs, reordering the configured drives preserves the bindings.
+### How a disk becomes available
 
-**Copies of a workspace.** The host supplies the image pair. The guest checks the expected volume ID and size. Two extractions of the same ZIP pass those checks even after their contents diverge. Keep [each workspace together](../guides/getting-started.md#start-from-the-image-kit). [ADR 126](../design/decisions.md#126--bind-storage-to-the-selected-installation) requires independent evidence or trusted selection before using separate media. The current kit cannot enforce this.
+A copy of a disk contains the original volume ID, document IDs and revisions. Those numbers describe the stored data. They cannot tell two copies apart. The current paired source build checks the drive separately from its contents.
+
+1. **Host file.** The [launcher](../../tools/pairing.py) checks the file against the workspace record. Only a recognized image gets the expected virtual drive serial. The record names its own file too, so one that [came back from a backup](../design/decisions.md#a-record-that-was-restored) vouches for no disk. A newly unpacked kit first gets [its own volume ID and serial](../design/decisions.md#setting-up-an-unpacked-kit), so two copies of one ZIP never accept each other’s disk. The published v0.1.0 ZIP predates both. See [workspace files and recovery](../guides/storage.md#workspace-files-and-recovery).
+2. **Drive.** On paired Q35, [init](../../user/init/storage.odin) considers up to three supported data controllers. Each [block driver](../../user/block/main.odin) checks identity, capacity and the [expected layout and allowed range](10-devices-and-drivers.md#block-command-authority) before accepting requests. One controller can hold several of the volumes. Init requires one match for each volume and a definite answer from every candidate. A newer revision on another disk gives it no preference.
+3. **Volume.** The [provider](../../user/filesystem/disk.odin) checks the expected volume and mounts its metadata. Init routes each collection to the provider with the bound volume ID. An unavailable disk leaves its collections offline. The separate `@temporary` provider can still serve requests.
+
+A guest sees the serial supplied by its host. This is a way to recognize the expected drive in a trusted VM. It cannot authenticate a device or prove that a backup contains the latest work. [ADR 126](../design/decisions.md#126--bind-storage-to-the-selected-installation) describes the remaining requirements for replacements and restores.
+
+### Choosing an unrecognized disk
+
+When startup leaves a disk out, the desktop still starts and `storage` says so. `storage use` lists the disks it can see. For each it shows the size, the number of saves and the end of the serial, or a reason such as `wrong size`, `older format` or `another installation`. If more than one can be used, type its number and Enter. It then describes that disk, warns that it may be an older or different copy and that saves change it, and waits for `yes` and Enter. Esc, any other key, Ctrl+C or no answer changes nothing.
+
+The answer counts only for the disk as it was shown. The driver reads it again and refuses if anything changed. The capacity, layout, format and volume must match the installation’s own record. A workspace without a recorded size cannot select a disk. An older one can be [recorded first](#recording-an-older-workspace). The choice lasts for one boot, so the next boot asks again unless you [keep the disk](#keeping-a-chosen-disk). A machine whose disk was left out can be shut down normally, because nothing used that disk.
+
+**In a VM.** The packaged launcher attaches an unrecognized image so that no write reaches its file. After your `yes`, Zosimos compares the disk again and asks the [launcher](../../tools/release.py) to end that protection. The launcher checks that the file has the recorded size and has not changed or been replaced since the VM started. It also [moves the workspace record to a new file](../design/decisions.md#before-a-disk-is-used-for-one-boot) wherever a folder restored later could otherwise open its older disk without a question. It then switches the running VM to the file. Zosimos compares once more and brings the disk online. Saves now go into the file you chose. No copy is made.
+
+| Message after `yes` | Meaning | What to do |
+|---|---|---|
+| `In use for this boot. Check with storage.` | The disk is online. | Carry on. |
+| `The disk changed. It was not used.` | It no longer matches what you saw. | Use `storage use` again. |
+| `The VM did not unlock this disk.` | The launcher does not know this disk, cannot unlock it or cannot store the workspace record first. The file is unchanged. | Read what the launcher says. If its disk is full or write-protected, solve that and use `storage use` again. Otherwise check which disk you picked. |
+| `Its file changed outside Zosimos. Not used.` | Something on the host changed or replaced the file. | Shut down and start again. |
+| `The VM did not confirm. Disk not used.` | No answer came, or the switch did not finish. Nothing was saved to the disk. | Shut down before you try again. |
+| `Not enough memory. Close programs, retry.` | The disk was unlocked but its service could not start. | Close a program and use `storage use` again. |
+
+### Keeping a chosen disk
+
+Once a disk is in use you can look at its files and start its applications. If it is the right one, `storage keep` makes it the disk that opens by itself. The question names the disk and says what it is to this system:
+
+| The question says | Situation |
+|---|---|
+| `This system already used this disk. Its last session did not end normally.` | Your own disk after a crash or a forced stop. |
+| `This system already used this disk. It may have been changed or restored since then.` | Your own disk, but something on the host wrote to it, or the workspace record was restored or is from an earlier version. The launcher says which. |
+| `It replaces the disk recorded before. That one stays as it is but no longer opens.` | Another disk or a restored copy takes over. |
+| `No disk is recorded for this system yet.` | The first one. |
+
+After `yes` the change is pending. **It takes effect only when Zosimos itself shuts down or restarts**, because only then is every save known to be on the disk. A crash, a closed window or a forced stop leaves everything as it was, and the next start asks again. Until then:
+
+- `storage keep` shows that the change is pending, from either main terminal.
+- `storage keep --cancel` drops it. The disk stays in use for this boot and your saves are not affected.
+- `storage use` alone never makes a disk permanent. The disk recorded before still opens by itself if you put it back unchanged.
+
+Keeping a disk copies, merges and deletes nothing. Its documents and application registrations are the ones already on it. The disk recorded before is not opened or changed. To go back, put its file in place again, choose it with `storage use` and keep it.
+
+In a VM the launcher does the recording. It checks once more that the file is the one you chose, then replaces the workspace record in one step and prints the result. If the file was moved, replaced or resized, the drive reported an error, or the record cannot be written, the earlier record stays and the launcher says why. Documents saved during the session remain in the file you chose.
+
+| Message | Meaning |
+|---|---|
+| `Choose a disk first with storage use.` | A disk was left out at startup and none is in use yet. |
+| `No disk was chosen for this boot.` | The disk in use already opens by itself. |
+| `Its file was moved or replaced meanwhile.` | The launcher no longer finds the chosen file under its name. |
+| `The VM did not answer. This disk may not be kept.` | The launcher is gone or busy. Ask again with `storage keep`. |
+| `The VM did not answer. This disk may still be kept.` | The same after `storage keep --cancel`. Check with `storage keep` before you shut down. |
+| `The VM cannot keep this disk.` | The workspace record is damaged, or the host filesystem cannot identify files. The launcher says which. |
+| `This disk stopped. It will not be kept.` | Its driver no longer answers. |
+
+### Recording an older workspace
+
+v0.1.0 and the source builds after it did not record which file is a workspace’s disk. This version starts such a workspace without its disk, and the launcher prints the command that can change that. Close Zosimos first and run it from the source checkout:
+
+```sh
+python3 tools/storage.py --folder FOLDER record
+```
+
+It checks every disk, then shows the folder, each disk’s block count, last change, collections, some document names and installed applications. Type `yes` to record them. Anything else changes nothing. **It cannot tell whether this is your latest copy.** If you are unsure, cancel and use the `export` command it prints to look at the documents first.
+
+Recording writes `pairing.json` and adds sizes and serials to `mounts.json`. The disks stay as they are, byte for byte. The workspace then opens by itself. The version you used before still opens it too. If that version changes a disk, this one asks about it at the next start.
+
+| The command says | What to do |
+|---|---|
+| `already has its disk records` | Nothing to record. In the paired desktop, `storage use` chooses a disk that stays offline. |
+| `damaged or incomplete`, or that `pairing.json` is `not from an unfinished attempt` | Restore `mounts.json` and `pairing.json` together from one backup. The disk then still [waits for your choice](#choosing-an-unrecognized-disk). |
+| `belongs to another workspace` | Put the original disk back. |
+| `has 45 blocks` or another unusual size | Only 4,096 and 4,098 blocks are supported. Use `export`, or keep the version that made the disk. |
+| `the disk format from before v0.1.0` | [Make a converted copy](../guides/storage.md#convert-a-workspace-from-before-v010) and record that one. |
+| `written by a newer version` | Use that version. |
+| `holds no Zosimos volume` | Put the right file back. |
+| `is damaged` | Restore a backup of the whole workspace. |
+| `has a damaged document or app` | Export the intact documents, or restore a backup. |
+| `gives files no lasting identity` | Move the workspace to ext4, XFS or Btrfs. |
+| `while you were asked` | Something changed a file. Find out what, then run the command again. |
+| `recording did not finish` | Run the same command again. It accepts only the same files. |
+
+A move that v0.1.0 left unfinished stays unfinished. The workspace does not start until you [finish it](../guides/storage.md#move-a-collection-to-another-disk). An extracted v0.1.0 kit has its own launcher, `run.py`. Starting this version in that folder replaces `boot.img`, and `run.py` then keeps the disk offline until you put back `boot.img` from the original ZIP.
+
+### How a session ends
+
+The launcher prints what happened. A saved document marked `durable` survives every row. Unsaved work and `@temporary` do not.
+
+| Ending | What happens | Recognized disk at the next start | Chosen disk at the next start |
+|---|---|---|---|
+| `shutdown` | The VM exits. The launcher does not start another. | Recognized | Asks again. [Recognized](#keeping-a-chosen-disk) if you kept it |
+| `reboot` | Zosimos restarts in the same VM. After a disk was chosen, that VM exits and the launcher opens a new one with the disk protected, or in use if you kept it. | Recognized | Asks again. [Recognized](#keeping-a-chosen-disk) if you kept it |
+| Closing the GTK window | QEMU exits normally without a Zosimos shutdown. | Recognized | Asks again |
+| Vulkan window closed or lost | The close button only shows advice. If the window process ends, the VM pauses and the launcher reconnects. | Same session | Same session |
+| VM crash or forced stop | The launcher reports that the VM stopped without a shutdown. | Offline until chosen | Asks again |
+| Launcher killed | The VM keeps running. A disk already in use stays usable. An unrecognized one can no longer be chosen. A reboot after a choice ends the VM. | Offline until chosen | Asks again |
+
+If the new VM cannot start after a `reboot`, the launcher says so and exits. The disk is then closed and protected, and holds every durable save.
+
+### Boot record and host tools
+
+The [builder](../../tools/storage.py) turns the host inventory into a binary `mounts` member of the boot archive. Its [current layout](../../shared/storage/block.odin) is **version 3, 552 bytes**. This version is independent of the v1 filesystem format.
+
+| Bytes | Contents |
+|---|---|
+| 0–7 | Version as a little-endian 64-bit word |
+| 8–31 | Three volume IDs, zero for an unused entry |
+| 32–71 | Volume ID for each of `home`, `documents`, `projects`, `downloads` and `archive`, in that order |
+| 72–167 | Three ranges, each with medium size, first block, block count and rights. Sizes and offsets use 4 KiB blocks. Rights are 1 for read or 3 for read and write. |
+| 168–431 | Three 88-byte drive identities. Each contains a kind, child selector, serial, model, padding and a 16-byte namespace identifier field. |
+| 432–551 | Three 40-byte layout records. Each specifies a layout kind and space for the disk and partition identifiers. |
+
+Normal workspaces use a raw data image. A [separate diagnostic](../../tools/test_drives.py) describes a volume inside a GUID partition table (GPT). The partition tells the driver where the volume can be. The filesystem still has to check what is stored there.
+
+A missing `mounts` member selects RAM storage on images that include the filesystem. An incompatible record names no drive. Disk collections stay unavailable and startup reports an unrecorded disk (CF). A volume in a later format is refused without being changed. Rebuild the boot bundle and its programs together.
 
 **Provisioning** with [`tools/storage.py`](../../tools/storage.py):
 
@@ -219,18 +337,19 @@ An uncertain first save can leave the caller without an object ID. Inspect the n
 | `make storage-init DRIVES="hdd ssd nvme-ssd"` | Create one to three images of the given kinds (`virtio`, `hdd`, `ssd`, `nvme-ssd`) with fresh volume IDs and record bindings in `mounts.json`. Refuses to replace existing images. |
 | `python3 tools/storage.py --policy policy.json create …` | The same with custom preference orders and an optional pin |
 | `python3 tools/storage.py status` | Show volumes, kinds and bindings |
-| `python3 tools/storage.py import HOSTDIR @collection/path` | Copy a host tree into a stopped volume |
-| `python3 tools/storage.py export @collection/path HOSTDIR` | Copy a tree out |
-| `python3 tools/storage.py migrate @collection TARGET_ID` | Offline, resumable migration of a collection to another volume |
+| `python3 tools/storage.py import HOSTDIR @collection/path` | Copy a host tree into a stopped volume. [Sets up](../guides/storage.md#set-up-back-up-and-repair-a-kit) an unused kit first |
+| `python3 tools/storage.py export @collection/path HOSTDIR` | Copy a tree out. Damage elsewhere on the disk does not prevent it. |
+| `python3 tools/storage.py --disk FILE export @collection NEW_FOLDER` | Export from a disk file alone, without its workspace. The file is only read |
+| `python3 tools/storage.py record` | [Record the disks](#recording-an-older-workspace) of a workspace from an older version, after a question |
+| `python3 tools/storage.py migrate @collection TARGET_ID` | Move a collection to another disk while the workspace is stopped. Repeating it is safe |
+| `python3 tools/storage.py export @collection NEW_FOLDER --volume ID` | Export from a particular disk, for example the originals of a moved collection |
 | `python3 tools/volume.py check IMAGE`, `list IMAGE` | Verify or list an image |
 
 **Placement policy** for new bindings ([ADR 025](../design/decisions.md#025--publish-complete-saves-and-preserve-volume-bindings)): work collections (`home`, `documents`, `projects`, `downloads`) prefer NVMe SSD, SATA SSD, HDD, then unknown. `archive` prefers HDD, NVMe SSD, SATA SSD, then unknown. Ties go to the lowest volume ID. Virtio disks count as unknown media. Policies can override the order or pin a group to one volume. Changes apply only to new bindings.
 
 **QEMU devices.** By default each data image is attached at PCI slot 5 + *i* as `virtio-blk-pci`, an ICH9 AHCI controller with an `ide-hd` (rotation rate 1 for SSD, 7200 for HDD), or an `nvme` device. The workspace holds an exclusive lock while QEMU runs or an offline operation is in progress.
 
-**Keep disk clones offline.** A byte-for-byte copy has the same volume ID as the original. The paired kit [refuses multiple eligible controllers](10-devices-and-drivers.md#101-the-device-model). It still relies on the launcher to supply the correct disk. A lone clone can pass the volume check. In fixed-slot diagnostic images [init](../../user/init/storage.odin) selects the device at the configured slot. If you move the original from slot 5 to slot 6 and attach its clone at slot 5, a save can report durable while only the clone receives the new data. Even after the copies diverge, different documents can share the same volume ID, object ID and revision. The copy in slot 5 can also show an older revision while the newer one is attached. Before booting, check which image occupies each slot. If you already saved with both attached, preserve both images and compare their contents offline before replacing either one.
-
-**Migration** journals the source volume and generation and the target in `mounts.json`, blocks boot while pending, copies and verifies, publishes the new binding and keeps the source tree. Interrupted migrations resume with the same command. Migrated objects get new IDs and revisions.
+**[Moving a collection](../guides/storage.md#move-a-collection-to-another-disk)** never writes to the disks in use. [The tool](../../tools/migrate.py) copies the target disk into a new file, adds the collection in one published generation, syncs and checks it, and closes its record in `pairing.json`. One atomic replacement of `mounts.json` then switches the file name and the binding together. Before it the old files count, after it the new one. Afterwards the replaced file is removed, but only if it is still exactly the recorded one. The new file keeps the volume ID, the recorded serial, the capacity and every object of the old one. Moved objects get new IDs, and the source keeps its tree.
 
 ## 14.9 Failure behaviour
 
@@ -241,10 +360,11 @@ An uncertain first save can leave the caller without an object ID. Inspect the n
 | Lost commit reply | Reconcile by reopening and checking revision and token. |
 | Document verification fails during mount | A failed read or a repeated checksum mismatch can mark the document damaged and make the volume read-only. Verified siblings remain readable. |
 | Late read during mount | Metadata recovery or a read-only mount can succeed while the [driver still holds a late completion](10-devices-and-drivers.md#block-command-authority). Later reads can fail even when `info` shows the saved revision. A failed flush prevents guest shutdown and reboot. |
-| Replacement fails to mount | The [provider](../../user/filesystem/main.odin) can stay alive and offline. [Init](../../user/init/storage.odin) restarts an exited provider only. The affected collections stay unavailable and the [storage check](../../user/filesystem/power.odin) can prevent shutdown and reboot. |
+| Replacement fails to mount | The [provider](../../user/filesystem/main.odin) can stay alive and offline. [Init](../../user/init/storage.odin) restarts an exited provider only. The affected collections stay unavailable and the [storage check](../../user/filesystem/power.odin) prevents shutdown and reboot, because a provider has run. |
 | Invalid metadata | The volume does not mount and its collections are offline. |
-| Driver fault | The volume stays offline until reboot. DMA pages are quarantined. |
-| Missing image | Its collections show `offline`. Other volumes work. |
+| Driver fault | Every volume behind that controller stays offline until reboot. DMA pages are quarantined. Volumes behind other controllers keep working. |
+| One drive fails behind a shared controller | [Its volumes go out of service](10-devices-and-drivers.md#block-command-authority). The other drives continue if the failed one has stopped using the driver’s memory. |
+| Missing image | Its collections show `offline`. Other volumes work. [Reboot and shutdown](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes) leave it out and ask before `@temporary` is lost. |
 | Interrupted save | The old revision remains until the new one is fully published. |
 
 ## 14.10 Limits

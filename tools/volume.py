@@ -7,14 +7,16 @@ import secrets
 import stat
 import struct
 
+from pairing import CONVERT, OLD_FORMAT, outdated
+
 PAGE = 4096
 BANK = 20
 SECOND = 2 + 2 * BANK
 DATA = SECOND + 2
 HALF = PAGE // 2
 FRAGMENT = PAGE - 8 - HALF
-LEGACY_MAGIC = b"DINOSFS1"
 MAGIC = 0x315046534f4e4944
+FAMILY = b"DINOSFP"  # The next byte is the format number, 1 for this one.
 ENTRY = struct.Struct("<7QBB255s7x")
 ROOT = struct.Struct(f"<{7+BANK}Q")
 REGISTRATION = struct.Struct("<8s7Q16s32sBBB5s16s32sIIB255s")
@@ -46,6 +48,14 @@ def digest(data):
 def check(ok, reason):
     if not ok:
         raise ValueError(reason)
+
+
+class OtherFormat(ValueError):
+    """There is no volume here that this version can read, and damage is not the reason."""
+
+
+class OldFormat(OtherFormat):
+    """The format from before v0.1.0. Only that release's own tools convert it."""
 
 
 def parity(pages):
@@ -109,7 +119,11 @@ def read_page(f, block):
 def recover(f, blocks):
     # Select the commitment before touching either bank. An older bank may
     # be intact even when it no longer describes the user's saved state.
+    # The guest's store.summarize tells the same kinds of disk apart.
     best, identity, fragments = None, None, {}
+    starts = [(read_page(f, slot+i*SECOND) or b"")[:len(FAMILY)+1] for slot in range(2) for i in range(2)]
+    if any(start[:-1] == FAMILY and start[-1:] > b"1" for start in starts):
+        raise OtherFormat("was written by a newer version of Zosimos. Use that version to open it")
     for slot in range(2):
         previous = None
         for i in range(2):
@@ -133,8 +147,10 @@ def recover(f, blocks):
                 best, fragments = meta[:-1], {}
             fragments[i] = raw[FRAGMENT:-8]
         if previous is None:
-            if any((read_page(f, i) or b"")[:8] == LEGACY_MAGIC for i in range(2)):
-                raise ValueError("legacy volume: use tools/storage.py --folder SOURCE upgrade DESTINATION")
+            if outdated(f.fileno()):
+                raise OldFormat(f"has {OLD_FORMAT}")
+            if FAMILY+b"1" not in starts:
+                raise OtherFormat("holds no Zosimos volume. Check that this is the right file")
             raise ValueError("both roots unavailable for a slot")
     check(best is not None, "no published generation")
     _, uid, gen, nxt, _, checksum, *checks = best
@@ -151,45 +167,23 @@ def recover(f, blocks):
     return uid, gen, nxt, index
 
 
-def legacy_index(f, blocks):
-    # Only the explicit offline copy path accepts DINOSFS1. A legacy
-    # publication has no redundancy, so any ambiguous header stops the copy.
-    roots = []
-    for slot in range(2):
-        raw = read_page(f, slot)
-        check(raw is not None, "cannot read legacy root")
-        if raw == bytes(PAGE):
-            continue
-        magic, uid, gen, nxt, size, checksum, crc = struct.unpack_from("<8s6Q", raw)
-        check(magic == LEGACY_MAGIC and uid and gen and gen % 2 == slot and
-              size == blocks and digest(raw[:48]) == crc, "invalid legacy root")
-        roots.append((gen, uid, nxt, checksum))
-    check(roots and len({r[1] for r in roots}) == 1, "unknown or ambiguous legacy volume")
-    gen, uid, nxt, checksum = max(roots)
-    check((len(roots) == 2 and gen == min(roots)[0]+1) or
-          (gen == 1 and all(read_page(f, 2+i) == bytes(PAGE) for i in range(BANK))),
-          "missing legacy generation")
-    f.seek((2+gen%2*BANK)*PAGE)
-    index = bytearray(f.read(PAGE*BANK))
-    check(len(index) == PAGE*BANK and digest(index) == checksum, "damaged latest legacy index")
-    return uid, gen, nxt, index
-
-
 class Volume:
-    def __init__(self, path, *, legacy=False):
-        self.path = path
-        self.data_start = SECOND if legacy else DATA
-        st = path.lstat()
+    def __init__(self, path, *, held=None):
+        # Given an open file, read that one whatever the name leads to by now.
+        self.path = path if held is None else Path(f"/proc/self/fd/{held}")
+        st = path.lstat() if held is None else os.fstat(held)
         check(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and
               SECOND*PAGE < st.st_size <= 16384*PAGE and st.st_size % PAGE == 0,
               "expected a regular data image")
         self.blocks = st.st_size // PAGE
         with path.open("rb", buffering=0) as f:
-            reader = legacy_index if legacy else recover
-            self.identity, self.generation, self.next_id, self.index = reader(f, self.blocks)
-        check(self.blocks > self.data_start, "invalid capacity")
+            try:
+                self.identity, self.generation, self.next_id, self.index = recover(f, self.blocks)
+            except OtherFormat as error:
+                raise type(error)(f"{path.name} {error}. {CONVERT}" if isinstance(error, OldFormat) else f"{path.name} {error}") from None
+        check(self.blocks > DATA, "invalid capacity")
         self.entries = {}
-        self.used = set(range(self.data_start))
+        self.used = set(range(DATA))
         self.paths = {}
         self._records = []
         record_keys = set()
@@ -219,7 +213,7 @@ class Volume:
                 self.seals[key] = oid
             if size:
                 end = start + (size+PAGE-1)//PAGE
-                check(not directory and self.data_start <= start < end <= self.blocks and
+                check(not directory and DATA <= start < end <= self.blocks and
                       self.used.isdisjoint(range(start, end)), "bad extent")
                 self.used.update(range(start, end))
             else:
@@ -290,63 +284,50 @@ class Volume:
                 self.read(key)
 
 
-def upgrade_copy(source, target, identity):
-    """Copy a stopped legacy volume, preserving identities and all private entries."""
-    old = Volume(source, legacy=True)
-    check(old.identity == identity, "volume identity mismatch")
-    old.verify()
-    index = old.index.copy()
-    # Compact even a maximum-size image without moving any source extent.
-    blocks = min(16384, old.blocks+2)
-    check(len(old.used)-SECOND <= blocks-DATA, "no room for protected metadata")
-    first = DATA
-    with target.open("xb", buffering=0) as out:
-        out.truncate(blocks*PAGE)
-        for oid, entry in old.entries.items():
-            size, pos = entry[4], entry[6]
-            if size:
-                write_at(out, first, old._read(oid))
-                struct.pack_into("<Q", index, pos*ENTRY.size+32, first)
-                first += (size+PAGE-1)//PAGE
-        publish(out, old.identity, old.generation, old.next_id, blocks, index, fresh=True)
-    new = Volume(target)
-    new.verify()
-    check((new.identity, new.generation, new.next_id, new.index) ==
-          (old.identity, old.generation, old.next_id, index), "upgrade verification failed")
+def lay_out(v, items):
+    """Find room for new entries (key, data, checksum), parents first, without writing. A directory has no data.
+    Return the next index, the data for each first block and the next object ID."""
+    index, used, data_at, next_id = v.index.copy(), v.used.copy(), [], v.next_id
+    rows = {key: (oid, v.entries[oid][6], v.entries[oid][2]) for key, oid in v.paths.items()}
+    free = (i for i, row in enumerate(ENTRY.iter_unpack(v.index)) if not row[0])
+    for key, data, checksum in items:
+        parent, name = key.rsplit("/", 1)
+        raw = name.encode()
+        check(key not in rows and name not in ("", ".", "..") and len(raw) <= 255
+              and b"\x00" not in raw, "invalid or duplicate name")
+        parent_id, parent_slot, directory = rows[parent]
+        check(directory, "parent is a document")
+        slot = next(free, None)
+        check(slot is not None, "entry table full")
+        size = len(data) if data else 0
+        first = 0
+        if size:
+            length = (size + PAGE-1)//PAGE
+            run = 0
+            for i in range(DATA, v.blocks):
+                run = 0 if i in used else run + 1
+                if run == length:
+                    first = i+1-run
+                    break
+            check(first, "insufficient contiguous space")
+            used.update(range(first, first+length))
+            data_at.append((first, data))
+        ENTRY.pack_into(index, slot*ENTRY.size, next_id, parent_id, 1, size, first, checksum if size else 0,
+                        0, int(data is None), len(raw), raw)
+        revision = parent_slot*ENTRY.size + 16
+        struct.pack_into("<Q", index, revision, struct.unpack_from("<Q", index, revision)[0]+1)
+        rows[key] = next_id, slot, data is None
+        next_id += 1
+    return index, data_at, next_id
 
 
 def append(v, key, data=None):
     """Offline, create-only import. Publish a single entry at a time."""
-    parent, name = key.rsplit("/", 1)
-    raw = name.encode()
-    check(key not in v.paths and name not in ("", ".", "..") and len(raw) <= 255
-          and b"\x00" not in raw, "invalid or duplicate name")
-    parent_id = v.paths[parent]
-    check(v.entries[parent_id][2], "parent is a document")
-    index = v.index.copy()
-    offset = next((i for i, row in enumerate(ENTRY.iter_unpack(index)) if not row[0]), None)
-    check(offset is not None, "entry table full")
-    size = len(data) if data else 0
-    first = 0
-    if size:
-        length = (size + PAGE-1)//PAGE
-        run = 0
-        for i in range(DATA, v.blocks):
-            run = 0 if i in v.used else run + 1
-            if run == length:
-                first = i+1-run
-                break
-        check(first, "insufficient contiguous space")
-    row = (v.next_id, parent_id, 1, size, first, digest(data) if data else 0,
-           0, int(data is None), len(raw), raw)
-    ENTRY.pack_into(index, offset*ENTRY.size, *row)
-    parent_offset = v.entries[parent_id][6]*ENTRY.size + 16
-    struct.pack_into("<Q", index, parent_offset, v.entries[parent_id][7]+1)
-    check(v.data_start == DATA, "legacy volume is read-only")
+    index, data_at, next_id = lay_out(v, [(key, data, digest(data) if data else 0)])
     with v.path.open("r+b", buffering=0) as f:
-        if size:
-            write_at(f, first, data)
-        publish(f, v.identity, v.generation+1, v.next_id+1, v.blocks, index)
+        for first, payload in data_at:
+            write_at(f, first, payload)
+        publish(f, v.identity, v.generation+1, next_id, v.blocks, index)
     return Volume(v.path)
 
 

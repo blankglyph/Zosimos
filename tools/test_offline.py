@@ -11,13 +11,18 @@ import tempfile
 import time
 import zlib
 
+from regression_timeline import phase as report_phase
+from fixture_io import copy_image
 from bundle import BUILD
+from desk import CHANGED, CHECKING, KEPT, SAVED, WORDS, Desk
 from mvp_vm import boot_channel
+from test import recorded_drive, recorded_serial
 from test_application import inventory
 from test_boot import memory, symbols, tasks
 from test_compute import NOTE, open_pair, prepare, stored
 from test_display import monitor, verify_accel
 from test_grid import Grid, editor_rows, picker_rows, PROMPT
+from test_mvp import report_kit
 from test_hardware_move import A, B, profile
 from test_pci import inventory as pci_inventory
 from test_recovery import Schedule, during_debug, generation, proof, schedule, stats, stop_sibling
@@ -39,16 +44,19 @@ def moved():
 
 
 @contextmanager
-def machine(folder, name, args, *, debug=False, wait=True, stages=None):
-    with monitor() as (qmp, execute), boot_channel(observe=stages.append if stages is not None else None) as channel:
-        cmd = [os.environ["QEMU"], *args, *qmp, *channel]
+def machine(folder, name, args, *, debug=False, wait=True, stages=None, unlock=None):
+    stages = [] if stages is None else stages
+    with monitor() as (qmp, execute), boot_channel(observe=stages.append, unlock=unlock) as channel:
+        if any("drive=data0," in arg for arg in args):
+            args = recorded_drive(args, folder/"boot.img")
+        cmd = [os.environ["QEMU"], *args, *qmp, *channel, *(unlock.flags if unlock else [])]
         if debug:
             cmd.extend(["-gdb", "unix:debug,server=on,wait=off"])
             if not wait:
                 cmd.append("-S")
-        with subprocess.Popen(cmd, cwd=folder) as vm:
+        with subprocess.Popen(cmd, cwd=folder, pass_fds=unlock.fds if unlock else ()) as vm:
             try:
-                g = Grid(during_debug(execute), "offline-"+name, single=wait)
+                g = Grid(during_debug(execute), "offline-"+name, single=wait, stages=stages)
                 verify_accel(execute, "tcg")
                 yield g, vm
             finally:
@@ -65,7 +73,7 @@ def region_inventory(devices):
             yield from region_inventory(device["pci_bridge"].get("devices", []))
 
 
-def grant_check(g, read, k, changed=False, storage=True, failed=False, bridge=False):
+def grant_check(g, read, k, changed=False, storage=True, failed=(), bridge=False, twin=False):
     bus, = g.execute("query-pci")
     inventory = list(pci_inventory(bus["devices"]))
     regions = dict(region_inventory(bus["devices"]))
@@ -73,12 +81,14 @@ def grant_check(g, read, k, changed=False, storage=True, failed=False, bridge=Fa
                 9: (1, 0, 0x10521af4) if changed or bridge else (0, 9, 0x10521af4)}
     if storage:
         expected[5] = (0, 10, 0x00101b36) if changed else (0, 5, 0x10421af4)
+    if twin:
+        expected[6] = (0, 11, 0x10421af4)
     claim = read(k["kernel::pci_claim"], 304)
     assert struct.unpack_from("<Q", claim)[0] == k["kernel::tasks"]
     grants = {}
     for slot in range(12):
         f, task, quarantined = struct.unpack_from("<QQB", claim, 8+24*slot)
-        assert quarantined == (failed and slot == 5)
+        assert quarantined == (slot in failed), (slot, quarantined)
         if not task:
             continue
         bus, device, ident = expected[slot]
@@ -86,9 +96,9 @@ def grant_check(g, read, k, changed=False, storage=True, failed=False, bridge=Fa
         assert address == 0x80000000 | bus << 16 | device << 11
         match, = [row for row in inventory if row[0] == address]
         assert match[2] == ident and bool(match[1]) == bool(bus)
-        expected_task, index = {5: (b"block", 0), 8: (b"display", 4), 9: (b"keyboard", 3)}[slot]
+        expected_task, index = {5: (b"block", 0), 6: (b"block", 1), 8: (b"display", 4), 9: (b"keyboard", 3)}[slot]
         assert read(task+3088, 32).rstrip(b"\0") == expected_task
-        dev = read(k["kernel::devices"]+104*index, 104)
+        dev = read(k["kernel::devices"]+120*index, 104)
         member, lifetime, info = struct.unpack_from("<QQQ", dev)
         assert member == k["kernel::pci_claim"]+8+24*slot and dev[88] == 1
         assert lifetime and lifetime == struct.unpack("<Q", read(f, 8))[0]
@@ -158,11 +168,14 @@ def interrupted(folder, images, before):
         plan.commands.extend([f"if *(long long*)({coord}+728) != 3", "quit 21", "end",
                               f"set {{long long}}({coord}+648) = 0",
                               f"set {{long long}}({coord}+728) = 2"])
-        with plan.run(folder):
+        with plan.run(folder) as finish:
             g.key("ctrl", "s")
             progress = "Checking save... Keep editing."
             left[-6:] = editor_rows("my base", column=3, status=progress)
             g.verify_pair("checking", 0, left, running, timeout=5)
+            # The polling below pauses QEMU, which would interrupt a debugger
+            # still at work. Require the whole fault in place first.
+            finish()
             token = proof(folder, before)
             table = wait_coordinator(g, read, k, first)
             assert table["persistent"][728] == 6 and generation(read, k) > old
@@ -226,6 +239,7 @@ def damaged(folder):
                 dest.addfile(member, src.extractfile(member))
     # Make the CRC agree. Only the independent pin can detect substitution.
     for prefix in ("BOOT", "SAFE"):
+        report_phase("missing keyboard "+prefix)
         replace(boot, prefix+".TAR", data.getvalue())
         replace(boot, prefix+".CRC", struct.pack("<I", zlib.crc32(data.getvalue())))
         stages = []
@@ -251,22 +265,32 @@ def debug(folder, commands):
     subprocess.run(["gdb", "-nx", "-q", "-batch", "-x", script.name], cwd=folder, timeout=18, check=True)
 
 
+def data_media(args, folder, case):
+    """Remove the only data disk, or attach a second one that reports the same identity."""
+    if case == "absent":
+        i = args.index("if=none,format=raw,id=data0,file=volume-0.img")
+        assert args[i-1] == "-drive" and args[i+1] == "-device" and "drive=data0" in args[i+2]
+        del args[i-1:i+3]
+    if case == "twins":
+        disk, twin = folder/"volume-0.img", folder/"copy.img"
+        # The low-memory search repeats this boot. Detect any stray write before reuse.
+        if not twin.exists():
+            copy_image(disk, twin)
+        assert not twin.samefile(disk) and twin.read_bytes() == disk.read_bytes()
+        args += ["-drive", "if=none,format=raw,id=copy,file=copy.img", "-device",
+                 f"virtio-blk-pci,disable-legacy=on,drive=copy,serial={recorded_serial(folder/'boot.img')},addr=0b.0"]
+
+
 def unavailable(folder, images, case):
+    report_phase("storage refused "+case)
     # No firmware hint, absent or ambiguous data, or a startup failure.
     # Neither storage ambiguity nor the failed issuer can hide a good desktop.
     k = images["kernel"]
     disk = folder/"volume-0.img"
     before = disk.read_bytes()
     args = profile(A)
-    if case == "absent":
-        i = args.index("if=none,format=raw,id=data0,file=volume-0.img")
-        assert args[i-1] == "-drive" and args[i+1] == "-device" and "drive=data0" in args[i+2]
-        del args[i-1:i+3]
+    data_media(args, folder, case)
     twin = folder/"copy.img"
-    if case == "twins":
-        twin.write_bytes(before)
-        args += ["-drive", "if=none,format=raw,id=copy,file=copy.img", "-device",
-                 "virtio-blk-pci,disable-legacy=on,drive=copy,addr=0b.0"]
     stages = []
     inject = case in ("origin", "block", "memory")
     with machine(folder, case, args, debug=inject, wait=False, stages=stages) as (g, vm):
@@ -298,16 +322,35 @@ def unavailable(folder, images, case):
         if case == "absent":
             media = [b["inserted"]["file"] for b in g.execute("query-block") if "inserted" in b]
             assert media == ["boot.img"], media
-            # Even a cold absence cannot satisfy the configured disk barrier.
-            g.submit("blocked", "shutdown", "Checking jobs and flushing storage...",
-                     "Storage unavailable. Check and retry.")
-            g.submit("still-live", "read @temporary/note", "safe")
-            assert vm.poll() is None
         else:
             assert stats(g)[1] == 0
-        grant_check(g, lambda a, n: memory(g, folder, a, n), k, storage=False, failed=case == "block")
+        grant_check(g, lambda a, n: memory(g, folder, a, n), k, storage=case == "twins", twin=case == "twins",
+                    failed=(5,) if case == "block" else ())  # Both twins wait, idle, for a person to choose.
         if case == "twins":
             assert twin.read_bytes() == before
+        # No provider ever ran, so no disk holds Zosimos back. The only copy of the note needs a yes for exactly that note.
+        # test_shutdown.py covers the rest, and what still refuses once a provider did run.
+        desk = Desk(g)
+        for word in WORDS:
+            desk.asks(word)
+            desk.says(["esc"], KEPT)
+        desk.put("read @temporary/note", "safe")
+        desk.asks("shutdown")
+        desk.second()
+        desk.put("write @temporary/note newer", SAVED.format(2))
+        desk.turn()
+        desk.put("yes", CHECKING, *CHANGED)
+        desk.put("read @temporary/note", "newer")
+        assert vm.poll() is None
+        if case in ("absent", "block"):
+            desk.asks("shutdown")
+            desk.ends(vm.wait)
+        else:
+            # The next startup looks again. Only the two equal drives are still a problem then.
+            desk.asks("reboot")
+            desk.restarts()
+            desk.put(f"read @{NOTE}", *(("provider unavailable", "Check available volumes with storage.") if case == "twins" else ("my base",)))
+            desk.ends(vm.wait, "shutdown")
     assert disk.read_bytes() == before
     print("PASS storage refused", case, stages)
 
@@ -315,6 +358,7 @@ def unavailable(folder, images, case):
 def supervision(folder, images):
     k = images["kernel"]
     stages = []
+    report_phase("stalled match")
     with machine(folder, "supervision", profile(A), debug=True, wait=False, stages=stages) as (g, vm):
         plan = Schedule(images)
         plan.commands += [f"thbreak *{k['kernel_main']}", "continue"]
@@ -352,6 +396,7 @@ def supervision(folder, images):
     # Fault init just as it asks for the keyboard. No regrant or BA/BD.
     stages = []
     old = (folder/"volume-0.img").read_bytes()
+    report_phase("critical owner loss")
     with machine(folder, "owner", profile(A), debug=True, wait=False, stages=stages) as (g, vm):
         plan = Schedule(images)
         plan.commands += [f"thbreak *{k['kernel_main']}", "continue"]
@@ -374,10 +419,13 @@ def main():
         before, package, digest = prepare(folder)
         images = {name: symbols(folder, name) for name in ("kernel", "filesystem", "shell", "block", "hwcoord", "init")}
         print("Boot SHA-256", digest.hex(), "volume", before["volume"], flush=True)
+        report_kit(folder)
+        report_phase("interrupted save")
         state = interrupted(folder, images, before)
         for changed in (True, False):
             if not changed:
                 unavailable(folder, images, "absent")
+            report_phase("changed" if changed else "return")
             cold(folder, images["kernel"], package, changed)
             assert state == stored(folder/"volume-0.img")
             assert Volume(folder/"volume-0.img").read("projects/final") == b"my new base"

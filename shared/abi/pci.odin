@@ -11,7 +11,7 @@ PCI_Observation :: struct {
 // Independently versioned kernel-to-init payload. The paired image uses
 // role indices even when the physical address changes. Only slot zero
 // describes the excluded boot controller and conveys no grant.
-PCI_VIEW_VERSION :: 6
+PCI_VIEW_VERSION :: 7
 KEYBOARD_64 :: u32(1)
 KEYBOARD_32 :: u32(2)
 KEYBOARD_MODES :: KEYBOARD_64 | KEYBOARD_32
@@ -20,7 +20,7 @@ KEYBOARD_MODES :: KEYBOARD_64 | KEYBOARD_32
 PCI_CHECK_LOCAL_RESET :: 0x504301
 PCI_View :: struct {
 	version: u32,
-	data_candidates: u32, // Saturates at two. No unrelated identities.
+	data_candidates: u32, // Counts every attached disk, including any that cannot be claimed.
 	slots: [POINTER_SLOT+1]PCI_Observation,
 	origin: Boot_Origin,
 	boot_address: u32, // Paired slot zero describes the excluded boot transport.
@@ -65,7 +65,7 @@ PCI_Grant_State :: enum int { Unknown, Prepared, Active, Quarantined }
 // Private to sealed Q35 init. Pass the live control handle, including its
 // generation, in the same trap as the child and device lifetime. The
 // coordinator gets no authority to call this operation.
-PAIRED_POLICY :: 2
+PAIRED_POLICY :: 3
 COORDINATOR_KEY :: 17
 SELECT_AGAIN :: -0x504304 // A clean refusal before the first hardware effect.
 Paired_Attachment :: struct {

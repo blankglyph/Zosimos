@@ -36,7 +36,7 @@ flowchart LR
 
 **On the host** ([testing and debugging](../../../manual/08-native-runtime-and-apps.md#811-testing-and-debugging-your-program)):
 
-- QEMU transcripts in `build/*.log` record serial output for each test run ([lab guide](../../../guides/lab.md)).
+- QEMU transcripts in `build/*.log` record serial output for each test run ([serial logs](../../../guides/lab.md)).
 - `make debug` starts QEMU paused with a GDB socket.
 - `addr2line -f -e build/NAME.elf` maps a fault's RIP to a source line.
 - Pure logic runs under `odin test` on the host.

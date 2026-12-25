@@ -257,7 +257,7 @@ pci_boot_observations_are_scoped_and_versioned :: proc(t: ^testing.T) {
 }
 
 @(test)
-paired_role_excludes_boot_and_refuses_twins :: proc(t: ^testing.T) {
+paired_role_excludes_boot_and_offers_every_disk :: proc(t: ^testing.T) {
 	fixture_root()
 	fixture_add(ROOT+5*2048, {id=BOOT_TRANSPORT, class_revision=0x01000000})
 	fixture_add(ROOT+10*2048, {id=0x00101b36, class_revision=0x01080000})
@@ -269,11 +269,46 @@ paired_role_excludes_boot_and_refuses_twins :: proc(t: ^testing.T) {
 	testing.expect(t, paired_unique(&inv, 0) == &inv.functions[1])
 	testing.expect(t, claim.slots[5].function == &inv.functions[2] && claim.slots[8].function == &inv.functions[3])
 	twin := pci_append(&inv, ROOT+11*2048, inv.functions[2].header, nil)
-	testing.expect(t, paired_unique(&inv, 5) == nil)
+	// Both can be asked who they are. Neither order nor slot prefers one.
+	testing.expect(t, paired_disk(&inv, 0) == &inv.functions[2] && paired_disk(&inv, 1) == twin && paired_disk(&inv, 2) == nil)
+	h := twin.header
+	pci_append(&inv, ROOT+12*2048, h, nil)
+	testing.expect(t, paired_disk(&inv, 2) != nil)
+	pci_append(&inv, ROOT+13*2048, h, nil)
+	for i in 0..<PAIRED_DISKS { testing.expect(t, paired_disk(&inv, i) == nil) }
+	inv.count -= 2
 	pci_retire(&inv, twin)
-	testing.expect(t, paired_unique(&inv, 5) == nil && paired_unique(&inv, 8) != nil)
+	testing.expect(t, paired_disk(&inv, 0) == nil && paired_disk(&inv, 1) == nil && paired_unique(&inv, 8) != nil)
 	inv.state = .Pending
 	testing.expect(t, paired_unique(&inv, 8) == nil)
+}
+
+@(test)
+paired_role_takes_only_a_sata_controller_of_its_own :: proc(t: ^testing.T) {
+	SATA :: PCI_Header{id=0x29228086, class_revision=0x01060102}
+	fixture_root()
+	fixture_add(ROOT+2*2048, {id=BOOT_TRANSPORT, class_revision=0x01000000})
+	fixture_add(ROOT+5*2048, {id=0x10421af4, class_revision=0x01000000})
+	fixture_add(ROOT+6*2048, SATA)
+	inv: PCI_Inventory
+	testing.expect(t, fixture_scan(t, &inv) == .Ready)
+	virtio, own := &inv.functions[2], &inv.functions[3]
+	testing.expect(t, own.header.id == SATA.id)
+	testing.expect(t, paired_disk(&inv, 0) == virtio && paired_disk(&inv, 1) == own && paired_disk(&inv, 2) == nil)
+	// What Q35 has built in, what shares its device, what sits behind a bridge and
+	// what speaks another protocol is no candidate. The disk beside it still is.
+	shared, other := SATA, SATA
+	shared.kind = 0x80
+	other.class_revision = 0x01060002
+	for f in ([?]PCI_Function{{address=ROOT+31*2048+2*256, header=SATA}, {address=ROOT+6*2048, header=shared},
+	                          {address=ROOT+6*2048, header=SATA, parent=virtio}, {address=ROOT+6*2048, header=other}}) {
+		own^ = f
+		testing.expect(t, paired_disk(&inv, 0) == virtio && paired_disk(&inv, 1) == nil)
+	}
+	// One that counts is held to the same rule as every other candidate.
+	own^ = {address=ROOT+6*2048, header=SATA}
+	pci_retire(&inv, own)
+	testing.expect(t, paired_disk(&inv, 0) == nil)
 }
 
 @(test)

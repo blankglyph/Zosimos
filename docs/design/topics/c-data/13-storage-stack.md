@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [C · Data](README.md) · Previous: [41 · Hardware errors and device health](../b-hardware/41-hardware-errors-and-device-health.md) · Next: [14 · File systems](14-file-systems.md)
 
-**Status: Partial.** User-space block services drive virtio-blk, AHCI and NVMe with volume placement by media type. Requests are one at a time and volumes have no partition table.
+**Status: Partial.** User-space block services drive virtio-blk, AHCI and NVMe with volume placement by media type. Each volume handles one device request at a time. The ordinary images use raw data disks. A separate diagnostic checks a recorded partition.
 
 ## Overview
 
@@ -32,13 +32,15 @@ flowchart TB
     prov -->|"BLOCK request and<br/>the 4 KiB exchange page"| drv["Block driver<br/>virtio-blk, AHCI or NVMe"]
     drv -->|"registers and DMA"| ctl["Disk controller"]
     ctl --> media[("SSD or HDD")]
-    init["Init"] -.->|"starts and restarts it,<br/>binds collections by volume ID"| prov
+    init["Init"] -.->|"starts and restarts it,<br/>binds collections after mount"| prov
     init -.->|"starts it, attaches the device"| drv
 ```
 
 **One block at a time.** A provider sends a BLOCK request on its driver endpoint and the data travels through a shared 4 KiB exchange page. The driver moves it with DMA. Each volume has one outstanding request. A save calls flush twice before reporting durability, so drivers must support a reliable flush ([14 · File systems](14-file-systems.md)).
 
-**Volumes and placement.** The boot volume is a read-only FAT image. Each data image is one v1 volume that starts at block 0, with no partition table. A host tool ([`tools/storage.py`](../../../../tools/storage.py)) provisions images and writes explicit mount bindings. Init binds collections such as `@home` to providers by volume ID and reports missing volumes offline. This assumes the host supplied the correct images. [Copies of one kit](../../../manual/14-storage.md#148-placement-and-host-tools) share a volume ID.
+**Volumes and placement.** The VM boots from a separate read-only FAT image. Each data image holds a v1 volume starting at block 0. The [host tool](../../../../tools/storage.py) records which volume should supply each collection. Init can still offer `@temporary` from RAM when persistent storage is offline.
+
+**Recognizing a disk.** Copying an image copies its volume ID and revisions. A newly unpacked kit therefore gets [its own identity](../../decisions.md#setting-up-an-unpacked-kit) before its first write. On the current paired path the [launcher](../../../../tools/pairing.py) checks the host file before presenting the expected drive serial. [Init and the block drivers](../../../manual/14-storage.md#148-placement-and-host-tools) require a single matching drive with the right capacity. The provider then checks the volume. A disk in the old slot with a newer document cannot win selection on that basis. A workspace from before these records opens offline until a person [records it](../../../manual/14-storage.md#recording-an-older-workspace).
 
 **Choosing a drive.** For new placement, prefer NVMe SSD, then SATA SSD, then HDD, then unknown. `@archive` prefers HDD first. Overrides and pins are allowed. A RAM provider serves `@temporary`.
 
@@ -80,10 +82,7 @@ For example, a grant starting at block 3 and spanning 90 blocks maps relative bl
 
 ## Missing and open
 
-- **Partitions.** The [resolver diagnostic](../../../../user/origin/main.odin) checks the firmware partition node. Reading the current GPT independently, proving the binding and sharing a boot and data drive remain open.
-- **Throughput.** No multiple outstanding requests, I/O scheduling or block cache.
-- **Not decided.** Encryption at rest.
-- **Recovery.** Drivers are not restarted. After driver loss, DMA mappings stay quarantined until reboot.
+- **Partitions.** The [resolver diagnostic](../../../../user/origin/main.odin) checks the firmware partition node. The [block driver](../../../../user/block/layout.odin) separately checks data ranges against a live GUID partition table (GPT) when a test supplies a partition grant. Connecting that check to the selected boot installation and safely sharing a boot and data drive remain open.
 
 ## Related topics
 
@@ -121,6 +120,7 @@ For example, a grant starting at block 3 and spanning 90 blocks maps relative bl
 - [149 · Stage essential boot drivers before firmware exit](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit)
 - [154 · Limit device addresses to verified paths](../../decisions.md#154--limit-device-addresses-to-verified-paths)
 - [155 · Preserve independent evidence for each regression case](../../decisions.md#155--preserve-independent-evidence-for-each-regression-case)
+- [156 · Recognize a VM disk image by its file and last clean close](../../decisions.md#156--recognize-a-vm-disk-image-by-its-file-and-last-clean-close)
 - [HW-09 · Minimum storage](../../hardware-profiles.md#accepted-choices)
 - [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
 

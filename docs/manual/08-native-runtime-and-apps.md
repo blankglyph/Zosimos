@@ -1,6 +1,8 @@
 # 8 · Native runtime and applications
 
-This chapter is the application developer's guide. It explains what a Zosimos program looks like, what the native runtime library does for it, and how to launch children, exchange data, write a service and test the result.
+The native runtime is a library linked into each program. A call to `rt.write` starts as an ordinary function call in the caller’s address space. The library finds the output grant, prepares a message and asks the kernel to deliver it. The service at the other end decides what to do with the bytes.
+
+That division lets the same [echo program](../../user/echo/main.odin) write to a serial console, a graphical terminal or a test receiver. Its [startup grants](#81-anatomy-of-a-program) determine which services it can use.
 
 Source: [`shared/native/`](../../shared/native/) (imported as `rt "os:native"`), [`shared/protocol/`](../../shared/protocol/), [`shared/storage/client.odin`](../../shared/storage/client.odin). Examples: [`user/echo`](../../user/echo/main.odin), [`user/files`](../../user/files/main.odin), [`user/console`](../../user/console/main.odin).
 
@@ -37,7 +39,7 @@ You can [build and check a local package](../guides/local-applications.md) indep
 2. Append `NAME` to `PROGRAMS` in the [Makefile](../../Makefile).
 3. Run `make run` (or `make run-display`) and type `NAME` at the prompt.
 
-The generic rule compiles and links `build/NAME.elf`. The image builder stores it under a private key and adds the selector `NAME` to the application index. Init resolves the exact selector. The shell launches it with **only** its own output delegated as `os.output`. See the [lab guide](../guides/lab.md#3-add-a-native-command) for a worked example.
+The generic rule compiles and links `build/NAME.elf`. The image builder stores it under a private key and adds the selector `NAME` to the application index. Init resolves the exact selector. The shell launches it with **only** its own output delegated as `os.output`. See the [lab guide](../guides/lab.md#bundled-commands) for a worked example.
 
 You can also [install an independent package](../guides/local-applications.md#install-and-check-a-build) under [ADR 027](../design/decisions.md#durable-personal-registration). The guest preserves its registration across a cold restart. [Run the installed command](../guides/local-applications.md#run-an-installed-command) in either main terminal. An update affects future launches. Existing processes keep their original builds.
 

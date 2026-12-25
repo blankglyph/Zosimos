@@ -28,23 +28,23 @@ Subsystem policy belongs elsewhere: the desktop supervisor decides graphical rec
 
 ## 9.3 Boot roles
 
-Boot roles are loaded by **fixed archive key**, never through the public application index. The selector a role sees (`rt.program()`) is its label.
+Boot roles are loaded by **fixed archive key**, never through the public application index. A boot role can have a diagnostic label different from its archive key. Boot drivers also receive private startup data.
 
 | Key → label | Role | Grants and attachments | Essential | Who watches its exit |
 |---|---|---|---|---|
 | `display` → `display` | Paired Virtio-GPU service in the kit, Bochs framebuffer service in the base image | ATTACH slot 8 for paired output or 4 for Bochs. Serial Bochs replacements get `os.display_setup`. | no | [Init](#911-display-recovery) parks input on paired display loss. Only serial Bochs allows three restarts. |
 | `virtio-display` → `virtio-display` | Virtio-GPU display service (diagnostic image) | ATTACH slot 8 | no | Nobody (its DMA pages are quarantined, so it is never restarted) |
 | `console` → `console` | Serial console | `os.serial` (Port), `os.com1_irq` (Interrupt), optional `os.boot_display` (PRESENT on the display), `os.console_setup` (CONSOLE_READY on init), `diagnostics` (INIT_LOG) | **yes** | The kernel halts if it fails |
-| `keyboard` → `keyboard` | Virtio keyboard driver | ATTACH slot 9 | no | Nobody |
+| `keyboard` or `keyboard32` → `keyboard` | Virtio keyboard driver | ATTACH slot 9 | no | Nobody |
 | `grid` → `input` | Input service | `os.keyboard` (KEY_EVENT), `reset` (KEY_RESET), and on replacement one SESSION_INPUT grant per live session | no | Init monitors, desktop requests replacement |
 | `grid` → `scene` | Compositor | PRESENT and SCENE_FOCUS | no | Init monitors, desktop requests replacement |
 | `grid` → `terminal` or `fresh-terminal` | Two terminal processes | Per-route `keys`, `status`, `target`, `cancel` and `diagnostics` (INIT_LOG or SECOND_LOG) | no | Init monitors each session control |
 | `grid` → `desktop` or `desktop-restart` | Desktop supervisor | PRESENT, INPUT_ACTION, live session control and snapshot grants, WINDOW_LAUNCH, INPUT_EXIT, SCENE_EXIT, REPLACE_INPUT, REPLACE_SCENE, SHELL_RECOVERY, SESSION_RENEW, any surviving compositor control and GRID_READY during emergency recovery | no | Init, four automatic attempts and one per explicit retry |
-| `shell` → `shell` | Supervised command shell | `os.output`, `os.launcher`, `os.collections` with storage, `os.stage.v1`, `os.install.v1` and `os.uninstall.v1` with persistent storage, `os.prepare.v1` on the persistent grid, and either `os.input` on serial or `os.shell.start`, `os.commands`, `os.inspect`, `os.stop` and `os.power` on the grid | no | Init, four automatic attempts per terminal per boot and explicit retries on the grid |
+| `shell` → `shell` | Supervised command shell | `os.output`, `os.launcher`, `os.collections` with storage, `os.stage.v1`, `os.install.v1` and `os.uninstall.v1` with persistent storage, `os.prepare.v1`, `os.disk_choice` and `os.disk_grant` on the persistent grid, and either `os.input` on serial or `os.shell.start`, `os.commands`, `os.inspect`, `os.stop` and `os.power` on the grid | no | Init, four automatic attempts per terminal per boot and explicit retries on the grid |
 | `appload` → `appload` | [Installed program loader](../../user/init/loading.odin) | `builds` on the home provider and a per-command `mapping` endpoint on init | no | The requesting shell receives a wait handle. |
 | `hwcoord` → `hwcoord` | Paired hardware coordinator | [Private selection snapshot](10-devices-and-drivers.md#driver-supervision) | no | Init, three starts total |
-| `block` → `block` | Storage driver, one per volume | ATTACH slot 5, 6 or 7 | no | Nobody |
-| `filesystem` → `persistent` | Disk-backed provider | ATTACH of the driver's exchange page, `disk` (BLOCK on its driver), the volume ID in the last 8 bytes of its startup data | no | Init, three restarts |
+| `block` → `block` | Storage driver, one per controller. Init stops those holding no recorded volume. | ATTACH slot 5, 6 or 7 | no | Nobody |
+| `filesystem` → `persistent` | Disk-backed provider | ATTACH of its volume’s exchange page, `disk` (its volume’s BLOCK method on the driver), the volume ID in the last 8 bytes of its startup data | no | Init, three restarts |
 | `filesystem` → `filesystem` / `temporary` | RAM providers | none | no | Init, three restarts each |
 
 The desktop requests [window launches](#98-window-launches) and owns the view waits. Init retains one-use waits for the desktop and compositor. It watches the input service’s control handle directly and [converts it to a wait on exit](../../user/init/reports.odin#L23-L34).
@@ -82,7 +82,7 @@ flowchart TD
 
 ## 9.5 The launch protocol
 
-Programs launch other programs by calling init's LAUNCH method (3) on an `os.launcher` endpoint with a **handle** reply contract. The runtime's `rt.launch_on` builds the request (see [`grants.odin`](../../shared/protocol/grants.odin) and [`launch.odin`](../../shared/protocol/launch.odin)).
+An ordinary launch calls init’s LAUNCH method (3) on an `os.launcher` endpoint with a **handle** reply contract. A graphical shell first [registers a command](../code/abi.md#managed-commands) and uses the returned ticket for its launch. Both paths use the same selector and argument encoding. The runtime's `rt.launch_on` builds the request (see [`grants.odin`](../../shared/protocol/grants.odin) and [`launch.odin`](../../shared/protocol/launch.odin)).
 
 **Wire format** (all counts are unsigned bytes, all inside the 512-byte payload):
 
@@ -164,10 +164,10 @@ The persistent grid uses a [private loader](../code/storage.md#installed-command
 `start_storage` ([`storage.odin`](../../user/init/storage.odin)) runs on both boot paths when the bundle contains `filesystem`:
 
 - **Without a `mounts` member** (the base image): one RAM provider (`filesystem`) serves the five standard collections and a second RAM provider (`temporary`) serves `@temporary`.
-- With **`mounts`** (`make run-display` and the serial storage images), init checks the private record size and version. For each nonzero volume ID with a valid [range](10-devices-and-drivers.md#block-command-authority), it starts a `block` driver with a private grant tied to the attached PCI lifetime in slot 5 + *i*, then a `persistent` provider attached to that driver's exchange page with a `disk` grant. `@temporary` is always a separate RAM provider. The five persistent collections are routed to the provider whose volume ID matches the binding.
-- Init retains each provider control and derives the requested collection on demand (`CONTROL_ENDPOINT` with method `ROOT + n` and a handle reply). One private endpoint per provider tracks its lifetime. This [leaves both terminals room for commands](../guides/storage.md#pick-a-boot-mode).
+- **With `mounts`**, init checks the [record size and version](14-storage.md#boot-record-and-host-tools). The paired build starts temporary storage early and [selects a drive](14-storage.md#how-a-disk-becomes-available) before starting its persistent provider. The Bochs and serial diagnostics use fixed slots 5–7. Each provider receives access to its driver’s exchange page and a `disk` endpoint. The volume ID determines which collections it serves.
+- Init retains each provider control and derives the requested collection on demand (`CONTROL_ENDPOINT` with method `ROOT + n` and a handle reply). The same control reports the provider’s exit, so each provider costs init one handle. This [leaves both terminals room for commands](../guides/storage.md#pick-a-boot-mode).
 
-**Provider recovery.** When the lifetime endpoint closes or unexpectedly signals readiness, init stops issuing roots and converts control to a wait. Once the kernel confirms exit, init collects it and starts a replacement up to **three times per provider**. The old roots, and every session derived from them, are already Closed, so clients must reopen with fresh authority. A RAM provider restarts empty. A persistent provider reconnects to the still-running driver. Init records the role and the confirmed final exit separately from the retry count. Only the dedicated RAM provider can qualify for [power after retirement](../design/decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement). Drivers themselves are never restarted: their DMA pages stay quarantined until reboot.
+**Provider recovery.** The kernel marks a provider’s control ready once the provider has exited. Init then converts it to a wait, collects the exit and starts a replacement up to **three times per provider**. The old roots, and every session derived from them, are already Closed, so clients must reopen with fresh authority. A RAM provider restarts empty. A persistent provider reconnects to the still-running driver. Init records the role and the confirmed final exit separately from the retry count. Only the dedicated RAM provider can qualify for [power after retirement](../design/decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement). Drivers themselves are never restarted: their DMA pages stay quarantined until reboot.
 
 ## 9.11 Display recovery
 
@@ -193,7 +193,7 @@ On the grid, the surviving display and keyboard drivers provide [one desktop ret
 [ADR 037](../design/decisions.md#037--keep-init-minimal-and-responsive) requires independent progress when another service stops replying.
 
 - [Queued diagnostic messages](../../tools/test.py) let recovery continue even when the reader ignores its grant.
-- [Guest power requests](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes) leave disk waits with the initiating desktop shell. Init checks command records, pending drafts, provider readiness and any confirmed retirement before issuing the platform request. Dropping a temporary grant releases the storage barrier.
+- [Guest power requests](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes) leave disk waits with the initiating desktop shell. Init checks command records, pending drafts, provider readiness and any confirmed retirement before issuing the platform request. Dropping a temporary grant releases the storage barrier. Init answers `STORAGE_UNUSED` for a volume without a started provider since startup. The shell then checks `@temporary` and may have to ask.
 - [Boot probes](../../user/init/probe.odin) wait up to two seconds each for display size and keyboard readiness. Init services incoming requests and watches storage exits throughout. The console's one-time readiness message goes through the same dispatcher as other calls.
 
 Init keeps one report per service. Reading returns the instance and completion without consuming the report. The desktop requests replacement with the eight-byte instance. Init starts the new service under its own reservation and installs a wait before acknowledging that instance. Each service has a budget of three automatic replacements per boot. Rebinding and repainting happen outside init.

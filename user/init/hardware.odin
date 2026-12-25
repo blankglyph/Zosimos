@@ -30,7 +30,8 @@ when abi.OFFLINE_KIT {
 		                    boot=view.slots[0], origin=view.origin}
 		for slot, i in hw.PAIRED_ROLES {
 			v.devices[i] = view.slots[slot]
-			control := ([3]int{grid.display, grid.keyboard, drivers[0]})[i]
+			control := grid.display if i == 0 else grid.keyboard if i == 1 else 0
+			if slot >= DISK_SLOT && slot < DISK_SLOT+len(controllers) { control = controllers[slot-DISK_SLOT] }
 			if i == 0 && control <= 0 { control = pending_display }
 			if control <= 0 { continue }
 			status := rt.invoke(abi.PCI_GRANT_STATE, control, slot, int(v.devices[i].lifetime))
@@ -74,7 +75,7 @@ when abi.OFFLINE_KIT {
 	// point between validation and the first possible hardware effect.
 	prepare_selection :: proc "contextless" (slot: int, lifetime: abi.PCI_Lifetime) -> int {
 		if !coord.online || !hw.selected(selection, coord.session, slot, lifetime) {
-			if slot != 5 { match_failed = true }
+			if slot < DISK_SLOT || slot > DISK_SLOT+2 { match_failed = true }
 			return abi.DENIED
 		}
 		events, rc := rt.wait_events([]int{coord_control}, 0)
@@ -114,10 +115,12 @@ when abi.OFFLINE_KIT {
 	storage_notice :: proc "contextless" () -> abi.Boot_Stage {
 		view := cast(^abi.PCI_View)&rt.startup().data[0]
 		if view.version != abi.PCI_VIEW_VERSION { return .Storage_Offline }
-		if storage_short { return .Storage_Memory }
+		// More memory cannot supply a missing disk or separate two that matched.
 		if view.data_candidates == 0 { return .Disk_Absent }
-		if view.data_candidates == 2 { return .Disk_Ambiguous }
-		if view.data_candidates != 1 || !coord.online { return .Storage_Offline }
+		if drive_shared || view.data_candidates > 1 && view.slots[DISK_SLOT].lifetime == 0 { return .Disk_Ambiguous }
+		if drive_unknown { return .Disk_Unrecognized }
+		if storage_short { return .Storage_Memory }
+		if view.data_candidates == max(u32) || !coord.online { return .Storage_Offline }
 		if view.boot_address == 0 || view.origin.status != .Captured { return .Origin_Unverified }
 		if selection.builds[2] == 0 { return .Storage_Offline }
 		return .Issuer_Unavailable

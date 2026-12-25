@@ -2,14 +2,19 @@
 from hashlib import sha256
 from pathlib import Path
 import os
+import subprocess
+import sys
 import tempfile
 import json
 import struct
 import time
+from unittest.mock import patch
 
+import pairing
 from test import boot, BUILD, make_image
-from volume import BANK, ENTRY, PAGE, SECOND, Volume, append, check, create, digest
-from storage import APPS, encode_mounts, provision, prepare, migrate, disk_path, import_tree, export_tree, place, upgrade
+from sparse_disk import CLUSTER, SparseDisk
+from volume import BANK, DATA, ENTRY, PAGE, SECOND, Volume, append, check, create, digest
+from storage import APPS, encode_drive, encode_mounts, provision, prepare, disk_path, import_tree, export_tree, place
 
 
 def expect_error(function):
@@ -57,41 +62,6 @@ def metadata_recovery(base):
         # A later host import must retain the reconstructed index.
         damage(first)
     assert append(Volume(disk), "home/third", b"ok").read("home/two") == b"preserved"
-
-
-def legacy_upgrade(base):
-    folder, target = base/"old", base/"new"
-    folder.mkdir()
-    state = provision(folder, ["virtio"])
-    disk = disk_path(folder, state["disks"][0])
-    old = Volume(disk)
-    # A full 43-block legacy volume has live data at block 42.
-    raw = bytearray(43*PAGE)
-    for gen in (1, 2):
-        index = old.index.copy()
-        if gen == 2:
-            ENTRY.pack_into(index, 5*ENTRY.size, 6, 1, 4, 4, 42, digest(b"kept"), 91, 0, 4, b"note")
-            raw[42*PAGE:42*PAGE+4] = b"kept"
-        start = (2+gen%2*BANK)*PAGE
-        raw[start:start+len(index)] = index
-        head = struct.pack("<8s5Q", b"DINOSFS1", old.identity, gen, gen+5, 43, digest(index))
-        pos = gen%2*PAGE
-        raw[pos:pos+56] = head+struct.pack("<Q", digest(head))
-    disk.write_bytes(raw)
-    expect_error(lambda: Volume(disk))
-    upgrade(folder, state, target)
-    assert json.loads((target/"mounts.json").read_text()) == state
-    new = Volume(target/disk.name)
-    assert new.read("home/note") == b"kept" and new.entries[6][7:] == (4, 91)
-    assert new.generation == 2 and new.next_id == 7 and disk.read_bytes() == raw
-    expect_error(lambda: upgrade(folder, state, target))
-    for i, pos in enumerate((2*PAGE, 8, 42*PAGE)):
-        damaged = raw.copy()
-        damaged[pos] ^= 1
-        disk.write_bytes(damaged)
-        failed = base/f"failed-{i}"
-        expect_error(lambda: upgrade(folder, state, failed))
-        assert not (failed/"mounts.json").exists() and disk.read_bytes() == damaged
 
 
 def editor_capacity(s):
@@ -348,16 +318,17 @@ def exercise(folder, profiles, name, large=False):
             s.command("write @archive/B changed","access denied\r\nCheck access or choose another path.\r\n")
     if large:
         target=Volume(archive).identity
-        def interrupt(key):
-            if key == "projects/Zosimos/README.md":
-                raise InterruptedError()
-        try:
-            migrate(folder,state,"projects",target,interrupt)
-        except InterruptedError:
-            pass
+        # These guests ran without the launcher, which would have recorded how the disks were left.
+        pairing.publish(folder/"mounts.json",state)
+        pairing.pair(folder,state)
+        before=work.read_bytes()
+        for said in ("Moved @projects","Nothing was changed."):
+            done=subprocess.run([sys.executable,"tools/storage.py","--folder",folder,"migrate","@projects",str(target)],
+                                capture_output=True,text=True)
+            check(done.returncode==0 and said in done.stdout,done.stdout+done.stderr)
         state=json.loads((folder/"mounts.json").read_text())
-        expect_error(lambda:prepare(folder,state,image))
-        migrate(folder,state,"projects",target)
+        archive=folder/next(d["name"] for d in state["disks"] if d["id"]==target)
+        check(work.read_bytes()==before,"source altered")
         check(Volume(work).read("projects/Zosimos/boot.bin")==binary,"source altered")
         flags=prepare(folder,state,image)
         with boot("migrated", image, flags) as s:
@@ -385,9 +356,10 @@ def bounded_disk(base, name, profile, *, native_4k=False):
     prefix, suffix = bytes([0x53])*3*PAGE, bytes([0x97])*5*PAGE
     path.write_bytes(prefix + path.read_bytes() + suffix)
     ids, bindings = [volume.identity, 0, 0], [volume.identity]*5
+    drives = [encode_drive(state["disks"][0]["serial"])]
     medium = volume.blocks + 8
     region = (medium, 3, volume.blocks, 3)
-    packet = encode_mounts(ids, bindings, [region, (0,)*4, (0,)*4])
+    packet = encode_mounts(ids, bindings, [region, (0,)*4, (0,)*4], drives)
     programs = dict(APPS, filesystem="range-filesystem")
     if profile == "virtio":
         programs["block"] = "test-block"  # Recover a lost read on the nonzero range.
@@ -413,7 +385,7 @@ def bounded_disk(base, name, profile, *, native_4k=False):
         for fault, grant in (("capacity", (medium+1, 3, volume.blocks, 3)),
                              ("overrun", (medium, 9, volume.blocks, 3)),
                              ("stale", region)):
-            packet = encode_mounts(ids, bindings, [grant, (0,)*4, (0,)*4])
+            packet = encode_mounts(ids, bindings, [grant, (0,)*4, (0,)*4], drives)
             build = dict(APPS, init="stale-grant-init") if fault == "stale" else APPS
             make_image(image, build, mounts=packet)
             with boot("range-"+fault, image, flags) as serial:
@@ -423,7 +395,7 @@ def bounded_disk(base, name, profile, *, native_4k=False):
             check(raw == path.read_bytes(), "invalid grant changed the device")
 
         readonly = (medium, 3, volume.blocks, 1)
-        packet = encode_mounts(ids, bindings, [readonly, (0,)*4, (0,)*4])
+        packet = encode_mounts(ids, bindings, [readonly, (0,)*4, (0,)*4], drives)
         make_image(image, dict(APPS, filesystem="range-filesystem"), mounts=packet)
         with boot("range-readonly", image, flags) as serial:
             serial.prompt()
@@ -437,35 +409,51 @@ def bounded_disk(base, name, profile, *, native_4k=False):
         check(raw == path.read_bytes(), "read-only medium changed")
 
 
-def migration_stages(base):
-    # Lose the process at each logical checkpoint. Only the manifest on
-    # disk survives. A published job must already be complete.
-    for i, stop in enumerate(("prepared", "projects/dir", "projects/dir/A", "verified", "published")):
-        folder = base / f"stage-{i}"
-        folder.mkdir()
-        state = provision(folder, ["ssd", "hdd"])
-        src, dst = [disk_path(folder, d) for d in state["disks"]]
-        source = append(append(Volume(src), "projects/dir"), "projects/dir/A", b"abcd")
-        target = Volume(dst).identity
+def far_disk(base, name, profile, boundary, options=""):
+    """Save across a sector address that no longer fits in 32 bits.
 
-        def fail_at(stage):
-            if stage == stop:
-                raise InterruptedError()
-
-        try:
-            migrate(folder, state, "projects", target, fail_at)
-        except InterruptedError:
-            pass
-        else:
-            raise AssertionError("missed migration checkpoint")
-        state = json.loads((folder / "mounts.json").read_text())
-        if stop != "published":
-            check(state["bindings"]["projects"] == source.identity, "premature publication")
-            expect_error(lambda: migrate(folder, state, "documents", target))
-            migrate(folder, state, "projects", target)
-        check(state["bindings"]["projects"] == target and "migration" not in state, "stale journal")
-        check(Volume(src).generation == source.generation, "source changed")
-        check(Volume(dst).read("projects/dir/A") == b"abcd", "migration incomplete")
+    A truncated address would land at the start of the medium. Fill that
+    area and both neighbors, and allow no other part of the medium to exist.
+    """
+    folder = base/name
+    folder.mkdir()
+    state = provision(folder, [profile])
+    image, path = folder/"boot.img", folder/"volume-0.img"
+    pattern = bytes(range(256))*48  # three whole blocks
+    volume = append(Volume(path), "projects/pattern.bin", pattern)
+    flags = prepare(folder, state, image)
+    flags[1] = flags[1].replace("format=raw", "format=qcow2").replace(str(path), str(folder/"far.img"))
+    flags[-1] += options
+    # The guest's copy takes the next three blocks. Put the boundary inside it.
+    first = boundary-DATA-4
+    start = first*PAGE//CLUSTER*CLUSTER
+    end = -(-(first+volume.blocks)*PAGE//CLUSTER)*CLUSTER
+    before, after = first*PAGE-start, end-(first+volume.blocks)*PAGE
+    disk = SparseDisk(folder/"far.img", end+CLUSTER)
+    disk.fill(0, b"\x53"*CLUSTER)
+    disk.fill(start, b"\x97"*before + path.read_bytes() + b"\x61"*after)
+    expected = {0, *range(start//CLUSTER, end//CLUSTER)}
+    check(set(disk.clusters()) == expected, "bad test medium")
+    region = (disk.size//PAGE, first, volume.blocks, 3)
+    packet = encode_mounts([volume.identity, 0, 0], [volume.identity]*5, [region, (0,)*4, (0,)*4],
+                           [encode_drive(state["disks"][0]["serial"])])
+    make_image(image, dict(APPS, filesystem="range-filesystem"), mounts=packet)
+    with boot(name, image, flags) as serial:
+        serial.prompt()
+        serial.command("copy @projects/pattern.bin @documents/copy.bin", "")
+        serial.command("write @documents/note beyond", "saved revision 1 (durable)\r\n")
+        serial.command("read @documents/note", "beyond\r\n")
+    check(set(disk.clusters()) == expected, "write outside the filled areas")
+    check(disk.read(0, CLUSTER) == b"\x53"*CLUSTER, "write at the truncated address")
+    raw = disk.read(start, end-start)
+    check(raw[:before] == b"\x97"*before and raw[len(raw)-after:] == b"\x61"*after, "write escaped the approved range")
+    copy = folder/"inside.img"
+    copy.write_bytes(raw[before:len(raw)-after])
+    saved = Volume(copy)
+    saved.verify()
+    check(saved.entries[saved.paths["documents/copy.bin"]][3] == DATA+3, "copy does not cross the boundary")
+    check(saved.read("documents/copy.bin") == pattern and saved.read("documents/note") == b"beyond",
+          "far contents differ")
 
 
 if __name__ == "__main__":
@@ -473,9 +461,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         base=Path(tmp)
         metadata_recovery(base)
-        legacy_upgrade(base)
         lost_directory(base)
-        migration_stages(base)
         policy = base/"policy"
         policy.mkdir()
         pinned = provision(policy, ["ssd", "hdd"], {"pin": {"work": 1}})
@@ -514,6 +500,13 @@ if __name__ == "__main__":
         bounded_disk(base, "range-sata", "hdd")
         bounded_disk(base, "range-nvme", "nvme-ssd")
         bounded_disk(base, "range-nvme-4k", "nvme-ssd", native_4k=True)
+        # The first address past 32 bits is at 2 TiB in 512-byte sectors and
+        # at 16 TiB in 4 KiB sectors.
+        for size in (2, 16):
+            for label, profile, options in (("virtio", "virtio", ""), ("sata-512e", "hdd", ",physical_block_size=4096"),
+                                            ("nvme", "nvme-ssd", ""),
+                                            ("nvme-4k", "nvme-ssd", ",logical_block_size=4096,physical_block_size=4096")):
+                far_disk(base, f"far-{size}T-{label}", profile, size << 28, options)
         exercise(base/"sata",["hdd"],"sata")
         exercise(base/"ssd",["ssd"],"ssd")
         exercise(base/"mixed",["hdd","ssd","nvme-ssd"],"mixed",True)

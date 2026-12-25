@@ -8,16 +8,18 @@ from contextlib import contextmanager
 from hashlib import sha256
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import zipfile
 
+from regression_timeline import phase as report_phase
+from fixture_io import copy_image
 from bundle import BUILD
 from mvp import ARCHIVE
-from mvp_vm import FUNCTIONAL, flags, select_profile
+from mvp_vm import FUNCTIONAL, boot_channel, flags, select_profile
+from test import recorded_drive
 from test_application import CHECKING, INSTALLED, inventory
 from test_display import capture, monitor, terminal_grid, verify_accel
 from test_grid import BANNER, PROMPT, Grid, editor_rows
@@ -174,12 +176,13 @@ CHECKS = {"overlap": overlap, "late-save": late_save}
 
 @contextmanager
 def guest(folder, name, reboots=0):
-    events = []
-    with monitor(events=events) as (qmp, execute), (BUILD/f"{name}.log").open("wb") as log:
-        cmd = [os.environ["QEMU"], *flags(FUNCTIONAL, paired=True, headless=True), *qmp]
+    events, stages = [], []
+    with monitor(events=events) as (qmp, execute), boot_channel(observe=stages.append) as channel, \
+            (BUILD/f"{name}.log").open("wb") as log:
+        cmd = [os.environ["QEMU"], *recorded_drive(flags(FUNCTIONAL, paired=True, headless=True), folder/"boot.img"), *qmp, *channel]
         with subprocess.Popen(cmd, cwd=folder, stdout=log, stderr=subprocess.STDOUT) as vm:
             try:
-                g = Grid(execute, name)
+                g = Grid(execute, name, stages=stages)
                 verify_accel(execute, FUNCTIONAL)
                 yield g
                 g.type("shutdown\n")
@@ -207,9 +210,9 @@ def prepare(folder):
     """Import into the stopped workspace, then install from the ordinary shell."""
     with zipfile.ZipFile(ARCHIVE) as kit:
         extract_kit(kit, folder)
-    digest = sha256((folder/"boot.img").read_bytes()).digest()
     subprocess.run([sys.executable, "tools/storage.py", "--folder", folder, "import", PACKAGE,
                     "@downloads/compute.pkg"], check=True)
+    digest = sha256((folder/"boot.img").read_bytes()).digest()  # The import set the kit up. No guest may change it.
     package = PACKAGE.read_bytes()
     with guest(folder, "compute-prepare") as g:
         g.submit("install", "install @downloads/compute.pkg", CHECKING, INSTALLED)
@@ -223,12 +226,12 @@ def prepare(folder):
     return before, package, digest
 
 
-def check_saved(before, after):
+def check_saved(before, after, text=b"my base"):
     # Only the editor publishes a change. Its save token and the allocation
     # watermark must reach disk together, even across the guest reboot.
     assert after["next_id"] > before["next_id"], (before, after)
     token = (1 << 63) | (after["next_id"] - 1)
-    expected = {**before, "text": b"my base", "revision": 2, "token": token,
+    expected = {**before, "text": text, "revision": 2, "token": token,
                 "next_id": after["next_id"], "generation": before["generation"] + 1}
     assert after == expected, (expected, after)
     print(f"Editor save token {token}, volume generation {after['generation']}", flush=True)
@@ -240,10 +243,11 @@ def main(names):
         base.mkdir()
         before, package, digest = prepare(base)
         for name in names:
+            report_phase("compute "+name)
             folder = Path(tmp)/name
             folder.mkdir()
             for file in ("boot.img", "volume-0.img"):
-                shutil.copyfile(base/file, folder/file)
+                copy_image(base/file, folder/file)
             with guest(folder, f"compute-{name}", reboots=int(name == "overlap")) as g:
                 CHECKS[name](g, before["volume"], before["object"], package)
             check_saved(before, stored(folder/"volume-0.img"))

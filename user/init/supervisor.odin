@@ -200,7 +200,7 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 		when !ROUTING_TEST {
 			for session in grid.sessions { if session > 0 { watches[n] = session; n += 1 } }
 		}
-		for p in providers { if p.watch > 0 { watches[n] = p.watch; n += 1 } }
+		for p in providers { if p.control > 0 { watches[n] = p.control; n += 1 } }
 		// If a loader fails, the shell drops its ticket without a launch.
 		// Release the unfinished address space even on an idle desktop.
 		roots: [len(commands)]int

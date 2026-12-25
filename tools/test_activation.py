@@ -10,7 +10,7 @@ import zipfile
 from bundle import BUILD
 from mvp_vm import FUNCTIONAL, select_profile
 from test_boot import memory, symbols
-from test_compute import ARCHIVE, extract_kit
+from test_mvp import ARCHIVE, extract_kit, report_kit
 from test_hardware_move import A, profile
 from test_offline import coordinator, debug, grant_check, machine
 from test_recovery import Schedule, stats
@@ -29,7 +29,7 @@ def withdraw(folder, images, remaining):
     plan.stop("init", "$rdi == 28 && $rdx == 8")
     selection = images["init"]["init::selection"]
     mask = images["init"]["init::keyboard_modes"]
-    plan.commands += [f"if *(int*){selection+20} != 2 || *(int*){selection+28} != 3 || *(int*){mask} != 3",
+    plan.commands += [f"if *(int*){selection+20} != 2 || *(int*){selection+36} != 3 || *(int*){mask} != 3",
                       "quit 45", "end", f"set {{unsigned int}}{mask} = {remaining}"]
     debug(folder, plan.commands)
 
@@ -127,7 +127,7 @@ def interrupt(folder, images, slot, after):
     check_hold(plan, k, *holds)
     prior = {8: (), 5: (4,), 9: (4, 0)}[slot]
     for index in prior:
-        dev = k["kernel::devices"]+index*104
+        dev = k["kernel::devices"]+index*120
         for offset in (0, 8, 16):
             plan.commands.append(f"set $saved{index}_{offset} = *(long long*){dev+offset}")
     lose_selection(plan)
@@ -136,7 +136,7 @@ def interrupt(folder, images, slot, after):
     plan.stop("init", f"$rdi == 28 && $rdx == {slot} && $rcx == 0")
     check_hold(plan, k, *holds)
     for index in prior:
-        dev = k["kernel::devices"]+index*104
+        dev = k["kernel::devices"]+index*120
         for offset in (0, 8, 16):
             plan.commands += [f"if *(long long*){dev+offset} != $saved{index}_{offset}", "quit 25", "end"]
     debug(folder, plan.commands)
@@ -191,7 +191,7 @@ def exercise(folder, images, name, slot):
             assert stats(g)[0] > 0
             if slot:
                 assert coordinator(read, k)[1] == 2
-        assert read(k["kernel::paired_hold"], 24) == bytes(24)
+        assert read(k["kernel::paired_hold"], 32) == bytes(32)
         assert stats(g)[1:] == (0, 0)
         print("PASS", name, slot, stages, flush=True)
 
@@ -209,6 +209,7 @@ def main():
 
         before = hashes()
         print("Kit and data", before)
+        report_kit(folder)
         for case, slot in (("before", 8), ("before", 5), ("before", 9), ("after", 9),
                            ("withdraw", 0), ("exhaust", 0), ("polling", 0), ("bridge", 0)):
             print("Starting activation", case, slot, flush=True)

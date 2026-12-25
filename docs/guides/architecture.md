@@ -1,6 +1,6 @@
-# Follow one command through Zosimos
+# How a command runs
 
-Type `echo hello`. Two copies of the text appear on your terminal. The first is the shell printing each key as you type. The second is the output of a new program. That distinction explains why the automated test compares the whole conversation with the prompt.
+At the [serial prompt](../../README.md#serial-shell), `zosimos> echo hello` and the reply `hello` come from two different programs. The shell displays the command line as you type. For `echo`, pressing Enter starts a new process whose only job is to write its arguments and exit. The [graphical terminal](#the-graphical-terminal) adds a session and a view, but runs the same `echo` program.
 
 ## Who runs where
 
@@ -29,7 +29,9 @@ flowchart TD
     T --> M
 ```
 
-The arrows between user programs represent logical requests. Every message passes through the kernel. The console owns the decisions about which serial registers to read or write. The kernel checks its authority and executes the privileged port instruction. Early boot and fatal diagnostics also use COM1 so a console crash can still be reported.
+A **system call** asks the kernel to do something. **Interprocess communication** (IPC) lets one process ask another for a service. Here the shell makes a system call to send a message to the console. The kernel checks the sender’s handle and delivers the message. The console decides how to handle it.
+
+The arrows between user programs show these requests. The console owns the decisions about which serial registers to read or write. The kernel checks its authority and executes the privileged port instruction. Early boot and fatal diagnostics also use COM1 so a console crash can still be reported.
 
 ## What happens when you press Enter
 
@@ -60,6 +62,12 @@ sequenceDiagram
 ```
 
 The diagram shows one possible order. START makes the child runnable. The child can exit before init calls MAKE_WAIT or before the shell calls WAIT. The kernel keeps the result for the holder in both cases. If the holder abandons the wait, a running child continues independently.
+
+## The graphical terminal
+
+In the [graphical boot](../manual/12-terminal-and-input.md#122-wiring-on-the-normal-graphical-boot), a keyboard driver supplies events. The focused terminal session holds the text and the input queue. The shell edits its command line and sends updates to the session. A separate view draws the text. Replacing the view can leave the session, the shell and a running command intact.
+
+Before launching `echo`, the [shell](../../user/shell/operation.odin) registers the operation with init, gets a single-use launch ticket and tells the terminal which operation to track. Output goes to the session. This association lets [Ctrl+C](../manual/13-shell-and-commands.md) target a running foreground command while another terminal keeps its own prompt. Switching focus changes where keys go. It does not stop work in the other terminal.
 
 ## Why waiting for a key leaves the console available
 
@@ -110,6 +118,6 @@ If everyone is waiting, the scheduler enables interrupts and halts the CPU until
 
 ## Failure boundaries
 
-An invalid memory access in a command destroys its address space and reports a fault with its vector, CPU error code, instruction pointer and page-fault address to the wait owner. If the shell exits or faults, [init supervises its replacement](../code/abi.md#shell-supervision) while continuing to serve launch requests. Its other clients keep their endpoints to live services. The only essential user tasks are `init` and the console. The kernel prints the essential task's name and halts. A kernel exception prints the vector, instruction address, error code and fault-address register. That register is meaningful for a page fault.
+An invalid memory access in a command destroys its address space and reports a fault with its vector, CPU error code, instruction pointer and page-fault address to the wait owner. If the shell exits or faults, [init supervises its replacement](../code/abi.md#shell-supervision) while continuing to serve launch requests. Its other clients keep their endpoints to live services. The kernel halts if init dies, or if the essential console dies on a serial boot. The graphical path has [separate recovery rules](../manual/12-terminal-and-input.md#128-recovery) for the session, view and drivers. A kernel exception prints the vector, instruction address, error code and fault-address register. That register is meaningful for a page fault.
 
-The current prototype trusts the firmware, boot media, loader, kernel and launch policy. A console with port access can observe terminal input and output. The shell delegates its output to commands. A plain launch grants no console access. A caller can explicitly [delegate up to eight endpoints including output](../code/abi.md#capability-transfer-and-cleanup) at launch, including its own input or launch authority. There is no user login, authenticated boot chain, resource quota or guarantee against a command that runs forever. Timer preemption keeps other ready tasks running, while the foreground shell still waits for that command.
+The ordinary `echo` launch gives the program output. Other bundled launches can carry [up to eight endpoints](../code/abi.md#capability-transfer-and-cleanup), including output. The serial console itself is trusted with the bytes it handles. The [security model](../manual/15-security-model.md) describes the wider trust placed in the launcher, drivers, kernel and boot environment.

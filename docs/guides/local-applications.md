@@ -2,9 +2,9 @@
 
 The example command is [greet](../../examples/greet/main.odin), an Odin command that writes `Hello from a local application!` and exits. It requests only `os.output`. **Import makes the package visible as a file.** Use `install` to register a verified personal copy and `apps` to check the result across cold boots. Run `greet` directly in either main terminal on the persistent grid. Use [the app manager](#uninstall-a-personal-app) to remove it.
 
-For the [graphical walkthrough](getting-started.md), `make run-mvp` puts the package in Downloads on first launch. After installation, `greet --wait` deliberately waits after printing a message. Press **Ctrl+C** to stop it.
+The [graphical launcher](getting-started.md#install-and-stop-an-application) puts the package in Downloads when it creates the workspace. After installation, `greet --wait` deliberately waits after printing a message. Press **Ctrl+C** to stop it.
 
-## Try the example
+## Build and verify the example package
 
 Use the [Linux build tools](../../README.md#try-the-prototype) with Python 3.11 or later for TOML. Run these commands from the repository root.
 
@@ -18,7 +18,7 @@ The first command builds `build/greet.pkg` independently of the boot image. The 
 
 ## Bring a package to the graphical terminal
 
-The [kit and `make run-mvp`](getting-started.md) already include `@downloads/greet.pkg`. Skip to [checking it in the guest](#check-a-package-in-the-guest) to use that copy. To import another build, shut down first, substitute the extracted kit directory or `.zosimos-mvp-paired` for `.zosimos-grid` below and use a fresh destination such as `@downloads/greet2.pkg`. Restart with the same launcher and use the new name throughout.
+The [kit and `make run-mvp`](getting-started.md) already include `@downloads/greet.pkg`. Skip to [checking it in the guest](#check-a-package-in-the-guest) to use that copy. To import another build, shut down first. The current importer requires a [recognized workspace](storage.md#workspace-files-and-recovery). For a source build, substitute `.zosimos-mvp-paired` for `.zosimos-grid` below and use a fresh destination such as `@downloads/greet2.pkg`. Keep the published kit with its matching tools. Restart with the same launcher and use the new name throughout.
 
 The following example uses the separate Bochs grid. For a new workspace, run `make run-display` once, wait for the prompt and type `shutdown`. With the VM stopped, import into a new name on that volume.
 
@@ -73,7 +73,7 @@ The installer checks the selected file itself. You can skip both `appcheck` and 
 - **After an interruption**, use `apps` before retrying. If the provider restarted, use `cd @home` or an explicit collection path to get a fresh directory grant. If the installer cannot confirm what happened, compare the listed build with the expected digest. An update keeps the previous build for rollback. A rollback command is still pending.
 - **To free space**, use `apps --prune`. This removes all unused private seals on the home volume, including standalone stages that no longer have a live grant. It keeps the active build, one previous build per installation and every build still loading or running. It never removes imported documents or uninstalls an app. Keep source files for any other builds you want to retain.
 
-Use current guest and host tools together. [Upgrade an older workspace offline](storage.md#upgrade-an-existing-workspace) before importing or installing packages.
+Use current guest and host tools together. [Record a workspace from v0.1.0](../manual/14-storage.md#recording-an-older-workspace), or [convert one from before it](storage.md#convert-a-workspace-from-before-v010), before importing or installing packages.
 
 ## Run an installed command
 
@@ -104,7 +104,7 @@ Use the command name shown by `apps`. Tab completes installed names after `apps 
 
 The personal command disappears from `apps`, Tab completion and new launches on this home volume, including after restart. The original package and all user documents stay in place, even a document named `greet`. **Keep `remove PATH` for deleting a document or empty directory.** It cannot uninstall an app.
 
-**A copy made before removal still has the app.** If the command reappears after moving or restoring a workspace, check which data image is attached before running it or removing it again. The QEMU kit can use a [clone in the original slot](../manual/14-storage.md#148-placement-and-host-tools) even when both disks are attached. Keep the other copy offline. Use `apps` to check the package digest on the intended volume.
+**A backup made before removal can still contain the app.** Registrations live on the home volume. Restoring an older version can bring back both a command and the files it used. If a command reappears, check [which workspace is active](storage.md#workspace-files-and-recovery) and use `apps` to check the build before running or removing it again.
 
 Running copies can finish. Use `ps` to check them. Uninstall frees any unused active and rollback builds immediately. After remaining copies exit, `apps --prune` can reclaim their builds. That command also removes unused standalone stages.
 

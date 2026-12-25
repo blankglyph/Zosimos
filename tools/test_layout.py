@@ -49,7 +49,7 @@ def inspect_loan(g, folder, k, grants, high, occupied):
         data = read(info, 4096, True)
         driver = word(read(task+688, 8))
         index = {5: 0, 8: 4, 9: 3}[slot]
-        grant = read(k["kernel::devices"]+104*index, 104)
+        grant = read(k["kernel::devices"]+120*index, 104)
         base, end = struct.unpack_from("<QQ", grant, 32)
         interrupt = word(grant, 64)
         assert end-base == word(data, 328) == 16384

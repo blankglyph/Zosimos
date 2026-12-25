@@ -103,7 +103,14 @@ storage_command :: proc "contextless" (words: []string) -> (bool, int) {
 	cmd := words[0]
 	// Report syntax before opening a path or starting an interactive handoff.
 	switch cmd {
-	case "pwd", "collections", "storage": if len(words) != 1 { return usage(cmd) }
+	case "storage":
+		if len(words) > 1 && !workspace && rt.handle(protocol.CHOICE) > 0 {
+			if len(words) == 2 && words[1] == "use" { return true, choose_disk() }
+			cancel := len(words) == 3 && words[2] == KEEP_CANCEL
+			if words[1] == "keep" && (len(words) == 2 || cancel) { return true, keep_command(cancel) }
+		}
+		if len(words) != 1 { return usage(cmd) }
+	case "pwd", "collections": if len(words) != 1 { return usage(cmd) }
 	case "ls":
 		if len(words) > 2 { return usage(cmd) }
 		if len(words) == 2 && words[1] == "@" { list_roots(); return true, 0 }
@@ -187,6 +194,7 @@ storage_command :: proc "contextless" (words: []string) -> (bool, int) {
 			if cmd == "storage" { show_volume(root) }
 			print("\r\n")
 		}
+		if cmd == "storage" { choice_hint() }
 		return true, 0
 	}
 	path: Path

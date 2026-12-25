@@ -171,8 +171,11 @@ slot_of :: proc "contextless" (handle: u64) -> u64 {
 }
 
 // ATTACH(child, slot, source, lifetime) requires the private PCI boot view.
-// Only storage devices support an exchange page for a filesystem client.
+// Only storage devices support exchange pages for filesystem clients. With a
+// source, slot also holds which of the driver's pages the client receives.
 SYS_ATTACH :: 28
+EXCHANGE_PAGES :: 3
+EXCHANGE_SHIFT :: 8
 DEVICE_BASE :: 0x4800_0000
 DEVICE_DMA :: DEVICE_BASE+0x10000
 DEVICE_INFO :: DEVICE_BASE+0x20000

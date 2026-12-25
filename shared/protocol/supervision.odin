@@ -45,11 +45,13 @@ Shell_Retry :: struct #packed {
 // ask init to verify all current providers before a platform transition.
 POWER :: "os.power"
 POWER_METHOD :: 0x504f_5752
-POWER_VERSION :: 2
+POWER_VERSION :: 3
 POWER_SLOTS :: 4
 TEMPORARY_SLOT :: POWER_SLOTS-1
 // Only init can return this for the final, collected RAM service.
 TEMPORARY_RETIRED :: -55
+// Init started no provider for this volume since startup, so it has nothing to flush.
+STORAGE_UNUSED :: -60
 SHUTDOWN :: POWER_SLOTS
 REBOOT :: POWER_SLOTS+1
 

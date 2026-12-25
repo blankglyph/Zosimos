@@ -207,7 +207,7 @@ pci_boot_view :: proc "contextless" (inv: ^PCI_Inventory, start: ^abi.Startup, o
 		view.keyboard_modes = abi.KEYBOARD_MODES
 		if inv.state == .Ready {
 			for &f in inv.functions[:inv.count] {
-				if paired_role(&f,PAIRED_DISK) { view.data_candidates = min(2,view.data_candidates+1) }
+				if paired_role(&f,PAIRED_DISK) { view.data_candidates += 1 }
 			}
 		} else { view.data_candidates = max(u32) }
 		for member, role in pci_claim.slots {

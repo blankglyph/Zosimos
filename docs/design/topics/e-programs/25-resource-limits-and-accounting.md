@@ -17,7 +17,7 @@ A subtler need is keeping enough in reserve that recovery itself can still run w
 
 ## How it works
 
-**Fixed tables.** Every kernel table has a fixed size: 32 tasks, 32 handles per task, 32 readiness methods per service and eight offers per call. Address spaces are built eagerly, so running out of memory makes a launch fail cleanly rather than crash a program later ([fixed limits](../../../manual/18-roadmap-and-limits.md#184-fixed-limits)).
+**Fixed limits.** The kernel allows 32 tasks, 32 handles per task, 32 readiness methods per service and eight offers per call. It allocates the initial address space eagerly, so insufficient memory for those pages prevents launch. Later operations can still run out of resources. See [current limits](../../../manual/18-roadmap-and-limits.md#184-fixed-limits).
 
 **CPU.** Preemptive round robin stops any program from monopolizing the CPU. Each task's allowance is charged for its own code and system calls, not for interrupts ([5 · CPU scheduling](../a-kernel-core/05-cpu-scheduling.md)).
 

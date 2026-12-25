@@ -1,19 +1,20 @@
-# Write a window layout
+# Window layout policies
 
-Try a new layout on the host with Odin. The [example](../../examples/window-layout) runs independently of the kernel, display server and guest. It prints the proposed positions and checks them against the same geometry rules as the controller diagnostic.
+A layout policy takes a list of windows, their size limits and the space available on a display. It proposes a position and size for each visible window. The controller checks the proposal before using it. A policy can therefore change how windows share the screen without controlling who receives input.
 
-## Try a configuration
+The [Odin preview](../../examples/window-layout) runs on the host and uses the same geometry rules as the controller diagnostic. The current graphical guest still has a fixed two-terminal layout.
 
-From the repository root, run these commands.
+## Preview a configuration
+
+The following commands build the preview and print the rectangles from the [columns configuration](../../examples/window-layout/layout.json).
 
 ```sh
 mkdir -p build
-cp examples/window-layout/layout.json build/my-layout.json
 odin build examples/window-layout -collection:os=shared -out:build/layout-preview
-build/layout-preview build/my-layout.json
+build/layout-preview examples/window-layout/layout.json
 ```
 
-Change `"layout": "columns"` to `"layout": "master-left"` in your copy and rerun the last command. The first window now takes 60% of the width left after the gap. Adjust the settings and rerun without recompiling.
+With 1,920 pixels of width and two 12-pixel gaps, three equal columns each get 632 pixels. The same file with `"layout": "master-left"` gives the leading window 60% of the width left after the main divider. The preview reads the settings on each run.
 
 | Setting | Meaning |
 |---|---|
@@ -24,23 +25,23 @@ Change `"layout": "columns"` to `"layout": "master-left"` in your copy and rerun
 
 The rest of the file simulates a desktop snapshot. `work` is the usable rectangle in output pixels. Each entry in `windows` has a unique, nonzero opaque ID. Optional `minimum` and `maximum` pairs give **outer** width and height, including decorations. A zero maximum means unlimited on that axis. The diagnostic accepts up to 16 entries.
 
-## Try monocle
+## Monocle
 
-Run `build/layout-preview examples/window-layout/monocle.json`. The [fixture](../../examples/window-layout/monocle.json) selects window 34. Its rectangle starts below the 32-pixel panel and fills the remaining 1920 × 1048 pixels. Change `selected` to 55 in a copy and rerun. Only window 55 appears. Try setting its `maximum` to `[1280, 0]` to center it horizontally.
+Monocle displays one selected tile at a time. In the [monocle configuration](../../examples/window-layout/monocle.json) window 34 fills the 1920 × 1048 pixels below the 32-pixel panel. Selecting window 55 shows that window instead. A maximum size of `[1280, 0]` would center it horizontally while retaining the full height.
 
 The example models controller selection with a window ID. Keep the full list and pass just the selected window to the geometry function. This leaves a custom layout free to retain its own state. Ordinary [maximization](../design/decisions.md#121--maximize-one-tile-and-offer-monocle-separately) ends when the user chooses another tile. Monocle remains selected.
 
-## Try recursive splitting
+## Recursive splitting
 
-Run `build/layout-preview examples/window-layout/recursive.json`. The [fixture](../../examples/window-layout/recursive.json) places an editor on the left, a terminal on the upper right and two logs side by side below it. The final step splits just the first log.
+The [recursive layout](../../examples/window-layout/recursive.json) places an editor on the left, a terminal on the upper right and two logs side by side below it. Each split affects a single pane. The final step gives window 4 half the space in window 3’s pane.
 
 ```json
 {"target": 3, "window": 4, "direction": "right", "share": 500}
 ```
 
-The target keeps half the available width. Try changing window 4's minimum width to 260. The log widths would need at least 150 + 10 + 260 pixels in a 400-pixel pane. The preview reports `No_Fit`. Change the direction to `below` and the two logs each get 400 × 145 pixels. Neither the editor nor the terminal moves.
+With a 400-pixel pane and a 10-pixel gap, each log gets 195 pixels of width. If window 4 requires 260 pixels and window 3 needs 150, the pair needs 420 pixels including the gap. The result is `No_Fit`. Splitting `below` instead gives each log 400 × 145 pixels and leaves the editor and terminal in place.
 
-The [preview adapter](../../examples/window-layout/recursive.odin) replays explicit arrivals. Each step names a new window from the snapshot. Omit its step while keeping the window and the result is `Unassigned`. A manager can keep this window floating until the user chooses a pane.
+The [preview adapter](../../examples/window-layout/recursive.odin) replays explicit arrivals. Each step names a new window from the snapshot. A window present in the snapshot without a corresponding placement can produce `Unassigned`. A manager can keep this window floating until the user chooses a pane.
 
 ### Minimizing and restoring
 
@@ -65,11 +66,11 @@ The helper keeps no link state. A policy can propose the result for a single act
 
 ## Write a policy
 
-Edit [columns](../../examples/window-layout/policy.odin). Its only Zosimos dependency is [tiling](../../shared/tiling/tiling.odin). To work outside this repository, copy the example folder and the non-test Odin files from `shared/tiling` into the same relative locations. The package uses no OS services.
+The [columns policy](../../examples/window-layout/policy.odin) depends only on [tiling](../../shared/tiling/tiling.odin). To work outside this repository, copy the example folder and the non-test Odin files from `shared/tiling` into the same relative locations. The package uses no OS services.
 
 1. Read the snapshot in tile order. Keep any extra preferences or workspace history in your policy. Treat the borrowed input as read-only.
-2. Fill one rectangle per window in the same order using absolute coordinates. The example divides the width into strips. To try horizontal strips instead, divide the usable height and advance the top coordinate.
-3. Return `.No_Fit` if the layout cannot place every window. The preview calls `tiling.validate` on successful proposals. Try increasing the first window's minimum width to 800 in the original example. Equal columns fail with `Size` and show the proposed rectangle and limits for window 21. A 60% left master fits. Use `tiling.inspect` for the failing slot and its neighbor in a pairwise conflict.
+2. Fill one rectangle per window in the same order using absolute coordinates. The example divides the width into strips.
+3. Return `.No_Fit` if the layout cannot place every window. The preview calls `tiling.validate` on successful proposals. For example, if window 21 needs at least 800 pixels, its 632-pixel column fails validation with `Size`. The preview shows the proposed rectangle and limits. A 60% left master fits. Use `tiling.inspect` for the failing slot and its neighbor in a pairwise conflict.
 4. Add a case to [main_test.odin](../../examples/window-layout/main_test.odin) and run `odin test examples/window-layout -collection:os=shared -out:build/layout-tests`. Rebuild the preview after changing code.
 
 The preview exits with 0 for a valid result, 1 for a rejected proposal and 2 for file, decoding or fixture capacity errors.

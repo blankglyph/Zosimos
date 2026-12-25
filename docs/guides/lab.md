@@ -1,35 +1,10 @@
-# Three experiments with Zosimos
+# Serial diagnostics and bundled commands
 
-## 1. Trace a command
+## Serial logs
 
-Run `make run` in a terminal. Wait for `zosimos> `, type `echo hello`, then type `help`. Ctrl+C stops the emulator. Compare [the shell's run procedure](../../user/shell/main.odin) with [the echo entry point](../../user/echo/main.odin). Only one of those commands needs a new address space.
+On the [serial boot](../../README.md#serial-shell), the prompt and the characters you type come from the [shell](../../user/shell/main.odin). The shell handles `help` itself. The reply to `echo hello` comes from [a separate process](../../user/echo/main.odin). A log that ends after the typed line tells you that input worked, but leaves launch and output unconfirmed.
 
-Run `make test` from the project root. It runs [the host test suites](../manual/16-testing.md#162-host-tests), then boots 15 QEMU scenarios. The [harness](../../tools/test.py) checks serial transcripts under deadlines. It uses a separate disk for modified images, so test programs stay out of the ordinary boot archive.
-
-| Selected host tests | What they check |
-|---|---|
-| [3 GOP tests](../../loader/graphics_test.odin) and [2 kernel handoff tests](../../kernel/boot_test.odin) | Padded rows, pixel formats, address bounds, headless startup, version checks and scanout page reservation |
-| [1 display grant test](../../kernel/boot_test.odin), [5 display service tests](../../user/display/display_test.odin) and [4 terminal display tests](../../shared/terminal/display_test.odin) | Pixel BAR bounds, invalid rectangles, tile limits, padding, channel order, editing, wrap, scrolling, service loss and same-mode repaint |
-| [1 DMA range test](../../kernel/virtio_gpu_test.odin) and [9 Virtio-GPU tests](../../user/display/virtio_test.odin) | Physical range limits, PCI capabilities, mode bounds, matching fences, split backing and alternating damage |
-| [1 device slot test](../../kernel/boot_test.odin) and [3 keyboard tests](../../user/compositor/keymap_test.odin) | Keyboard and block device separation, modifier keys, repeat events and shortcuts |
-| [5 grid editing tests](../../shared/terminal/line_test.odin) | Prompt protection, soft wraps, caret movement, invalid requests and overflow. Run `make test-grid` to check the [normal Q35 image and recovery fixture](../../tools/test_grid.py#L294) using virtual key events and screenshots. |
-| [4 compositor tests](../../user/compositor/recovery_test.odin) | Atomic layout updates, stale generations, changed outputs, first-frame validation and overlapping surfaces. Run `make test-display` for the [guest restart test](../../tools/test_display.py#L280). |
-| [5 terminal protocol tests](../../shared/terminal/session_test.odin) | UTF-8 boundaries, inert control characters, malformed input, packet limits and typed edits |
-| [5 terminal text tests](../../shared/terminal/text_test.odin) | Multi-write graphemes, byte-exact rows, soft wraps, size limits and snapshot validation |
-| [3 text shaping tests](../../shared/shape/shape_test.odin) | Whole-run fallback, sequence handling, capacity errors and UTF-8 source boundaries. See [the optional guest test](../../tools/test_terminal_shaping.py) for HarfBuzz. |
-| [5 flow and session type tests](../../shared/terminal/flow_test.odin) | Read-only discovery, splits across writes, paragraph bounds, word wrapping and typed snapshots. Run `make test-terminal-session` for [switching and reflow](../../tools/test_display.py#L394). |
-| [4 terminal snapshot tests](../../shared/terminal/snapshot_test.odin) | Consistent multi-message screens, stale and malformed replies, cancellation by a new read and visible cells only. Run `make test-terminal-session` for [detachment and reattachment](../../tools/test_display.py#L394). |
-| [10 frame tests](../../user/compositor/frame_test.odin) and [3 input tests](../../user/compositor/input_test.odin) | Complete-frame publication, cancellation, stale release, hit testing, focus changes, held keys and queue limits. The [guest input test](../../tools/test_display.py#L280) uses synthetic keys. |
-| [3 image tests](../../shared/image/image_test.odin) | ELF and archive boundaries, truncation and overlap |
-| [3 catalog tests](../../shared/catalog/catalog_test.odin) | Exact selection, malformed entries, duplicates and reserved boot roles |
-| [3 launch tests](../../shared/protocol/launch_test.odin) and [7 grant tests](../../shared/protocol/grants_test.odin) | Counted strings, 255 versus 256 arguments, exact payload fit with grant labels, malformed vectors and full-width offers |
-| [6 IPC tests](../../kernel/ipc_test.odin) | Method matching, reply capacity and wait transfer |
-| [8 capability tests](../../kernel/capability_test.odin) and [3 lifetime tests](../../kernel/lifetime_test.odin) | Copy, move, checked acceptance, offer order, owner loss, stale handles and revocation scope |
-| [6 event tests](../../kernel/events_test.odin) and [1 completion test](../../kernel/completion_test.odin) | Simultaneous receive and exit, revoked queued calls, invalid watches, closure and both wait orders |
-| [2 object tests](../../user/exercise/objects_test.odin) | Full-width session lookup, read-only and forged target denials, malformed requests and retired methods |
-| [2 queue tests](../../shared/terminal/queue_test.odin) | Empty reads, backpressure and wraparound |
-| [1 storage protocol test](../../shared/storage/protocol_test.odin) and [9 volume tests](../../shared/store/volume_test.odin) | Names, wire validation, conflicts and recovery |
-| [10 v2 codec tests](../../shared/store_v2/record_test.odin) | Record layouts, validation and inline capacity limits |
+`make test` runs the [host checks](../manual/16-testing.md#162-host-tests) and 15 QEMU scenarios. The [harness](../../tools/test.py) compares serial output under deadlines and builds separate images for scenarios that replace programs. The following logs help locate the last successful operation.
 
 | Log under `build/` | What to look for |
 |---|---|
@@ -43,7 +18,7 @@ Run `make test` from the project root. It runs [the host test suites](../manual/
 | `fatal-console.log` and `fatal-init.log` | A page fault and the essential service's name, followed by a halted guest. |
 | `missing.log` and `corrupt.log` | The firmware application reports the missing kernel or invalid archive checksum before the handoff. |
 
-After a successful run, inspect the end of the scheduler scenario. The following command selects the markers without printing the 700-byte output test.
+This filter selects the scheduler markers without printing the 700-byte output test.
 
 ```sh
 grep -E '^(structured completion|capability transfer and cleanup|named grants and fallible I/O|branch revocation and lifetime|explicit output|object .*) passed' build/scheduler.log
@@ -60,13 +35,13 @@ grep -E '^(structured completion|capability transfer and cleanup|named grants an
 | `object delegation and revocation passed` | Revoking A's writer cancels a queued write from a duplicate. B's writer and A's reader still work. |
 | `object reuse and fault cleanup passed` | Twenty rounds alternate a worker fault with explicit close. The service reuses the slot for B, rejects stale authority and checks both bytes and the free-frame baseline. |
 
-The [output exercise](../../user/exercise/output.odin) checks completion codes for missing and revoked output. Its private sink checks every byte, including a NUL. The host requires the serial stream between the lifetime and output markers to be empty.
+The [output test](../../user/exercise/output.odin) checks completion codes for missing and revoked output. Its private sink checks every byte, including a NUL. The host requires the serial stream between the lifetime and output markers to be empty.
 
 The scheduler image runs [exercise](../../user/exercise/main.odin) as the shell. A test build of init grants it frame statistics in place of input. Two [workers](../../user/spin/main.odin) compute between reads of their preemption counts. Their stats calls return to the same task. The timer makes the counts advance.
 
 If a test times out, look at the last complete serial line. A firmware error points to the image or loader. A kernel exception points to the CPU or memory setup. A prompt that stops after a request often means the client is waiting for a missing reply.
 
-## 2. Stop at the firmware handoff
+## Firmware handoff in GDB
 
 Start the VM in one terminal.
 
@@ -94,9 +69,11 @@ Before `continue`, the virtual CPU is at the firmware reset vector. At kernel en
 
 For a fault instruction address in a serial log, use `addr2line -f -e build/kernel.elf ADDRESS` or `objdump -d build/kernel.elf`. For a user fault, substitute that program's ELF. Multiple user programs share the same virtual addresses, so choose the image for the process that faulted. GDB requires permission to use a local Unix socket. Normal tests communicate through pipes.
 
-## 3. Add a native command
+## Bundled commands
 
-Create `user/hello/main.odin` with the following content.
+A bundled command is part of the boot archive. Its public selector and its private archive key serve different purposes. The shell uses the selector. Init looks up the corresponding key in the validated application index. [Installed commands](local-applications.md) have a separate registration path.
+
+For example, this implementation of `user/hello/main.odin` prints the selector and brackets each argument.
 
 ```odin
 package hello
@@ -125,9 +102,9 @@ user_main :: proc "c" () -> ! {
 }
 ```
 
-Append `hello` to `PROGRAMS` in the Makefile. Run `make run` and type `hello`. The generic rule links the executable. The builder indexes `hello` under a private archive key. Init resolves the exact selector and the shell delegates its own output handle. From another launcher, use `rt.launch_with_output(sink, "hello")` to select a destination. A plain `rt.launch("hello")` supplies no output, so this example exits with code 1. The built-in help text is maintained by the shell. If keeping this command, update that text and its expected transcript in the normal test.
+Adding `hello` to `PROGRAMS` in the [Makefile](../../Makefile) includes it in the next `make run` image. The shell supplies its output grant. Other launchers can use `rt.launch_with_output(sink, "hello")` to choose a destination. A plain `rt.launch("hello")` supplies no output, so this implementation exits with code 1. Changes to the shell’s built-in help also need a corresponding [transcript update](../../tools/test.py).
 
-Try the following transcript. The empty brackets show that the shell preserved the second argument.
+In this example the empty brackets show that the shell preserved the second argument.
 
 ```text
 zosimos> hello "one  two" ""

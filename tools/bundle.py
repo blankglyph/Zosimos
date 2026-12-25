@@ -26,7 +26,7 @@ PAIRED_SET = {
 }
 # Explicit diagnostic substitutions are sealed as distinct images.
 VARIANTS = {"display": {"delay-display", "flush-display"}, "block": {"retry-block"},
-            "shell": {"scroll-shell"}}
+            "filesystem": {"held-filesystem"}, "shell": {"scroll-shell"}}
 
 
 def check_set(programs, dependencies):

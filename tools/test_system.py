@@ -8,10 +8,15 @@ import subprocess
 import tempfile
 import zipfile
 
+import regression_frames as frames
+from regression_timeline import phase as report_phase
 from bundle import BUILD
 from decisions import load, lookup
+from desk import CHECKING, Desk
 from mvp import ARCHIVE
-from test_mvp import extract_kit
+from mvp_vm import boot_channel
+from test import recorded_drive
+from test_mvp import extract_kit, report_kit
 from test_hardware_move import A, B, profile, verify_machine
 from test_display import configure_q35, monitor
 from test_grid import Grid, BANNER, PROMPT, check_save_as, editor_rows, picker_rows, slow_data_disk
@@ -38,7 +43,9 @@ def edit_with_blocked_sibling(g):
     g.verify_pair("blocked", 1, left, right)
     g.key("ctrl", "bracket_right")
     g.verify_pair("return", 0, left, right)
+    observed = {}
     for attempt in ("cancel", "collision", "save"):
+        report_phase(attempt+" while sibling blocked")
         g.key("ctrl", "k")
         left[-6:] = picker_rows("note-copy.txt")
         g.verify_pair("picker-"+attempt, 0, left, right)
@@ -51,7 +58,7 @@ def edit_with_blocked_sibling(g):
         else:
             g.type("copy.txt\n")
             left[-2:] = ["Save As > copy.txt", "saved revision 1 (durable)", PROMPT]
-        g.verify_pair(attempt, 0, left, right)
+        observed[attempt] = sha256(g.verify_pair(attempt, 0, left, right)).digest()
         print("PASS", attempt, "while sibling blocked", flush=True)
     g.key("ctrl", "bracket_right")
     g.verify_pair("resume", 1, left, right)
@@ -61,18 +68,25 @@ def edit_with_blocked_sibling(g):
     g.type("reboot\n")
     g.lines = [BANNER, PROMPT]
     g.verify("boot", timeout=25)
+    # The saved evidence must still match both panes after the guest restarts.
+    for step, expected in observed.items():
+        picture = frames.pixels(BUILD/f"display-{g.name}-{step}.ppm")
+        assert sha256(picture.split(b"\n", 3)[3]).digest() == expected, step
 
 
 @contextmanager
 def guest(folder, name, machine, events=None, *, data="volume-0.img", slow=False):
-    with monitor(events=events) as (qmp, execute), (BUILD/f"system-{name}.log").open("wb") as log:
+    report_phase(name)
+    stages = []
+    with monitor(events=events) as (qmp, execute), boot_channel(observe=stages.append) as channel, \
+            (BUILD/f"system-{name}.log").open("wb") as log:
         args = [arg.replace("file=volume-0.img", f"file={data}") for arg in profile(machine)]
         if slow:
             args = slow_data_disk(args)
-        cmd = [os.environ["QEMU"], *args, *qmp]
+        cmd = [os.environ["QEMU"], *recorded_drive(args, folder/"boot.img"), *qmp, *channel]
         with subprocess.Popen(cmd, cwd=folder, stdout=log, stderr=subprocess.STDOUT) as vm:
             try:
-                g = Grid(execute, f"system-{name}")
+                g = Grid(execute, f"system-{name}", stages=stages)
                 verify_machine(execute, machine)
                 yield g, vm
             finally:
@@ -96,7 +110,12 @@ def unrelated_disk(folder, original):
                  "Check available volumes with storage.")
         g.submit("temporary", "write @temporary/note safe", "saved revision 1 (volatile)")
         g.submit("read", "read @temporary/note", "safe")
-        # With the configured volume absent, terminate only this disposable VM.
+        # This is the recorded drive with another volume on it. A storage service opened it before
+        # refusing it, so nobody may leave it out of the check, not even with a yes.
+        desk = Desk(g)
+        for word in ("shutdown", "reboot"):
+            desk.put(word, CHECKING, "Storage unavailable. Check and retry.")
+        desk.put("read @temporary/note", "safe")
         assert vm.poll() is None
     assert disk.read_bytes() == before
     print("PASS unrelated volume unchanged, temporary work available", flush=True)
@@ -145,6 +164,7 @@ def run(*, slow=False):
         digest = sha256(boot.read_bytes()).hexdigest()
         identity = Volume(disk).identity
         print(f"Boot SHA-256 {digest}, volume {identity}", flush=True)
+        report_kit(folder)
         expected = "my base"
         initial = None
         for name, machine in (("start", A), ("changed", B), ("back", A)):

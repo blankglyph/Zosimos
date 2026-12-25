@@ -6,6 +6,7 @@ import fs "os:storage"
 import "os:store"
 
 disk: int
+method: u64 // this volume's own, fixed by the grant
 // A read-only grant cannot have pending writes, even after a reconnect.
 disk_read_only: bool
 sequence: u64
@@ -31,7 +32,7 @@ command_deadline :: proc "contextless" () -> int {
 ask_driver :: proc "contextless" (op, block: u64, due: int) -> int {
 	if rt.monotonic_ns() >= due { return fs.OFFLINE }
 	m := rt.message()
-	m^ = {op=fs.BLOCK, length=size_of(fs.Block_Request)}
+	m^ = {op=method, length=size_of(fs.Block_Request)}
 	(cast(^fs.Block_Request)&m.bytes[0])^ = {op, block, sequence}
 	request := rt.submit(disk, abi.REPLY_VALUE)
 	if request <= 0 { return fs.OFFLINE }
@@ -89,6 +90,7 @@ disk_io :: proc "contextless" (_: rawptr, op: store.Operation, block: u64, p: ^s
 // Keep mount-time extent maps off the steady-state request stack.
 mount_disk :: #force_no_inline proc "contextless" () -> bool {
 	disk = rt.handle("disk")
+	method = fs.BLOCK+u64(rt.startup().data[fs.PROVIDER_INDEX])
 	mount_deadline = rt.monotonic_ns()+MOUNT_NS
 	defer { mount_deadline = 0 }
 	n := submit(3, 0, command_deadline())

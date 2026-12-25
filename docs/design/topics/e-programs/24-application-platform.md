@@ -70,7 +70,7 @@ sequenceDiagram
 
 ## Game developers
 
-**An independent developer cannot yet ship an interactive game through the installed application path.** A developer can build and install an [output-only command](../../../guides/local-applications.md). Both the [package reader](../../../../shared/application/package.odin#L28) and [launcher](../../../../user/init/main.odin#L501) enforce that limit. Even a small game that draws its own pixels and reads one key needs permissions that path cannot grant.
+**An independent developer cannot yet ship an interactive game through the installed application path.** A developer can build and install an [output-only command](../../../guides/local-applications.md). Both the [package reader](../../../../shared/application/package.odin#L28) and [launcher](../../../../user/init/main.odin#L587-L591) enforce that limit. Even a small game that draws its own pixels and reads one key needs permissions that path cannot grant.
 
 Use this example when applying the [design priorities](../../decisions.md#design-priorities). A developer changes a level, runs it from an editor and exports a build. A player aims while the next area loads and the game saves a checkpoint. The player switches windows while holding fire, then returns. What does each person need to know if the game briefly freezes?
 

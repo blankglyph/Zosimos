@@ -12,8 +12,8 @@ power_step :: proc "contextless" (control: int, step: u8) -> int {
 	return rt.invoke(abi.SYS_CALL, control, 0, abi.REPLY_HANDLE)
 }
 
+// The caller keeps the endpoint. A held barrier leaves the provider's facts in the message.
 drain_provider :: proc "contextless" (endpoint, deadline: int) -> int {
-	defer rt.close(endpoint)
 	m := rt.message()
 	m^ = {op=fs.QUIESCE, length=1}
 	m.bytes[0] = fs.VERSION
@@ -30,40 +30,127 @@ drain_provider :: proc "contextless" (endpoint, deadline: int) -> int {
 	return reply.value
 }
 
-prepare_power :: proc "contextless" (control: int, restart: bool) -> int {
-	holds: [protocol.POWER_SLOTS]int
-	defer { for h in holds { if h > 0 { rt.close(h) } } }
+// One complete check of everything that can still block a power change.
+Power_Check :: struct {
+	holds: [protocol.POWER_SLOTS]int,
+	unused: bool, // a volume had no provider since startup
+	// Closes with the @temporary provider that answered, so a replacement never looks the same.
+	provider: int,
+	temporary: fs.Held,
+}
+
+Power_Stop :: enum { Refused, Unreadable, Unasked, Cancelled, Changed }
+
+release_holds :: proc "contextless" (c: ^Power_Check) {
+	for &h in c.holds { if h > 0 { rt.close(h) }; h = 0 }
+}
+
+end_check :: proc "contextless" (c: ^Power_Check) {
+	release_holds(c)
+	if c.provider > 0 { rt.close(c.provider) }
+	c^ = {}
+}
+
+hold_storage :: proc "contextless" (control: int, c: ^Power_Check) -> (Power_Stop, int) {
 	// Discover the temporary service before taking any holds, so status
 	// output cannot block other terminals' storage. Drain in slot order.
-	temporary := power_step(control, protocol.TEMPORARY_SLOT)
-	defer { if temporary > 0 { rt.close(temporary) } }
-	if temporary == protocol.TEMPORARY_RETIRED {
+	c.provider = power_step(control, protocol.TEMPORARY_SLOT)
+	retired := c.provider == protocol.TEMPORARY_RETIRED
+	if retired {
 		print("@temporary unavailable. Checking storage.\r\n")
 	} else {
 		print("Checking jobs and flushing storage...\r\n")
-		if temporary <= 0 { return temporary }
+		if c.provider <= 0 { return temporary_stop(c.provider), c.provider }
 	}
 	deadline := rt.monotonic_ns()+8_000_000_000
-	for &hold, i in holds {
-		endpoint: int
-		if i == protocol.TEMPORARY_SLOT {
-			if temporary == protocol.TEMPORARY_RETIRED { continue }
-			endpoint, temporary = temporary, 0
-		} else { endpoint = power_step(control, u8(i)) }
+	for &hold, i in c.holds[:protocol.TEMPORARY_SLOT] {
+		endpoint := power_step(control, u8(i))
+		if endpoint == protocol.STORAGE_UNUSED { c.unused = true; continue }
 		if endpoint == abi.NOT_FOUND { continue }
-		if endpoint <= 0 { return endpoint }
+		if endpoint <= 0 { return .Refused, endpoint }
 		hold = drain_provider(endpoint, deadline)
-		if hold <= 0 { return hold }
+		rt.close(endpoint)
+		if hold <= 0 { return .Refused, hold }
 	}
-	if rt.monotonic_ns() >= deadline { return abi.CANCELLED }
-	return power_step(control, protocol.REBOOT if restart else protocol.SHUTDOWN)
+	// Last, so that nothing can change these files while the rest is checked.
+	// A confirmed final exit has already lost them. There is nothing to compare.
+	if !retired {
+		hold := &c.holds[protocol.TEMPORARY_SLOT]
+		hold^ = drain_provider(c.provider, deadline)
+		if hold^ <= 0 { return temporary_stop(hold^), hold^ }
+		m := rt.message()
+		if m.length != size_of(fs.Held) { return .Unreadable, 0 }
+		c.temporary = (cast(^fs.Held)&m.bytes[0])^
+		if c.temporary.version != fs.VERSION { return .Unreadable, 0 }
+	}
+	if rt.monotonic_ns() >= deadline { return .Refused, abi.CANCELLED }
+	return .Refused, 0
+}
+
+// Do not send anyone to look at a disk because this service gave no answer.
+temporary_stop :: proc "contextless" (rc: int) -> Power_Stop {
+	return .Unreadable if rc == abi.CLOSED || rc == fs.OFFLINE else .Refused
+}
+
+// Removing the last file is a change too. Only a service that init saw end for
+// good is exempt: its files are gone whatever anyone answers.
+same_work :: proc "contextless" (asked, now: ^Power_Check) -> bool {
+	if now.provider == protocol.TEMPORARY_RETIRED { return true }
+	return rt.invoke(abi.SYS_ENDPOINT_INFO, asked.provider) == abi.REPLY_HANDLE && asked.temporary == now.temporary
+}
+
+// With a disk missing, @temporary can hold the only copy of someone's work.
+// Ask between two complete checks and hold nothing while the person decides.
+// A yes counts only for the files it was given for. The second check keeps
+// them still until init, which checks everything again, changes the power.
+change_power :: proc "contextless" (control: int, name: string) -> (Power_Stop, int) {
+	restart := name == "reboot"
+	asked, now: Power_Check
+	defer end_check(&asked)
+	defer end_check(&now)
+	if stop, rc := hold_storage(control, &now); stop != .Refused || rc != 0 { return stop, rc }
+	if now.unused && now.temporary.entries != 0 {
+		release_holds(&now)
+		if stop, rc := confirm_loss(name, restart); stop != .Refused || rc != 0 { return stop, rc }
+		asked, now = now, {}
+		if stop, rc := hold_storage(control, &now); stop != .Refused || rc != 0 { return stop, rc }
+		if !same_work(&asked, &now) { return .Changed, 0 }
+	}
+	return .Refused, power_step(control, protocol.REBOOT if restart else protocol.SHUTDOWN)
+}
+
+// The question is a command of its own, so Ctrl+C and a stop from the other
+// terminal end it. It has to finish before the next check looks for jobs.
+confirm_loss :: proc "contextless" (name: string, restart: bool) -> (Power_Stop, int) {
+	if rc := begin_operation(name); rc < 0 { return .Unasked, rc }
+	p := Confirmation{stage=operation.ticket}
+	rc := open_prompt(&p)
+	opened := rc == 0
+	if opened {
+		print("A disk is offline. Files in @temporary\r\nwill be lost.\r\n")
+		print("Restart anyway? yes + Enter or Esc> " if restart else "Shut down anyway? yes + Enter or Esc> ")
+		rc = prompt_yes(&p)
+	}
+	close_prompt(&p)
+	asked := foreground > 0 && keyboard == 0
+	cancelled := end_operation()
+	if asked { activate(.Resume) } else if cancelled { activate(.Restart) }
+	if cancelled || opened && rc != 0 { return .Cancelled, 0 }
+	return .Unasked if rc != 0 else .Refused, rc
 }
 
 power_command :: proc "contextless" (words: []string) {
 	control := rt.handle(protocol.POWER)
 	if workspace || control <= 0 { print("Use a main graphical terminal.\r\n"); return }
 	if len(words) != 1 { show_help(words[:1]); return }
-	rc := prepare_power(control, words[0] == "reboot")
+	stop, rc := change_power(control, words[0])
+	switch stop {
+	case .Unreadable: print("Could not check @temporary. Try again.\r\n"); return
+	case .Unasked: print("Could not ask. System still on.\r\n"); return
+	case .Cancelled: print("Cancelled. System still on.\r\n"); return
+	case .Changed: print("Files in @temporary have changed.\r\nSystem still on. Try again.\r\n"); return
+	case .Refused:
+	}
 	switch rc {
 	case protocol.DRAFT_BLOCKED: print("Recover or discard the draft first.\r\n")
 	case abi.BUSY: print("Busy. Finish other commands first.\r\n")

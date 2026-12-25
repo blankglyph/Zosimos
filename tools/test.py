@@ -3,12 +3,30 @@ import argparse
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import re
 import select
 import shlex
 import subprocess
 import time
 
+from regression_timeline import phase as report_phase
 from bundle import BUILD, make_image
+
+
+def recorded_serial(boot_image):
+    serial, = set(re.findall(rb"ZOS-[0-9A-F]{16}", Path(boot_image).read_bytes()))
+    return serial.decode()
+
+
+def recorded_drive(args, boot_image):
+    """Attach a fixture's data disk as the drive its boot image recorded.
+
+    Only for disposable tests that move or copy images on purpose. A launcher
+    must recognize the file with pairing.workspace before it assigns this serial.
+    """
+    serial = recorded_serial(boot_image)
+    assert sum("drive=data0," in arg for arg in args) <= 1, args
+    return [arg.replace("drive=data0,", f"drive=data0,serial={serial},") for arg in args]
 
 
 class Serial:
@@ -51,6 +69,7 @@ class Serial:
 
 @contextmanager
 def boot(name, image, devices=(), *, env=None, log_stderr=False, boot_slot=None):
+    report_phase(name)
     drive = f"format=raw,readonly=on,if=virtio,file={image}"
     media = ["-drive", drive]
     if boot_slot is not None:

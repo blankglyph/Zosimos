@@ -46,6 +46,8 @@ refused 85M
 refused 86M
 refused 87M
 boundary
+limit absent
+limit twins
 journey 88M
 journey 96M
 journey 256M
@@ -79,6 +81,9 @@ reopen root 'base' revision 1
 recovery root
 reopen late 'my base' revision 2
 recovery late
+recovery retry
+reopen pages 'my base' revision 2
+recovery pages
 recovery handshake
 recovery read
 recovery collection
@@ -270,6 +275,14 @@ damaged
 range-sata
 range-nvme
 range-nvme-4k
+far-2T-virtio
+far-2T-sata-512e
+far-2T-nvme
+far-2T-nvme-4k
+far-16T-virtio
+far-16T-sata-512e
+far-16T-nvme
+far-16T-nvme-4k
 sata-write
 sata-reopen
 ssd-write
@@ -278,6 +291,47 @@ mixed-write
 mixed-reopen
 migrated
 missing-volume
+
+[test-storage test_migrate.py]
+migrate older
+migrate meanwhile
+migrate instant
+migrate interrupted_older
+migrate unrecognized
+migrate leftovers
+migrate room
+migrate unsupported
+migrate moved
+migrate stopped
+migrate twice
+migrate cancelled
+migrate failed
+migrate between
+migrate journey-start
+migrate journey-interrupted
+migrate journey-moved
+migrate journey-unswitched-again
+migrate journey-unswitched-later
+migrate journey-switched
+migrate journey-switched-again
+migrate journey-switched-later
+migrate journey
+
+[test-storage test_older.py grid serial]
+older grid-unrecorded
+older grid-recorded
+older grid-again
+older serial-unrecorded
+older serial-recorded
+older serial-again
+
+[test-storage test_older.py converted-grid converted-serial]
+older converted-before
+older converted
+older converted-again
+older converted-serial-before
+older converted-serial
+older converted-serial-again
 
 [test-memory-objects test_memory_objects.py]
 memory-objects
@@ -296,6 +350,7 @@ back application, guest power, file identities and contents
 
 [test-save-recovery test_save_recovery.py]
 older-unknown cold restart and exact contents
+read-only unchanged media and rescued draft
 sector cold restart and exact contents
 retry cold restart and exact contents
 delivery-save cold restart and exact contents
@@ -327,6 +382,495 @@ mvp-2 (16 steps, guest reboot and shutdown, disk verified)
 paired-layout-tcg
 paired-flush-tcg
 paired-flush-tcg-restart
+
+[test-drives test_drives.py]
+drives-virtio-recorded
+drives-virtio-other
+drives-virtio-shortened
+drives-virtio-blank
+drives-virtio-unrecorded
+drives-virtio-physical
+drives-virtio-other-protocol
+drives-virtio-other-model
+drives-sata-recorded
+drives-sata-other
+drives-sata-shortened
+drives-sata-blank
+drives-sata-unrecorded
+drives-sata-physical
+drives-sata-other-protocol
+drives-sata-other-model
+drives-nvme-recorded
+drives-nvme-other
+drives-nvme-shortened
+drives-nvme-unrecorded
+drives-nvme-physical
+drives-nvme-other-protocol
+drives-nvme-other-model
+drives-no-flush
+drives-write-protected
+drives-flush-returned
+drives-port-3
+drives-port-moved
+drives-port-missing
+drives-port-shared
+drives-port-returned
+drives-siblings
+drives-siblings-moved
+drives-siblings-missing
+drives-siblings-repeated
+drives-siblings-fail
+drives-siblings-returned
+drives-namespace-3
+drives-namespace-recreated
+drives-namespace-inactive
+drives-namespace-beyond
+drives-namespace-returned
+drives-partition-virtio
+drives-partition-virtio-moved
+drives-partition-virtio-copies-disagree
+drives-partition-virtio-hybrid
+drives-partition-virtio-replaced
+drives-partition-virtio-recorded-as-raw
+drives-partition-sata
+drives-partition-sata-moved
+drives-partition-sata-copies-disagree
+drives-partition-sata-hybrid
+drives-partition-sata-replaced
+drives-partition-sata-recorded-as-raw
+drives-partition-nvme-4k
+drives-partition-nvme-4k-moved
+drives-partition-nvme-4k-copies-disagree
+drives-partition-nvme-4k-hybrid
+drives-partition-nvme-4k-replaced
+drives-partition-nvme-4k-recorded-as-raw
+
+[test-binding test_provision.py]
+provision independent
+provision genuine
+provision entries
+provision stopped
+provision cancelled
+provision rivals
+provision established
+provision moved
+provision replaced
+provision lone
+provision forgetful
+
+[test-binding test_legacy.py]
+legacy terminal
+legacy kinds
+legacy upgrades
+legacy sizes
+legacy foreign
+legacy copies
+legacy damage
+legacy changed
+legacy stopped
+legacy partial
+legacy modern
+legacy migration
+legacy filesystem
+legacy busy
+legacy afterwards
+legacy guidance
+
+[test-binding test_convert.py]
+convert preserved
+convert separate
+convert damaged
+convert stopped
+convert explained
+convert guide
+
+[test-binding test_older.py paired bochs]
+older installed
+older unrecorded
+older recorded
+older again
+older changed
+older kept
+older bochs-unrecorded
+older bochs-recorded
+older bochs-again
+
+[test-binding test_workspace.py]
+workspace first
+workspace killed
+workspace after-kill
+workspace confirmed
+workspace mid-save
+workspace after-mid-save
+workspace mid-save-cut
+workspace after-cut
+workspace cut-confirmed
+workspace copy
+workspace replaced
+workspace returned
+workspace restored
+workspace restore-confirmed
+
+[test-binding test_installations.py]
+installations A-first
+installations A-install
+installations B-install
+installations A-busy
+installations A-again
+installations A-mixed
+installations B-mixed
+installations A-returned
+installations B-returned
+installations A-backup
+installations A-kept
+installations B-backup
+installations B-after
+installations A-moved
+installations A-copy
+installations separate
+installations E-first
+installations E-install
+installations F-install
+installations E-recovery-copy
+installations E-restored
+installations E-restored-again
+installations E-after
+installations E-foreign
+installations E-own-again
+installations F-untouched
+installations boot-image
+installations C-first
+installations C-second
+installations C-third
+installations C-lost
+installations C-after
+installations C-recognized
+installations first-start
+installations D-source
+installations D-kit
+installations D-source-again
+installations D-zip
+installations source
+
+[test-binding test_restore.py]
+restore prepared
+restore whole-newer
+restore whole-asks
+restore whole-again
+restore whole-kept
+restore whole-cold
+restore once-used
+restore once-lost
+restore once-asks
+restore once-again
+restore once-kept
+restore once-cold
+restore undone-present
+restore undone-wrong-lost
+restore undone-wrong-lost-back
+restore undone-wrong
+restore undone-asks
+restore undone-again
+restore undone-kept
+restore undone-cold
+restore unstored-tries
+restore returns-other
+restore returns-back
+restore returns-changed
+restore returns-recorded
+restore files-newer
+restore files-asks
+restore files-kept
+restore files-cold
+restore crashed-newer
+restore crashed-asks
+restore crashed-again
+restore crashed-cold
+restore copied-asks
+restore disk-only-asks
+restore folder-asks
+restore earlier-asks
+restore earlier-kept
+restore earlier-cold
+
+[test-binding test_copies.py]
+copies mixed-disks
+copies sibling-namespace
+copies lone-copy
+copies lone-blank
+copies unrelated
+copies boot-drive
+copies boot-drive-alone
+copies missing
+copies same-identity
+copies too-many
+copies unreachable
+copies newer-copy-in-place
+copies older-record
+copies later-format
+copies partitioned
+
+[test-binding test_choice.py]
+choice selected
+choice cancelled
+choice twins
+choice reversed
+choice same
+choice changed
+choice unsuitable
+choice placed
+choice namespaces
+choice incomplete
+choice boot-drive
+choice early
+choice rivals
+choice short
+choice crowded
+choice kept
+choice ports
+choice failing
+choice protected
+choice silent
+choice raced
+choice left
+
+[test-binding test_release.py]
+release prepared
+release chosen-first
+release chosen-again
+release declined
+release reboot
+release stranded-only
+release stranded-next
+release twins-before
+release twins-after
+release lost-question-only
+release lost-question-next
+release lost-commit-only
+release lost-commit-next
+release lost-ready-only
+release lost-ready-next
+release lost-answer-only
+release lost-answer-next
+release lost-vm-only
+release saving-only
+release saving-next
+release slow
+
+[test-binding test_keep.py]
+keep prepared
+keep replaced-first
+keep replaced-next
+keep replaced-copy
+keep replaced-restored
+keep interrupted-first
+keep interrupted-lost
+keep interrupted-again
+keep interrupted-next
+keep interrupted-touched
+keep interrupted-settled
+keep returned-one
+keep returned-two
+keep returned-new
+keep returned-ask-first
+keep returned-back
+keep returned-old
+keep cancelled-first
+keep cancelled-next
+keep moved-before
+keep moved-after
+keep moved-next
+keep unrecorded-damaged
+keep unrecorded-others
+keep unrecorded-first
+keep unrecorded-next
+keep ended-closed-only
+keep ended-closed-next
+keep ended-reset-only
+keep ended-reset-next
+keep ended-fault-only
+keep ended-fault-next
+keep ended-vm-only
+keep ended-vm-next
+keep ended-stopped-only
+keep ended-stopped-next
+keep ended-launcher-only
+keep ended-launcher-next
+keep failure-measure
+keep failure-only
+keep failure-next
+keep slow-only
+
+[test-binding test_shutdown.py]
+shutdown missing-first
+shutdown missing-empty
+shutdown missing-only-copy
+shutdown missing-back
+shutdown stale-first
+shutdown stale-changes
+shutdown stale-back
+shutdown emptied-first
+shutdown emptied-last
+shutdown emptied-back
+shutdown pending-first
+shutdown pending-work
+shutdown pending-back
+shutdown offered-first
+shutdown offered-declined
+shutdown offered-later
+shutdown offered-meanwhile
+shutdown unreadable
+shutdown replaced
+shutdown replaced-empty
+shutdown retired
+shutdown beside
+shutdown exhausted
+shutdown flush
+shutdown unreadable-disk
+
+[test-binding test_shared.py]
+shared namespaces
+shared missing
+shared repeated
+shared fails
+shared returned
+shared controllers
+shared three
+shared partitions
+shared same-partition
+shared moving
+shared moved
+shared loss
+shared lost read
+shared lost write
+shared lost flush
+shared restarted
+shared provider
+
+[test-binding test_power_cut.py]
+power cut states
+power cut 0-old old
+power cut 0-old-torn old
+power cut 1-old old
+power cut 1-new new
+power cut 1-new-torn new
+power cut 1-old-torn old
+power cut lost-0 at write, old
+power cut lost-0-returned old
+power cut lost-20 at write, old
+power cut lost-20-returned old
+power cut lost-21 at flush, old
+power cut lost-21-returned old
+power cut lost-22 at write, old
+power cut lost-22-returned old
+power cut lost-23 at write, new
+power cut lost-23-returned new
+power cut lost-24 at flush, new
+power cut lost-24-returned new
+
+[test-sata test_sata.py]
+sata first
+sata prepared
+sata ordinary-keep
+sata ordinary-built-in
+sata ordinary-bridge
+sata ordinary-function
+sata ordinary-empty
+sata ordinary-optical
+sata ordinary-copy
+sata ordinary-double
+sata ports-older-first
+sata ports-older-cold
+sata ports-older-swapped
+sata ports-older-virtio
+sata ports-newer-first
+sata ports-newer-cold
+sata ports-newer-swapped
+sata ports-newer-virtio
+sata changed-asked
+sata changed-used
+sata lost-measure
+sata lost-write
+sata lost-flush
+sata lost-last-flush
+sata lost-returned
+sata lost-kept
+sata away-keep
+sata away-without
+sata away-back
+sata ending-shutdown-vm-only
+sata ending-shutdown-vm-next
+sata ending-shutdown-launcher-only
+sata ending-shutdown-launcher-next
+sata ending-reboot-vm-only
+sata ending-reboot-vm-next
+sata ending-reboot-launcher-only
+sata ending-reboot-launcher-next
+shared sata-one-fails
+shared sata-returned
+sata replaced-first
+sata replaced-next
+sata replaced-copy
+sata replaced-restored
+sata interrupted-first
+sata interrupted-lost
+sata interrupted-again
+sata interrupted-next
+sata interrupted-touched
+sata interrupted-settled
+sata cancelled-first
+sata cancelled-next
+sata ended-closed-only
+sata ended-closed-next
+sata ended-reset-only
+sata ended-reset-next
+sata ended-fault-only
+sata ended-fault-next
+sata ended-vm-only
+sata ended-vm-next
+sata ended-stopped-only
+sata ended-stopped-next
+sata ended-launcher-only
+sata ended-launcher-next
+sata lost-question-only
+sata lost-question-next
+sata lost-commit-only
+sata lost-commit-next
+sata lost-ready-only
+sata lost-ready-next
+sata lost-answer-only
+sata lost-answer-next
+sata lost-vm-only
+sata saving-only
+sata saving-next
+sata whole-newer
+sata whole-asks
+sata whole-again
+sata whole-kept
+sata whole-cold
+sata once-used
+sata once-lost
+sata once-asks
+sata once-again
+sata once-kept
+sata once-cold
+sata undone-present
+sata undone-wrong-lost
+sata undone-wrong-lost-back
+sata undone-wrong
+sata undone-asks
+sata undone-again
+sata undone-kept
+sata undone-cold
+sata unstored-tries
+sata files-newer
+sata files-asks
+sata files-kept
+sata files-cold
+sata crashed-newer
+sata crashed-asks
+sata crashed-again
+sata crashed-cold
 
 [test-local-app test_application.py]
 grid-local-package

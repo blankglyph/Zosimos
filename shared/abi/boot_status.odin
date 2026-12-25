@@ -4,6 +4,10 @@ package abi
 // port carries only these bytes, never guest text or a host command.
 // Admitted takes both driver controls. A positive Display or Keyboard
 // result leaves the refusal report available after init rolls back.
+// Release_Disk and Keep_Disk carry operands and ask the launcher for something.
+// Release_Answer only reads the launcher's reply and is never sent. Shutdown and
+// Restart come from the kernel itself in the step that ends the VM. Nothing else
+// can send them, so the launcher can tell a deliberate end from any other.
 BOOT_STATUS :: 0x425301
 Boot_Stage :: enum u8 {
 	Loader = 0xb0,
@@ -37,4 +41,10 @@ Boot_Stage :: enum u8 {
 	Issuer_Unavailable,
 	Storage_Memory,
 	Startup_Memory,
+	Disk_Unrecognized,
+	Release_Disk,
+	Release_Answer,
+	Keep_Disk,
+	Shutdown,
+	Restart,
 }

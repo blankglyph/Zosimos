@@ -6,13 +6,13 @@ The firmware loader lands in `_start` in `arch/x86_64/cpu.asm`. Once the kernel 
 
 ### [`kernel_main`](../../kernel/main.odin#L60)
 
-After setting up the CPU, the kernel [checks](../../kernel/main.odin#L54) the magic and ABI version before inspecting the rest of the handoff. The optional display must be entirely zero or pass the same range and layout checks used by the loader. Invalid records halt startup.
+After setting up the CPU, the kernel [checks](../../kernel/main.odin#L54) the magic and [boot version](../../shared/abi/origin.odin) before inspecting the rest of the handoff. The boot version includes both the native ABI and a separate loader layout number. The optional display must be entirely zero or pass the same range and layout checks used by the loader. Invalid records halt startup.
 
 [`memory_init`](memory.md#memory_init) reserves any RAM occupied by the framebuffer and switches to kernel mappings. [`log_display`](../../kernel/main.odin#L33) reports the copied dimensions, stride and format or the absence of a direct display. It never dereferences the framebuffer. The kernel walks PCI, initializes timers, prepares `init` and dispatches the first task.
 
 ### [Diagnostic PCI inventory](../../kernel/pci.odin)
 
-`discover_pci` runs once on the bootstrap CPU. Each `pci_step` reads one conventional configuration address and at most eight additional words. A fixed queue follows configured bridges. Only a complete walk makes records available to [attachment](../../kernel/device.odin). [`pci_boot_view`](../../kernel/pci.odin) publishes nonzero boot lifetimes for the fixed roles to init. `pci_current` rejects a wrong lifetime before configuration reads, then checks the root and ancestors before the endpoint. `pci_retire` invalidates the failed path and descendants in one pass over the parent-first inventory. A DMA grant retains its record and lifetime for exchange mappings, interrupt setup and teardown. See the [ownership boundary](../design/decisions.md#131--keep-pci-ownership-checks-in-the-kernel) and [fixture limits](../manual/10-devices-and-drivers.md#101-the-device-model).
+`discover_pci` runs once on the bootstrap CPU. Each `pci_step` reads one conventional configuration address and at most eight additional words. A fixed queue follows configured bridges. Only a complete walk makes records available to [attachment](../../kernel/device.odin). [`pci_boot_view`](../../kernel/pci.odin) publishes observations with nonzero lifetimes to init. Diagnostic roles use fixed addresses. The [paired inventory](../../kernel/paired_pci.odin) assigns logical roles after discovery and excludes the boot controller from data grants. `pci_current` rejects a wrong lifetime before configuration reads, then checks the root and ancestors before the endpoint. `pci_retire` invalidates the failed path and descendants in one pass over the parent-first inventory. A DMA grant retains its record and lifetime for exchange mappings, interrupt setup and teardown. See the [ownership boundary](../design/decisions.md#131--keep-pci-ownership-checks-in-the-kernel) and [fixture limits](../manual/10-devices-and-drivers.md#101-the-device-model).
 
 ### [Diagnostic PCI claim](../../kernel/pci_claim.odin)
 
@@ -26,7 +26,7 @@ The role determines the fixed resource template. `pci_budget` checks the complet
 
 ### [Local reset checks](../../kernel/pci_claim.odin)
 
-`pci_check_local_reset` resolves the caller through its live direct grant. Only the diagnostic Virtio block driver and paired Virtio GPU driver have in-service recovery. Verify the pinned member, driver, lifetime and recorded PCI path. A failed check returns before the trusted driver reuses its queue. The kernel does not run the Virtio protocol or issue a hardware reset.
+`pci_check_local_reset` resolves the caller through its live direct grant. The check applies to Virtio block devices in roles 5–7 and to the paired Virtio GPU. It verifies the pinned member, driver, lifetime and recorded PCI path. A failed check returns before the trusted driver reuses its queue. The kernel does not run the Virtio protocol or issue a hardware reset.
 
 ### [Diagnostic display grant](../../kernel/display.odin)
 

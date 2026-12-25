@@ -15,13 +15,16 @@ import sys
 import tempfile
 import time
 
+from regression_timeline import phase as report_phase
+from fixture_io import scratch
 from bundle import BUILD
 from mvp import PAIRED_BUILD
 from mvp_vm import FUNCTIONAL, boot_channel, flags, select_profile
 from test_display import monitor, verify_accel
 from test_grid import Grid
+from test_mvp import report_kit
 from test_compute import check_saved, overlap, prepare, stored
-from test import Serial
+from test import Serial, recorded_drive
 
 
 # Both readers must still be asleep after the host has obtained a full
@@ -58,8 +61,17 @@ def inject(folder, name, kernel, display, init, keyboard, shell, grid, filesyste
         commands.extend([f"thbreak *{address} if {condition}", "continue"])
         check(f"$pc == {address}")
 
+    def enter():
+        # Reach the kernel before any other task can run. QEMU holds
+        # interrupts during a step and the kernel keeps them off. With a
+        # plain continue, a pending tick can take another task past its
+        # stop while that stop is not armed yet.
+        commands.extend(["while ($cs & 3) == 3", "stepi", "end"])
+        check("($eflags & 0x200) == 0")
+
     def fault():
         commands.append("set $pc = 0")
+        enter()
         stop(kernel["trap"], "*(long long*)($rdi+120) == 14 && *(long long*)($rdi+136) == 0")
 
     def delay(seconds=3):
@@ -67,6 +79,7 @@ def inject(folder, name, kernel, display, init, keyboard, shell, grid, filesyste
         # scans. A pending IRQ must not end it.
         commands.extend(["set $rdi = 13", f"set $task = {kernel['kernel::tasks']} + "
                          f"3424 * *(long long*){kernel['kernel::current']}"])
+        enter()
         stop(kernel["kernel::dispatch"], "*(long long*)($task+728) == 6")
         commands.append(f"set {{long long}}($task+3408) += {seconds*1_000_000_000}")
 
@@ -144,9 +157,12 @@ def inject(folder, name, kernel, display, init, keyboard, shell, grid, filesyste
         # Hold both shells after printing the prompt. Let the real scene
         # finish focus and scanout. Resume at the original READ on wake.
         stop(kernel["kernel::bootstrap"])
-        for _ in range(2):
+        # A shell that wakes repeats the same READ. It is not the other one.
+        commands.append("set $first = 0")
+        current = f"{kernel['kernel::tasks']} + 3424 * *(long long*){kernel['kernel::current']}"
+        for held in range(2):
             stop(shell["invoke"], "*(unsigned long long*)0x401ff020 == 0x6c6c656873 && $rdi == 2 && "
-                 "*(long long*)0x401fe000 == 1 && *(long long*)0x401fe008 == 1")
+                 f"*(long long*)0x401fe000 == 1 && *(long long*)0x401fe008 == 1 && {current} != $first")
             check("$rdx == 0 && $rcx == 1 && $r8 == 0")
             commands.append("set $input = $rsi")
             delay(READER_HOLD_SECONDS)
@@ -154,6 +170,10 @@ def inject(folder, name, kernel, display, init, keyboard, shell, grid, filesyste
             commands.extend(["set {long long}($task+592) = 2", "set {long long}($task+584) = $input",
                              "set {long long}($task+600) = 0", "set {long long}($task+608) = 1",
                              f"set {{long long}}($task+648) = {shell['invoke']}"])
+            if not held:
+                commands.append("set $first = $task")
+        # Both must be asleep together, not one after the other.
+        check("*(long long*)($first+728) == 6")
     elif name == "desktop-stop":
         stop(kernel["kernel::bootstrap"])
         for label in [b"desktop"] + [b"desktop-"]*3:
@@ -279,8 +299,10 @@ def inject(folder, name, kernel, display, init, keyboard, shell, grid, filesyste
 
 
 @contextmanager
-def machine(folder, name, images, notices, stages, ram=None):
+def machine(folder, name, images, notices, stages, ram=None, media=None):
     profile = flags(FUNCTIONAL, paired=True, headless=True)
+    if media:
+        media(profile)
     if ram:
         profile[profile.index("-m")+1] = ram
     if name == "scarce":
@@ -297,7 +319,7 @@ def machine(folder, name, images, notices, stages, ram=None):
         profile += ["-S", "-gdb", "unix:debug,server=on,wait=off"]
     with monitor() as (qmp, execute), boot_channel(notices.append, observe=stages.append) as channel, \
             (BUILD/f"boot-{name}.log").open("wb") as log:
-        cmd = [os.environ["QEMU"], *profile, *channel, *qmp]
+        cmd = [os.environ["QEMU"], *recorded_drive(profile, folder/"boot.img"), *channel, *qmp]
         with subprocess.Popen(cmd, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log) as vm:
             try:
                 g = Grid(execute, "boot-"+name, single=False)
@@ -312,9 +334,9 @@ def machine(folder, name, images, notices, stages, ram=None):
 
 # These offsets are checked against the paired structures by boot_layout.
 def memory(g, folder, address, size, *, physical=False):
-    path = folder/"sample"
-    g.execute("pmemsave" if physical else "memsave", val=address, size=size, filename=str(path))
-    raw = path.read_bytes()
+    with scratch(folder, size) as path:
+        g.execute("pmemsave" if physical else "memsave", val=address, size=size, filename=str(path))
+        raw = path.read_bytes()
     assert len(raw) == size
     return raw
 
@@ -453,17 +475,17 @@ def refused(g, read, kernel, code, name):
                     struct.iter_unpack("<4Q", read(kernel["kernel::reservations"], 32*32)) if key}
     assert reservations.keys() == {9, 12, 17}, reservations
     assert struct.unpack("<Q", read(kernel["kernel::held_frames"], 8))[0] == sum(reservations.values()), reservations
-    assert read(kernel["kernel::paired_hold"], 24) == bytes(24)
+    assert read(kernel["kernel::paired_hold"], 32) == bytes(32)
     withheld = name in ("short-dma", "short-pair") or name.startswith("ram-")
     claim = read(kernel["kernel::pci_claim"], 304)
     for slot in (8, 9):
         driver, quarantined = struct.unpack_from("<QB", claim, 8+24*slot+8)
         assert driver == 0 and quarantined == ((slot == 8 and not withheld) or held_keyboard), (slot, driver, quarantined)
-    devices = read(kernel["kernel::devices"], 6*104)
+    devices = read(kernel["kernel::devices"], 6*120)
     # Ordinary idle refusals may have completed all their I/O before refusal.
     reads = block_completions(read, devices)
     assert reads > 0
-    gpu = devices[4*104:5*104]
+    gpu = devices[4*120:5*120]
     assert not any(gpu[92:96]) and gpu[100] == 0
     if withheld:
         assert not any(gpu)
@@ -481,7 +503,7 @@ def refused(g, read, kernel, code, name):
         pinned.update(range(base, base+size, 4096))
     assert len(pinned) == 4105 and 0 not in pinned
     if held_keyboard:
-        keys = devices[3*104:4*104]
+        keys = devices[3*120:4*120]
         assert not any(keys[92:96]) and keys[100] == 0
         info, = struct.unpack_from("<Q", keys, 16)
         pinned.update([info, *struct.unpack("<8Q", read(info+256, 64, physical=True))])
@@ -510,10 +532,12 @@ def main(names):
         before, package, boot_hash = prepare(folder)
         disk = folder/"volume-0.img"
         print(f"Kit boot {boot_hash.hex()}, prepared disk {sha256(disk.read_bytes()).hexdigest()}", flush=True)
+        report_kit(folder)
         images = [symbols(folder, name) for name in
                   ("kernel", "display", "init", "keyboard", "shell", "grid", "filesystem")]
         kernel = images[0]
         for name in names:
+            report_phase("boot "+name)
             code = CASES[name]
             notices, stages = [], []
             old = sha256(disk.read_bytes()).digest()
@@ -579,7 +603,10 @@ def main(names):
             if not code or code in ("BE", "BF", "C0"):
                 expected.append(0xba)
             expected.append(int(code, 16) if code else 0xbd)
-            assert stages == (expected*2 if name == "lost" else expected), stages
+            if not code:
+                # The kernel's last word names each end that Zosimos chose itself.
+                expected = [*expected, 0xd4, *expected, 0xd3] if name == "lost" else [*expected, 0xd3]
+            assert stages == expected, stages
             if name != "lost":
                 assert sha256(disk.read_bytes()).digest() == old
             else:

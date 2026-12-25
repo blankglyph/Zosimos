@@ -9,7 +9,9 @@ import shlex
 import tempfile
 import time
 
+import regression_frames as frames
 from bundle import make_image
+from fixture_io import scratch
 from mvp_vm import FUNCTIONAL, cpu_flags
 from test import BUILD, boot
 
@@ -63,8 +65,13 @@ def capture(execute, name, width, height, *, first=True):
     path = BUILD / f"display-{name}.ppm"
     if first:
         execute("qmp_capabilities")
-    execute("screendump", filename=str(path.resolve()))
-    magic, dimensions, maximum, pixels = path.read_bytes().split(b"\n", 3)
+    # QEMU writes the picture in the thread that also delivers the guest's timer. A busy disk can hold that
+    # thread for longer than the kernel waits for its first alarm, so QEMU writes to memory and we keep the file.
+    with scratch(BUILD, width*height*3 + 128) as shot:
+        execute("screendump", filename=str(shot))
+        picture = shot.read_bytes()
+    frames.save(path, picture)
+    magic, dimensions, maximum, pixels = picture.split(b"\n", 3)
     if (magic, dimensions, maximum, len(pixels)) != (
         b"P6", f"{width} {height}".encode(), b"255", width * height * 3
     ):
@@ -176,8 +183,8 @@ def check_virtio():
         verify_screen(execute, "gpu-1080", 1920, 1080)
         scroll(serial, execute, "gpu-1080")
         for suffix in ("", "-scroll"):
-            baseline = (BUILD / f"display-1920x1080{suffix}.ppm").read_bytes()
-            if (BUILD / f"display-gpu-1080{suffix}.ppm").read_bytes() != baseline:
+            baseline = frames.pixels(BUILD / f"display-1920x1080{suffix}.ppm")
+            if frames.pixels(BUILD / f"display-gpu-1080{suffix}.ppm") != baseline:
                 raise AssertionError(f"Virtio scanout differs from the reference {suffix}")
     variant = BUILD / "gpu-probe.img"
     make_image(variant, {p: p for p in ("init", "console", "virtio-display", "shell", "echo", "probe", "fault")})
@@ -249,19 +256,19 @@ def check_service_loss():
         elif before != b"h":
             raise AssertionError(f"unexpected output during display failure: {before!r}")
         # Wait for the replacement to repaint without supplying more input.
-        reference = (BUILD / "display-partial.ppm").read_bytes()
+        reference = frames.pixels(BUILD / "display-partial.ppm")
         execute("qmp_capabilities")
         deadline = time.monotonic() + 10
         while True:
             capture(execute, "recovered", 1920, 1080, first=False)
-            if (BUILD / "display-recovered.ppm").read_bytes() == reference:
+            if frames.pixels(BUILD / "display-recovered.ppm") == reference:
                 break
             if time.monotonic() >= deadline:
                 raise AssertionError("the unfinished command and cursor did not return")
             time.sleep(0.05)
         serial.command("ello", "hello\r\n")
         verify_screen(execute, "resumed", 1920, 1080, first=False)
-        if (BUILD / "display-resumed.ppm").read_bytes() != (BUILD / "display-1920x1080.ppm").read_bytes():
+        if frames.pixels(BUILD / "display-resumed.ppm") != frames.pixels(BUILD / "display-1920x1080.ppm"):
             raise AssertionError("recovered display differs after command completion")
         serial.command("probe", "access checks passed\r\n")
         serial.command("echo alive", "alive\r\n")

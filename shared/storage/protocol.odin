@@ -6,6 +6,10 @@ import "os:abi"
 VERSION :: 11
 SAVE_TOKEN :: u64(1) << 63
 QUIESCE :: 0x5346_0016
+// Comes back with a power barrier and stays true while someone holds it.
+// Each published change raises generation. The same value from the same
+// running provider therefore means the same names and contents.
+Held :: struct { version, generation, entries: u64 }
 INSTALL_REVIEW :: 0x5346_0014
 INSTALL_LIFETIME :: 0x5346_0015
 REVIEW_ACCESS :: "install-review"

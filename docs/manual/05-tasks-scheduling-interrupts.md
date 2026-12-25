@@ -1,6 +1,8 @@
 # 5 · Tasks, scheduling and interrupts
 
-A **task** is one address space, one thread, one saved CPU state and one 32-slot capability table. The kernel has a fixed pool of 32 task records. This chapter covers how tasks are built, scheduled, interrupted, faulted and reclaimed.
+A **process** owns resources such as memory and handles. A **thread** is a stream of instructions with its own stack and saved registers. In Zosimos each process has one thread, so the kernel schedules the whole **task**. There are 32 task slots, each with a 32-slot capability table.
+
+The guest uses one CPU. Two commands can make progress concurrently by taking turns. While a shell waits for its child, the scheduler can run the child or serve another terminal. If a program keeps computing without waiting, a timer interrupt gives the scheduler a chance to switch tasks. This is **preemption**. Running two tasks in parallel would require more than one active CPU.
 
 Source: [`kernel/task.odin`](../../kernel/task.odin), [`kernel/syscall.odin`](../../kernel/syscall.odin), [`kernel/events.odin`](../../kernel/events.odin), [`kernel/clock.odin`](../../kernel/clock.odin), [`arch/x86_64/cpu.asm`](../../arch/x86_64/cpu.asm).
 
@@ -8,16 +10,19 @@ Source: [`kernel/task.odin`](../../kernel/task.odin), [`kernel/syscall.odin`](..
 
 | Field | Purpose |
 |---|---|
-| `fx` | 512-byte `fxsave` area: x87 and SSE state, saved on every kernel entry |
+| `fx` | 512-byte `fxsave` area for x87 and SSE state saved on entry from user space |
 | `frame` | General registers, vector, error code and the `iretq` frame (RIP, CS, RFLAGS, RSP, SS) |
-| `space` | The four page-table frames of the address space |
+| `space` | The address space, starting with four private page-table frames |
 | `state` | One of the states below |
 | `caps`, `generations` | The capability table and one generation counter per slot (see [Capabilities](06-capabilities-and-ipc.md#61-handles)) |
 | `peer`, `caller` | The server a blocked caller waits on, or the child a waiter waits for; the client whose call a server has accepted |
-| `request` | One [waitable submission](../code/abi.md#waitable-requests), with protected message, peer, guard and result |
+| `request`, `extra` | A [waitable submission](../code/abi.md#waitable-requests) with a protected message, peer, guard and result, plus an optional borrowed record for another server |
+| `abandoned` | An accepted caller died or cancelled. The server can consume the late reply without transferring a handle. |
 | `last_ticket`, `call_ticket` | Last ticket issued for incoming calls and the task’s own place in another receiver’s queue. Zero means no outgoing ticket. |
 | `reply_slot`, `call_slot`, `offers`, `offer_count` | State of an outstanding CALL |
 | `startup_slots` | Bit mask of slots that still hold their original startup grant |
+| `irq_slot` | Slot reserved for a device interrupt handle until activation |
+| `budget` | CPU time remaining in the current scheduling turn and rotation state |
 | `critical` | An essential task. Its exit or fault halts the system. |
 | `completion` | The exit or fault record, kept after exit until collected |
 | `preemptions` | Count of exhausted CPU turns, readable by the task itself |
@@ -125,7 +130,7 @@ There are no priorities, no priority donation through IPC and no scheduling clas
 3. Pop the general registers from the saved frame.
 4. `iretq`, which restores RIP, CS, RFLAGS, RSP and SS and returns to ring 3.
 
-Floating-point state is saved and restored eagerly on every entry and exit. AVX and other extended state are not supported yet (the [processor requirements](../design/hardware-profiles.md#processor-and-platform-requirements) specify XSAVE).
+The kernel saves floating-point state on entry from user space and restores it when resuming a task. AVX and other extended state are not supported yet (the [processor requirements](../design/hardware-profiles.md#processor-and-platform-requirements) specify XSAVE).
 
 ## 5.6 Traps and interrupts
 

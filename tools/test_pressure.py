@@ -11,6 +11,7 @@ from test_activation import check_keyboard, withdraw
 from test_boot import memory, symbols, worker_sample
 from test_compute import NOTE, SAVED, check_saved, guest, open_pair, prepare, stored
 from test_grid import PROMPT, editor_rows
+from test_mvp import report_kit
 from test_hardware_move import A, profile
 from test_layout import ADDRESS, inspect_loan
 from test_offline import coordinator, debug, grant_check, machine, wait_coordinator
@@ -154,6 +155,7 @@ def exercise(size):
         folder = Path(tmp).resolve()
         before, _, digest = prepare(folder)
         print("Boot SHA-256", digest.hex(), "volume", before["volume"], flush=True)
+        report_kit(folder)
         images = {n: symbols(folder, n) for n in ("kernel", "grid", "display", "init", "keyboard", "keyboard32")}
         args = profile(A)
         args[args.index("-m")+1] = size

@@ -1,4 +1,5 @@
 """M1 through M7. Drive the normal Q35 grid through Virtio input with COM1 removed."""
+import json
 import os
 import time
 from unittest.mock import patch
@@ -6,7 +7,8 @@ import tempfile
 from pathlib import Path
 
 from bundle import make_image
-from storage import GRID_APPS, GRID_DEVICES as DEVICES, encode_mounts, exclusive, prepare, prepare_display
+from pairing import new_serial
+from storage import GRID_APPS, GRID_DEVICES as DEVICES, encode_drive, encode_mounts, exclusive, prepare, prepare_display
 from volume import DATA, NAMES, Volume, append, create
 from test_display import BUILD, boot, capture, configure_q35, monitor, terminal_grid
 
@@ -42,9 +44,23 @@ def editor_caret(lines):
         return len(lines)-6+row, column
 
 
+def accepts_keys(stages, timeout=10):
+    """Wait for the guest's own report that a shown prompt is reading keys.
+
+    The focused prompt can be drawn just before the shell's first read.
+    Startup discards anything typed before that read. A restarted guest
+    reports from 0xb0 again.
+    """
+    end = time.monotonic()+timeout
+    while 0xbd not in stages[max((i for i, s in enumerate(stages) if s == 0xb0), default=0):]:
+        assert time.monotonic() < end, [hex(s) for s in stages]
+        time.sleep(.002)
+
+
 class Grid:
-    def __init__(self, execute, name, *, single=True):
+    def __init__(self, execute, name, *, single=True, stages=None):
         self.execute = execute
+        self.stages = stages  # the kit's boot reports, where the caller has them
         self.name = name
         self.lines = [BANNER, PROMPT]
         execute("qmp_capabilities")
@@ -55,7 +71,10 @@ class Grid:
         expected = terminal_grid(self.lines, focused, caret=caret or editor_caret(self.lines), lost=lost, stopped=stopped)
         if first_row:
             expected = expected[first_row*28:]
-        return self.verify_pixels(step, expected, timeout)
+        frame = self.verify_pixels(step, expected, timeout)
+        if step == "boot" and self.stages is not None:
+            accepts_keys(self.stages)
+        return frame
 
     def verify_pair(self, step, active, left, right, lost=None, caret=None, *, waiting=None, timeout=15, stopped=()):
         expected = []
@@ -1617,7 +1636,7 @@ def check_persistent_grid():
         # cannot overwrite the current revision to make room for staging.
         tiny = folder / "tiny.img"
         identity = create(tiny, blocks=DATA + 2)
-        state = dict(disks=[dict(id=identity, name=tiny.name, kind="virtio")],
+        state = dict(disks=[dict(id=identity, name=tiny.name, kind="virtio", serial=new_serial())],
                      bindings=dict.fromkeys(NAMES, identity))
         attached = DEVICES + prepare(folder, state, image, GRID_APPS)
         with monitor() as (flags, execute), boot("grid-full", image, attached + flags):
@@ -2361,7 +2380,7 @@ def check_first_publication():
         folder = Path(tmp)
         image, disk = folder/"grid.img", folder/"tiny.img"
         identity = create(disk, blocks=DATA+2)
-        state = dict(disks=[dict(id=identity, name=disk.name, kind="virtio")],
+        state = dict(disks=[dict(id=identity, name=disk.name, kind="virtio", serial=new_serial())],
                      bindings=dict.fromkeys(NAMES, identity))
         devices = DEVICES + prepare(folder, state, image, GRID_APPS)
         full = ("capacity exhausted", "Check size limits and free space.")
@@ -2451,7 +2470,7 @@ def check_atomic_move():
         folder = Path(tmp)
         image, disk = folder/"grid.img", folder/"tiny.img"
         identity = create(disk, blocks=DATA+2)
-        state = dict(disks=[dict(id=identity, name=disk.name, kind="virtio")],
+        state = dict(disks=[dict(id=identity, name=disk.name, kind="virtio", serial=new_serial())],
                      bindings=dict.fromkeys(NAMES, identity))
         devices = DEVICES + prepare(folder, state, image, GRID_APPS)
         v = append(Volume(disk), "home/dst")
@@ -3051,7 +3070,8 @@ def check_power_readonly():
         devices = prepare_display(folder, image)
         v = Volume(disk)
         packet = encode_mounts([v.identity, 0, 0], [v.identity]*5,
-                               [(v.blocks, 0, v.blocks, 1), (0,)*4, (0,)*4])
+                               [(v.blocks, 0, v.blocks, 1), (0,)*4, (0,)*4],
+                               [encode_drive(json.loads((folder/"mounts.json").read_text())["disks"][0]["serial"])])
         make_image(image, GRID_APPS, mounts=packet)
         original = disk.read_bytes()
         name = "grid-power-readonly"

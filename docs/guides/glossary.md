@@ -1,5 +1,7 @@
 # Words used in the code
 
+These terms appear in the [command walkthrough](architecture.md) and [boot guide](boot-and-memory.md). The [manual glossary](../manual/glossary.md) also covers devices, storage, the desktop and testing.
+
 | Term | Meaning in Zosimos |
 |---|---|
 | ABI | Rules that compiled code shares, including registers, structures and return codes. |
@@ -7,7 +9,7 @@
 | Backpressure | A receiver has no capacity for more data. The console returns WOULD_BLOCK when its output queue is full. |
 | Bootloader | The UEFI application that reads the OS from disk and hands the machine to the kernel. |
 | [Capability](capabilities.md) | A protected reference that carries permission to use a particular resource in specific ways. For example, `echo` can write to a terminal without reading keys. |
-| Completion | A child’s signed exit code or CPU fault record, delivered by a successful WAIT. |
+| Completion | The exit, fault or stop record collected by a successful WAIT. |
 | Console | The program responsible for reading and writing serial data. |
 | Context switch | Saving one task's CPU state and restoring another's. |
 | CR3 | The x86-64 register selecting the active top-level page table. |
@@ -20,9 +22,9 @@
 | Generation | A counter attached to a slot. It changes when a handle is consumed so old handles cannot access replacements. |
 | Grant | Authority installed in a task. A startup label lets a program look up an original grant by name. |
 | Handle | A task-local number identifying a capability slot and its generation. |
-| Init | The first user program. It starts the console, supervises the shell and serves launch requests. |
+| Init | The first user process. It starts services, launches programs and supervises both the graphical and serial startup paths. |
 | Interrupt | An event that transfers control to a CPU handler, such as a timer tick. |
-| IPC | Inter-process communication. Here a client calls and a server replies. |
+| IPC | Interprocess communication. In Zosimos a client can wait for a reply with CALL or submit a request and collect the result later. |
 | Kernel | The privileged code that controls CPU time, memory protections and authority. |
 | NX and W^X | NX prevents instruction execution on a page. W^X keeps writable pages separate from executable pages. |
 | OVMF | UEFI firmware built for virtual machines. |
@@ -35,11 +37,9 @@
 | Reply contract | Whether a successful call must return an ordinary value or transfer one handle. |
 | Revocation | Invalidating descendants of a held endpoint or all grants to a service method. Closing one local handle only drops that handle. |
 | Ring 0 and ring 3 | The CPU privilege levels used by the kernel and user programs respectively. |
-| Selector | The exact counted name a launcher supplies for an application. Init resolves it through the boot index. The child reads it with `rt.program()`. |
+| Selector | The name used to choose an application. Bundled commands use a boot index. Installed commands use a private registration. The child reads its selector with `rt.program()`. |
 | Shell | The program that edits a command line, starts a command and waits for its result. |
 | System call | A deliberate transfer into the kernel to request an operation. |
 | Wait handle | Exclusive right to collect one child’s completion. Closing it abandons that right and leaves a running child independent. |
-| UART | The serial hardware interface. QEMU connects the first UART, COM1, to your terminal. |
+| UART | The serial hardware interface. The PC development boot connects COM1 to the host terminal. |
 | UEFI | Firmware interfaces the bootloader can use before it takes over the machine. |
-
-Other design terms include a **pager** that handles faults by supplying pages, a **badge** attached to an endpoint to identify callers, **untyped memory** that a holder can convert into kernel objects, and **SMP** for running several CPUs in parallel. These are possible extensions beyond the first shell.

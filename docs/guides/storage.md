@@ -2,43 +2,171 @@
 
 ## Pick a boot mode
 
-Use [the graphical kit](getting-started.md) or `make run-mvp` for a persistent Q35 session. The kit keeps its data next to `run.py`. The source launcher uses `.zosimos-mvp-paired/` by default. Both start with a 16 MiB Virtio disk containing `@downloads/greet.pkg`. Switching between Vulkan and GTK after shutdown preserves your files.
+A **collection** is a directory the shell has permission to use. A **volume** holds the data behind one or more collections. The same path can refer to a disk on one boot profile and RAM on another. The guest command `storage` shows the current bindings and whether each provider is available.
 
-The Bochs development grid (`make run-display`) provisions its own 16 MiB disk in `.zosimos-grid/`. For offline imports and exports, pass the directory containing the intended `mounts.json` to `tools/storage.py --folder`. The launcher holds the workspace lock until QEMU exits.
+| Launch | Where the five standard collections live | Host location |
+|---|---|---|
+| [Published kit](getting-started.md#start-from-the-image-kit) | Virtio disk | Beside `run.py` |
+| `make run-mvp` | Virtio disk | `.zosimos-mvp-paired/` |
+| `make run-display` | Separate Virtio disk on the Bochs grid | `.zosimos-grid/` |
+| `make storage-run` | One to three provisioned data disks | `.zosimos-data/` |
+| `make run`, `make run-volatile-display`, `make run-virtio-grid` | RAM | None |
 
-Save to `@home`, `@projects`, `@documents`, `@downloads` or `@archive`. Only `@temporary` is volatile. Wait for durable confirmation and the prompt before closing the VM. Reuse the same command to reopen your files. If the disk is missing, restore the stopped workspace from backup. Provisioning never replaces a missing bound disk.
+The five collections are `@home`, `@documents`, `@projects`, `@downloads` and `@archive`. A separate RAM provider serves `@temporary`. A **volatile** save lasts only as long as its provider. A **durable** save means the disk provider completed its [publication and flush sequence](../manual/14-storage.md#146-saving-durability-and-recovery). Backups still matter.
 
-In a main graphical terminal, finish active jobs in both windows before typing `reboot` or `shutdown`. Both commands wait for storage. A busy job, a failed flush or a timeout leaves the guest running. Check `ps` and `storage` before trying again. Files in `@temporary` disappear on reboot.
+On a graphical boot, finish active jobs in both windows and use `reboot` or `shutdown` in a main shell. A busy job, a failed flush or a timeout leaves the guest running. Check `ps` and `storage`. If a provider reaches its restart limit, save remaining drafts to a working disk. Only [confirmed retirement of the temporary provider](../design/decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement) allows power changes without its reply. A disk that was in use must confirm its last writes. A disk that never started has nothing to confirm. If `@temporary` then holds anything, Zosimos [asks before it is lost](getting-started.md#shut-down-without-a-disk).
 
-If `storage` shows `restart limit reached`, that provider is unavailable for the rest of this boot. Save any remaining drafts to a working persistent volume and check for durable confirmation. If only the dedicated `@temporary` provider has [permanently exited](../design/decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement), the shell reports its loss and can still reboot or shut down. A fresh boot starts temporary storage empty. A stalled provider or a missing disk barrier still blocks both commands.
+## Workspace files and recovery
 
-`make run`, `make run-volatile-display` and `make run-virtio-grid` give you two independent RAM providers. Five standard collections share one. `@temporary` uses the other. Both start empty on every boot.
+Keep the whole stopped workspace together and back it up before changing builds. A **host workspace** here means a directory containing VM files. The guest’s [`workspace` command](../manual/13-shell-and-commands.md#139-workspace-shells) instead opens a shell with a restricted set of directories.
 
-For separate serial storage diagnostics, use the following host commands from the repository root.
+**Published v0.1.0.** Use the launcher supplied with the ZIP. Every extraction starts with the same volume ID. Mixing a boot image and data disk from different copies can silently reopen older work. To carry on with that workspace in the current source, [record it once](../manual/14-storage.md#recording-an-older-workspace).
+
+**Current source and kits built from it.** The [launcher](../../tools/pairing.py) checks which host file backs the virtual drive. A copy can contain exactly the same document bytes and volume ID while being a different file.
+
+| File | Purpose |
+|---|---|
+| `mounts.json` | Names the images and records volume IDs, collection bindings, assigned drive serials and disk sizes. In a kit it also says how to prepare the `boot.img` from its ZIP for this workspace. |
+| `pairing.json` | Records host file identities, also its own, and session state. After successful close it also records size and modification time. |
+| `volume-0.img` and any additional volumes | Hold guest files, metadata and installed builds. |
+| `boot.img` in a graphical kit | Contains the OS and the drive information the guest expects. |
+
+Source provisioning records new disks. A newly unpacked kit is [set up at its first use](#set-up-back-up-and-repair-a-kit). Later launches require a matching file and a clean close. Renaming a directory on the same filesystem can preserve that identity. Copying a used workspace, restoring a backup, replacing an image, editing it externally or interrupting the launcher can leave a disk offline. The host filesystem must provide a file identity the launcher supports.
+
+If a disk is unrecognized, preserve the original files and the launcher message. Avoid editing the JSON records or reinitializing the directory. A record that was replaced or restored no longer opens a disk by itself. Once the VM has stopped, the current tools allow inspection and export with a warning if the volume and binding are readable. Use the actual folder and an unused output name.
 
 ```sh
-make storage-init
-make storage-run
+python3 tools/storage.py --folder .zosimos-mvp-paired status
+python3 tools/storage.py --folder .zosimos-mvp-paired export @projects ./recovered-projects
 ```
 
-`storage-init` creates a private data workspace in `.zosimos-data/` and refuses to replace existing images. Run it once. `storage-run` builds the boot programs and launches QEMU with that workspace. Stop QEMU with Ctrl+C after the prompt returns. Then run `make storage-run` again to use the same files. `make clean` clears build products and leaves this workspace alone.
+Confirm that the exported files are the versions you want. A readable copy may be older. Import and migration require recognition of the disks they use. To keep working in the desktop instead, type `storage use`. It describes the disk and, after your `yes`, [uses that file for this boot](../manual/14-storage.md#choosing-an-unrecognized-disk). Saves then change it, so back up the folder first if you are unsure which copy it is. The next start asks again. To make that disk the workspace’s own, type [`storage keep`](../manual/14-storage.md#keeping-a-chosen-disk) and shut down from Zosimos.
 
-Keep a backup of the entire stopped workspace, including `mounts.json`. The format is experimental. The boot and testing tools use regular image files only. Keep physical drives out of the QEMU configuration.
+**A workspace from an older version** starts without its disk, because that version kept no `pairing.json`. The launcher prints a `record` command with your folder in it. Close Zosimos, run the command and compare what it shows with what you expect. After `yes` the workspace opens as before, in the same folder. See [what it checks and what to do if it refuses](../manual/14-storage.md#recording-an-older-workspace).
 
-## Upgrade an existing workspace
+### Set up, back up and repair a kit
 
-If startup reports a legacy volume, stop QEMU and back up the complete workspace. The new format reserves blocks 42 and 43 for redundant roots. The old format could already have user data there. The upgrade copies every live object into a **new directory** and publishes its inventory only after verifying all volumes. The original images stay unchanged.
+This applies to kits built from current source with `make mvp-image`. Copies of the published v0.1.0 ZIP keep sharing one identity.
 
-For the graphical grid, run these commands from the repository root. Use a new private destination outside the source tree. Continue with the second command only if the first succeeds.
+**Set up.** Unpack the ZIP into a new empty folder and start it. The first start or import gives this copy its own identity and prints `This new workspace is set up.` Nothing asks you anything. If it is interrupted, start or import again and it continues with the same identity. It needs about 90 MB of free space for a moment.
+
+**Back up.** Shut Zosimos down and copy the **whole folder**.
+
+**Restore.** Shut Zosimos down first and **keep a copy of the present folder**. A restore overwrites its files, and Zosimos cannot bring back work that is only there. Put the whole backup in its place or copy it over the folder. Either way the disk starts offline and unchanged, because it may be older than what you had. Type `storage use` to open it for this boot. If it is the right one, type [`storage keep`](../manual/14-storage.md#keeping-a-chosen-disk) and shut down. It opens by itself from then on.
+
+- **A backup also contains the launcher of its time.** One from an earlier development build may open the restored disk without asking. If you updated the kit since the backup, replace these files with the ones from the newest ZIP *before* you start: `run.py`, `interactive.py`, `pairing.py`, `provision.py`, `release.py` and `presenter-interactive`. Keep `boot.img`, `volume-0.img`, `mounts.json` and `pairing.json` from the backup. With the source checkout, start the folder with `make run-mvp MVP_FOLDER=FOLDER` instead.
+- **Serial, grid and Bochs workspaces cannot ask.** Their restored disk stays offline. Copy the documents out with `export`, as shown above, and import them into a new workspace.
+- **Undoing a wrong restore asks too**, once you opened the wrong backup with `storage use`. Put the copy you kept back the same way, check it and keep it. Anything you saved on the wrong backup is then gone, so export it first if you need it.
+- **Two restores ask nothing.** One is a backup that is still the latest state, because no session used the workspace since. The other is putting back only `volume-0.img` exactly as it was last recorded, because that is the disk this workspace knows. Anything you saved on it after `storage use` without `storage keep` is then gone.
+- **Rolling back more than the folder goes unnoticed.** A snapshot of the whole file system, partition or computer also brings back every file identity. Zosimos then opens the older state as if nothing had happened.
+
+Copy a folder before its first start only if you want a second, independent installation. A copy made later is the same installation twice.
+
+**Repair the boot image.** If startup reports the recovery copy or C2, take `boot.img` from **the exact ZIP this workspace came from** and put it in the folder. Keep every other file. The next start prints `It is prepared for this workspace again.` and your documents and apps are as before.
+
+| The launcher says | What to do |
+|---|---|
+| `there is not enough free space` | Free some space and start again. |
+| `mixes the unused disk of a kit with other records`, `boot.img is not the one this kit shipped with`, `the files of this unfinished new workspace changed` | If you never saved anything there, unpack the ZIP into a new empty folder. Otherwise restore the whole folder from one backup. |
+| `all its copies share one identity` | This unused kit is from an earlier development build. Use a newer one. |
+| `boot.img does not belong to this workspace` | It is from another workspace or another ZIP. Your disk stays offline and unchanged. Put the right one back. |
+| `belongs to another Zosimos installation` | Put this workspace’s own disk back. |
+| `the workspace record was restored or copied`, `the workspace record is from an earlier version`, `nobody has confirmed it since the workspace record was restored or replaced` | Nothing is damaged. Check the disk with `storage use`, then keep it. |
+| `was not unlocked, because the workspace record could not be renewed` | The folder is full or write-protected. The disk was not changed. Solve that and type `storage use` again. |
+| `the workspace record changed during the session` | Something replaced the workspace’s files while Zosimos was running. Check the disk with `storage use` at the next start. |
+
+**Only the disk file is left.** `volume-0.img` alone opens in no other copy of the kit. From the source checkout you can still copy its documents out. This never changes the file.
 
 ```sh
-python3 tools/storage.py --folder .zosimos-grid upgrade ../zosimos-grid-protected
-make run-display GRID_FOLDER=../zosimos-grid-protected
+python3 tools/storage.py --disk volume-0.img export @projects ./recovered-projects
 ```
 
-Keep using that `GRID_FOLDER` and pass the same folder to `tools/storage.py --folder` for imports and exports. For the serial setup, substitute `.zosimos-data` as the source, choose a separate destination and pass it to `make storage-run STORAGE_FOLDER=...`. The old and new workspaces have identical volume and installation identities. Keep the old copy offline.
+Repeat it for `@home`, `@documents`, `@downloads` and `@archive`. Installed apps are not exported. Install them again from their packages.
 
-The copy preserves bindings, documents, private builds, registrations and revisions. Images grow by up to two 4 KiB blocks within the 64 MiB limit. At that limit, live extents must fit after compaction. An incomplete migration, missing volume, ambiguous legacy root, invalid latest bank or damaged payload stops the upgrade. Keep the original and restore a known-good backup if needed. An unsuccessful destination is incomplete. Choose a fresh destination on retry.
+Keep workspaces on ext4, XFS or Btrfs. On other file systems a kit still gets its own identity, but its disk stays offline. On FAT, a power cut during the first start can mean unpacking the ZIP again.
+
+### Serial storage
+
+For persistent serial diagnostics, `make storage-init` provisions the default directory once. It refuses to overwrite existing images. The serial shell lacks guest power controls. With the default `make storage-run`, Ctrl+C can interrupt the launcher and leave the workspace marked in use.
+
+To let QEMU exit normally from the host terminal, enable its terminal multiplexer when starting the VM. This command keeps the PC profile and replaces the separate serial and monitor settings with `-nographic`.
+
+```sh
+make storage-run 'QEMU_FLAGS=-machine pc -cpu qemu64,+nx -accel tcg -smp 1 -m 256M -bios $(OVMF) -nographic -no-reboot -net none'
+```
+
+Wait for durable confirmation and the prompt. Press **Ctrl+A**, release it, then press **x**. This exits QEMU without a guest shutdown, so only use it when writes have finished. Run the same launch command to reopen the disk. For ordinary persistent work the graphical shell provides a guest shutdown with storage checks.
+
+## Convert a workspace from before v0.1.0
+
+**You probably don’t need this.** Every published version uses the current disk format. A workspace from v0.1.0 only has to be [recorded](../manual/14-storage.md#recording-an-older-workspace). Only development versions from before the first release wrote an older format. The launcher and the storage tools then say `the disk format from before v0.1.0`, the desktop says `older format`, and the disk stays offline and unchanged.
+
+This version recognizes such a disk but no longer converts it. The source includes the [original v0.1.0 tools](../../tools/v0.1.0-tools.tar.xz), which make a converted copy in a new folder. You need no network, second checkout or Git history. The example uses the graphical workspace `.zosimos-grid`. Run every step from the repository root, and go on only if the one before it worked.
+
+**1. Check the disk.** Shut Zosimos down first. This command changes nothing here. It has to answer that the disk has `the disk format from before v0.1.0`. If it says that the disk is in use, a VM is still running. After any other answer, stop and [follow that one](../manual/14-storage.md#recording-an-older-workspace).
+
+```sh
+python3 tools/storage.py --folder .zosimos-grid record
+```
+
+**2. Keep the whole original.** Conversion only reads it, but a second copy also protects it from a mistake.
+
+```sh
+cp -a .zosimos-grid ../zosimos-grid-original
+```
+
+**3. Unpack the v0.1.0 tools** outside the source tree. The first line has to end with `OK`.
+
+```sh
+echo "b8a2fb40463589b955a9d2f13d49d37420fcd992ab7aa022eeca242ed4412ac0  tools/v0.1.0-tools.tar.xz" | sha256sum --check
+mkdir ../zosimos-v0.1.0
+tar -xJf tools/v0.1.0-tools.tar.xz -C ../zosimos-v0.1.0
+```
+
+**4. Convert into a new folder.** The name must not exist yet. The command prints nothing when it succeeds.
+
+```sh
+python3 ../zosimos-v0.1.0/tools/storage.py --folder .zosimos-grid upgrade ../zosimos-grid-converted
+```
+
+**5. Check the copy.** The first command reads every document and app on the disk and lists the documents. The second prints nothing if the original is unchanged.
+
+```sh
+python3 tools/volume.py list ../zosimos-grid-converted/volume-0.img
+diff -r .zosimos-grid ../zosimos-grid-original
+```
+
+**6. Record the new workspace.** Compare what it shows with what you expect, then type `yes`.
+
+```sh
+python3 tools/storage.py --folder ../zosimos-grid-converted record
+```
+
+**7. Start it.** Open a few documents and apps. Keep the original until you are sure.
+
+```sh
+make run-display GRID_FOLDER=../zosimos-grid-converted
+```
+
+Use this folder from now on, also with `--folder` for imports and exports. For a serial workspace replace `zosimos-grid` with `zosimos-data` throughout, check each `volume-N.img` in step 5 and start it with `make storage-run STORAGE_FOLDER=../zosimos-data-converted`. The graphical setup accepts one disk.
+
+**What the copy keeps.** All collections and preferences, documents with their revisions, installed apps with their previous build, and private builds. An app still runs if it was built for [the current native ABI](abi-migration.md). Each disk grows by two 4 KiB blocks, up to 64 MiB. The copy is a workspace of its own. Later changes in one don’t reach the other.
+
+### If the conversion fails
+
+The original is only read. One unsuitable disk stops the whole conversion, and nothing is skipped or repaired. An unfinished copy has no `mounts.json`, so it can’t be recorded. Don’t start it either. In a folder without any disk, `make run-display` would create an empty workspace. Leave the unfinished folder aside, solve the problem and repeat step 4 with **another new name**. This is also the way to continue after Ctrl+C, a crash or a power cut.
+
+| The v0.1.0 command says | What to do |
+|---|---|
+| `upgrade requires a new destination folder` | The name in step 4 is taken. Choose another. |
+| `invalid legacy root` | A disk already has the current format, was cut or enlarged, or is damaged at the start. Step 1 names the disks with the old format. |
+| `unknown or ambiguous legacy volume`, `missing legacy generation`, `damaged latest legacy index` | The latest state can’t be established. An older one is never used instead. Restore a backup. |
+| `damaged data` | A document or app is damaged. Restore a backup of the whole workspace. |
+| `volume identity mismatch` | A disk belongs to another workspace, or two were swapped. Put the original disk back. |
+| `finish migration with the original tools first` | A collection was being moved between disks. Only the version that started the move can finish it. |
+| `no room for protected metadata` | A 64 MiB disk is completely full. Remove something with the version that wrote it. |
+| `No such file or directory` | A disk, the workspace or the parent of the new folder is missing. Check the names. |
+| `No space left on device` | Free some space on the computer. |
 
 ## Work in the shell
 
@@ -84,7 +212,7 @@ If a save was uncertain and reopening the file gives `provider unavailable`, run
 
 If `info` shows the expected revision but `read` reports `storage I/O error`, the file contents are still unconfirmed. Keep your draft and check the contents before retrying a save. If `shutdown` or `reboot` reports `Flush failed. Check storage and retry.`, the guest is still running.
 
-A failed mount can leave a volume offline for the rest of the session. If `shutdown` or `reboot` reports `Storage unavailable. Check and retry.`, the guest has refused the request. Retrying the power command does not remount the volume. A host reset loses drafts and temporary files.
+A failed mount can leave a volume offline for the rest of the session. If `shutdown` or `reboot` reports `Storage unavailable. Check and retry.`, a disk was in use and no longer answers, so the guest has refused the request. Retrying the power command does not remount the volume. `Could not check @temporary. Try again.` means that Zosimos could not tell what would be lost, so it stays on. Check the folder with `ls @temporary`, then retry. A host reset loses drafts and temporary files.
 
 If you see `damaged volume`, the provider could not verify the data. Even a failed read during startup can cause this warning. The volume becomes read-only. You can still open verified documents if the drive responds. Use `storage` to check which bindings share the affected volume. If you have an open draft, press **Ctrl+K** and choose a location on another writable volume. Check the affected volume offline before using it again.
 
@@ -116,7 +244,7 @@ If another terminal renames your project, `pwd` shows its current name. Relative
 - `open NAME with files` passes one read-only document to the bundled reader. Use [`open NAME with appcheck`](local-applications.md#check-a-package-in-the-guest) to validate a local package. A path used as an ordinary application argument conveys no access.
 - `info NAME` shows identity, revision and byte length. `write NAME "text"` replaces the document in one save. Wait for `durable` on a data volume. `volatile` means the contents disappear if that provider stops.
 - `copy SOURCE DEST` creates a new document or tree. A trailing slash selects an existing directory and keeps the original name. Copies stream one file at a time and refuse to overwrite. A failed staging write leaves no placeholder for that document. A tree can still be partially copied. Inspect the destination after a stop or an uncertain result.
-- `move OLD NEW` moves a document between folders on the same volume in one step. It keeps the document ID. An editor that already has the document open will save to the new location. The target name must be free. If the result is uncertain, check both paths with `ls` and `info` before retrying. See [recovery tests](../../tools/test_grid.py#L2433).
+- `move OLD NEW` moves a document between folders on the same volume in one step. It keeps the document ID. An editor that already has the document open will save to the new location. The target name must be free. If the result is uncertain, check both paths with `ls` and `info` before retrying. See [recovery tests](../../tools/test_grid.py#L2467).
 - Across volumes, `move` copies and verifies the document, then keeps the source. Inspect the destination and its durability before using `remove OLD`. A directory can be renamed within its parent. Use `copy` or offline migration to transfer a tree. `remove` accepts files and empty directories.
 - If a save reports an uncertain outcome, reopen the file and check `info` and the contents before another write. A disconnected session must be reopened with fresh authority.
 
@@ -154,12 +282,26 @@ python3 tools/volume.py check .zosimos-data/volume-0.img
 python3 tools/volume.py list .zosimos-data/volume-0.img
 ```
 
-For migration, look up the **numeric ID** of another volume with `python3 tools/storage.py status`. Substitute it for `TARGET_ID` below. Its `projects` collection must be empty.
+### Move a collection to another disk
+
+A workspace with several disks can keep a collection on a different one. Look up the **numeric ID** of that disk with `python3 tools/storage.py status` and use it for `TARGET_ID`. Its `projects` collection must be empty.
 
 ```sh
 python3 tools/storage.py migrate @projects TARGET_ID
 ```
 
-A journal in `mounts.json` identifies the source, generation and target. Boot and other migrations are blocked while it exists. If interrupted, check `status`. If a job is pending, repeat the same command. The tool rechecks existing copies, publishes the new binding only after verification, and retains the original tree. Migrated files get new object IDs on the destination and fresh revision numbers. Old references require new authorization. There is no automatic deletion of the original.
+The tool builds the target disk again in a new file with the collection added, checks all of it and then switches to it in one step. Everything else on that disk stays as it was. The original documents also stay where they were, and nothing deletes them.
+
+**If it is interrupted,** by Ctrl+C, a crash or a power cut, nothing is lost. You can start the workspace and go on working. To move the collection after all, run the same command again. It includes whatever you saved in between. If the move was already done, it says `already uses this disk` and changes nothing. Nothing resumes by itself.
+
+| What to expect | Why |
+|---|---|
+| The disk’s file has a new name afterwards, for example `volume-2.img` instead of `volume-1.img` | The old file is replaced, not changed. Use the name that the command prints in scripts of your own. |
+| It needs free space for one more disk file, at most 64 MiB | If space runs out, the command stops and nothing has moved. |
+| An unused `volume-N.img` can stay after an interruption | The next move removes it if nobody changed it. The command names it, and you can delete it yourself. A killed command can also leave a small `tmp` file, which you can delete while no Zosimos command is running. |
+| Moving the collection back is refused | Its originals are still on the first disk. To look at them, use `python3 tools/storage.py export @projects NEW_FOLDER --volume ID` with that disk’s ID. |
+| The moved files start again at revision 1 | They are new objects on the other disk. An application that was given one of them has to ask again. |
+
+**A move that v0.1.0 left unfinished** blocks the start until you finish it. [Record](../manual/14-storage.md#recording-an-older-workspace) the disks first, then run the command that the message prints. What v0.1.0 already copied is kept. If the two disks hold different versions of a document, or the target has documents of its own, the command changes nothing. It prints how to export both sides, so you can compare them and import what you want into a new workspace. Exporting also works while the old move is unfinished.
 
 See the [storage reference](../code/storage.md) and [storage tests](../manual/16-testing.md#164-storage-scenarios) for details.

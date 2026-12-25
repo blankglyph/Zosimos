@@ -4,11 +4,11 @@ Start at `efi_main` for the order of events. The loader has two jobs before it g
 
 ## [loader/main.odin](../../loader/main.odin)
 
-### [`efi_main`](../../loader/main.odin#L75)
+### [`efi_main`](../../loader/main.odin#L79)
 
 Opens the UEFI application’s own volume. [Early allocations](../../loader/main.odin) include separate input, archive, handoff, descriptor and table buffers. Each successful allocation has a matching return on failure.
 
-[`read_set`](../../loader/main.odin#L49-L71) checks the ELF against the destination range and the archive against its CRC32. In the [paired build](../../tools/bundle.py) the kernel and archive must also match the two digests in the EFI image. The loader validates essential service executables before accepting the set. Both attempts use the same volume and staging pages. Only after verification does the loader parse init and copy the kernel segments.
+[`read_set`](../../loader/main.odin#L50-L73) checks the ELF against the destination range and the archive against its CRC32. In the [paired build](../../tools/bundle.py) the kernel and archive must also match the two digests in the EFI image. The loader validates essential service executables before accepting the set. Both attempts use the same volume and staging pages. Only after verification does the loader parse init and copy the kernel segments.
 
 ```odin
 capture_origin(bs, source, &b.origin)
@@ -37,15 +37,15 @@ if !image.parse(init_base, init_size, abi.USER_BASE, abi.IMAGE_LIMIT, &b.init) {
 
 The [GOP lookup](../../loader/graphics.odin) copies the first available protocol's active linear mode before the final memory map. See [display discovery](../manual/03-boot.md#36-display-discovery) for accepted layouts and headless behavior.
 
-[Lines 131–153](../../loader/main.odin#L131-L153) take the final memory map. Each attempt resets its capacity before requesting a fresh key. The ACPI reader uses the existing firmware mappings without allocating or calling firmware. A stale key causes a retry, up to three attempts total.
+[Lines 131–156](../../loader/main.odin#L131-L156) take the final memory map. Each attempt resets its capacity before requesting a fresh key. The ACPI reader uses the existing firmware mappings without allocating or calling firmware. A stale key causes a retry, up to three attempts total.
 
 After a successful exit, `enter_kernel` jumps to the ELF entry with `b`, the populated `abi.Boot` record.
 
-### [`reserve`](../../loader/main.odin#L33)
+### [`reserve`](../../loader/main.odin#L34)
 
 Asks UEFI for a contiguous block below the 256 MiB early placement limit. Returns its physical base, or zero on allocation failure.
 
-On **[lines 33–38](../../loader/main.odin#L33-L38)**, `address` starts as the highest permitted byte. Allocation mode `1` lets firmware replace it with a suitable base. Type `2` keeps this loader data out of the kernel's free list. Integer division in `(bytes+4095)/4096` rounds a partial page up. For example, 4,097 bytes require two pages.
+On **[lines 34–39](../../loader/main.odin#L34-L39)**, `address` starts as the highest permitted byte. Allocation mode `1` lets firmware replace it with a suitable base. Type `2` keeps this loader data out of the kernel's free list. Integer division in `(bytes+4095)/4096` rounds a partial page up. For example, 4,097 bytes require two pages.
 
 ```odin
 reserve :: proc "contextless" (bs: ^Boot_Services, bytes: u64) -> u64 {
@@ -56,7 +56,7 @@ reserve :: proc "contextless" (bs: ^Boot_Services, bytes: u64) -> u64 {
 }
 ```
 
-### [`fail`](../../loader/main.odin#L21)
+### [`fail`](../../loader/main.odin#L22)
 
 Prints `loader: `, the supplied reason and a serial line ending. The return value `0x8000_0000_0000_0001` has the x64 UEFI error bit set and code 1. Each `return fail(...)` in `efi_main` both records the specific cause on COM1 and ends that boot attempt.
 
@@ -70,7 +70,7 @@ fail :: proc "contextless" (reason: string, stage: abi.Boot_Stage = .Load_Failed
 }
 ```
 
-### [`log`](../../loader/main.odin#L18)
+### [`log`](../../loader/main.odin#L19)
 
 Sends the bytes of an early boot message to `putc`. `transmute([]u8)s` views the existing string as bytes without allocating a copy. The caller supplies any `\r\n`. This path can report a failure even if the boot volume never opened.
 
@@ -80,7 +80,7 @@ log :: proc "contextless" (s: string) {
 }
 ```
 
-### [`putc`](../../loader/main.odin#L9)
+### [`putc`](../../loader/main.odin#L13)
 
 Writes one diagnostic byte directly to COM1. In `loader/entry.asm` [lines 14–18](../../loader/entry.asm#L14-L18), the Win64 argument arrives in `CL`. The stub moves it to `AL`, puts port `0x3f8` in `DX` and executes `out dx, al`. This early path assumes a usable UART and does no readiness polling.
 
@@ -92,9 +92,9 @@ putc:
     ret
 ```
 
-[Assembly implementation](../../loader/entry.asm#L4)
+[Assembly implementation](../../loader/entry.asm#L14)
 
-### [`enter_kernel`](../../loader/main.odin#L10)
+### [`enter_kernel`](../../loader/main.odin#L16)
 
 Transfers control from the Win64 loader to the System V kernel entry. This call never returns.
 
@@ -202,9 +202,9 @@ File_System :: struct {
 | [`File.revision`](../../loader/uefi.odin#L10) | File protocol revision at the start of the method table. |
 | [`File.open`](../../loader/uefi.odin#L11) | Opens a name relative to `self`. `read_file` passes mode 1 for reading and `&f` so firmware can return a new handle. |
 | [`File.close`](../../loader/uefi.odin#L12) | Releases an open handle. `read_file` closes each file after both reads. `efi_main` closes the root after reading the bundle and checksum. |
-| [`File.delete`](../../loader/uefi.odin#L18) | Unused method slot between close and read. Keeping this pointer in the layout places `read` at the firmware's expected offset. |
+| [`File.delete`](../../loader/uefi.odin#L13) | Unused method slot between close and read. Keeping this pointer in the layout places `read` at the firmware's expected offset. |
 | [`File.read`](../../loader/uefi.odin#L14) | Reads up to the input value of `count` into `data` and replaces the count with bytes consumed. A successful zero-byte read signals end of file here. |
-| [`File_System`](../../loader/uefi.odin#L21) | Interface obtained from the boot device. Its first callable member opens the volume's root directory. |
+| [`File_System`](../../loader/uefi.odin#L16) | Interface obtained from the boot device. Its first callable member opens the volume's root directory. |
 | [`File_System.revision`](../../loader/uefi.odin#L17) | Firmware filesystem protocol revision preceding the method pointer. |
 | [`File_System.open_volume`](../../loader/uefi.odin#L18) | Takes the filesystem interface and a pointer to a file pointer. On success the returned handle names the root directory. |
 
@@ -250,7 +250,7 @@ System_Table :: struct {
 | [`Boot_Services.free`](../../loader/uefi.odin#L24) | Releases loader pages on a failed attempt so that a boot manager can retry. |
 | [`Boot_Services.get_map`](../../loader/uefi.odin#L25) | Writes the current memory map, actual size, key, descriptor stride and version. The key is passed straight to `exit_boot_services`. |
 | [`Boot_Services.pool_and_events`](../../loader/uefi.odin#L26) | Eleven unused pointer slots between memory-map retrieval and protocol lookup. They preserve the firmware table's layout. |
-| [`Boot_Services.handle_protocol`](../../loader/uefi.odin#L33) | Given a handle and a GUID, writes the matching interface pointer to `result`. `volume` calls it once for the image and once for the device. |
+| [`Boot_Services.handle_protocol`](../../loader/uefi.odin#L27) | Given a handle and a GUID, writes the matching interface pointer to `result`. `volume` calls it once for the image and once for the device. |
 | [`Boot_Services.before_locate_path`](../../loader/uefi.odin#L28) | Three unused methods after HandleProtocol. |
 | [`Boot_Services.locate_device_path`](../../loader/uefi.odin#L29) | Find a Block I/O parent and return the unconsumed part of the path. |
 | [`Boot_Services.images`](../../loader/uefi.odin#L30) | Five intervening methods before ExitBootServices. |
@@ -259,17 +259,19 @@ System_Table :: struct {
 | [`Boot_Services.locate_protocol`](../../loader/uefi.odin#L33) | Looks up the graphics interface before the final memory map. |
 | [`Boot_Services.crc32`](../../loader/uefi.odin#L35) | Computes the 32-bit checksum of exactly `bundle_size` archive bytes. The method returns firmware status separately from the checksum written through `result`. |
 | [`System_Table`](../../loader/uefi.odin#L37) | Partial view of the firmware table passed to `efi_main`. Its boot services pointer provides allocation, protocol, checksum and handoff operations. |
-| [`System_Table.before_boot`](../../loader/uefi.odin#L38) | The first 96 bytes of the x64 table. Kept as a single array because this loader needs only the following pointer. |
+| [`System_Table.before_boot`](../../loader/uefi.odin#L38) | The unused 96-byte prefix before the boot services pointer. |
 | [`System_Table.boot`](../../loader/uefi.odin#L39) | Boot services table used by the loader until `exit_boot_services` succeeds. |
+| [`System_Table.count`](../../loader/uefi.odin#L40) | Number of configuration table entries. |
+| [`System_Table.tables`](../../loader/uefi.odin#L41) | Configuration entries searched for [ACPI information](../../loader/acpi.odin). |
 
 ## [loader/entry.asm](../../loader/entry.asm)
 
 ### Routines called from Odin
 
-- [`putc`](../../loader/entry.asm#L4) · [Walkthrough](loader.md#putc)
+- [`putc`](../../loader/entry.asm#L14) · [Walkthrough](loader.md#putc)
 - [`enter_kernel`](../../loader/entry.asm#L26) · [Walkthrough](loader.md#enter_kernel)
 
-### [`_fltused`](../../loader/entry.asm#L20)
+### [`_fltused`](../../loader/entry.asm#L79)
 
 Supplies a Win64 linker symbol that LLVM can reference when emitting floating-point code. `dd 0` reserves a four-byte value in the data section. Execution reaches the kernel through `enter_kernel`.
 

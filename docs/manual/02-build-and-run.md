@@ -40,9 +40,9 @@ ELF := $(COMMON) -target:freestanding_amd64_sysv -reloc-mode:static -debug
 | `-target:freestanding_amd64_win64` | Loader only. UEFI uses the Microsoft x64 calling convention. |
 | `-target:freestanding_amd64_sysv -reloc-mode:static -debug` | Kernel and programs: System V, static addresses, DWARF for GDB. |
 
-The [MVP targets](../../tools/mvp.mk) build the same guest programs in `build/mvp/` for Bochs and `build/mvp-paired/` for the paired kit. Odin records source filenames only, including in the UEFI loader. The ELF build omits `-debug` and links with `-s` to remove symbols and assembly debug sections. This keeps build-machine paths out of the kit and leaves the development images usable with GDB.
+The [MVP targets](../../tools/mvp.mk) build the Bochs programs in `build/mvp/`. The paired build in `build/mvp-paired/` also includes the hardware coordinator and a second keyboard build. Odin records source filenames only, including in the UEFI loader. The ELF build omits `-debug` and links with `-s` to remove symbols and assembly debug sections. This keeps build-machine paths out of the kit and leaves the development images usable with GDB.
 
-Linker scripts place code and data at fixed addresses.
+Linker scripts place code and data at fixed **virtual** addresses. The loader chooses [physical backing](03-boot.md#32-the-uefi-loader) for the kernel at boot.
 
 | Script | Base | Segments |
 |---|---|---|
@@ -75,11 +75,11 @@ flowchart LR
     B --> IMG["build/zosimos.img<br/>64 MiB FAT"]
 ```
 
-A generic rule builds `build/NAME.elf` from `user/NAME/`. Some executables come from the same package with different compile-time definitions (see [2.7](#27-compile-time-variants)). `build/workspace.elf` is a byte-for-byte copy of `build/shell.elf`. The program selects workspace behaviour from the selector it was launched with. The diagnostic grid-view link omits debug sections to keep the full archive inside the loader limit. Use `build/grid-view.o` for source debugging.
+A generic rule builds `build/NAME.elf` from `user/NAME/`. Some executables come from the same package with different compile-time definitions (see [2.7](#27-compile-time-variants)). `build/workspace.elf` is the same program as `build/shell.elf`, linked a second time. The program selects workspace behaviour from the selector it was launched with. The diagnostic grid-view and workspace links omit debug sections to keep the full archive inside the loader limit. Use `build/grid-view.o` and `build/shell.elf` for source debugging.
 
 ## 2.4 The boot image
 
-[`tools/bundle.py`](../../tools/bundle.py) produces a 64 MiB FAT volume containing four files:
+The [builder](../../tools/bundle.py) creates a 64 MiB FAT volume. The development image contains these four files.
 
 | Path on the volume | Contents |
 |---|---|
@@ -88,17 +88,19 @@ A generic rule builds `build/NAME.elf` from `user/NAME/`. Some executables come 
 | `BOOT.TAR` | The boot bundle: a flat ustar archive (at most 4 MiB). |
 | `BOOT.CRC` | The little-endian CRC32 of `BOOT.TAR`. It catches accidental corruption. Anyone who can replace the archive can also replace the checksum. |
 
+The [paired kit](03-boot.md#offline-driver-availability) adds a recovery copy of the kernel, archive and checksum under `SAFE.ELF`, `SAFE.TAR` and `SAFE.CRC`. The loader can retry that complete set if the primary one fails validation. Both sets belong to the same build.
+
 ### The boot bundle
 
 The archive holds one regular file per member, with flat names (no directories). Members fall into three groups:
 
 | Member | Meaning |
 |---|---|
-| **Boot roles** include `init`, `console`, `display`, `virtio-display`, `shell`, `filesystem`, `block`, `grid`, `grid-view`, `keyboard`, `pointer`, `appload`, `matcher`, `boot-origin` and `hwcoord` | The builder stores these under fixed keys outside the application index. Some appear only in diagnostic images. |
+| **Boot roles** include `init`, `console`, `display`, `virtio-display`, `shell`, `filesystem`, `block`, `grid`, `grid-view`, `keyboard`, `keyboard32`, `pointer`, `appload`, `matcher`, `boot-origin` and `hwcoord` | The builder stores these under fixed keys outside the application index. Some appear only in diagnostic images. |
 | **Applications**: every other program, for example `echo`, `files`, `workspace`, `appcheck`, `appstage` | Stored under a private key `app.N` and listed in the `apps` index. The public selector is independent of the key. |
 | **Data**: `apps`, optional `mounts`, `font-license.txt`, optional `notices.txt` | The application index (see [9.6](09-init-and-supervision.md#96-the-application-index)), the persistent volume bindings (see [14.8](14-storage.md#148-placement-and-host-tools)), the font licence, and third-party notices for the shaping image. |
 
-The [builder](../../tools/bundle.py) refuses to publish binaries named for boot roles as applications. It also rejects four test binaries by name, `test-init`, `stress-init`, `scene-init` and `recovery-init`. Other `*-init` names receive no automatic protection. The builder uses `matcher` as a fixed key for PCI tests. The [guest's reserved selector list](09-init-and-supervision.md#96-the-application-index) omits that name.
+The [builder](../../tools/bundle.py) refuses to publish binaries named for boot roles as applications. It also rejects four test binaries by name, `test-init`, `stress-init`, `scene-init` and `recovery-init`. Other `*-init` names receive no automatic protection. The builder also reserves `matcher` and `keyboard32`. The [guest’s reserved selector list](09-init-and-supervision.md#96-the-application-index) omits those two names.
 
 The command line rejects duplicate selectors. When the program set contains `filesystem`, the builder adds `workspace` unless one is already specified. It checks the complete archive, including tar padding, against the 4 MiB limit before opening the destination for writing.
 
@@ -108,7 +110,7 @@ The [base image](../../Makefile) contains the programs in `PROGRAMS` plus `works
 
 | Target | Image | Machine | What you get |
 |---|---|---|---|
-| `make run-mvp` | `.zosimos-mvp-paired/boot.img` | [Q35 paired profile](../guides/getting-started.md#supported-vm-and-limits) | Persistent terminal, Vulkan on KVM or GTK on TCG. Use `FRONTEND=gtk` to select GTK on KVM. |
+| `make run-mvp` | `.zosimos-mvp-paired/boot.img` | [Q35 paired profile](../guides/getting-started.md#supported-vm-and-limits) | Persistent terminal, Vulkan on KVM or GTK on TCG. Use `FRONTEND=gtk` to select GTK on KVM and `CONTROLLER=sata` to attach the same disk through a [separate SATA controller](../design/decisions.md#sata-data-disks). |
 | `make run-mvp-bochs` | `.zosimos-mvp/boot.img` | Legacy Q35 Bochs display | Keeps older source workspaces separate. |
 | `make mvp-image` | `build/zosimos-mvp.zip` | Q35 with Virtio-GPU 2D | Boot and data images, inventory, launcher, Vulkan presenter and [guide](../guides/getting-started.md#start-from-the-image-kit). |
 | `make run` | `build/zosimos.img` | PC, serial | Serial shell in the host terminal with two RAM storage providers. Ctrl+C stops QEMU. |
@@ -136,7 +138,7 @@ The [base image](../../Makefile) contains the programs in `PROGRAMS` plus `works
 
 The PC machine has no PCIe ECAM table, so the kernel keeps the legacy PIT timer and drivers poll without device interrupts.
 
-**Q35 release profile.** `make run-mvp` and the extracted kit use [the same launcher](../../tools/mvp_vm.py). They expose one CPU, allow guest reboot, disconnect serial and use Virtio-GPU at slot 08.0, the Virtio keyboard and persistent block device. The boot drive is read-only. The data disk is writable.
+**Q35 graphical profile.** `make run-mvp` and a kit built from the same source use [the same launcher](../../tools/mvp_vm.py). They expose one CPU, allow guest reboot, disconnect serial and use Virtio-GPU at slot 08.0, the Virtio keyboard and persistent block device. The boot drive is read-only. The data disk is writable.
 
 The [execution profile](../design/decisions.md#091--qualify-graphical-performance-on-kvm) changes host options for one guest image. The default is `-cpu host -accel kvm` with a separate Vulkan window on x86-64 Linux. Use `FRONTEND=gtk` with Make or `--frontend gtk` in the kit for the GTK window. Without access to `/dev/kvm`, select `ACCEL=tcg` or `--accel tcg` to request `-cpu max -accel tcg` with GTK. See [host requirements](../guides/getting-started.md#choose-a-window). The legacy `run-mvp-paired` target opens GTK on the paired workspace. `run-mvp-vulkan` keeps its separate earlier workspace. The old serial and display diagnostics keep their own machine settings.
 
@@ -167,9 +169,9 @@ Zosimos v0.1
 zosimos> help
 help [command]   show usage
 echo [words]     print words
-collections  storage  bind  workspace
+ls @  collections  storage  bind  workspace
 pwd  cd  ls  mkdir  info  read  write
-edit  copy  move  remove
+edit  copy  move  remove  open
 zosimos> echo hello
 hello
 zosimos>
@@ -177,7 +179,7 @@ zosimos>
 
 ## 2.6 Debugging
 
-**Serial logs.** The kernel writes boot progress and fatal diagnostics to COM1 (port `0x3f8`) with bounded polling, so a missing UART cannot hang it. Typical lines:
+**Serial logs.** The kernel writes boot progress and fatal diagnostics to COM1 (port `0x3f8`) with bounded polling, so a missing UART cannot hang it. For example, a Q35 serial display boot can include these lines. The PC profile uses a different timer and the paired graphical VM has no serial console.
 
 ```text
 Zosimos loader
@@ -212,16 +214,16 @@ Several executables are built from the same package with `-define:NAME=true`. Te
 | Executable | Package | Definition | Purpose |
 |---|---|---|---|
 | `grid.elf` | `user/compositor` | `BOOT_GRID` | Input service, terminal session, desktop supervisor and compositor roles of the normal grid. |
-| `routing-grid.elf`, `routing-init.elf` | `user/compositor`, `user/init` | `INPUT_ROUTING_TEST` plus `BOOT_GRID` on the grid | Test [Virtio input isolation](../../tools/test_grid.py#L2892) with two small windows and independent grants. |
+| `routing-grid.elf`, `routing-init.elf` | `user/compositor`, `user/init` | `INPUT_ROUTING_TEST` plus `BOOT_GRID` on the grid | Test [Virtio input isolation](../../tools/test_grid.py#L2939) with two small windows and independent grants. |
 | `status-grid.elf`, `status-init.elf` | `user/compositor`, `user/init` | `INPUT_STATUS_TEST` plus `BOOT_GRID` on the grid | Stage simultaneous input changes. Test init grants a separate diagnostic task permission to reconnect the terminal. |
 | `grid-view.elf` | `user/compositor` | `BOOT_GRID`, `TERMINAL_DEMO`, `TERMINAL_READER` | The terminal view (`reader` or `reader2`) of the normal grid. |
-| `stalled-view.elf` | `user/compositor` | `BOOT_GRID`, `TERMINAL_DEMO`, `TERMINAL_READER`, `VIEW_STALL_TEST` | [Delay one renderer](../../tools/test_grid.py#L1342) for five seconds during focus changes and close. |
+| `stalled-view.elf` | `user/compositor` | `BOOT_GRID`, `TERMINAL_DEMO`, `TERMINAL_READER`, `VIEW_STALL_TEST` | [Delay one renderer](../../tools/test_grid.py#L1365) for five seconds during focus changes and close. |
 | `terminal-demo.elf`, `terminal-reader.elf` | `user/compositor` | `TERMINAL_DEMO` (+`TERMINAL_READER`) | The grid and flow terminal diagnostic. |
 | `compositor.elf` | `user/compositor` | none | The two-window compositor recovery experiment. |
 | `shaped-reader.elf` | `user/compositor` | `SHAPING_DEMO` | Terminal view with HarfBuzz. |
-| `budget-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `VIEW_BUDGET_TEST` | [Exhaust two independent view budgets](../../tools/test_grid.py#L1222) and fail a retry before the first binding. |
-| `focus-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `FOCUS_TEST` | [Pause a switch](../../tools/test_grid.py#L1407) and inject failures before activation. |
-| `service-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST` | [Service and supervisor fault injection](../../tools/test_grid.py#L1448) with two live terminals. |
+| `budget-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `VIEW_BUDGET_TEST` | [Exhaust two independent view budgets](../../tools/test_grid.py#L1245) and fail a retry before the first binding. |
+| `focus-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `FOCUS_TEST` | [Pause a switch](../../tools/test_grid.py#L1430) and inject failures before activation. |
+| `service-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST` | [Service and supervisor fault injection](../../tools/test_grid.py#L1471) with two live terminals. |
 | `fault-view.elf` | `user/compositor` | `VIEW_FAULT_TEST` | View that faults mid-frame. |
 | `virtio-display.elf` | `user/display` | `VIRTIO_GPU` | Virtio-GPU 2D backend. |
 | `gpu-{kernel,init,grid,display}.elf` | Kernel, init, compositor, display | `GPU_GRID` | Paired Virtio-GPU graphical image. |
@@ -229,6 +231,7 @@ Several executables are built from the same package with `-define:NAME=true`. Te
 | `trace-kernel.elf` | `kernel` | `TRACE_SCHEDULER` | Records [Q35 scheduler measurements](../../tools/test_contention.py) for `test-contention`. |
 | `probe-init.elf` | `user/init` | `BOOT_PROGRESS_TEST` | Require an independent launch and provider replacement during a stalled boot probe. |
 | `stall-1.elf`, `stall-2.elf` | `user/filesystem` | `POWER_STALL=1` or `2` | Leave a shutdown request queued or accepted without a reply. |
+| `mvp-paired/held-filesystem.elf` | `user/filesystem` | `FAULT_TEST`, `HELD_TEST` | Refuse, delay, garble or end a shutdown check while a file with a certain name exists. |
 | `power-test-block.elf` | `user/block` | `POWER_TEST` | Inject a failed flush during a power request. |
 | `memory-kernel.elf`, `memory-init.elf`, `memory-grid.elf` | Kernel, init and service grid | `MEMORY_TEST` | Hold spare frames, interrupt a private mapping and check cleanup. |
 | `limit-init.elf`, `limit-grid.elf` | Init and service grid | `LIMIT_TEST` | Exhaust monitor handles and service retries with two sessions. |
@@ -241,7 +244,7 @@ Several executables are built from the same package with `-define:NAME=true`. Te
 | `recovery-shell.elf` | `user/shell` | `RECOVERY_TEST` | Shell with `test-writer` in the diagnostic workspace, `test-exit`, `test-fault`, `test-error`, `test-final`, `test-grid-fault`, `test-grid-stall`, `test-grid-grants`, `test-grid-repeat`, `test-grid-reader` and [task pressure commands](16-testing.md#166-fault-injection). |
 | `gpu-recovery-shell.elf` | `user/shell` | `RECOVERY_TEST` | The recovery shell linked with `--strip-debug` to keep the grid, lifecycle, GPU and cadence test bundles within 4 MiB. For source lines, run `make build/recovery-shell.elf` from the same checkout with the same toolchain. |
 | `contention-shell.elf` | `user/shell` | `RECOVERY_TEST`, `CONTENTION_TEST` | Adds `test-grid-load`, `test-grid-pause` and `test-grid-layout` for [contention tests](../../tools/test_contention.py). |
-| `repeat-keyboard.elf` | `user/keyboard` | `REPEAT_TEST` | Supplies device repeat reports between deadlines and on empty expiry polls for the [timing test](../../tools/test_grid.py#L418). |
+| `repeat-keyboard.elf` | `user/keyboard` | `REPEAT_TEST` | Supplies device repeat reports between deadlines and on empty expiry polls for the [timing test](../../tools/test_grid.py#L441). |
 | `alternate-probe.elf` | `user/probe` | `ALTERNATE_PROBE` | Second image with the same 254-byte selector prefix. |
 | `test-filesystem.elf` | `user/filesystem` | `FAULT_TEST` | Provider with slow, fault and lost-acknowledgement triggers. |
 | `test-block.elf` | `user/block` | `RESET_TEST` | Block driver that drops its first read completion. |

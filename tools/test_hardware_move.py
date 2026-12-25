@@ -10,6 +10,7 @@ from typing import NamedTuple
 from bundle import BUILD
 from mvp import prepare_workspace
 from mvp_vm import flags
+from test import recorded_drive
 from test_display import monitor, verify_accel
 from test_grid import Grid
 from volume import Volume
@@ -58,7 +59,7 @@ def profile(machine):
         # The guest still requires the data controller in slot 5. Change
         # only its transport.
         data = args.index("virtio-blk-pci,disable-legacy=on,drive=data0,addr=05.0")
-        args[data] = "nvme,drive=data0,serial=move-b,addr=05.0"
+        args[data] = "nvme,drive=data0,addr=05.0"
     if machine.move_boot:
         # Put the read-only boot device in a new slot.
         boot = args.index("readonly=on,format=raw,if=virtio,file=boot.img")
@@ -103,7 +104,7 @@ def verify_machine(execute, machine):
 def exercise(folder, name, machine, previous, value, revision):
     events = []
     with monitor(events=events) as (qmp, execute), (BUILD/f"move-{name}.log").open("wb") as log:
-        cmd = [os.environ["QEMU"], *profile(machine), *qmp]
+        cmd = [os.environ["QEMU"], *recorded_drive(profile(machine), folder/"boot.img"), *qmp]
         with subprocess.Popen(cmd, cwd=folder, stdout=log, stderr=subprocess.STDOUT) as vm:
             try:
                 grid = Grid(execute, f"move-{name}")

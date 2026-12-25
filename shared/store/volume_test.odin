@@ -373,3 +373,56 @@ new_document_retry_and_parent_lifetime :: proc(t: ^testing.T) {
 	testing.expect(t, rc == abi.CLOSED && fresh.id != dir.id && find(&v.files, fresh.id, "gone") < 0)
 	testing.expect_value(t, save(&v, &doc, "bad", 0), abi.CLOSED)
 }
+
+// A question about losing these files stays valid only while this counter does.
+@(test)
+every_visible_change_raises_the_generation :: proc(t: ^testing.T) {
+	v: Volume
+	m := new(Medium)
+	defer free(m)
+	a, _ := fixture(t, &v, m)
+	root := Session{kind=.Collection, id=1, write=true}
+	seen := v.root.generation
+	changed :: proc(t: ^testing.T, v: ^Volume, seen: ^u64, name: string) {
+		testing.expectf(t, v.root.generation > seen^, "%s left the generation alone", name)
+		seen^ = v.root.generation
+	}
+	manage :: proc(t: ^testing.T, v: ^Volume, dir: ^Session, action: fs.Action, id, revision: u64, name := "") {
+		manager, _ := child(v, dir, {action=.Manage}, "")
+		h := fs.Header{action=action, id=id, revision=revision}
+		_, rc := request(v, &manager, &h, name)
+		testing.expect_value(t, rc, 0)
+	}
+	testing.expect_value(t, save(&v, &a, "same size", 1), 0)
+	changed(t, &v, &seen, "first save")
+	testing.expect_value(t, save(&v, &a, "SAME SIZE", 2), 0)
+	changed(t, &v, &seen, "same length")
+	testing.expect_value(t, save(&v, &a, "SAME SIZE", 3), 0)
+	changed(t, &v, &seen, "same bytes")
+	extra, _ := empty_document(&v, &root, "extra")
+	changed(t, &v, &seen, "new file")
+	dir, _ := child(&v, &root, {action=.Make, writable=1}, "dir")
+	changed(t, &v, &seen, "new directory")
+	manage(t, &v, &root, .Rename, extra.id, 1, "renamed")
+	changed(t, &v, &seen, "rename")
+	source, target := move_pair(t, &v, &root, &dir, "renamed", "moved")
+	testing.expect_value(t, move(&v, &source, &target), 0)
+	changed(t, &v, &seen, "move")
+	manage(t, &v, &dir, .Remove, extra.id, 1)
+	changed(t, &v, &seen, "removal")
+	// Reading, listing and an abandoned write change nothing anyone could lose.
+	before := v.files
+	h := fs.Header{action=.Read, revision=4}
+	data, rc := request(&v, &a, &h, "")
+	testing.expect(t, rc == 0 && data == "SAME SIZE")
+	list, _ := child(&v, &root, {action=.List}, "")
+	h = {action=.Next}
+	request(&v, &list, &h, "")
+	h = {action=.Begin, revision=4, length=9}
+	request(&v, &a, &h, "")
+	h = {action=.Write}
+	request(&v, &a, &h, "abandoned")
+	h = {action=.Discard}
+	request(&v, &a, &h, "")
+	testing.expect(t, v.root.generation == seen && v.files == before)
+}

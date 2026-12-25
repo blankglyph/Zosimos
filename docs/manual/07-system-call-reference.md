@@ -1,6 +1,8 @@
 # 7 · System call reference
 
-Native ABI **22** has 42 standard system calls, numbered 0–41. They are deliberately flat: each does one checked operation on capabilities, memory or a device. User-space protocols are built on top of them in Odin (see [Native runtime](08-native-runtime-and-apps.md)).
+A **system call** is a request to the kernel. For example, when a program writes text, the [native library](../../shared/native/io.odin) sends a WRITE message using the CALL system call. The kernel checks and delivers the message. The receiving terminal or console implements WRITE.
+
+Native ABI **22** defines 42 standard calls numbered 0–41. The tables below list the arguments, required authority and results. [Service methods](appendix-a-reference-tables.md#methods-by-service) use a separate numbering scheme.
 
 Source: [`shared/abi/abi.odin`](../../shared/abi/abi.odin) (numbers and records), [`kernel/syscall.odin`](../../kernel/syscall.odin) (dispatch), [`kernel/capability.odin`](../../kernel/capability.odin), [`kernel/events.odin`](../../kernel/events.odin), [`kernel/device.odin`](../../kernel/device.odin).
 
@@ -102,7 +104,7 @@ See [passing capabilities](06-capabilities-and-ipc.md#66-passing-capabilities) f
 | 15 | `GRANT_WITH_REPLY_CAP(control, slot, source, method)` | As GRANT, endpoints only | 0. The endpoint has a handle contract. | As GRANT |
 | 23 | `GRANT_COPY(control, slot, endpoint)` | Control of a Building child and an endpoint | 0. A copy, child of the source. | DENIED, INVALID, CLOSED |
 | 41 | `POWER(factory, action, version, 0)` | Init with the factory, ABI 22 and [Q35 hardware](../design/hardware-profiles.md#processor-and-platform-requirements) | Power off (1) or restart (2). No reply on success. | DENIED, INVALID, NOT_FOUND |
-| 28 | `ATTACH(control, slot, driver, lifetime)` | **Init only.** The [boot claim](10-devices-and-drivers.md#101-the-device-model), Control of a Building child and the observed function lifetime. | 0. See [device grants](10-devices-and-drivers.md#102-device-grants): slot 4 boot display, 5–7 storage devices (with `driver` = the storage driver's control: exchange page only), 8 Virtio-GPU, 9 keyboard, 11 pointer. Pass zero for `driver` except for a storage exchange page. | DENIED, INVALID, BUSY, NOT_FOUND, NO_SPACE |
+| 28 | `ATTACH(control, slot, driver, lifetime)` | **Init only.** The [boot claim](10-devices-and-drivers.md#101-the-device-model), Control of a Building child and the observed function lifetime. | 0. [Role numbers](10-devices-and-drivers.md#102-device-grants) select the boot display (4), storage (5–7), GPU (8), keyboard (9) or diagnostic pointer (11). Pass zero for `driver` except when mapping only a storage driver’s exchange page. Then pass that driver’s Control and add the [page index](10-devices-and-drivers.md#102-device-grants) shifted left by 8 to `slot`. | DENIED, INVALID, BUSY, NOT_FOUND, NO_SPACE |
 | 8 | `START(control, entry, essential, private_pages)` | Control of a Building child. Startup staged at BUFFER. Only init can request private pages. | 0. The child is Ready. | DENIED, INVALID (entry, startup or count over 1,024), BAD_IMAGE (entry absent or non-executable), BUSY (overlap), NO_SPACE |
 | 9 | `ABORT(control)` | Control of a Building child | 0. Frees the child and consumes the handle. | DENIED |
 
@@ -125,9 +127,31 @@ See [passing capabilities](06-capabilities-and-ipc.md#66-passing-capabilities) f
 
 ### Private build extensions
 
-Paired direct `ATTACH` reads [`Paired_Attachment`](../../shared/abi/pci.odin) at offset 2048 of init’s buffer. Policy version 2 carries a generation-bearing coordinator control, build key and keyboard eligibility mask. `SELECT_AGAIN` is reserved for a clean pre-issue loss. The provider exchange path still needs the driver control instead. Rebuild the whole paired kit on a private format change.
+Paired direct `ATTACH` reads [`Paired_Attachment`](../../shared/abi/pci.odin) at offset 2048 of init’s buffer. The [paired policy](../../shared/abi/pci.odin) carries a generation-bearing coordinator control, build key and keyboard eligibility mask. `SELECT_AGAIN` is reserved for a clean pre-issue loss. The provider exchange path still needs the driver control instead. Rebuild the whole paired kit on a private format change.
 
 [BOOT_STATUS(factory, stage, display, keyboard)](../../kernel/boot_status.odin) at `0x425301` is private to paired Q35. BA requires two distinct nonzero Control handles. The kernel validates both live drivers and their current grants before emitting BA. If either fails validation it returns positive B7 or B9 without emitting a stage or consuming the report. Init cleans up before reporting the refusal. All other stages require zero for both handles. Only init with the factory can report display refusal, display deadline, keyboard refusal or device admission (B7–BA), selection refusal (C8) or a startup memory shortage (CE). Only BA permits one more report, for a confirmed prompt (BD), display loss (BE), keyboard loss (BF) or desktop stop (C0). Invalid fields and out-of-phase codes on an open operation return INVALID. A wrong caller, wrong authority or report after the final outcome returns DENIED. Valid reports return zero except that an initial refusal without a verified UART returns NOT_FOUND. The second report never probes COM1. Reporting grants no port access. Rebuild the paired loader, kernel, init and launcher together. Application ABI 22 is unchanged. C3, C4 and C9–CD report advisory status independently of admission. C5–C7 are kernel-only startup failures.
+
+Three further stages serve [disk selection](14-storage.md#choosing-an-unrecognized-disk) and are independent of admission. Only init with the factory can use them.
+
+| Stage | Operands | Effect |
+|---|---|---|
+| D0 | Disk role slot, then `place << 32 \| token` with a nonzero token | Clears the answer port and emits D0 with three little-endian 32-bit words on 0xe9: the PCI address from the kernel’s own live claim, the drive’s [place behind its controller](../code/storage.md#selecting-an-unrecognized-drive), and the token |
+| D1 | Both zero | Returns the next answer byte or WOULD_BLOCK. Never emitted |
+| D2 | As D0, with a verb in bits 8 to 15 of the slot: 1 asks, 2 [keeps](14-storage.md#keeping-a-chosen-disk), 3 cancels | As D0, with the verb as a fourth word |
+
+The launcher answers on a second serial port at 0x2e8 with six bytes: D1, the token and a result. Without that port, or for a role without a live driver, all three return NOT_FOUND. An application cannot use either port.
+
+| Result | After D0 | After D2 |
+|---:|---|---|
+| 1 | The drive is writable | The wish was noted or dropped |
+| 2 | Its file changed | Its file was moved, replaced or resized |
+| 3 | Refused | Refused, for example because the drive is not in use |
+| 4 | The outcome is unknown | — |
+| 5 to 8 | — | It is the recorded disk after an unclean end, the recorded disk changed outside, a replacement, or the first one |
+| 9 | — | It will be recorded after a clean shutdown or reboot |
+| 10 | — | The launcher cannot record it |
+
+D3 and D4 announce a deliberate power-off or reset. The kernel emits them itself during [POWER](../code/abi.md). BOOT_STATUS refuses both.
 
 [`PCI_ACTIVATE(bar, bytes, dma_pages, vectors)`](../../shared/abi/pci.odin) at `0x504302` accepts the exact version 1 offer for the caller's [prepared device](10-devices-and-drivers.md#102-device-grants). Supply the register BAR index, mapped register size, total DMA page count and zero or one vector. It returns zero for polling or a positive Device_IRQ handle. A wrong caller or mode returns DENIED, repeated activation returns BUSY and a changed function or route returns NOT_FOUND. No operation accepts a driver-selected physical address.
 

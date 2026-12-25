@@ -38,7 +38,7 @@ run-mvp: mvp-paired-programs
 ifeq ($(filter gtk,$(FRONTEND))$(filter tcg,$(ACCEL)),)
 run-mvp: build/presenter-interactive
 endif
-	python3 tools/mvp.py run "$(MVP_FOLDER)" $(ACCEL_OPTION) $(if $(FRONTEND),--frontend "$(FRONTEND)")
+	python3 tools/mvp.py run "$(MVP_FOLDER)" $(ACCEL_OPTION) $(if $(FRONTEND),--frontend "$(FRONTEND)") $(if $(CONTROLLER),--controller "$(CONTROLLER)")
 
 .PHONY: run-mvp-bochs
 run-mvp-bochs: mvp-programs
@@ -73,6 +73,10 @@ $(GUEST)/delay-display.elf $(GUEST)/flush-display.elf: $(wildcard user/display/*
 
 $(GUEST)/retry-block.elf: $(wildcard user/block/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
 	$(ODIN) build user/block $(ELF) -define:RETRY_TEST=true -out:$(@:.elf=.o)
+	$(LINK_USER)
+
+$(GUEST)/held-filesystem.elf: $(wildcard user/filesystem/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
+	$(ODIN) build user/filesystem $(ELF) -define:FAULT_TEST=true -define:HELD_TEST=true -out:$(@:.elf=.o)
 	$(LINK_USER)
 
 $(GUEST)/scroll-shell.elf: $(wildcard user/shell/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
@@ -194,3 +198,35 @@ test-pressure: mvp-paired-image
 test-activation: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
 	python3 -u tools/test_activation.py
+
+# Which drive, partition or image file may hold this installation's data.
+.PHONY: test-drives test-binding test-sata
+test-drives: image build/block.elf build/fsprobe.elf
+	python3 -u tools/test_drives.py
+
+test-binding: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
+	$(MAKE) mvp-programs
+	$(MAKE) MVP_BUILD=paired build/mvp-paired/held-filesystem.elf
+	python3 tools/test_pairing.py
+	python3 -u tools/test_provision.py
+	python3 -u tools/test_legacy.py
+	python3 -u tools/test_convert.py
+	python3 -u tools/test_older.py paired bochs
+	python3 tools/test_unlock.py
+	python3 -u tools/test_workspace.py
+	python3 -u tools/test_installations.py
+	python3 -u tools/test_restore.py
+	python3 -u tools/test_copies.py
+	python3 -u tools/test_choice.py
+	python3 -u tools/test_release.py
+	python3 -u tools/test_keep.py
+	python3 -u tools/test_shutdown.py
+	python3 -u tools/test_shared.py
+	python3 -u tools/test_power_cut.py
+
+# The packaged launcher with its data disk behind a standalone SATA controller.
+test-sata: mvp-paired-image
+	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
+	python3 -u tools/test_sata.py

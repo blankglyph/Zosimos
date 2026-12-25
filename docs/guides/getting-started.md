@@ -1,6 +1,8 @@
 # Get started with the Zosimos graphical terminal
 
-Zosimos boots in a 1920 × 1080 window on an x86-64 Linux desktop. Use a new directory for this walkthrough. A reset can lose unsaved work and the experimental disk format can change.
+Zosimos runs in a 1920 × 1080 window on an x86-64 Linux desktop. Use a new directory for your first launch. A reset can lose unsaved work.
+
+The **published v0.1.0 kit** and a **current source build** have the same shell banner and keyboard controls. The source build adds startup reporting and checks the host file behind each virtual disk. Keep each workspace with its own launcher.
 
 ## Choose an execution profile
 
@@ -33,11 +35,13 @@ pwd &&
 python3 run.py
 ```
 
-Keep the directory printed by `pwd` to reopen the same workspace. For GTK or TCG, substitute the corresponding [launch command](#choose-an-execution-profile) on the last line. Python’s ZIP extractor drops the executable bit. The `chmod` command restores it for the presenter. You can also extract with `unzip` and run one of the commands above from the extracted directory. Keep `run.py`, `interactive.py` and `presenter-interactive` together. Use a terminal so that you can see errors and recovery prompts.
+Keep the directory printed by `pwd` to reopen the same workspace. For GTK or TCG, substitute the corresponding [launch command](#choose-an-execution-profile) on the last line. Python’s ZIP extractor drops the executable bit. The `chmod` command restores it for the presenter. You can also extract with `unzip` and run one of the commands above from the extracted directory. Keep all extracted files together, including `pairing.py`, `provision.py` and `release.py` in kits built from current source. Use a terminal so that you can see errors and recovery prompts.
 
 If firmware detection fails, point `OVMF` at the combined file, for example `OVMF=/usr/share/edk2/x64/OVMF.4m.fd python3 run.py`. The same override works with Make.
 
-**Keep each workspace together.** Every extraction of the same ZIP has the same volume ID. Mixing files can make the guest save to the wrong copy without warning. Shut down the VM before moving or backing up the whole directory. Keep `boot.img`, `volume-0.img` and `mounts.json` from the same workspace together. Run `python3 run.py` in the same directory again to keep your work. Extract the ZIP into a different empty directory for a fresh start. Never extract over a workspace you want to keep.
+**Every copy is its own installation.** This applies to kits built from current source. The first start of a new copy, or the first import into it, gives it an identity of its own and says so once. Copies of the published v0.1.0 ZIP all share one identity, so mixing their files can make the guest save to the wrong copy without warning.
+
+**Keep each workspace together.** Shut down the VM before moving or backing up the whole directory. Keep `boot.img`, `volume-0.img`, `mounts.json` and, if present, `pairing.json` from the same workspace together. To check a download, compare the ZIP with its checksum. The unpacked `boot.img` changes at the first start. Run `python3 run.py` in the same directory again to keep your work. Extract the ZIP into a different empty directory for a fresh start. Never extract over a workspace you want to keep. After you [restore a backup](storage.md#set-up-back-up-and-repair-a-kit), start it with the launcher files of the newest ZIP and choose the disk with `storage use`.
 
 ## Start from source
 
@@ -55,13 +59,15 @@ printf 'Workspace saved in %s\n' "$work" &&
 make run-mvp MVP_FOLDER="$work"
 ```
 
-Use the printed path as `MVP_FOLDER` to return. Only run one VM per workspace. To build a fresh kit, run `make mvp-image`. The archive in `build/zosimos-mvp.zip` includes a new volume with the example package. Your workspace stays private. Each build creates a new disk identity. The published checksum applies only to the downloaded ZIP.
+Use the printed path as `MVP_FOLDER` to return. Add `ACCEL=tcg` or `FRONTEND=gtk` if needed. Only run one VM per workspace. To build a fresh kit, run `make mvp-image`. The archive in `build/zosimos-mvp.zip` includes a new volume with the example package. Your workspace stays private. Each build creates a new disk identity. The published checksum applies only to the downloaded ZIP.
 
-Older source workspaces stay separate. Use `make run-mvp-bochs` for an existing `.zosimos-mvp/` Bochs workspace and `make run-mvp-vulkan` for the earlier `.zosimos-mvp-vulkan/` workspace. Keep each original `mounts.json` and disk together. The launcher refuses a workspace for a different guest display.
+The current launcher records each disk in `pairing.json` beside `mounts.json`. Keep both files with the disk. Copying a used workspace, restoring a backup, replacing an image, an interrupted launch or a filesystem without supported file identities can leave storage offline. The launcher cannot approve an arbitrary replacement disk. See [how to set up, back up and repair a kit](storage.md#set-up-back-up-and-repair-a-kit).
+
+Older source directories have separate targets, `make run-mvp-bochs` for `.zosimos-mvp/` and `make run-mvp-vulkan` for `.zosimos-mvp-vulkan/`. These select a display profile. They do not convert old disk records. Keep older workspaces with their matching tools.
 
 ## If the desktop never appears
 
-QEMU may briefly show **Display output is not active** during normal startup. Check the launching terminal. The launcher also tries to show an error dialog on X11 with Python Tk installed. Keep the code and launch command for support. You do not need to send your documents or disk.
+QEMU may briefly show **Display output is not active** during normal startup. Check the launching terminal. The stage codes below apply to **current source builds**, including kits made with `make mvp-image`. The published v0.1.0 launcher predates this reporting. The launcher also tries to show an error dialog on X11 with Python Tk installed. Keep the code and launch command for support. You do not need to send your documents or disk.
 
 - **Waiting for startup confirmation** means a stage has gone 30 seconds without confirmation. Check whether the VM is paused or the host is busy. If it says **first focused prompt**, the devices were admitted but the desktop has yet to confirm a prompt that accepts input. Give a slow boot time to finish. The warning clears on confirmation.
 - **B1, B2 or BC** means missing NX protection, a loader failure or incompatible CPU features or settings. Check the CPU profile, original boot image and x64 OVMF installation.
@@ -72,49 +78,70 @@ QEMU may briefly show **Display output is not active** during normal startup. Ch
 - **CE** means the VM has too little usable memory for the desktop, its drivers and the services it needs. The devices are not at fault. Restore the launcher's 2 GiB of RAM. The desktop normally refuses before using the display, and storage may still be active.
 - **B7, B8 or B9** means display setup failed, the display missed its startup deadline or the keyboard failed to start. Check the launcher’s original Virtio devices and interrupt settings. Storage may still be active.
 - **BE, BF or C0** means the display, keyboard or desktop stopped before the first prompt was confirmed. Avoid typing into a blank or frozen window. Follow recovery instructions only if you can see them. Storage may still be active.
-- **Recovery copy** means startup used the second copy of the same build. Restore the complete boot image for this workspace before the next boot. **C2** means neither copy verified and startup stopped.
-- **Persistent storage offline** means the guest could not safely start the disk service. Without a response from the configured disk, `shutdown` and `reboot` are refused. Keep the VM running while you copy out any work you need. A forced exit loses drafts and everything in `@temporary`. Once the VM has stopped, check the original boot image and connect only its paired data disk. C9 indicates no eligible controller, CA multiple candidates, CB missing proof of boot origin, CC an unavailable selected path and CD too little memory for the disk service. C3 is the general offline warning. Check that the original paired disk is the only data device.
+- **Recovery copy** means startup used the second copy of the same build. Restore the complete boot image for this workspace before the next boot. **C2** means neither copy verified and startup stopped. With a current kit you can put back [`boot.img` from its ZIP](storage.md#set-up-back-up-and-repair-a-kit).
+- **Persistent storage offline** means the guest could not start the disk service. The desktop may still accept work in `@temporary`. `shutdown` and `reboot` still work. If `@temporary` holds anything, Zosimos [asks first](#shut-down-without-a-disk), because it is lost.
 - **Hardware coordinator stopped** means existing services may still work. Save accessible documents, shut down and check the boot kit.
 - **BB** means an essential service stopped. Check that the boot files came from the same build.
 
-Keep the existing data disk. The launcher does not retry a failed guest boot. If you can reach a prompt, use `shutdown`. Ctrl+C in the launching terminal forces an exit and can lose unsaved work. Wait for the VM to exit before reopening the same workspace with the [original launch command](#choose-an-execution-profile).
+### Storage messages
+
+| Code | Meaning |
+|---|---|
+| C9 | No eligible data controller was found. |
+| CA | The guest could not establish a unique drive, for example because two drives reported the same identity. |
+| CB | The guest could not verify its boot source. |
+| CC | The selected storage path did not become ready. |
+| CD | Too little memory was available for the disk service. |
+| CF | The disk did not match the recorded drive identity. Check the launcher message for the host’s reason. |
+| C3 | Storage is offline without a more specific diagnosis. |
+
+Keep the existing data disk. Once QEMU has stopped, check that the original workspace is intact. A missing or ambiguous disk can be reported even when memory is also short. The launcher does not retry a failed guest boot. If you can reach a prompt, use `shutdown`. Ctrl+C in the launching terminal forces an exit and can lose unsaved work. Wait for the VM to exit before reopening the same workspace with the [original launch command](#choose-an-execution-profile).
 
 Wait for the prompt and **Focused** before typing commands. Use **F12** only if the desktop asks you to.
 
 ## Edit and save
 
-Focus the **Zosimos window** and release any held keys before typing. Wait for `zosimos>` and the **Focused** label, then run these commands one at a time. Use a new project name if `demo` already exists and substitute it throughout the walkthrough.
+Wait for `zosimos>` and **Focused** in the guest window. If startup took long enough to trigger a warning, the current launcher reports `Zosimos confirmed the first focused prompt.` once the terminal is ready. Release any held keys before typing. Commands run in the focused terminal.
 
-```text
-echo hello
-ls @
-mkdir @projects/demo
-cd @projects/demo
-write note first
-edit note
-```
+- **Find a file.** `ls @` lists the collections and aliases this shell can use. `ls @projects` lists the contents of Projects. Each shell has its own working directory.
+- **Open or create a document.** `edit @projects/note` opens an existing note or starts a draft. A new name appears in the directory only after its first successful save.
+- **Save.** Ctrl+S saves the text as it was when you pressed the keys. A **durable** confirmation includes the saved revision. The editor returns to the shell unless you made more changes while the save was in progress. Those later changes still need saving.
+- **Save a copy.** Ctrl+K opens Save As. After a successful save the editor works on the copy. See [save messages and recovery](storage.md#work-in-the-shell) if the result is uncertain.
 
-The `ls @` command lists the collections and aliases in this shell. Use `ls @projects` to see what’s inside that collection.
-
-Press **End**, type ` second` including the leading space, then press **Ctrl+S**. Wait for `saved revision 2 (durable)` and the prompt. A save returns you to the shell if you make no further edits. If you keep typing during a save, the editor stays open. Save again to keep those later edits.
-
-Press **Ctrl+Enter** to open the second terminal. Run `read @projects/demo/note` there and check for `first second`. Each shell has its own working directory. Hold **Ctrl** and tap **]** repeatedly to switch between them. Close a window with **Ctrl+W**. The remaining window takes focus. Reopen the closed window with **Ctrl+Enter**. Press **Ctrl+]** to focus after reopening. The original shell and its work are still there.
+Ctrl+Enter opens a second terminal when there is room. Ctrl+] switches focus. Ctrl+W closes the focused **view**. Its session and any running command stay alive. Ctrl+Enter can reopen the view. Use Ctrl+] to focus it.
 
 ## Install and stop an application
 
-In a main terminal, run the following commands one at a time. The example in Downloads starts uninstalled. Only install software you trust.
+A fresh graphical workspace includes `@downloads/greet.pkg`. The package is a file until you install it. In a main shell, `install @downloads/greet.pkg` registers a private build. Only install software you trust.
+
+| Command | Result |
+|---|---|
+| `apps` | List installed builds. |
+| `greet` | Print `Hello from a local application!` and exit. |
+| `greet --wait` | Print a message and wait until stopped. Ctrl+C stops the focused command. From the other main shell, `ps` lists managed jobs and `stop ID` stops the one with that number. |
+| `apps --remove greet` | Remove the installation. The downloaded package stays in Downloads. |
+
+See [local applications](local-applications.md) for package checks, updates and removal.
+
+## Restart and shut down
+
+Finish active jobs in both terminals. In a main shell, `reboot` restarts the guest and `shutdown` powers it off. If you chose an unrecognized disk in this session, `reboot` closes the window and opens a new one, and [asks about the disk again](../manual/14-storage.md#how-a-session-ends). Wait for QEMU to exit before moving the workspace. Durable documents and installed applications survive a restart. Files under `@temporary` disappear.
+
+### Shut down without a disk
+
+If a disk is missing or was never opened, `shutdown` and `reboot` work as usual. If `@temporary` then holds files or folders, they may be your only copy. Zosimos asks once:
 
 ```text
-install @downloads/greet.pkg
-greet
-greet --wait
+A disk is offline. Files in @temporary
+will be lost.
+Shut down anyway? yes + Enter or Esc>
 ```
 
-The first invocation prints `Hello from a local application!`. The second deliberately waits indefinitely. Press **Ctrl+C** to stop it and run `echo ready`. Alternatively, while the application waits, use **Ctrl+]** to reach the other main terminal, run `ps`, then use `stop ID` with the displayed number.
+Type `yes` and press Enter to go on. Any other key keeps the system on with everything in place. The other terminal keeps working while the question is open. If something in `@temporary` changes meanwhile, your `yes` no longer counts and nothing is shut down, even if you removed the last file. Type the command again. It asks again only if files are left. The missing disk is not changed and opens at the next start as before.
 
-Run `reboot` and wait for the new prompt. Run `read @projects/demo/note` and `greet` again. Both should work without recreating or reinstalling anything. Use `apps --remove greet` to uninstall the command, then read the document again. The original downloaded package remains available.
+A disk that was already in use and then failed is different. Zosimos refuses to shut down until that disk confirms its last writes.
 
-Finish with `shutdown` and wait for QEMU to exit. Finish active jobs in both terminals first. If a draft blocks shutdown, return to its owning shell and run `edit` to recover the text under a fresh name. Use `edit discard draft` only if you intend to lose that draft.
+If an unsaved draft blocks shutdown, return to its shell and run `edit` to recover the text under a fresh name. Use `edit discard draft` only if you intend to lose that draft.
 
 ## Keyboard reference
 
@@ -154,7 +181,7 @@ The paired display can reset once after a graphics failure. If it fails again, t
 
 ## Supported VM and limits
 
-The launcher uses x86-64 Q35 with one virtual CPU, 2 GiB RAM and combined x64 OVMF. The 1920 × 1080 display is Virtio-GPU 2D at PCI slot 8. The guest uses a 16 MiB Virtio block disk at slot 5, a Virtio keyboard at slot 9 and a read-only UEFI boot drive. Serial, networking, legacy keyboard, PIT and HPET are disabled. Trust the host, firmware, emulated devices and drivers. The VM has no enforced IOMMU isolation. Physical machines are unsupported.
+The launcher uses x86-64 Q35 with one virtual CPU, 2 GiB RAM and combined x64 OVMF. By default the 1920 × 1080 display is Virtio-GPU 2D at PCI slot 8. The guest uses a 16 MiB Virtio block disk at slot 5, a Virtio keyboard at slot 9 and a read-only UEFI boot drive. Serial, networking, legacy keyboard, PIT and HPET are disabled. To attach the same disk through a separate SATA controller instead, add `--controller sata` to `run.py` or `CONTROLLER=sata` to `make run-mvp`. You can change this at any start. Starting from a SATA drive is unsupported. Trust the host, firmware, emulated devices and drivers. The VM has no enforced IOMMU isolation. Physical machines are unsupported.
 
 The two-window terminal uses an ASCII grid. There is no mouse interface. Files under `@temporary` disappear on reboot. Local applications currently receive output access only. The prototype displays `v0.1` and uses native ABI 22.
 

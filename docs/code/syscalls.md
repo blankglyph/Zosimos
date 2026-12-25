@@ -14,9 +14,9 @@ a, b, c, d := f.rdi, f.rsi, f.rdx, f.rcx
 cap := lookup(task, a)
 ```
 
-The [first cases](../../kernel/syscall.odin#L227-L256) cover the ABI version, guest power, device attachment, endpoint creation, interrupts and endpoint inspection.
+The [first cases](../../kernel/syscall.odin#L227-L274) cover the ABI version, guest power, device attachment, endpoint creation, interrupts and endpoint inspection.
 
-**[Lines 257–292](../../kernel/syscall.odin#L257-L292)** handle exit, messaging, creation, waiting and [capability operations](../../kernel/capability.odin). `SYS_EXIT` never comes back. SUBMIT and COLLECT split a [waitable request](abi.md#waitable-requests) into submission and retrieval. For calls that block, `trap` records a temporary result and `wake` supplies the final one later.
+**[Lines 275–310](../../kernel/syscall.odin#L275-L310)** handle exit, messaging, creation, waiting and [capability operations](../../kernel/capability.odin). `SYS_EXIT` never comes back. SUBMIT and COLLECT split a [waitable request](abi.md#waitable-requests) into submission and retrieval. For calls that block, `trap` records a temporary result and `wake` supplies the final one later.
 
 ```odin
 case abi.SYS_EXIT: finish(task, abi.Completion{kind=.Exited, exit_code=int(a)})
@@ -57,7 +57,7 @@ case abi.SYS_REVOKE_DESCENDANTS: return revoke_descendants(task, a, tasks[:])
 case abi.SYS_REVOKE: return revoke(task, cap, b, tasks[:])
 ```
 
-**[Lines 293–301](../../kernel/syscall.odin#L293-L301)** require a control handle to a child still in `.Building`. MAP validates the image address and copies a full page from the parent's buffer.
+**[Lines 311–319](../../kernel/syscall.odin#L311-L319)** require a control handle to a child still in `.Building`. MAP validates the image address and copies a full page from the parent's buffer.
 
 ```odin
 case abi.SYS_MAP, abi.SYS_GRANT_COPY, abi.SYS_GRANT, abi.SYS_GRANT_WITH_REPLY_CAP, abi.SYS_START, abi.SYS_ABORT:
@@ -71,7 +71,7 @@ case abi.SYS_MAP, abi.SYS_GRANT_COPY, abi.SYS_GRANT, abi.SYS_GRANT_WITH_REPLY_CA
 		return 0
 ```
 
-**[GRANT and START](../../kernel/syscall.odin#L302-L309)** operate on the building child. GRANT looks up the source in the parent’s table. START interprets the same buffer as `Startup`, treats nonzero `c` as essential and restricts a nonzero private page count `d` to init.
+**[GRANT and START](../../kernel/syscall.odin#L320-L329)** operate on the building child. GRANT looks up the source in the parent’s table. START interprets the same buffer as `Startup`, treats nonzero `c` as essential and restricts a nonzero private page count `d` to init.
 
 ```odin
 case abi.SYS_GRANT, abi.SYS_GRANT_WITH_REPLY_CAP:
@@ -80,11 +80,13 @@ case abi.SYS_GRANT_COPY:
 	return grant_copy(child, b, resolve(task, c))
 case abi.SYS_START:
 	if d != 0 && task != &tasks[0] { return abi.DENIED }
+	when abi.BULK { if preparing(&bulk_store, &child.space) { return abi.BUSY } }
+	when abi.OBJECT_TEST { if preparing(&probe_store, &child.space) { return abi.BUSY } }
 	start := cast(^abi.Startup)uintptr(buffer(task))
 	return prepare(child, b, start, c != 0, d)
 ```
 
-**[Lines 310–312](../../kernel/syscall.odin#L310-L312)** handle ABORT. The kernel tears down the partial space, clears the task and consumes its handle.
+**[Lines 330–332](../../kernel/syscall.odin#L330-L332)** handle ABORT. The kernel tears down the partial space, clears the task and consumes its handle.
 
 ```odin
 case abi.SYS_ABORT:
@@ -92,7 +94,7 @@ case abi.SYS_ABORT:
 }
 ```
 
-**[Lines 313–321](../../kernel/syscall.odin#L313-L321)** limit port I/O to a `.Port` capability and offsets 0 through 7 from COM1. OUT uses the low byte of `c`. SLEEP_TICK changes the task state so dispatch skips it until a tick.
+**[Lines 333–341](../../kernel/syscall.odin#L333-L341)** limit port I/O to a `.Port` capability and offsets 0 through 7 from COM1. OUT uses the low byte of `c`. SLEEP_TICK changes the task state so dispatch skips it until a tick.
 
 ```odin
 case abi.SYS_IN, abi.SYS_OUT:
@@ -106,7 +108,7 @@ case abi.SYS_SLEEP_TICK:
 	return 0
 ```
 
-**[Lines 322–324](../../kernel/syscall.odin#L322-L324)** dispatch clock reads and route waits and readiness publication to the [event implementation](../../kernel/events.odin). See the [wait contract](abi.md#waitable-events).
+**[Lines 342–344](../../kernel/syscall.odin#L342-L344)** dispatch clock reads and route waits and readiness publication to the [event implementation](../../kernel/events.odin). See the [wait contract](abi.md#waitable-events).
 
 ```odin
 case abi.SYS_WAIT_ANY: return wait_handles(task, a, int(b), c, d, monotonic_ns())
@@ -114,11 +116,11 @@ case abi.SYS_MONOTONIC_NS: return monotonic_ns()
 case abi.SYS_SET_READY: return set_ready(task, cap, b, c)
 ```
 
-**[The statistics call](../../kernel/syscall.odin#L325)** returns the number of exhausted turns for selector zero. A separate frame statistics grant permits reading the free-frame count. In memory tests, init can also query unreserved capacity with its factory handle. Other statistics requests give `DENIED`. The [end of the dispatcher](../../kernel/syscall.odin#L333-L359) handles optional tracing, bulk buffers and object tests before rejecting unknown numbers.
+**[The statistics call](../../kernel/syscall.odin#L345)** returns the number of exhausted turns for selector zero. A separate frame statistics grant permits reading the free-frame count. In memory tests, init can also query unreserved capacity with its factory handle. Other statistics requests give `DENIED`. The [end of the dispatcher](../../kernel/syscall.odin#L353-L379) handles optional tracing, bulk buffers and object tests before rejecting unknown numbers.
 
 ```odin
 case abi.SYS_STATS:
-	when MEMORY_TEST {
+	when MEMORY_TEST || abi.OBJECT_TEST {
 		if task == &tasks[0] && cap.kind == .Factory { return free_count-held_frames }
 	}
 	if a == 0 { return task.preemptions }
@@ -150,13 +152,13 @@ empty_slot :: proc "contextless" (task: ^Task, for_wait := false) -> int {
 	limit := MAX_GENERATION-u64(for_wait)
 	for i in abi.SELF+1..<len(task.caps) {
 		if task == &tasks[0] && reserved_slots & (u64(1)<<uint(i)) != 0 { continue }
-		if i != task.request.reply_slot && task.caps[i].kind == .Empty && task.generations[i] <= limit { return i }
+		if i != task.irq_slot && !reserved_reply(task, u64(i)) && task.caps[i].kind == .Empty && task.generations[i] <= limit { return i }
 	}
 	return abi.NO_SPACE
 }
 ```
 
-The search returns `NO_SPACE` when full. It only inspects the table, so a successful check does not itself install a capability.
+The search also skips the slot reserved for an interrupt handle while a driver prepares its device. It returns `NO_SPACE` when full. It only inspects the table, so a successful check does not itself install a capability.
 
 ### [`buffer`](../../kernel/syscall.odin#L33)
 
@@ -245,9 +247,9 @@ Copies a pending request into the server, clears its queue ticket, records which
 
 ```odin
 deliver :: proc "contextless" (server, client: ^Task) -> int {
-	if client.request.peer == server {
-		message(server)^ = client.request.message
-		client.request.ticket = 0
+	if r := pending_request(client, server); r != nil {
+		message(server)^ = r.message
+		r.ticket = 0
 		server.caller = client
 		wake(server, 0)
 		return 0
@@ -277,8 +279,8 @@ if task.abandoned {
 client := task.caller
 if client == nil { return abi.INVALID }
 if message(task).length > len(message(task).bytes) { return abi.INVALID }
-async := client.request.peer == task
-slot := client.request.reply_slot if async else client.reply_slot
+r := pending_request(client, task)
+slot := r.reply_slot if r != nil else client.reply_slot
 value := result
 ```
 
@@ -300,9 +302,9 @@ if transfer != 0 {
 
 ```odin
 task.caller = nil
-if async {
-	client.request.message = message(task)^
-	finish_request(&client.request, .Replied, value)
+if r != nil {
+	r.message = message(task)^
+	finish_request(r, .Replied, value)
 	return 0
 }
 message(client)^ = message(task)^
@@ -443,7 +445,7 @@ return 0
 
 ## Tracking a delegated endpoint
 
-Follow the [two-worker exercise](../guides/abi-migration.md#following-one-delegation) through [kernel/capability.odin](../../kernel/capability.odin). The live capability tables store a forest of parent links. All entries stay at stable addresses until the kernel clears them.
+Follow the [two-worker example](../guides/abi-migration.md#following-one-delegation) through [kernel/capability.odin](../../kernel/capability.odin). The live capability tables store a forest of parent links. All entries stay at stable addresses until the kernel clears them.
 
 1. `derive` copies the target, method and reply contract, then links the destination to its source. `accept_endpoint` rechecks the offered handle because another task could revoke it after CALL. The receiver can require a matching method and reply kind before any copy is made. `grant_copy` attaches a further copy to the building child.
 2. When closing an endpoint, `release_slot` calls `reparent` to point direct children at the old parent. `move_reply` points them at the destination instead. Both paths clear the old slot and advance its generation.

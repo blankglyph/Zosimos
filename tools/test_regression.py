@@ -3,12 +3,20 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
+import zipfile
 
+import fixture_io
 import regression as r
+
+
+# How many times each script of the ordinary batch names its kit.
+KITS = {"test_boot.py": 1, "test_startup_memory.py": 1, "test_activation.py": 1, "test_pressure.py": 3, "test_recovery.py": 1}
 
 
 def transcript(batch):
@@ -18,7 +26,10 @@ def transcript(batch):
             continue
         lines.append("python3 tools/"+script)
         if batch == "kit":
-            lines.append("Boot SHA-256 "+"a"*64+" volume 42")
+            own = "bc"[script == "test_offline.py"]
+            lines += ["Boot SHA-256 "+own*64+" volume "+str(ord(own)), "Shipped kit "+"a"*64+" volume 42"]
+        if batch == "ordinary" and script in KITS:
+            lines += ["Shipped kit "+"a"*64+" volume 42"]*KITS[script]
         lines.extend("PASS "+label for label in labels)
     return "\n".join(lines)+"\n"
 
@@ -26,18 +37,32 @@ def transcript(batch):
 class ReportingTests(unittest.TestCase):
     def test_inventory(self):
         targets = [t for name in (*sum(r.LANES, ()), *r.QUIET) for t in r.BATCHES[name].split()]
-        self.assertEqual(len(set(targets)), 26)
+        self.assertEqual(len(set(targets)), 29)
         self.assertCountEqual(targets, " ".join(r.BATCHES.values()).split())
-        self.assertEqual(sum(map(len, r.plan().values())), 400)
+        self.assertEqual(sum(map(len, r.plan().values())), 906)
         self.assertEqual(r.command("kit")[-2:], ["test-system", "test-offline"])
 
     def test_same_count_different_coverage(self):
         log = transcript("kit")
         self.assertFalse(r.observations("kit", log)["errors"])
         for old, new in (("refused origin", "refused twins"), ("volume 42", "volume 43"),
-                         ("PASS changed", "SKIP changed"), ("test_system.py", "test_offline.py")):
+                         ("PASS changed", "SKIP changed"), ("test_system.py", "test_offline.py"),
+                         ("Shipped kit a", "Shipped kit b"), ("Shipped kit", "Another line"),
+                         ("Boot SHA-256", "Another line"), ("b"*64, "c"*64), (" volume 98", " volume 99")):
             with self.subTest(old=old):
                 self.assertTrue(r.observations("kit", log.replace(old, new, 1))["errors"])
+
+    def test_every_ordinary_script_uses_the_same_kit(self):
+        errors = lambda log: [e for e in r.observations("ordinary", log)["errors"] if "boot identity" in e]
+        log = transcript("ordinary")
+        self.assertEqual(errors(log), [])
+        self.assertEqual(log.count("Shipped kit "), 7)
+        line = "Shipped kit "+"a"*64+" volume 42\n"
+        for at in range(7):
+            before, after = line.join(log.split(line)[:at+1]), line.join(log.split(line)[at+1:])
+            for other in ("", line*2, line.replace("a", "b"), line.replace("42", "43")):
+                with self.subTest(at=at, other=other):
+                    self.assertTrue(errors(before+other+after))
 
     def test_configuration_is_part_of_the_result(self):
         log = transcript("platform")
@@ -73,6 +98,9 @@ class ReportingTests(unittest.TestCase):
             record = json.loads((first/"result.json").read_text())
             self.assertEqual(record["status"], "failed")
             self.assertEqual(len(record["cases"]), 3)
+            self.assertEqual(record["timeline_sha256"], r.digest(first/"events.jsonl"))
+            events = [json.loads(line)["event"] for line in (first/"events.jsonl").read_text().splitlines()]
+            self.assertEqual(events, ["start", "suite", "observed", "observed", "observed", "end"])
             with patch.object(subprocess, "run", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
                 r.run_batch(root, "contention", {})
             old, latest = r.attempts(root, "contention")
@@ -80,6 +108,361 @@ class ReportingTests(unittest.TestCase):
             self.assertTrue((old/"make.log").exists())
             self.assertTrue((latest/"start.json").exists())
             self.assertFalse((latest/"result.json").exists())
+            history = r.timeline.incident(root)["latest_closed"]
+            self.assertCountEqual([x["state"] for x in history], ["end", "interrupted"])
+            self.assertEqual(len({x["attempt"] for x in history}), 2)
+
+
+class FixtureTests(unittest.TestCase):
+    def test_independent_image_and_tree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root/"source"
+            src.mkdir()
+            (src/"launcher").write_bytes(b"test")
+            (src/"launcher").chmod(0o700)
+            for i, payload in enumerate((b"", bytes(65536), b"head"+bytes(140000)+b"tail",
+                                         bytes(131071)+b"1"+bytes(65536))):
+                (src/f"{i}.img").write_bytes(payload)
+            dest = shutil.copytree(src, root/"copy", copy_function=fixture_io.copy_entry)
+            for original in src.iterdir():
+                copy = dest/original.name
+                self.assertFalse(copy.samefile(original))
+                self.assertEqual(copy.stat().st_mode, original.stat().st_mode)
+                self.assertEqual(copy.stat().st_mtime_ns, original.stat().st_mtime_ns)
+                data = original.read_bytes()
+                self.assertEqual(copy.read_bytes(), data)
+                with self.assertRaises(FileExistsError):
+                    fixture_io.copy_image(original, copy)
+                copy.write_bytes(b"new contents")
+                self.assertEqual(original.read_bytes(), data)
+
+    def test_repeated_twin_boot_detects_changed_disk(self):
+        from test_offline import data_media
+        with tempfile.TemporaryDirectory() as tmp, patch("test_offline.recorded_serial", return_value="serial"):
+            folder = Path(tmp)
+            (folder/"volume-0.img").write_bytes(b"test"+bytes(131072))
+            data_media([], folder, "twins")
+            twin = folder/"copy.img"
+            first = twin.stat()
+            data_media([], folder, "twins")
+            self.assertEqual(first.st_ctime_ns, twin.stat().st_ctime_ns)
+            twin.write_bytes(b"changed")
+            with self.assertRaises(AssertionError):
+                data_media([], folder, "twins")
+
+    def test_scratch_limits_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(shutil, "disk_usage", side_effect=OSError):
+                with fixture_io.scratch(root, 64) as sample:
+                    self.assertEqual(sample.parent, root)
+                self.assertFalse(sample.exists())
+            with fixture_io.scratch(root, fixture_io.RAM_LIMIT+1) as sample:
+                self.assertEqual(sample.parent, root)
+            with self.assertRaises(KeyboardInterrupt), fixture_io.scratch(root, 64) as sample:
+                sample.write_bytes(b"sample")
+                raise KeyboardInterrupt
+            self.assertFalse(sample.exists())
+
+    def test_write_interval_keeps_cancellations_separate(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            before = dict(write_bytes=50, cancelled_write_bytes=5, device_bytes=100)
+            after = dict(write_bytes=150, cancelled_write_bytes=45, device_bytes=0)
+            with patch.object(r, "write_counters", return_value=after):
+                r.report_writes(root, "start", before, ["kit"])
+            log, = root.glob("writes-*.json")
+            saved = json.loads(log.read_text())
+            self.assertEqual((saved["write_bytes"], saved["cancelled_write_bytes"]), (100, 40))
+            self.assertNotIn("device_bytes", saved)
+
+
+class FrameTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.build = self.root/"build"
+        self.build.mkdir()
+        self.raw = self.build/"display-editor.ppm"
+        self.pixels = b"P6\n2 1\n255\n\0\xff\x80RGB"
+        self.raw.write_bytes(self.pixels)
+        self.archive = self.build/r.frames.ARCHIVE
+
+    def test_capture_interruption_then_lossless_archive(self):
+        path = self.build/"display-new.ppm"
+        packed = path.with_suffix(".ppm.gz")
+        r.frames.save(path, self.pixels)
+        self.assertFalse(path.exists())
+        with patch.object(r.frames.os, "replace", side_effect=AssertionError("duplicate write")):
+            r.frames.save(path, self.pixels)
+        with patch.object(r.frames.os, "replace", side_effect=OSError("full")), self.assertRaises(OSError):
+            r.frames.save(path, b"changed")
+        self.assertEqual(r.frames.pixels(path), self.pixels)
+        r.frames.save(path, self.pixels+b"latest")
+        keep = self.build/r.frames.PRESSURE[0]
+        r.frames.save(keep, self.pixels)
+        self.assertEqual(keep.read_bytes(), self.pixels)
+        protected = {"build/"+keep.name}
+        names = list(r.frames.candidates(self.root, protected))
+        self.assertEqual(names, [self.raw.name, path.name])
+        with patch.object(r.frames.os, "fsync", side_effect=OSError("full")), self.assertRaises(OSError):
+            r.frames.compact(self.root, names, protected)
+        self.assertEqual(r.frames.pixels(path), self.pixels+b"latest")
+        self.assertEqual(r.frames.compact(self.root, names, protected), 2)
+        self.assertFalse(packed.exists())
+        with zipfile.ZipFile(self.archive) as z:
+            self.assertEqual(z.read(path.name), self.pixels+b"latest")
+            self.assertEqual(z.read(self.raw.name), self.pixels)
+        self.assertEqual(keep.read_bytes(), self.pixels)
+
+    def test_damaged_or_ambiguous_capture_never_discarded(self):
+        r.frames.save(self.raw, self.pixels)
+        packed = self.raw.with_suffix(".ppm.gz")
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            r.frames.compact(self.root, [self.raw.name], {})
+        self.raw.unlink()
+        packed.write_bytes(packed.read_bytes()[:-2])
+        with self.assertRaises(ValueError):
+            r.frames.compact(self.root, [self.raw.name], {})
+        self.assertTrue(packed.exists())
+        self.assertFalse(self.archive.exists())
+
+    def test_private_captures_only_and_no_overwrite(self):
+        (self.build/"display-link.ppm").symlink_to(self.raw)
+        (self.build/"other.ppm").write_bytes(b"other")
+        (self.build/"display-keep.ppm").write_bytes(b"required")
+        (self.build/"display-shared.ppm").hardlink_to(self.build/"other.ppm")
+        keep = {"build/display-keep.ppm"}
+        names = list(r.frames.candidates(self.root, keep))
+        self.assertEqual(names, [self.raw.name])
+        (self.build/"display-later.ppm").write_bytes(b"new")
+        with zipfile.ZipFile(self.archive, "w") as z:
+            z.writestr(self.raw.name, self.pixels+b"wrong")
+        with self.assertRaisesRegex(ValueError, "round-trip"):
+            r.frames.compact(self.root, names, keep)
+        with zipfile.ZipFile(self.archive) as z:
+            self.assertEqual(z.read(self.raw.name), self.pixels+b"wrong")
+        self.assertEqual(self.raw.read_bytes(), self.pixels)
+        redirected = self.root/"elsewhere"
+        redirected.mkdir()
+        (redirected/"build").symlink_to(self.build)
+        with self.assertRaisesRegex(ValueError, "redirected"):
+            r.frames.compact(redirected, names, keep)
+
+    def test_write_failure_and_interrupted_unlink(self):
+        names = [self.raw.name]
+        with patch.object(r.frames.os, "fsync", side_effect=OSError("full")), self.assertRaises(OSError):
+            r.frames.compact(self.root, names, {})
+        self.assertEqual(list(self.build.iterdir()), [self.raw])
+        with patch.object(Path, "unlink", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            r.frames.compact(self.root, names, {})
+        self.assertEqual(self.raw.read_bytes(), self.pixels)
+        self.assertEqual(r.frames.compact(self.root, names, {}), 1)
+        self.assertFalse(self.raw.exists())
+        self.assertEqual(r.frames.compact(self.root, names, {}), 0)
+        with zipfile.ZipFile(self.archive) as z:
+            self.assertEqual(z.read(self.raw.name), self.pixels)
+
+    def test_discard_only_private_make_products(self):
+        other = self.root/"shared"
+        other.write_bytes(b"shared")
+        (self.build/"linked.o").symlink_to(other)
+        (self.build/"shared.o").hardlink_to(other)
+        (self.build/"tmp").mkdir()
+        (self.build/"tmp/zosimos.img").write_bytes(b"temp")
+        keep = ["links.log", "volume-0.img", "boot.img", "custom.img", "required.elf", "input.bin",
+                "linked.o", "shared.o", "tmp/zosimos.img", self.raw.name]
+        for name in keep:
+            if not (self.build/name).exists():
+                (self.build/name).write_bytes(b"keep")
+        discard = ["grid-storage.img", "kernel.elf", "file.o", "appcheck", "zosimos.img"]
+        for name in discard:
+            (self.build/name).write_bytes(b"make")
+        r.finish_storage(self.root, [], {"build/required.elf", "build/input.bin"}, True)
+        self.assertTrue(all((self.build/name).exists() for name in keep))
+        self.assertTrue(all(not (self.build/name).exists() for name in discard))
+        self.assertEqual(other.read_bytes(), b"shared")
+
+    def test_changes_during_compression_are_safe(self):
+        product = self.build/"kernel.elf"
+        product.write_bytes(b"original")
+        def edit(*args):
+            product.write_bytes(b"updated")
+            (self.build/"new.o").write_bytes(b"new")
+        with patch.object(r, "pack_frames", edit), self.assertRaisesRegex(ValueError, "changed"):
+            r.finish_storage(self.root, [], set(), True)
+        self.assertEqual(product.read_bytes(), b"updated")
+        self.assertTrue((self.build/"new.o").is_file())
+
+    def test_failed_make_preserves_pressure_artifacts_and_build(self):
+        def fail(command, cwd, **kwargs):
+            build = cwd/"build"
+            build.mkdir()
+            (build/"display-offline-pressure-96M-flat-saved.ppm").write_bytes(self.pixels)
+            r.frames.save(build/self.raw.name, self.pixels)
+            (build/"test.img").write_bytes(b"scratch")
+            return subprocess.CompletedProcess(command, 2)
+        (self.root/"source").mkdir()
+        r.write(self.root/"snapshot.json", {})
+        with patch.object(subprocess, "run", fail), contextlib.redirect_stdout(io.StringIO()):
+            r.run_batch(self.root, "ordinary", {})
+        first, = r.attempts(self.root, "ordinary")
+        rec = json.loads((first/"result.json").read_text())
+        self.assertEqual(rec["status"], "failed")
+        self.assertEqual(rec["frames"], [self.raw.name])
+        build = first/"work/build"
+        self.assertTrue((build/"test.img").exists())
+        self.assertEqual((build/"display-offline-pressure-96M-flat-saved.ppm").read_bytes(), self.pixels)
+        self.assertFalse((build/self.raw.name).exists())
+        with zipfile.ZipFile(build/r.frames.ARCHIVE) as z:
+            self.assertEqual(z.read(self.raw.name), self.pixels)
+
+    def test_pack_each_finished_attempt_before_retry(self):
+        # Exercise run, retry and read-only verification with two short Make transcripts.
+        folder = self.root/"run"
+        batches = {"ordinary": "test-contention", "kit": "test-system test-offline"}
+        cases = {k:v for k,v in r.plan().items() if k[0] in " ".join(batches.values()).split()}
+        def freeze(path):
+            (path/"source").mkdir(parents=True)
+            r.write(path/"snapshot.json", {})
+        def make(command, cwd, stdout, **kwargs):
+            batch = cwd.parents[1].name
+            build = cwd/"build"
+            build.mkdir()
+            r.frames.save(build/self.raw.name, self.pixels)
+            if batch == "ordinary":
+                (build/"display-required.ppm").write_bytes(b"required")
+            (build/"grid-storage.img").write_bytes(b"make")
+            stdout.write(transcript(batch).encode())
+            if batch == "ordinary":
+                stdout.write((("Shipped kit "+"a"*64+" volume 42\n")*7).encode())
+            failed = batch == "kit" and cwd.parent.name == "attempt-0001"
+            return subprocess.CompletedProcess(command, 2 if failed else 0)
+        def evidence(work, batch):
+            hashes = {f"{i}.elf": "guest" for i in range(19)}
+            if batch == "ordinary":
+                hashes["build/display-required.ppm"] = r.digest(work/"build/display-required.ppm")
+            return hashes
+        def invoke(action, *args):
+            with patch.object(r.sys, "argv", ["regression.py", action, str(folder), *args]):
+                r.main()
+        ordinary = folder/"ordinary/attempt-0001/work/build"
+        failed = folder/"kit/attempt-0001/work/build"
+        retry = folder/"kit/attempt-0002/work/build"
+        with (patch.object(r, "BATCHES", batches), patch.object(r, "plan", return_value=cases),
+              patch.object(r, "freeze", freeze), patch.object(r, "snapshot", return_value={}),
+              patch.object(r, "artifacts", evidence), patch.object(subprocess, "run", make),
+              contextlib.redirect_stdout(io.StringIO())):
+            with self.assertRaisesRegex(ValueError, "incomplete batches: kit"):
+                invoke("run")
+            self.assertTrue((ordinary/r.frames.ARCHIVE).is_file())
+            self.assertFalse((ordinary/"grid-storage.img").exists())
+            self.assertTrue((failed/"grid-storage.img").is_file())
+            self.assertTrue((failed/r.frames.ARCHIVE).is_file())
+            self.assertEqual((ordinary/"display-required.ppm").read_bytes(), b"required")
+            (failed/self.raw.name).write_bytes(self.pixels)
+            with self.assertRaisesRegex(ValueError, "incomplete batches: kit"):
+                invoke("compact")
+            self.assertFalse((failed/self.raw.name).exists())
+            (ordinary/"grid-storage.img").write_bytes(b"later")
+            invoke("retry", "kit")
+            for build in (ordinary, failed, retry):
+                self.assertFalse((build/self.raw.name).exists())
+                with zipfile.ZipFile(build/r.frames.ARCHIVE) as z:
+                    self.assertEqual(z.namelist(), [self.raw.name])
+                    self.assertEqual(z.read(self.raw.name), self.pixels)
+            (retry/self.raw.name).write_bytes(self.pixels)
+            invoke("verify")
+            self.assertTrue((retry/self.raw.name).exists())
+            invoke("compact")
+            self.assertFalse((retry/self.raw.name).exists())
+            self.assertEqual((ordinary/"grid-storage.img").read_bytes(), b"later")
+            (ordinary/"display-required.ppm").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "incomplete batches: ordinary"):
+                invoke("verify")
+
+
+class TimelineTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.when = "2026-12-23T23:00:00-06:00"
+
+    def journal(self, run, events):
+        path = self.root/run/"kit"/"attempt-0001"
+        path.mkdir(parents=True)
+        r.write(path/"start.json", dict(snapshot=run*64, batch="kit", started="2026-12-24T04:59:00Z"))
+        log = path/"events.jsonl"
+        with log.open("w") as stream:
+            for second, kind, fields in events:
+                entry = dict(at=f"2026-12-24T{second}Z", event=kind, line=5, **fields)
+                stream.write(json.dumps(entry)+"\n")
+        return log
+
+    def test_parallel_as_of_and_support_fields(self):
+        for run in ("a", "b"):
+            self.journal(run, [
+                ("04:59:56", "suite", dict(target="test-offline", script="test_offline.py")),
+                ("04:59:58", "scenario", dict(case="storage refused origin")),
+                ("05:00:01", "observed", dict(case="storage refused origin")),
+                ("05:00:02", "end", {})])
+        local = r.timeline.incident(self.root, self.when)
+        self.assertEqual(len(local["recent"]), 2)
+        for attempt in local["recent"]:
+            self.assertEqual(attempt["last_started"], "storage refused origin")
+            self.assertNotIn("last_result", attempt)
+            self.assertEqual(attempt["start_line"], 5)
+        shared = r.timeline.incident(self.root, self.when, support=True)
+        self.assertEqual([x["attempt"] for x in shared["recent"]], [x["attempt"] for x in local["recent"]])
+        for attempt in shared["recent"]:
+            self.assertEqual(set(attempt), {"snapshot", "attempt", "state", "seen", "marker"})
+            self.assertEqual(attempt["marker"], "scenario")
+        later = r.timeline.incident(self.root/"a", "2026-12-24T05:00:03Z")
+        self.assertFalse(later["recent"])
+        self.assertEqual(later["latest_closed"][0]["last_result"], "storage refused origin")
+        with self.assertRaises(ValueError):
+            r.timeline.incident(self.root, "2026-12-24T05:00:00")
+
+    def test_stale_partial_missing_and_broken_journals(self):
+        partial = self.journal("a", [("04:59:10", "start", {})])
+        with partial.open("ab") as stream:
+            stream.write(b'{"event":"end"')
+        self.journal("b", []).write_text("bad record\n")
+        self.journal("c", []).unlink()
+        report = r.timeline.incident(self.root, self.when)
+        self.assertFalse(report["recent"] or report["latest_closed"])
+        self.assertEqual(len(report["unfinished"]), 1)
+        self.assertEqual((report["unreadable"], report["without_journal"]), (1, 1))
+
+    def test_first_error_survives_later_suite(self):
+        self.journal("a", [
+            ("04:59:51", "suite", dict(target="test-system", script="test_system.py")),
+            ("04:59:52", "scenario", dict(case="start")),
+            ("04:59:53", "error", {}),
+            ("04:59:54", "suite", dict(target="test-offline", script="test_offline.py")),
+            ("04:59:59", "heartbeat", {})])
+        item, = r.timeline.incident(self.root, self.when)["recent"]
+        self.assertEqual(item["target"], "test-offline")
+        self.assertEqual(item["first_error"]["target"], "test-system")
+        self.assertNotIn("last_started", item)
+
+    def test_capture_only_known_cases_and_complete_lines(self):
+        output = io.StringIO()
+        suites = {"test_offline.py": ("test-offline", ["return"])}
+        monitor = r.timeline.Monitor(suites, r.label, output)
+        done = threading.Event()
+        done.set()
+        source = io.BytesIO(b"python3 tools/test_offline.py\nScenario time private\n"
+                            b"Scenario time return\nAssertionError: private\nPASS private\nPASS return")
+        monitor.follow(source, done)
+        self.assertNotIn("private", output.getvalue())
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual([e["event"] for e in events], ["suite", "scenario", "error", "observed", "partial-line"])
+        self.assertEqual(events[1]["line"], 3)
+        self.assertEqual(events[3]["case"], "unrecognized")
 
 
 if __name__ == "__main__":

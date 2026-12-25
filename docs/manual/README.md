@@ -1,12 +1,8 @@
 # The Zosimos manual
 
-This manual describes how the Zosimos operating system is designed and how the current prototype works, from firmware to the shell prompt. It is written for three readers:
+Zosimos runs its kernel in privileged mode and its services in user mode. The [system overview](01-introduction.md#13-design-in-one-page) shows how they divide the work. Each chapter describes a subsystem, the interfaces other components rely on and the limits of the current implementation.
 
-- **Contributors** who need to change the kernel, init or a service and must know which invariants to preserve.
-- **Application developers** who want to write a native program and need to know what the runtime, the launcher and the services do for them.
-- **Reviewers** who want to understand what is implemented, what is only tested in a diagnostic image and what is still a design.
-
-The manual describes **native ABI 22** and the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) release. The [graphical walkthrough](../guides/getting-started.md) covers both the published kit and a source build. Where this manual and the code disagree, the code is right. Where this manual and the [decision records](../design/decisions.md) disagree about a design rule, the decision records are right. Please report or fix the discrepancy.
+This manual follows **the source tree and native ABI 22**. The [published v0.1.0 kit](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) predates changes to boot, memory placement and disk recognition. Its banner also says `v0.1`. Use the [startup guide](../guides/getting-started.md) for release and source instructions and [the image table](02-build-and-run.md#25-images-and-how-to-run-them) to identify the configuration a section describes.
 
 ## How to read it
 
@@ -15,7 +11,7 @@ The manual describes **native ABI 22** and the [v0.1.0](https://github.com/blank
 | Understand what Zosimos is and what runs today | [1 · Introduction](01-introduction.md) |
 | Build and boot it | [2 · Building and running](02-build-and-run.md) |
 | Follow the machine from power-on to the first process | [3 · Boot](03-boot.md), then [4 · Memory](04-memory.md) and [5 · Tasks](05-tasks-scheduling-interrupts.md) |
-| Learn what a capability is and use one | [Hands-on guide](../guides/capabilities.md), then [6 · Capabilities and IPC](06-capabilities-and-ipc.md) |
+| Understand what access a process has | [Names and authority](../guides/capabilities.md), then [6 · Capabilities and IPC](06-capabilities-and-ipc.md) |
 | Look up a kernel operation and its required authority | [7 · System calls](07-system-call-reference.md) |
 | Write a program | [8 · Native runtime and applications](08-native-runtime-and-apps.md) |
 | Understand the system services | [9 · Init](09-init-and-supervision.md), [10 · Devices](10-devices-and-drivers.md), [11 · Graphics](11-graphics-and-display.md), [12 · Terminal](12-terminal-and-input.md), [14 · Storage](14-storage.md) |
@@ -43,14 +39,14 @@ The manual describes **native ABI 22** and the [v0.1.0](https://github.com/blank
 14. [Storage](14-storage.md) — the namespace, providers, the storage protocol, the v1 disk format, durability, placement and the v2 design.
 15. [Security model](15-security-model.md) — trusted base, authority flow, enforced boundaries and known gaps.
 16. [Testing](16-testing.md) — host tests, QEMU scenarios, test-only builds and how to add tests.
-17. [Design decisions](17-design-decisions.md) — every accepted decision with its implementation status.
-18. [Roadmap and limits](18-roadmap-and-limits.md) — the v0.1.0 scope, the acceptance test, known issues and fixed limits.
+17. [Design decisions](17-design-decisions.md) — recorded choices, tentative directions and implementation status.
+18. [Roadmap and limits](18-roadmap-and-limits.md) — the released terminal, current limits and the v0.2.0 desktop goals.
 
 Appendices: [A · Reference tables](appendix-a-reference-tables.md) · [Glossary](glossary.md)
 
 ## Conventions
 
-**Status labels.** Each feature description carries one of these labels when its status is not obvious.
+**Status labels.** The manual uses these labels to distinguish running software from plans.
 
 | Label | Meaning |
 |---|---|
@@ -61,7 +57,7 @@ Appendices: [A · Reference tables](appendix-a-reference-tables.md) · [Glossary
 
 **Names.** `rt` is the conventional import name of the native runtime package `os:native`. `fs` is `os:storage`. `abi` is `os:abi`. A *method* is the 64-bit operation number stored in an endpoint. Syscall names are written in capitals without the `SYS_` prefix, for example CALL or WAIT_ANY. Hexadecimal addresses use underscores in code and none in prose.
 
-**Numbers.** A KiB is 1,024 bytes and a MiB is 1,048,576 bytes. Return codes are signed machine words. Zero or a positive value means success, a negative value is an error code from [Appendix A](appendix-a-reference-tables.md#status-codes).
+**Numbers.** A KiB is 1,024 bytes and a MiB is 1,048,576 bytes. [System call results](appendix-a-reference-tables.md#status-codes) use signed machine words. A negative result signals an error. A program’s own exit code can have either sign. For example, WAIT can succeed and report that the child [exited with −6](05-tasks-scheduling-interrupts.md#completion-records).
 
 **Links.** Source links open the relevant file or highlight a specific declaration or example. The existing [function walkthroughs](../code/README.md) and [ABI reference](../code/abi.md) go deeper into individual procedures.
 
@@ -70,6 +66,6 @@ Appendices: [A · Reference tables](appendix-a-reference-tables.md) · [Glossary
 | Document set | Role |
 |---|---|
 | This manual | One coherent description of the whole system, organized by subsystem. |
-| [design/decisions.md](../design/decisions.md) and [design/hardware-profiles.md](../design/hardware-profiles.md) | The authoritative record of accepted design rules and their rationale. |
+| [design/decisions.md](../design/decisions.md) and [design/hardware-profiles.md](../design/hardware-profiles.md) | The authoritative record of design rules, their rationale and the scope of each choice. |
 | [code/](../code/README.md) | Procedure-level walkthroughs and the ABI 22 reference. |
-| [guides/](../guides/architecture.md) | Shorter tutorials: one command's journey, boot and memory, storage use, the lab. |
+| [guides/](../guides/architecture.md) | Operating instructions, architecture, debugging and migration. |

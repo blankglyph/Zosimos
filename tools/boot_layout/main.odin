@@ -27,7 +27,7 @@ import d "../../user/display"
 #assert(offset_of(k.Task, label) == 3088 && offset_of(k.Task, preemptions) == 3064)
 #assert(size_of(k.PCI_Claim) == 304 && offset_of(k.PCI_Claim, slots) == 8)
 #assert(size_of(k.PCI_Member) == 24 && offset_of(k.PCI_Member, driver) == 8 && offset_of(k.PCI_Member, quarantined) == 16)
-#assert(size_of(k.Device) == 104 && offset_of(k.Device, info) == 16)
+#assert(size_of(k.Device) == 120 && offset_of(k.Device, info) == 16)
 #assert(offset_of(k.Device, irq_reg) == 92 && offset_of(k.Device, pending) == 100)
 #assert(offset_of(abi.Device_Info, dma) == 256 && offset_of(abi.GPU_Info, ranges) == 344)
 #assert(abi.DEVICE_DMA == 0x48010000 && k.GPU_INDEX == 4)
@@ -68,10 +68,10 @@ import "os:protocol"
 
 import hw "os:drivers"
 #assert(offset_of(hw.Selection, builds) == 16 && size_of(hw.Build) == 4)
-#assert(offset_of(hw.Selection, keyboard_modes) == 28 && abi.PAIRED_MODE_OFFSET == 4056)
+#assert(offset_of(hw.Selection, keyboard_modes) == 36 && abi.PAIRED_MODE_OFFSET == 4056)
 #assert(int(k.State.Exited) == 8 && offset_of(k.Task, space)+offset_of(k.Space, leaves) == 712)
 #assert(offset_of(k.Device, base) == 32 && offset_of(k.Device, irq_base) == 64)
-#assert(size_of(k.Paired_Hold) == 24 && offset_of(k.Paired_Hold, disk) == 8)
+#assert(size_of(k.Paired_Hold) == 32 && offset_of(k.Paired_Hold, disk) == 8)
 #assert(k.PAIR_KEY_MIN == 11 && k.PAIR_DISK_MIN == 11 && abi.STACK_PAGES == 16)
 #assert(abi.PCI_OFFER_OFFSET == 4072)
 #assert(offset_of(abi.Boot, map_size) == 24 && int(k.State.Watching) == 7)

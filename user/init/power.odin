@@ -5,10 +5,17 @@ import rt "os:native"
 import "os:protocol"
 import fs "os:storage"
 
-configured :: proc "contextless" (i: int) -> bool {
-	if i == protocol.TEMPORARY_SLOT { return true }
-	if !persistent { return i == 0 }
-	return mounts.volumes[i] != 0
+Power_Duty :: enum { None, Unused, Barrier }
+
+// Only a provider that ran can have accepted a write. launch_provider records
+// each real start and nothing clears it before the next boot. A failed lookup,
+// a missing endpoint or a dead provider therefore never excuses a volume.
+power_duty :: proc "contextless" (i: int) -> Power_Duty {
+	if i == protocol.TEMPORARY_SLOT { return .Barrier }
+	if !persistent { return .Barrier if i == 0 else .None }
+	if served[i] { return .Barrier }
+	// A record init could not read names no volume. All of them are missing.
+	return .Unused if mounts.volumes[i] != 0 || mounts.volumes == {} else .None
 }
 
 // The temporary slot is outside the disk table. Its Storage role gets
@@ -33,7 +40,7 @@ valid_power_step :: proc "contextless" (m: ^abi.Message, count: int) -> bool {
 power_request :: proc "contextless" (m: ^abi.Message, count: int) -> int {
 	if !valid_power_step(m, count) { return abi.INVALID }
 	action := int(m.bytes[1])
-	if !storage_enabled || persistent && mounts.volumes == {} { return fs.OFFLINE }
+	if !storage_enabled { return fs.OFFLINE }
 	for &record in commands {
 		refresh_command(&record)
 		if record.row.id != 0 { return abi.BUSY }
@@ -49,7 +56,10 @@ power_request :: proc "contextless" (m: ^abi.Message, count: int) -> int {
 		}
 	}
 	for i in 0..<len(providers) {
-		if action < len(providers) && i != action || !configured(i) { continue }
+		if action < len(providers) && i != action { continue }
+		duty := power_duty(i)
+		if action < len(providers) && duty == .Unused { return protocol.STORAGE_UNUSED }
+		if duty != .Barrier { continue }
 		provider := power_provider(i, providers[i])
 		if provider == protocol.TEMPORARY_RETIRED && action >= len(providers) { continue }
 		if provider <= 0 { return provider }

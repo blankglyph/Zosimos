@@ -6,11 +6,16 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+
+import pairing
+import provision
+import release
 
 
 # Keep accelerator and frontend selection on the host. Never silently
@@ -90,10 +95,29 @@ FAILURES = {
 STORAGE_NOTICES = {
     0xc3: "Check the boot source, coordinator and data disk.",
     0xc9: "No eligible data controller was found. Connect the paired data disk.",
-    0xca: "More than one data controller matched. Connect only the paired data disk.",
+    0xca: "More than one attached disk could be this workspace's, or one could not be checked. Connect only the paired data disk.",
     0xcb: "The boot source could not be verified. Start from the original paired boot image.",
     0xcd: "There was not enough free memory to start the disk service. Start the VM with 2 GiB of RAM.",
+    0xcf: "The attached disk is not confirmed as the latest one of this workspace. It was not changed. "
+          "To look at it and decide, type storage use in the Zosimos terminal.",
     0xcc: "The selected storage path did not become ready. Check the data controller and driver.",
+}
+
+
+# Without a recorded size and serial the guest has nothing to check a disk against, so storage use cannot offer it.
+UNRECORDED = "This workspace has no complete record of its disk, so Zosimos does not use it. It was not changed. "
+
+
+ELSEWHERE = ("{} belongs to another Zosimos installation, so this one does not use it. It was not changed. "
+             "Put this workspace's own disk back, or restore its whole folder from one backup.")
+
+
+RELEASE_NOTICES = {
+    release.RELEASED: "You confirmed {} in Zosimos. Saves now change that file until this Zosimos session ends.",
+    release.CHANGED: "{} changed outside this VM, so it stays offline and protected. Shut down and start again to look at it.",
+    release.REFUSED: "Zosimos asked to use a disk that this launcher cannot unlock. It stays offline and protected.",
+    release.UNCERTAIN: "Unlocking {} did not finish. Zosimos keeps it offline and was not told to use it. "
+                       "Shut down and start again before you retry.",
 }
 
 
@@ -111,7 +135,7 @@ def show_notice(message):
             pass
 
 
-def watch_boot(stream, stop, notify, timeout, observe):
+def watch_boot(stream, stop, notify, timeout, observe, unlock, unrecorded):
     dialog = None
 
     def replace(message=None):
@@ -122,14 +146,44 @@ def watch_boot(stream, stop, notify, timeout, observe):
         dialog = notify(message) if message else None
 
     try:
-        read_stages(stream, stop, replace, timeout, observe)
+        read_stages(stream, stop, replace, timeout, observe, unlock, unrecorded)
     finally:
         replace()
 
 
-def read_stages(stream, stop, notify, timeout, observe):
+KEEP_NOTICES = {
+    (release.KEEP, release.DONE): "You asked to keep {}. It becomes this workspace's disk after Zosimos shuts down or restarts by itself.",
+    (release.UNDO, release.DONE): "{} will not be kept. The next start asks about it again.",
+}
+
+
+def say(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+def answer_request(unlock, kind, frame):
+    if kind == release.REQUEST:
+        drive, result = unlock.answer(frame)
+        if drive and unlock.problem:
+            say(f"{drive.image.name} was not unlocked, because {unlock.problem}. It stays offline and protected. "
+                + ("Shut down and start again before you retry." if unlock.broken else "Once that is solved, type storage use again."))
+        else:
+            say(RELEASE_NOTICES[result].format(drive.image.name if drive else "a disk"))
+        return
+    drive, verb, result = unlock.answer_keep(frame)
+    if result == release.NO_RECORD:
+        say(f"{drive.image.name} cannot become this workspace's disk, because "
+            + ("the workspace record is unreadable." if drive.image.identity else "this filesystem gives files no lasting identity."))
+    elif result == release.CHANGED:
+        say(f"{drive.image.name} was moved, replaced or resized outside this VM, so it cannot become this workspace's disk.")
+    elif notice := KEEP_NOTICES.get((verb, result)):
+        say(notice.format(drive.image.name))
+
+
+def read_stages(stream, stop, notify, timeout, observe, unlock=None, unrecorded=None):
     stage, deadline = None, time.monotonic() + timeout
     warned = False
+    kind, request = None, None  # a request and its bytes so far
     while True:
         wait = None if deadline is None else max(0, deadline - time.monotonic())
         ready, _, _ = select.select([stream, stop], [], [], wait)
@@ -140,8 +194,17 @@ def read_stages(stream, stop, notify, timeout, observe):
             deadline, warned = None, True
         if stream in ready:
             for code in os.read(stream, 256):
+                if request is not None:
+                    request.append(code)
+                    if len(request) == release.SIZES[kind]:
+                        answer_request(unlock, kind, bytes(request))
+                        request = None
+                    continue
                 if observe:
                     observe(code)
+                if code in release.SIZES and unlock:
+                    kind, request = code, bytearray()
+                    continue
                 if code in PROGRESS:
                     if code == 0xb0:
                         notify()
@@ -158,7 +221,8 @@ def read_stages(stream, stop, notify, timeout, observe):
                     print("Zosimos used the recovery copy. Restore the paired boot image before the next boot.",
                           file=sys.stderr, flush=True)
                 elif code in STORAGE_NOTICES:
-                    print(f"Zosimos kept persistent storage offline ({code:02X}). {STORAGE_NOTICES[code]} "
+                    text = unrecorded if code == 0xcf and unrecorded else STORAGE_NOTICES[code]
+                    print(f"Zosimos kept persistent storage offline ({code:02X}). {text} "
                           "@temporary work is lost at shutdown.", file=sys.stderr, flush=True)
                 elif code == 0xc4:
                     print("Zosimos hardware coordinator stopped. New attachments are disabled. "
@@ -169,12 +233,12 @@ def read_stages(stream, stop, notify, timeout, observe):
                            "Keep the data disk and report this code. The launcher will not restart the VM. "
                            "Ctrl+C forces an exit and can lose unsaved work.")
                     deadline = None
-        if stop in ready:
-            return
+        elif stop in ready:
+            return  # The VM is gone and its last words are read.
 
 
 @contextmanager
-def boot_channel(notify=show_notice, timeout=30, observe=None):
+def boot_channel(notify=show_notice, timeout=30, observe=None, unlock=None, unrecorded=None):
     # One private pipe for the lifetime of this VM, including guest resets
     # and presenter reconnects. Block after the startup outcome, with no poll.
     with tempfile.TemporaryDirectory(prefix="zosimos-") as tmp:
@@ -184,7 +248,7 @@ def boot_channel(notify=show_notice, timeout=30, observe=None):
         reader, writer = os.pipe()
         with os.fdopen(reader, "rb") as stop, os.fdopen(writer, "wb", buffering=0) as signal, \
                 path.with_suffix(".out").open("r+b", buffering=0) as stream:
-            thread = threading.Thread(target=watch_boot, args=(stream.fileno(), stop.fileno(), notify, timeout, observe))
+            thread = threading.Thread(target=watch_boot, args=(stream.fileno(), stop.fileno(), notify, timeout, observe, unlock, unrecorded))
             thread.start()
             try:
                 yield ["-chardev", f"pipe,id=bootstatus,path={str(path).replace(',', ',,')}",
@@ -213,7 +277,39 @@ def graphical_flags(accel):
             "-serial", "none", "-net", "none", "-name", f"Zosimos {accel.upper()}/{PROFILES[accel]}"]
 
 
-def flags(accel, *, paired=False, headless=False):
+def attachment(image):
+    # The guest refuses an unrecognized disk before reading it. QEMU also opens
+    # that file read-only and would discard any write, so it cannot change until
+    # a person confirms it. See release.py.
+    return f"/proc/self/fd/{image.fd}"+(",snapshot=on" if image.reason else "")
+
+
+# The data disk's controller, always at slot 5. Everyone gets Virtio unless they ask for the other one.
+# Port 1 and not 0 lets a disk that someone adds sit on either side.
+CONTROLLERS = ("virtio", "sata")
+SATA_PORT = 1
+
+
+def data_place(controller):
+    """How Zosimos names this disk when it asks the launcher about it."""
+    return release.pci_address(5), release.sata_place(SATA_PORT) if controller == "sata" else 0
+
+
+def data_disk(image=None, controller="virtio"):
+    """Without a recognized or refused image the disk carries no serial, so the guest keeps it offline."""
+    if image is None:
+        file, serial = "volume-0.img", ""
+    else:
+        # Attach the file that was checked, whatever its name leads to by now.
+        file = attachment(image)
+        serial = f",serial={image.serial}"
+    drive = ["-drive", f"if=none,format=raw,id=data0,file={file}"]
+    if controller == "sata":
+        return [*drive, "-device", "ich9-ahci,id=sata,addr=05.0", "-device", f"ide-hd,bus=sata.{SATA_PORT},drive=data0{serial}"]
+    return [*drive, "-device", f"virtio-blk-pci,disable-legacy=on,drive=data0{serial},addr=05.0"]
+
+
+def flags(accel, *, paired=False, headless=False, image=None, controller="virtio"):
     window = []
     if headless:
         window = ["-display", "none"]
@@ -222,14 +318,15 @@ def flags(accel, *, paired=False, headless=False):
     return [*graphical_flags(accel),
             "-device", GPU if paired else BOCHS,
             "-device", "virtio-keyboard-pci,disable-legacy=on,addr=09.0",
-            "-drive", "if=none,format=raw,id=data0,file=volume-0.img",
-            "-device", "virtio-blk-pci,disable-legacy=on,drive=data0,addr=05.0",
+            *(data_disk(image, controller) if image is None or image.fd is not None else []),
             "-drive", "readonly=on,format=raw,if=virtio,file=boot.img", *window]
 
 
 def add_frontend(parser):
     parser.add_argument("--frontend", choices=("vulkan", "gtk"),
                         help="host window (default Vulkan on KVM, GTK on TCG)")
+    parser.add_argument("--controller", choices=CONTROLLERS, default=CONTROLLERS[0],
+                        help="controller that Zosimos sees for the data disk (default virtio). The disk itself is the same")
 
 
 def frontend_for(accel, choice):
@@ -238,36 +335,160 @@ def frontend_for(accel, choice):
     return choice or ("vulkan" if accel == GRAPHICAL else "gtk")
 
 
-def run(folder, accel, *, frontend=None, binary=None, bochs=False):
-    paired = paired_display(json.loads((folder / "mounts.json").read_text()))
+def run(folder, accel, *, frontend=None, binary=None, bochs=False, lock=None, controller="virtio"):
+    """The caller holds the workspace lock. QEMU inherits it, so a VM that outlives
+    this launcher still keeps every other launcher and offline tool out."""
+    state = json.loads((folder / "mounts.json").read_text())
+    paired = paired_display(state)
     if paired == bochs:
         raise ValueError("wrong MVP display profile, restore the original workspace")
-    profile = flags(accel, paired=paired)
-    with boot_channel() if paired else nullcontext([]) as channel:
-        launch(folder, accel, paired, [*channel, *profile], frontend, binary)
+    if bochs and controller != "virtio":
+        raise ValueError("the Bochs display works only with a Virtio data disk")
+    if len(state["disks"]) != 1 or state["disks"][0]["name"] != "volume-0.img":
+        raise ValueError("expected the single data disk volume-0.img")
+    vulkan = paired and frontend_for(accel, frontend) == "vulkan"
+    if vulkan:
+        # Always use the presenter beside the kit launcher or the one
+        # supplied by the source build. Never search the workspace or PATH.
+        binary = binary or Path(__file__).resolve().with_name("presenter-interactive")
+        if not binary.is_file() or binary.is_symlink():
+            raise RuntimeError(f"Vulkan session failed. Missing or invalid presenter at {binary}. {USE_GTK}")
+        if not os.access(binary, os.X_OK):
+            raise RuntimeError(f"Vulkan session failed. Enable execution with chmod u+x '{binary}'. {USE_GTK}")
+    # Find every ordinary setup fault first. From begin() on, only a VM that
+    # exits successfully leaves its disk recognized for the next start.
+    qemu = os.environ.get("QEMU", "qemu-system-x86_64")
+    if shutil.which(qemu) is None:
+        raise FileNotFoundError(f"QEMU was not found at {qemu}")
+    firmware()
+    state = provision.settle(folder, state)
+    foreign = provision.restore(folder, state)
+    # A choice lasts for one boot. Look at the workspace again from the start.
+    while again := session(folder, state, accel, qemu, paired, binary if vulkan else None, lock, foreign, controller):
+        print(again, flush=True)
 
 
-def launch(folder, accel, paired, profile, frontend, binary):
-    if paired:
-        if frontend_for(accel, frontend) == "vulkan":
-            # Always use the presenter beside the kit launcher or the one
-            # supplied by the source build. Never search the workspace or PATH.
-            if binary is None:
-                binary = Path(__file__).resolve().with_name("presenter-interactive")
+def session(folder, state, accel, qemu, paired, binary, lock, foreign=None, controller="virtio"):
+    """Run one VM. If Zosimos rebooted and needs a new one, return what to tell the person."""
+    with pairing.workspace(folder, state) as disks:
+        disks.report()
+        image, = disks.images
+        unrecorded = None if all(state["disks"][0].get(k) for k in ("serial", "blocks")) else UNRECORDED+(
+            "The record command above can change that." if disks.command else disks.advice or f"{pairing.RESTORE}.")
+        if not (unrecorded or foreign) and image.fd is not None and pairing.elsewhere(image.fd, state["disks"][0]["id"]):
+            foreign = ELSEWHERE.format(image.name)
+        profile = flags(accel, paired=paired, image=image, controller=controller)
+        keep = tuple(fd for fd in (image.fd, lock and lock.fileno()) if fd is not None)
+        # A recognized disk needs none of this, so its VM starts exactly as before.
+        locked = paired and image.reason and image.fd is not None
+        drives = {data_place(controller): release.Drive("data0", image, state["disks"][0].get("blocks"))} if locked else {}
+        with release.Release(drives, disks.renew) if locked else nullcontext() as unlock:
+            extra, private = (unlock.flags, unlock.fds) if unlock else ([], ())
+            finished = clean = kept = False
+            stages, reason = [], None
             try:
-                if not binary.is_file() or binary.is_symlink():
-                    raise ValueError(f"Missing or invalid presenter at {binary}")
-                if not os.access(binary, os.X_OK):
-                    raise ValueError(f"Enable execution with chmod u+x '{binary}'")
-                import interactive
-                interactive.run(folder, profile, binary)
-            except (ImportError, OSError, RuntimeError, ValueError, AssertionError,
-                    EOFError, subprocess.CalledProcessError) as exc:
-                raise RuntimeError(f"Vulkan session failed. {exc}. "
-                                   "For GTK use --frontend gtk or make run-mvp FRONTEND=gtk.") from exc
-            return
+                with (boot_channel(observe=stages.append, unlock=unlock, unrecorded=unrecorded or foreign) if paired else nullcontext([])) as channel:
+                    disks.begin()
+                    finished = launch(folder, qemu, paired, [*channel, *extra, *profile], binary, (*keep, *private))
+                reason = unlock and unlock.finish()
+                if finished:
+                    try:
+                        disks.finish()
+                    except ValueError as error:
+                        raise Stopped(f"Zosimos ended, but {error}. The next start asks about its disk.") from error
+                # A normal exit of QEMU alone proves nothing. A closed window ends that way too.
+                clean = finished and bool(stages) and release.CLEAN.get(stages[-1], "") == reason
+            except (subprocess.CalledProcessError, RuntimeError) as exc:
+                # The Vulkan session wraps the same error in its own.
+                ended = exc if isinstance(exc, subprocess.CalledProcessError) else exc.__cause__
+                if stages and isinstance(ended, subprocess.CalledProcessError):
+                    raise Stopped(f"{STOPPED} QEMU ended with status {ended.returncode}.") from exc
+                raise
+            finally:
+                # Also after a failed or killed VM. Its last words say what happened.
+                if unlock:
+                    kept = report_end(disks, unlock, finished, clean, reason)
+        if not finished or reason not in release.REBOOT:
+            return None
+        return RESTARTED if kept else RESTARTED_PROTECTED
+
+
+class Stopped(Exception):
+    """Zosimos was running and has ended, but not as it should."""
+
+
+STOPPED = "The VM stopped without a Zosimos shutdown. Unsaved work is lost."
+CLOSED = "The VM window was closed without a Zosimos shutdown. Unsaved work is lost."
+# GTK reports a closed window as a quit command. The launcher itself never sends one.
+ENDINGS = {"guest-shutdown": "Zosimos shut down.", "host-ui": CLOSED, "host-qmp-quit": CLOSED}
+
+
+RESTARTED = "Zosimos restarted with the disk you kept."
+RESTARTED_PROTECTED = ("Zosimos restarted, so the disk is protected again. Durable saves are kept. "
+                       "Type storage use to choose it again.")
+
+
+def record(disks, image):
+    """Make one disk the workspace's own. Never tried twice. Returns why not, or None."""
+    replaces = image.standing == "other"
+    try:
+        disks.keep(image)
+    except pairing.Uncertain as error:
+        say(f"Zosimos recorded {image.name} as this workspace's disk but could not confirm that the record is safely stored ({error}). "
+            "The next start shows whether it opens by itself.")
+    except ValueError as error:
+        return str(error)
+    except OSError as error:
+        return f"its record could not be written ({error.strerror})"
+    else:
+        say(f"{image.name} is now this workspace's permanent disk and opens by itself from the next start."
+            + (" The disk recorded before was not changed." if replaces else ""))
+    return None
+
+
+def report_end(disks, unlock, finished, clean, reason):
+    """Say what became of a disk that was unlocked for this session and record it if the person asked for that.
+    Return whether it was recorded. A VM that failed is reported once, by whoever handles the error."""
+    kept = False
+    for drive in unlock.used():
+        image, name = drive.image, drive.image.name
+        if finished and reason not in release.REBOOT:
+            say(ENDINGS.get(reason, STOPPED))
+        problem = None if clean else "Zosimos did not shut down or restart by itself"
+        try:
+            os.fsync(image.fd)  # The host reports a failed write only once.
+        except OSError as error:
+            problem = f"its last writes may not be stored ({error.strerror})"
+            say(f"The computer could not confirm the last saves in {name} ({error.strerror}). Check the drive that holds this file.")
+        if drive.pending:
+            problem = problem or record(disks, image)
+            if problem:
+                say(f"{name} was not made permanent, because {problem}. The earlier record is unchanged. You can choose and keep it again.")
+            else:
+                kept = True
+                continue
+        if drive.state == "released":
+            where = f"are in {name}" if image.in_place() else "are in the file you chose, which was moved or replaced meanwhile"
+            say(f"Durable saves {where}. Zosimos asks about this disk again at the next start.")
+    return kept
+
+
+USE_GTK = "For GTK use --frontend gtk or make run-mvp FRONTEND=gtk."
+
+
+def launch(folder, qemu, paired, profile, binary, keep):
+    """Return true only when QEMU itself exited successfully."""
+    if binary:
+        try:
+            import interactive
+            return interactive.run(folder, profile, binary, keep)
+        except (ImportError, OSError, RuntimeError, ValueError, AssertionError,
+                EOFError, subprocess.CalledProcessError) as exc:
+            raise RuntimeError(f"Vulkan session failed. {exc}. {USE_GTK}") from exc
+    if paired:
         print("Paired Virtio-GPU 2D · GTK compatibility · no performance guarantee", flush=True)
-    subprocess.run([os.environ.get("QEMU", "qemu-system-x86_64"), *profile], cwd=folder, check=True)
+    subprocess.run([qemu, *profile], cwd=folder, check=True, pass_fds=keep)
+    return True
 
 
 if __name__ == "__main__":
@@ -280,8 +501,10 @@ if __name__ == "__main__":
     try:
         with (folder / "lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            run(folder, args.accel, frontend=args.frontend)
+            run(folder, args.accel, frontend=args.frontend, lock=lock, controller=args.controller)
     except BlockingIOError:
         sys.exit("This workspace is already in use.")
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+    except Stopped as error:
+        sys.exit(str(error))
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, IndexError, subprocess.CalledProcessError) as error:
         sys.exit(f"Cannot start Zosimos. {error}")

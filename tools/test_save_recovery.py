@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from mvp import PAIRED_BUILD
+from pairing import new_serial
 from storage import GRID_APPS, prepare
 from test_grid import (BANNER, DRAFT_NOTICE, PROMPT, editor_caret, editor_rows, picker_rows,
                        publication_medium, terminal_grid)
@@ -18,7 +19,7 @@ def provision(folder, blocks, **overrides):
 
 
 def boot_image(folder, identity, overrides):
-    state = dict(disks=[dict(id=identity, name="volume-0.img", kind="virtio")],
+    state = dict(disks=[dict(id=identity, name="volume-0.img", kind="virtio", serial=new_serial())],
                  bindings=dict.fromkeys(NAMES, identity))
     prepare(folder, state, folder/"boot.img", {**GRID_APPS, **overrides}, binaries=PAIRED_BUILD)
 
@@ -204,6 +205,59 @@ def delivery(folder, copy):
     cold_check(folder, name, v, 1, {target: "mine"})
 
 
+def read_only(folder):
+    # One damaged document makes the volume read-only when it is mounted.
+    # Healthy documents stay readable and a draft can still be rescued.
+    v = provision(folder, DATA+10)
+    v = append(v, "home/bad", b"bad bytes")
+    v = append(v, "home/note", b"old")
+    with v.path.open("r+b") as f:
+        f.seek(v.entries[v.paths["home/bad"]][3]*4096)
+        f.write(b"!")
+    raw = v.path.read_bytes()
+    damaged = ("damaged volume", "Stop writes and check the volume offline.")
+    denied = ("access denied", "Check access or choose another path.")
+    with guest(folder, "read-only", A) as (g, vm):
+        g.edit("edit", "edit note", "old")
+        g.type("my ")
+        left, right = g.lines, [BANNER, PROMPT]
+        left[-6:] = editor_rows("my old", column=3)
+        g.key("ctrl", "ret")
+        g.verify_pair("open", 1, left, right)
+        for step, command, output in (("damaged", "read bad", damaged), ("healthy", "read note", ("old",)),
+                                      ("denied", "write new blocked", denied)):
+            g.type(command+"\n")
+            right[-1] += command
+            right[:] = (right + [*output, PROMPT])[-8:]
+            g.verify_pair(step, 1, left, right)
+        g.key("ctrl", "bracket_right")
+        g.verify_pair("back", 0, left, right)
+        g.key("ctrl", "s")
+        left[-6:] = editor_rows("my old", column=3, status="Access denied. Ctrl+K Save As.")
+        g.verify_pair("refused", 0, left, right)
+        g.key("ctrl", "k")
+        left[-6:] = picker_rows("note-copy")
+        g.verify_pair("picker", 0, left, right)
+        g.type("@temporary/rescue\n")
+        left[-2:] = ["Save As > @temporary/rescue", "saved revision 1 (volatile)", PROMPT]
+        g.verify_pair("rescued", 0, left, right)
+        g.type("read @temporary/rescue\n")
+        left[-1] += "read @temporary/rescue"
+        left[:] = (left + ["my old", PROMPT])[-8:]
+        g.verify_pair("rescue-text", 0, left, right)
+        g.type("shutdown\n")
+        assert vm.wait(timeout=15) == 0
+    assert v.path.read_bytes() == raw
+    with guest(folder, "read-only-cold", A) as (g, vm):
+        g.submit("damaged", "read bad", *damaged)
+        g.submit("healthy", "read note", "old")
+        g.submit("denied", "write note changed", *denied)
+        g.type("shutdown\n")
+        assert vm.wait(timeout=15) == 0
+    assert v.path.read_bytes() == raw
+    print("PASS read-only unchanged media and rescued draft", flush=True)
+
+
 def refused_writer(folder, name):
     # The normal image refuses a full disk. In the two controlled cases
     # the provider accepts Begin but the shell cannot hand off the writer.
@@ -271,6 +325,8 @@ def refused_writer(folder, name):
 if __name__ == "__main__":
     with TemporaryDirectory(dir=BUILD) as tmp:
         older_unknown(Path(tmp))
+    with TemporaryDirectory(dir=BUILD) as tmp:
+        read_only(Path(tmp))
     for journey in (media, delivery):
         for variant in (False, True):
             with TemporaryDirectory(dir=BUILD) as tmp:

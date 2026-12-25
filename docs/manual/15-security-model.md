@@ -1,6 +1,6 @@
 # 15 · Security model
 
-Zosimos is built so that a program can only affect what it has been explicitly given. This chapter states what is trusted, what the kernel enforces, how authority flows through the running system, how those boundaries are tested, and where the prototype still falls short.
+A program that can print a document may still have no way to save changes, open a second document or read the keyboard. Zosimos separates these permissions. The kernel checks which operations a task may request. Services enforce what those requests mean for specific files, devices and sessions.
 
 The project rule is to favour correct isolation over every other property and never to simplify away an isolation check ([project policy](../design/decisions.md#project-policy)).
 
@@ -8,7 +8,7 @@ The project rule is to favour correct isolation over every other property and ne
 
 1. **Memory isolation.** Ordinary applications cannot read or write another task's private memory or the kernel's.
 2. **No ambient authority.** A task uses its own [capability table](06-capabilities-and-ipc.md#61-handles) to reach services. A name, a number or a path alone grants no access.
-3. **Least authority at launch.** Give each program only the [external grants its job requires](../guides/capabilities.md#try-it-in-the-shell).
+3. **Least authority at launch.** Give each program only the [external grants its job requires](../guides/capabilities.md#names-and-authority).
 4. **Revocable delegation.** A grantor can revoke what it delegated, branch by branch, without disturbing other holders.
 5. **Contained failure.** An ordinary task's fault leaves other tasks running. Callers can detect endpoint loss and wait owners can collect a structured completion. Work already accepted by a service may still take effect.
 6. **Unforgeable authority in IPC.** A caller cannot create a grant by guessing a method or sending a handle number as data. A trusted issuer must select the right provider. [Matching methods and contracts alone](06-capabilities-and-ipc.md#615-related-session-grants) cannot establish who issued an endpoint.
@@ -19,9 +19,10 @@ The prototype trusts more than the long-term design will.
 
 | Component | Why it is trusted today |
 |---|---|
+| Host and VM launcher | Supply the machine, choose the images and report virtual drive identities. [Workspace checks](14-storage.md#148-placement-and-host-tools) rely on the host. |
 | Firmware, boot media, loader | No authenticated boot. The CRC32 on the bundle detects accidents, not attacks. |
 | Kernel | Runs in ring 0. Single CPU, shared kernel stack. |
-| Init | Holds Factory, port delegation, ATTACH and every child's control handle until it converts it. |
+| Init | Holds Factory and port delegation, attaches devices, constructs children and distributes their initial grants. |
 | Console (serial boots) | Has COM1 port access and sees all serial terminal traffic. Essential. |
 | Block drivers, keyboard and pointer drivers, Virtio-GPU service | Program DMA-capable devices without an IOMMU, so they could reach any RAM. |
 | Display service | Writes the scanout. Could show anything on screen. |
@@ -31,13 +32,13 @@ The prototype trusts more than the long-term design will.
 | Terminal session | Sees all text and input of its terminal. |
 | Filesystem providers | See and control all data on their volume. |
 
-Everything else, including the shell, `files`, `echo` and any new application, is untrusted with respect to other programs.
+Trust depends on the resource. The [main shell](13-shell-and-commands.md#131-what-the-shell-holds) can direct changes in the collections it holds and request guest shutdown. A user must trust it with those actions. The kernel still isolates its private memory from other programs. A routine `echo` launch receives only output, while a file tool can also receive a grant to the chosen object.
 
 ## 15.3 What the kernel enforces
 
 **Memory.**
 
-- Each task has its own page tables. User pages live only in the task's private window. Kernel mappings are supervisor-only. The null page is unmapped.
+- Each task has its own page tables. The program image, stack and message buffer are private. Device, exchange and [CPU object](04-memory.md#protected-cpu-objects) mappings require additional authority. Kernel mappings are supervisor-only. The null page is unmapped.
 - W^X: pages are R, RW or RX, never writable and executable. NX is required at boot.
 - The kernel's direct-map alias of a read-only user page is also read-only, and CR0.WP makes the kernel honour it.
 - The stack has an unmapped guard page. The startup page is read-only.
@@ -53,11 +54,13 @@ Everything else, including the shell, `files`, `echo` and any new application, i
 - Startup names resolve only to the original grant in their slot, never to a later occupant.
 - Revoked endpoints become tombstones that keep their slot, so revocation cannot be undone by reuse.
 
-**Devices.** Only init holds the [trusted boot claim](10-devices-and-drivers.md#101-the-device-model). It may request distinct direct grants for the approved fixture roles. The kernel relies on init to launch the correct builds. ATTACH accepts only known QEMU devices at fixed PCI slots, checks IDs, class and BAR layout, refuses overlaps, maps only the register BAR (excluding the NVMe MSI-X table and display control registers), and owns interrupt configuration. [Staged activation](10-devices-and-drivers.md#102-device-grants) checks the prepared mode before enabling bus mastering. Drivers already have writable MMIO at that stage and remain trusted. On exit the kernel disables bus mastering and decoding if the function still matches. It quarantines the DMA grant in either case.
+**Devices.** Only init holds the [trusted boot claim](10-devices-and-drivers.md#101-the-device-model). It must launch the right driver. On paired Q35, a slot in ATTACH denotes a role in the current boot inventory. Diagnostics can use fixed PCI addresses. The kernel checks the observed device lifetime, identifiers, class, register ranges and overlaps, restricts the mapped regions and owns interrupt configuration.
+
+[Staged activation](10-devices-and-drivers.md#102-device-grants) checks the prepared mode before enabling bus mastering. Drivers already have writable device registers at that point and remain trusted. On exit the kernel disables bus mastering and decoding if the function still matches. It quarantines the DMA grant in either case.
 
 **Disk writes.** [The trusted block issuer](10-devices-and-drivers.md#block-command-authority) constructs hardware commands privately and checks the authorized data range. A faulty provider cannot use its exchange page to change a sector address. The issuer, controller and boot configuration remain trusted. Protecting RAM through DMA isolation alone cannot restrict which sectors a controller writes. The diagnostic keeps the boot image separate and read-only.
 
-**Resources.** All kernel tables are fixed size (32 tasks × 32 slots, 32 readiness methods per task, 8 offers per call). Address spaces are built eagerly and fail cleanly when memory runs out.
+**Resources.** The kernel limits the system to 32 task slots, 32 handles and 32 readiness methods per task, and eight offers per call. It [reserves capacity](09-init-and-supervision.md#914-recovery-capacity) for selected roles. Launch can fail when memory or a slot runs out. These limits alone cannot guarantee that a service will reply.
 
 ## 15.4 How authority flows
 
@@ -111,6 +114,6 @@ flowchart TD
 | Scheduler scenario object tests | Per-session objects stay isolated across delegation, read-only grants, revocation, reuse and faults. |
 | `fsprobe` (storage tests) | A delegated read-only document cannot reach a sibling, write, or attach a device. Sessions are reclaimed and reopened. |
 | `make test-grid` recovery image | On the graphical boot an output-only command cannot read keys, edit the line or attach the keyboard. Private window roles cannot be launched from the shell. |
-| [Delayed writer](../../tools/test_grid.py#L1184) | A workspace helper loses its terminal writer and a duplicate after return. An independent grant remains usable. |
+| [Delayed writer](../../tools/test_grid.py#L1207) | A workspace helper loses its terminal writer and a duplicate after return. An independent grant remains usable. |
 | Compositor experiment | A client cannot read a sibling surface's keys, inject keys, or use stale focus revisions or old endpoints after compositor replacement. |
 | `fatal-init`, `fatal-console` | An essential fault halts with a diagnostic. |

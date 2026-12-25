@@ -9,20 +9,21 @@ FULL_KEYS :: Build(2)
 SHORT_KEYS :: Build(4)
 SELECT_BOOT :: 0x534710
 BLOCK_READY :: 0x534711
-PAIRED_ROLES := [3]int{abi.GPU_SLOT, abi.KEYBOARD_SLOT, 5}
+FIRST_DISK :: 2 // Every later role is an attached disk with the same build.
+PAIRED_ROLES := [5]int{abi.GPU_SLOT, abi.KEYBOARD_SLOT, 5, 6, 7}
 Paired_View :: struct {
 	version, session: u64,
 	boot_address, keyboard_modes: u32,
 	boot: abi.PCI_Observation,
 	origin: abi.Boot_Origin,
-	devices: [3]abi.PCI_Observation,
-	grants: [3]abi.PCI_Grant_State,
+	devices: [5]abi.PCI_Observation,
+	grants: [5]abi.PCI_Grant_State,
 }
 Selection :: struct {
 	version, session: u64,
-	builds: [3]Build,
+	builds: [5]Build,
 	keyboard_modes: u32,
-	devices: [3]abi.PCI_Lifetime,
+	devices: [5]abi.PCI_Lifetime,
 }
 #assert(size_of(Paired_View) <= size_of(abi.Payload))
 
@@ -68,15 +69,15 @@ select_boot :: proc "contextless" (v: ^Paired_View) -> Selection {
 	s := Selection{version=v.version, session=v.session}
 	for device, i in v.devices {
 		if device.lifetime == 0 || device.lifetime == v.boot.lifetime { continue }
-		if i == 2 && !paired_source(v) { continue }
+		if i >= FIRST_DISK && !paired_source(v) { continue }
 		if i == 1 {
 			s.keyboard_modes = v.keyboard_modes
 			d := select_keyboard({device.id, device.class_revision}, v.keyboard_modes)
 			if d.build != 0 { s.builds[i], s.devices[i] = d.build, device.lifetime }
 			continue
 		}
-		rules := ([3][]Rule{gpu[:], keyboard[:], block[:]})[i]
-		build := Build(i+1)
+		rules := ([3][]Rule{gpu[:], keyboard[:], block[:]})[min(i,FIRST_DISK)]
+		build := Build(min(i,FIRST_DISK)+1)
 		candidates := [1]Candidate{{build, rules}}
 		allowed := [1]Build{build}
 		d := choose({device.id, device.class_revision}, candidates[:], {allowed=allowed[:], default_build=build})
@@ -92,7 +93,7 @@ selected :: proc "contextless" (s: Selection, session: u64, role: int, id: abi.P
 		if slot == abi.KEYBOARD_SLOT {
 			return s.keyboard_modes&~abi.KEYBOARD_MODES == 0 && s.keyboard_modes&keyboard_mode(s.builds[i]) != 0
 		}
-		return s.builds[i] == Build(i+1)
+		return s.builds[i] == Build(min(i,FIRST_DISK)+1)
 	}
 	return false
 }

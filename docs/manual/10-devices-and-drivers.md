@@ -1,6 +1,8 @@
 # 10 · Devices and drivers
 
-All device drivers run in user space. The kernel's job is narrow: decide which task may own which device, map exactly that device's registers and a few DMA pages into it, route its interrupt, and cut it off when the task exits. This chapter describes those grants and each driver.
+A driver turns an operation such as “read block 12” into commands for a particular device. Zosimos runs the storage, keyboard and display drivers in user space. The kernel controls access to device registers, memory and interrupts. Some platform operations, including timer setup and interrupt routing, remain in the kernel.
+
+A device can move data directly to or from RAM using **direct memory access** (DMA). The CPU’s page tables limit what a program can reach with CPU instructions. Limiting a device’s own memory accesses requires separate hardware support. The current QEMU profiles trust the devices and their drivers.
 
 Source: [`kernel/pci.odin`](../../kernel/pci.odin), [`kernel/device.odin`](../../kernel/device.odin), [`kernel/display.odin`](../../kernel/display.odin), [`kernel/virtio_gpu.odin`](../../kernel/virtio_gpu.odin), [`user/console`](../../user/console/main.odin), [`user/keyboard`](../../user/keyboard/main.odin), [`user/block`](../../user/block/), [`user/display`](../../user/display/), [`shared/virtio/pci.odin`](../../shared/virtio/pci.odin).
 
@@ -10,7 +12,7 @@ Source: [`kernel/pci.odin`](../../kernel/pci.odin), [`kernel/device.odin`](../..
 - **Boot discovery.** The [boot walk](../design/topics/b-hardware/10-device-discovery-and-drivers.md#diagnostic-boot-walk) reads conventional PCI configuration on a single PC or Q35 root, including configured bridges. It supports at most 32 buses and 128 functions. Invalid or incomplete topology disables PCI grants. Run `make test-pci` to compare guest inventories with QEMU.
 - **Driver availability.** [ADR 149](../design/decisions.md#149--stage-essential-boot-drivers-before-firmware-exit) requires all essential driver dependencies in the [offline set](03-boot.md#offline-driver-availability). The paired image verifies the complete set before leaving firmware. A staged build still needs an authorized match and a fresh grant.
 - **Driver matching.** The [paired coordinator](../../user/hwcoord/main.odin) checks the observed functions against [compiled rules](../../shared/drivers/paired.odin). The sealed catalogue includes two keyboard executables. The coordinator prefers the 64-entry queue and can select 32 when the default is withdrawn. The keyboard verifies its mode against the read-only grant before negotiating the ring. Drivers check the grant again before programming hardware. The [pointer diagnostic](../../tools/test_pci.py) exercises a separate optional role.
-- **Role grants.** [Paired Q35](../../kernel/paired_pci.odin) requires one matching function per requested role. It checks the firmware segment against the live Q35 root. A keyboard can also be behind one supported root port. Two eligible data controllers withhold persistent storage. The read-only boot device never receives a driver grant.
+- **Role grants.** [Paired Q35](../../kernel/paired_pci.odin) checks the firmware segment against the live Q35 root. It requires a unique GPU and keyboard. The keyboard may be behind one supported root port. Up to three data candidates can be checked for [one recorded drive](14-storage.md#how-a-disk-becomes-available). The read-only boot device never receives a driver grant.
 - **The kernel owns interrupt and bus-master configuration.** Drivers program their device through its registers. The kernel writes the PCI command register and MSI or MSI-X configuration.
 - **Trusted DMA.** There is no IOMMU enforcement yet. A driver that programs its device to DMA can reach any physical memory. The release kit and diagnostic VMs both trust these drivers and their devices. The [hardware profiles](../design/hardware-profiles.md#processor-and-platform-requirements) require enforced DMA and interrupt remapping for development and production qualification.
 
@@ -32,7 +34,7 @@ Init holds the first coordinator’s reply and terminates it before applying the
 
 `ATTACH(control, slot, driver, lifetime)` requires a nonzero [lifetime](../design/topics/b-hardware/10-device-discovery-and-drivers.md#live-device-references) from init’s read-only boot view. The slot selects a permitted role. The lifetime names the observed function for this boot. The [kernel](../../kernel/device.odin) checks both before probing a BAR or granting access. A copied number cannot authorize a caller. An observed device outside the trusted set cannot be attached. A second direct role on the same child is refused. Paired direct attachment also needs a [private selection record](07-system-call-reference.md#private-build-extensions).
 
-In the paired build 5, 8 and 9 index storage, GPU and keyboard respectively, independent of the physical address. Only modern Virtio block and QEMU NVMe qualify as paired data controllers. The other rows, AHCI and the mapping from slot number to `00:SS.0` apply to the diagnostics.
+In the paired build 5–7, 8 and 9 index storage candidates, GPU and keyboard respectively, independent of their physical addresses. Modern Virtio block, QEMU NVMe and a [separate SATA controller](../design/decisions.md#sata-data-disks) qualify as paired data controllers. The paired kernel ignores the SATA controller built into Q35, any behind a bridge and any that shares its device with other functions. The other rows and the mapping from slot number to `00:SS.0` apply to the diagnostics.
 
 | Role slot | `driver` | Device accepted | Result |
 |---|---|---|---|
@@ -43,7 +45,7 @@ In the paired build 5, 8 and 9 index storage, GPU and keyboard respectively, ind
 | 9 | 0 | Modern virtio-input (`1af4:1052`, class `0900`, 16 KiB BAR4) | Keyboard driver grant, no exchange page |
 | 11 | 0 | Modern virtio-input (`1af4:1052`, class `0902` or `0980`, 16 KiB BAR4) | Pointer driver grant, no exchange page |
 
-**Admission.** The [kernel](../../kernel/device.odin) checks the unreserved frame budget and launch headroom before sizing a BAR. Input requires ten frames for the grant, including eight DMA pages. Storage also needs an exchange page. The GPU adds its backing and page tables. MSI-X adds one supervisor page table. A reserved interrupt handle cannot be taken by a later grant. On the single active CPU the budget check and allocation run without an intervening allocator. [Paired display admission](../../kernel/paired_budget.odin) holds 11 frames each for a pending keyboard and polling disk. An additional available frame permits the disk’s interrupt mode. The hold expires after ten seconds, survives a coordinator replacement without renewal and confers no authority. Consumption, refusal or final admission releases the corresponding hold. It covers hardware frames only. Init [holds the launch frames separately](09-init-and-supervision.md#paired-startup-capacity) before the display attaches.
+**Admission.** The [kernel](../../kernel/device.odin) checks the unreserved frame budget and launch headroom before sizing a BAR. Input requires ten frames for the grant, including eight DMA pages. Storage also needs an exchange page. The GPU adds its backing and page tables. MSI-X adds one supervisor page table. A reserved interrupt handle cannot be taken by a later grant. On the single active CPU the budget check and allocation run without an intervening allocator. [Paired display admission](../../kernel/paired_budget.odin) holds 11 frames for a pending keyboard and 11 for **each** pending disk candidate in polling mode. An additional available frame permits a disk’s interrupt mode. The hold expires after ten seconds, survives a coordinator replacement without renewal and confers no authority. Consumption, refusal or final admission releases the corresponding hold. It covers hardware frames only. Init [holds the launch frames separately](09-init-and-supervision.md#paired-startup-capacity) before the display attaches.
 
 **Register checks.** [Paired Q35](../../kernel/paired_pci.odin) uses read-only profiles for fixed devices. Check complete aligned BARs, root and bridge windows, other functions including unclaimed devices, scanout, firmware, RAM and live grants. Unknown nonzero memory BARs exclude their maximum naturally aligned extent. Recheck stable headers in parent order at issue and activation. Only the separate fixed-slot fixtures retain reversible sizing probes. Virtio maps 16 KiB, AHCI maps 4 KiB and NVMe exposes the first 8 KiB of a 16 KiB region. Keep the full MSI-X table and pending bits outside user mappings. An issued DMA slot stays quarantined on exit or abort.
 
@@ -54,13 +56,13 @@ In the paired build 5, 8 and 9 index storage, GPU and keyboard respectively, ind
 | `0x48000000` | The register BAR, uncached. For NVMe only the first 8 KiB, which excludes the MSI-X table. |
 | `0x48010000` | Eight zeroed, pinned DMA frames. The info page lists device addresses. |
 | `0x48020000` | `abi.Device_Info`, read-only: the first 256 bytes of PCI configuration space, the eight DMA addresses, the BAR index and the mapped size. |
-| `0x48021000` | One 4 KiB exchange page (storage devices only). |
+| `0x48021000` | A 4 KiB exchange page (storage devices only). One page follows for each further volume the driver serves, three in total. |
 
 **Address use.** Access a queue through `abi.DEVICE_DMA + index * abi.PAGE`. Program the device with `info.dma[index]` after [checking the complete range](../../shared/abi/dma.odin). Only the kernel translates a physical RAM frame to a supervisor pointer. Register addresses come from a separately validated BAR and map uncached. The trusted paths currently use identity DMA below 256 MiB. CPU pages and tables can reside above 4 GiB. No driver derives DMA addresses by casting CPU pointers.
 
 **Activation.** ATTACH enables memory decoding and leaves bus mastering and legacy INTx disabled. The final 24 bytes of the read-only page hold the [private offer](../../shared/abi/pci.odin), giving its version, total DMA pages including GPU backing and reserved vector count. The driver checks the offer against its [compiled resource modes](../../shared/drivers/resources.odin) and calls [PCI_ACTIVATE](07-system-call-reference.md#private-build-extensions). The kernel rechecks the live function, register and interrupt configuration and exact mode before enabling bus mastering. No ordinary I/O requests go through this check. These are trusted drivers with writable registers and no DMA remapping.
 
-**Provider mapping.** `ATTACH(provider, slot, driver_control, lifetime)` verifies the current storage driver and the same lifetime as the storage grant, then maps **only** the same exchange frame at `0x48021000` into the provider. The provider can exchange one block at a time with its driver but cannot touch registers or DMA pages.
+**Provider mapping.** `ATTACH(provider, slot, driver_control, lifetime)` verifies the current storage driver and the same lifetime as the storage grant, then maps **only** one exchange page into the provider. Bits 8 and up of `slot` choose the page. The provider always sees it at `0x48021000`. The kernel allocates the second and third page on first use and keeps them with the device. A provider can exchange one block at a time with its driver but cannot touch registers, DMA pages or another volume’s page.
 
 ## 10.3 The boot display grant
 
@@ -77,7 +79,7 @@ The kernel maps the pitched scanout (stride × height × 4 bytes, rounded up to 
 
 The common [attachment path](../../kernel/device.odin) uses [`gpu_backing`](../../kernel/virtio_gpu.odin) for two trusted Q35 images. The grant has a version specific to each build.
 
-- Requires a modern Virtio-GPU at `00:08.0` with a 64-bit, 16 KiB BAR4 at or above 2 GiB, and no boot display owner.
+- Requires a modern Virtio-GPU with a 64-bit, 16 KiB BAR4 and no boot display owner. The serial diagnostic uses `00:08.0`. The paired build checks the selected GPU against its [register profile](../../kernel/paired_pci.odin).
 - Reserves **8 MiB** for the serial image or **16 MiB** for the paired grid, zeroes those frames and maps them at `0x60000000` as the scanout backing store.
 - Describes those frames as at most 128 contiguous physical ranges in an `abi.GPU_Info` record (version 1 or 2 respectively) on the info page. If the backing needs more ranges, the kernel returns the temporary frames before publishing the grant.
 - Maps BAR4 and eight DMA frames as for storage drivers.
@@ -166,23 +168,29 @@ The [pointer diagnostic](16-testing.md#virtual-pointer) adds a [second driver](.
 
 ## 10.10 Block drivers
 
-One [`block`](../../user/block/main.odin) process per data volume owns one controller, one hardware queue and one exchange page. It supports three controller types selected from the PCI ID:
+Each [`block`](../../user/block/main.odin) process drives one controller and serves every recorded volume behind it, up to three. Init checks all candidates and keeps only the drivers it needs. The paired guest supports Virtio, NVMe and [separate SATA controllers](../design/decisions.md#sata-data-disks). Its launcher attaches a Virtio disk, or a SATA one on request.
 
 | Controller | Details | Transport code |
 |---|---|---|
 | virtio-blk | Requires VERSION_1 and FLUSH, rejects read-only devices. One 8-entry queue. Each request is a three-descriptor chain: header, 4 KiB data page, status byte. Two resets per driver lifetime. A read may be retried once. Never repeat writes or flushes. | 1 |
-| AHCI (SATA) | Port 0, command slot 0, one PRDT entry. IDENTIFY must report 48-bit LBA and FLUSH CACHE EXT. Logical sectors of 512 bytes (eight per block) or 4,096 bytes. Uses READ/WRITE DMA EXT and FLUSH CACHE EXT. The nominal rotation rate selects the media class. | 2 unknown, 3 HDD, 4 SSD |
-| NVMe | One admin and one I/O queue pair of eight entries. Identify namespace 1 and require a 512-byte or 4 KiB LBA format without metadata. Uses Read, Write and Flush. | 5 |
+| AHCI (SATA) | Checks every implemented port. A recorded disk can move between ports. Uses command slot 0 and one PRDT entry per port. IDENTIFY must report 48-bit LBA and FLUSH CACHE EXT. Logical sectors of 512 bytes (eight per block) or 4,096 bytes. Uses READ/WRITE DMA EXT and FLUSH CACHE EXT. The nominal rotation rate selects the media class. | 2 unknown, 3 HDD, 4 SSD |
+| NVMe | One admin and one I/O queue pair of eight entries. Serves several namespaces through one queue pair. Uses namespace 1 for a VM-assigned serial or the recorded namespace for an NVMe identity. Requires 512-byte or 4 KiB logical blocks without metadata. Uses Read, Write and Flush. | 5 |
 
 ### Block command authority
 
-[Init](../../user/init/storage.odin) gives the issuer a private versioned startup grant for one current PCI lifetime, an expected medium capacity, a start block, a block count and access rights. Before activation the driver checks the lifetime against the kernel's read-only device page. The driver verifies the exact medium capacity after identification. The authorized range must fit the medium and contain 45 to 16,384 blocks of 4 KiB, matching the [v1 volume format](14-storage.md#145-the-v1-disk-format). A provider restart cannot change the range.
+A filesystem requests block numbers relative to its volume. The **issuer** is the driver that turns those requests into commands addressed to the actual disk. [Init](../../user/init/storage.odin) gives it a [private grant](../../shared/storage/block.odin) with the device lifetime and, for each recorded volume, the expected drive, capacity, disk layout, starting block, length and rights. A provider restart cannot change those bounds.
+
+1. **Controller.** Before activation the driver compares the lifetime with the kernel’s read-only device page. Reusing a PCI address does not establish that a device observation is current.
+2. **Drive.** Virtio uses a device ID request. [SATA and NVMe](../../user/block/drives.odin) use Identify commands. A blank serial cannot match. The VM launcher can supply a serial that follows the host file across controller types. A transport-specific record can also require a model and, on NVMe, a namespace number and identifier.
+3. **Capacity and layout.** The reported capacity must match in native sectors. The range must fit and hold 45 to 16,384 blocks of 4 KiB for the [v1 volume format](14-storage.md#145-the-v1-disk-format). Ordinary workspaces use a raw image. For a GPT grant, the [layout checker](../../user/block/layout.odin) reads the primary and backup tables, checks their identifiers and checksums and verifies the selected partition’s start and available length. The [diagnostic](../../tools/test_drives.py) keeps the boot disk separate.
 
 The [issuer](../../user/block/range.odin) checks the operation, rights, relative index and request ID before releasing the caller. It translates each accepted request once into the final sector address and count. Virtio uses 512-byte sectors. SATA and NVMe use one or eight logical sectors per block. A changed capacity after Virtio reset stops the driver. The provider never owns the queues or command descriptors.
 
+**Several volumes.** The driver answers init with one bit per volume: held, refused, or reported by more than one of its own drives. Init connects a volume only if exactly one controller holds it and none refused or repeated it. A candidate that never answers could hold any of them, so init then connects none. Volume *i* has its own method, `BLOCK`+*i*, and its own exchange page, and the kernel gives each provider only its own. The driver runs one command at a time and keeps separate results. Two volumes on one drive need two GPT partitions that do not overlap, or neither is used.
+
 Normal images continue to grant the whole of each separately provisioned data device. The boot medium stays read-only. This mechanism depends on the [trusted issuer](../design/decisions.md#146--protect-boot-storage-at-command-submission) and trusted boot configuration. It cannot yet identify the actual boot source or protect a combined system disk.
 
-**Block protocol** (method `BLOCK` = `0x424c4b`, value replies, 24-byte request of three 64-bit words `op`, `index`, `id`):
+**Block protocol** (method `BLOCK` = `0x424c4b` plus the volume’s index, value replies, 24-byte request of three 64-bit words `op`, `index`, `id`):
 
 | `op` | Meaning |
 |---|---|
@@ -190,7 +198,7 @@ Normal images continue to grant the whole of each separately provisioned data de
 | 3 | Reconnect with index zero after a provider restart. Replies with the granted block count and rewrites the request to `{rights, transport, last id}`. The provider reports a read-only volume for rights 1 and permits normal service for rights 3 if the data is healthy. Any uncollected completion is discarded. |
 | 4 | Collect the completion for `id` with index zero. Replies 0 or the storage I/O error. For a read, the data is now in the exchange page. |
 
-An error the driver cannot recover from (any AHCI or NVMe failure, or a virtio failure after two resets) makes it exit, which takes the volume out of service until reboot.
+Any AHCI or NVMe error, or a virtio failure after two resets, takes that drive’s volumes out of service until reboot. The driver withdraws their methods and continues with its other drives if the failed one has provably let go of the data page. Otherwise, or if nothing is left to serve, it exits.
 
 The driver publishes readiness for `BLOCK` when a submitted request completes. The [provider](../../user/filesystem/disk.odin) waits for readiness with a five-second relative timeout, then collects the result. This timeout covers only the readiness wait. It cannot interrupt a synchronous call to the driver.
 

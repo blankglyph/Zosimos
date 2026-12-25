@@ -78,8 +78,8 @@ sequenceDiagram
 
 - **Editor loss.** The [terminal session](../../decisions.md#079--keep-a-private-recovery-copy-in-each-terminal) keeps one private draft through a stop or crash. Reopen with `edit` in the original context and choose a fresh name to save.
 - **Exhaustion.** After a shared service reaches its limit, the surviving boot devices offer [one rebuild per fresh F12 gesture](../../decisions.md#082--retry-a-stopped-desktop-through-the-boot-devices). A terminal view has a separate per-window retry panel. Driver loss has no such fallback.
-- **Stalled services.** [Lifecycle tests](../../../../tools/test_lifecycle.py) cover missing acceptance and missing replies at boot and shutdown. The [grid tests](../../../../tools/test_grid.py#L2215) also cover late replies.
-- **Storage.** [A fourth provider fault](../../../../tools/test_lifecycle.py) retires the role for this boot. Unaffected volumes remain usable. Power commands still require every disk barrier. Only [confirmed retirement of the dedicated temporary provider](../../decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement) permits omission.
+- **Stalled services.** [Lifecycle tests](../../../../tools/test_lifecycle.py) cover missing acceptance and missing replies at boot and shutdown. The [grid tests](../../../../tools/test_grid.py#L2244) also cover late replies.
+- **Storage.** [A fourth provider fault](../../../../tools/test_lifecycle.py) retires the role for this boot. Unaffected volumes remain usable. Power commands still require the barrier of every disk that was in use. Only [confirmed retirement of the dedicated temporary provider](../../decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement) permits omission.
 
 ## Missing and open
 
@@ -165,6 +165,7 @@ sequenceDiagram
 - [153 · Map managed RAM through a sparse supervisor region](../../decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region)
 - [154 · Limit device addresses to verified paths](../../decisions.md#154--limit-device-addresses-to-verified-paths)
 - [155 · Preserve independent evidence for each regression case](../../decisions.md#155--preserve-independent-evidence-for-each-regression-case)
+- [156 · Recognize a VM disk image by its file and last clean close](../../decisions.md#156--recognize-a-vm-disk-image-by-its-file-and-last-clean-close)
 - [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
 - [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
 

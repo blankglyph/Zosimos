@@ -14,6 +14,7 @@ guest_power :: proc "contextless" (action: u64) -> int {
 	   pci_read(0x8000f800) != 0x29188086 { return abi.NOT_FOUND }
 	base := pci_read(0x8000f840) & 0xff80
 	if base == 0 || base+8 != platform_timer { return abi.NOT_FOUND }
+	when abi.OFFLINE_KIT { paired_status(.Restart if action == abi.POWER_RESET else .Shutdown) }
 	if action == abi.POWER_RESET { port_out(0xcf9, 0x06) }
 	else { port_out16(u16(base+4), 0x2000) }
 	// No acknowledgement can be delivered on successful power loss.

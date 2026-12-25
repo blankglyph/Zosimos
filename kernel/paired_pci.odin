@@ -5,7 +5,10 @@ import "os:abi"
 // In the paired image the old slot numbers index private role records.
 // Never use them to compute an address. A single trusted Q35 group still
 // owns all of these functions. Neither discovery order nor an ID breaks ties.
+// Several disks may be attached. Each gets its own record and its own driver,
+// which reports the drive's identity. The trusted owner keeps the one match.
 PAIRED_DISK :: 5
+PAIRED_DISKS :: 3
 BOOT_TRANSPORT :: 0x10011af4 // Transitional Virtio, never grantable in this profile.
 
 paired_role :: proc "contextless" (f: ^PCI_Function, role: int) -> bool {
@@ -13,7 +16,13 @@ paired_role :: proc "contextless" (f: ^PCI_Function, role: int) -> bool {
 	if h.kind&0x7f != 0 { return false }
 	switch role {
 	case abi.GPU_SLOT, abi.KEYBOARD_SLOT: return pci_fixture_role(u64(role), h)
-	case PAIRED_DISK:
+	case PAIRED_DISK..<PAIRED_DISK+PAIRED_DISKS:
+		// Only a SATA controller that is a root-bus device of its own. The one built
+		// into Q35 shares its device with other functions. It and any behind a bridge
+		// stay out of the count, so their presence never holds up another disk.
+		if h.id == 0x29228086 {
+			return h.class_revision>>8 == 0x010601 && h.kind == 0 && f.address&0x700 == 0 && f.parent == nil
+		}
 		return h.id == 0x10421af4 && h.class_revision>>16 == 0x0100 ||
 		       h.id == 0x00101b36 && h.class_revision>>16 == 0x0108
 	case 0: return h.id == BOOT_TRANSPORT && h.class_revision>>16 == 0x0100
@@ -36,11 +45,25 @@ paired_unique :: proc "contextless" (inv: ^PCI_Inventory, role: int) -> ^PCI_Fun
 	return found
 }
 
-paired_claim :: proc "contextless" (inv: ^PCI_Inventory, claim: ^PCI_Claim) {
-	for role in ([?]int{abi.GPU_SLOT, abi.KEYBOARD_SLOT, PAIRED_DISK}) {
-		if role == PAIRED_DISK && paired_unique(inv, 0) == nil { continue }
-		claim.slots[role].function = paired_unique(inv, role)
+// The nth attached disk in inventory order, or nothing at all if any
+// candidate cannot be examined. A match is only unique among all of them.
+paired_disk :: proc "contextless" (inv: ^PCI_Inventory, n: int) -> ^PCI_Function {
+	if inv.state != .Ready || inv.count == 0 || inv.functions[0].header.id != 0x29c08086 { return nil }
+	found: ^PCI_Function
+	count := 0
+	for &f in inv.functions[:inv.count] {
+		if !paired_role(&f, PAIRED_DISK) { continue }
+		if f.retired || f.address&0x700 != 0 || f.header.kind != 0 || f.parent != nil || count == PAIRED_DISKS { return nil }
+		if count == n { found = &f }
+		count += 1
 	}
+	return found
+}
+
+paired_claim :: proc "contextless" (inv: ^PCI_Inventory, claim: ^PCI_Claim) {
+	for role in ([?]int{abi.GPU_SLOT, abi.KEYBOARD_SLOT}) { claim.slots[role].function = paired_unique(inv, role) }
+	if paired_unique(inv, 0) == nil { return }
+	for i in 0..<PAIRED_DISKS { claim.slots[PAIRED_DISK+i].function = paired_disk(inv, i) }
 }
 
 paired_origin: ^PCI_Function
@@ -153,7 +176,7 @@ paired_authority :: proc "contextless" (owner: ^Task, slot: u64, request: abi.Pa
 	queue: u64
 	switch slot {
 	case abi.GPU_SLOT: if request.build != 1 { return 0, abi.DENIED }
-	case PAIRED_DISK: if request.build != 3 { return 0, abi.DENIED }
+	case PAIRED_DISK..<PAIRED_DISK+PAIRED_DISKS: if request.build != 3 { return 0, abi.DENIED }
 	case abi.KEYBOARD_SLOT:
 		if request.build == 2 && request.keyboard_modes&abi.KEYBOARD_64 != 0 { queue = 64 }
 		else if request.build == 4 && request.keyboard_modes == abi.KEYBOARD_32 { queue = 32 }

@@ -43,7 +43,7 @@ commands := [?]Command_Spec{
 	{"reboot", .Desktop, {}, "reboot\r\nFlush storage and restart the guest.\r\nTemporary files will be lost.\r\n"},
 	{"clear", .Grid, {}, "clear\r\nClear this screen. Keep command history.\r\n"},
 	{"collections", .Storage, {}, "collections\r\nList @names and show offline collections.\r\n"},
-	{"storage", .Storage, {}, "storage\r\nShow volume types and free space.\r\n"},
+	{"storage", .Storage, {}, "storage\r\nShow volume types and free space.\r\nstorage use\r\nChoose a disk startup did not recognize.\r\nstorage keep [--cancel]\r\nOpen it at every start, or undo that.\r\n"},
 	{"bind", .Storage, {1=.Directory}, "bind @name path\r\nGive a directory a name in this shell.\r\n"},
 	{"workspace", .Storage, {.Directory, .Directory, .Directory, .Directory}, "workspace project [source output temp]\r\nSupply one or four directories.\r\nUse exit to return to this shell.\r\n"},
 	{"pwd", .Storage, {}, "pwd\r\nShow the current directory.\r\n"},

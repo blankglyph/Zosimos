@@ -10,6 +10,11 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+import zipfile
+
+import regression_frames as frames
+import regression_timeline as timeline
 
 ROOT = Path(__file__).resolve().parents[1]
 BATCHES = {
@@ -18,6 +23,9 @@ BATCHES = {
     "kit": "test-system test-offline",
     "platform": "test test-q35 test-pci test-uefi test-storage test-memory-objects",
     "moves": "test-slow-save test-save-recovery test-hardware-move test-hardware-move-matrix test-mvp-paired",
+    "drives": "test-drives",
+    "binding": "test-binding",
+    "sata": "test-sata",
     "app": "test-local-app",
     "lifecycle": "test-lifecycle",
     "video": "test-pointer test-virtio-grid test-terminal-session",
@@ -25,8 +33,8 @@ BATCHES = {
     "contention": "test-contention",
 }
 QUIET = ("display", "contention")
-LANES = (("ordinary",), ("grid",), ("kit", "platform", "moves"), ("app", "lifecycle", "video"))
-PAIRED = ("ordinary", "kit", "moves")
+LANES = (("ordinary",), ("grid", "sata"), ("kit", "platform", "moves", "drives"), ("app", "lifecycle", "video", "binding"))
+PAIRED = ("ordinary", "kit", "moves", "binding", "sata")
 
 
 def require(condition, reason):
@@ -62,22 +70,22 @@ def label(script, result):
         return re.sub(r" (free \d+|with storage \[.*\])$", "", result)
     if script == "test_recovery.py":
         return re.sub(r" provider generation \d+$", "", result)
+    if script == "test_power_cut.py":
+        return re.sub(r"(?<=states) \d+$", "", result)
     return result
 
 
 def observations(batch, text):
     """Match each observation to its script, including nested and repeated Make targets."""
     expected = {s: (t, cases) for (t, s), cases in plan().items() if t in BATCHES[batch].split()}
-    commands, records, identities, errors = [], [], {}, []
+    commands, records, identities, kits, errors = [], [], {}, {}, []
     script = None
     started = {}
     pressure = []
     for number, line in enumerate(text.splitlines(), 1):
-        command = re.fullmatch(r"python3 (?:-u )?tools/((?:test\w*|virtio_grid)\.py.*)", line)
+        command = timeline.command_line(line)
         if command:
-            script = command[1].strip()
-            if script.startswith("virtio_grid.py --test "):
-                script = "virtio_grid.py --test"
+            script = command
             if script in expected:
                 commands.append(script)
         if script in ("test_activation.py", "test_recovery.py", "test_pressure.py"):
@@ -93,6 +101,9 @@ def observations(batch, text):
         identity = re.fullmatch(r"Boot SHA-256 ([0-9a-f]{64}),? volume (\d+)", line)
         if identity and script in expected:
             identities.setdefault(script, []).append(dict(boot=identity[1], volume=identity[2]))
+        kit = re.fullmatch(r"Shipped kit ([0-9a-f]{64}) volume (\d+)", line)
+        if kit and script in expected:
+            kits.setdefault(script, []).append(dict(boot=kit[1], volume=kit[2]))
         if line.startswith("PASS "):
             if script not in expected:
                 errors.append(f"unexpected result on line {number}")
@@ -125,14 +136,18 @@ def observations(batch, text):
         extra = [c for c in actual if c not in wanted or actual.count(c) > 1]
         errors.append(f"case sequence mismatch, missing {missing}, unexpected or duplicated {extra}")
     if batch == "kit":
-        baseline = identities.get("test_system.py", [])
-        if len(baseline) != 1 or baseline != identities.get("test_offline.py"):
+        baseline = kits.get("test_system.py", [])
+        if len(baseline) != 1 or baseline != kits.get("test_offline.py"):
             errors.append("missing or inconsistent baseline and offline boot or volume identity")
+        # Two extractions of that kit are two installations.
+        own = [i for script in ("test_system.py", "test_offline.py") for i in identities.get(script, [])]
+        if len(own) != 2 or any(len({i[k] for i in own}) != 2 for k in ("boot", "volume")):
+            errors.append("the baseline and offline installations share an identity or report none")
     if batch == "ordinary":
-        boots = re.findall(r"^(?:Kit boot |Boot SHA-256 |Kit and data \['|Kit )([a-f0-9]{64})", text, re.M)
+        boots = [tuple(kit.values()) for found in kits.values() for kit in found]
         if len(boots) != 7 or len(set(boots)) != 1:
             errors.append("missing or inconsistent ordinary boot identity")
-    return dict(cases=records, identities=identities, errors=errors)
+    return dict(cases=records, identities=identities, kits=kits, errors=errors)
 
 
 def digest(path):
@@ -178,23 +193,43 @@ def snapshot(folder):
     info = json.loads((folder/"snapshot.json").read_text())
     require(info["targets"] == BATCHES, "different regression plan")
     source_check(folder/"source", info["files"])
-    for name in ("tools/regression.py", "tools/regression_cases.txt"):
+    for name in ("tools/regression.py", "tools/regression_frames.py", "tools/regression_timeline.py",
+                 "tools/regression_cases.txt"):
         require(digest(ROOT/name) == info["files"][name], f"run with matching {name}")
     return info["files"]
 
 
-def artifacts(work, batch):
+def artifact_paths(work, batch):
     paths = []
     if batch in PAIRED:
         paths = [work/"build/zosimos-mvp.zip", work/"build/mvp-paired/BOOTX64.EFI"]
         paths.extend(sorted((work/"build/mvp-paired").glob("*.elf")))
     if batch == "ordinary":
-        for variant in ("512M-split", "96M-flat", "256M-flat"):
-            prefix = f"pressure-{variant}"
-            for phase in ("retained", "repaint", "saved"):
-                paths.append(work/f"build/display-offline-{prefix}-{phase}.ppm")
-            paths.append(work/f"build/display-{prefix}-cold-saved.ppm")
-    return {str(p.relative_to(work)): digest(p) for p in paths}
+        paths.extend(work/"build"/name for name in frames.PRESSURE)
+    return [str(p.relative_to(work)) for p in paths]
+
+
+def artifacts(work, batch):
+    return {name: digest(work/name) for name in artifact_paths(work, batch)}
+
+
+def rebuildable(work, protected):
+    """Only direct Make products in a fresh export. Never enter kits or temporary workspaces."""
+    for path, info in frames.private_files(work, protected, "*"):
+        if (path.suffix in {".o", ".obj", ".lib", ".bin", ".elf", ".EFI"} or
+                path.name in {"appcheck", "presenter-interactive", "zosimos.img", "test.img",
+                              "contention.img", "memory-objects.img", "storage.img", "terminal.img"} or
+                re.fullmatch(r"(boot-stalled|display|gpu|grid|limit|pci|pointer|virtio)(-[\w-]+)?\.img", path.name)):
+            yield path, info
+
+
+def finish_storage(work, names, protected, success):
+    # An inspection or a later compact must never discard a newly added file.
+    products = list(rebuildable(work, protected)) if success else []
+    pack_frames(work, names, protected)
+    for path, info in products:
+        frames.unchanged(path, info)
+        path.unlink()
 
 
 def command(batch):
@@ -215,24 +250,36 @@ def run_batch(folder, batch, files):
     shutil.copytree(folder/"source", work)
     source_check(work, files)
     log = attempt/"make.log"
-    with log.open("xb") as out:
+    suites = {s: (t, cases) for (t, s), cases in plan().items() if t in BATCHES[batch].split()}
+    with log.open("xb", buffering=0) as out, timeline.watch(log, suites, label):
         result = subprocess.run(command(batch), cwd=work, stdout=out, stderr=subprocess.STDOUT,
                                 env={**os.environ, "PYTHONUNBUFFERED": "1"})
     report = observations(batch, log.read_text(errors="replace"))
-    report.update(start, finished=now(), exit_code=result.returncode, log_sha256=digest(log))
+    report.update(start, finished=now(), exit_code=result.returncode, log_sha256=digest(log),
+                  timeline_sha256=digest(attempt/"events.jsonl"))
     try:
         source_check(work, files)
         if result.returncode == 0:
             report["artifacts"] = artifacts(work, batch)
+        # A failed Make may have produced only some of the required artifacts.
+        protected = files.keys() | set(report["artifacts"] if "artifacts" in report else artifact_paths(work, batch))
+        report["frames"] = list(frames.candidates(work, protected))
     except (ValueError, OSError) as error:
         report["errors"].append(str(error))
     ok = result.returncode == 0 and not report["errors"]
     report["status"] = "verified" if ok else "failed"
     write(attempt/"result.json", report)
     print(now(), batch, report["status"], len(report["cases"]), "observations", report["errors"][:1], flush=True)
+    if "frames" in report:
+        try:
+            finish_storage(work, report["frames"], protected, ok)
+        except (OSError, ValueError, zipfile.BadZipFile) as error:
+            # A full disk must not cancel the next batch or obscure this one's verdict.
+            print(f"Cleanup incomplete in {work}: {error}. Use compact to resume screenshots.",
+                  file=sys.stderr, flush=True)
 
 
-def verify(folder):
+def verify(folder, *, pack=False):
     files = snapshot(folder)
     kits = {}
     total = 0
@@ -249,20 +296,29 @@ def verify(folder):
                     "inconsistent start record")
             require(record["snapshot"] == digest(folder/"snapshot.json") and record["batch"] == batch and
                     record["command"] == command(batch), "wrong snapshot or batch")
-            require(record["status"] == "verified" and record["exit_code"] == 0 and not record["errors"],
-                    f"failed, see {path}")
             log = path/"make.log"
             require(digest(log) == record["log_sha256"], "log changed")
+            require(digest(path/"events.jsonl") == record["timeline_sha256"], "timeline changed")
+            if pack and record["status"] == "failed" and "frames" in record:
+                work = path/"work"
+                source_check(work, files)
+                protected = files.keys() | set(artifact_paths(work, batch)) | record.get("artifacts", {}).keys()
+                pack_frames(work, record["frames"], protected)
+            require(record["status"] == "verified" and record["exit_code"] == 0 and not record["errors"],
+                    f"failed, see {path}")
             check = observations(batch, log.read_text(errors="replace"))
             require(not check["errors"] and all(record[k] == v for k,v in check.items()), "inconsistent results")
             source_check(path/"work", files)
             evidence = artifacts(path/"work", batch)
             require(record["artifacts"] == evidence, "artifact changed")
+            names = record["frames"]
+            if pack:
+                pack_frames(path/"work", names, files.keys() | evidence.keys())
             if batch in PAIRED:
                 kits[batch] = {k:v for k,v in evidence.items() if k.endswith((".elf", ".EFI"))}
             total += len(check["cases"])
             print(batch, path.name, len(check["cases"]), "verified")
-        except (OSError, ValueError, KeyError) as error:
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
             print(batch, error)
             failed.append(batch)
     require(not failed, f"incomplete batches: {' '.join(failed)}")
@@ -272,13 +328,58 @@ def verify(folder):
     print("Verified", len(" ".join(BATCHES.values()).split()), "targets and", total, "result labels")
 
 
+def pack_frames(work, names, protected):
+    count = frames.compact(work, names, protected)
+    if count:
+        print("Archived", count, "screenshots in", work/"build"/frames.ARCHIVE, flush=True)
+
+
+def write_counters(folder):
+    """Linux accounting for the whole reporter, including reaped Make jobs in all lanes."""
+    counters = {}
+    try:
+        for line in Path("/proc/self/io").read_text().splitlines():
+            key, value = line.split(":")
+            if key in ("write_bytes", "cancelled_write_bytes"):
+                counters[key] = int(value)
+    except (OSError, ValueError):
+        pass
+    try:
+        dev = folder.stat().st_dev
+        stat = Path(f"/sys/dev/block/{os.major(dev)}:{os.minor(dev)}/stat")
+        counters["device_bytes"] = int(stat.read_text().split()[6]) * 512
+    except (OSError, IndexError, ValueError):
+        pass  # e.g. a tmpfs or overlay build
+    return counters
+
+
+def report_writes(folder, start, before, batches):
+    after = write_counters(folder)
+    delta = {k: v-before[k] for k, v in after.items() if k in before and v >= before[k]}
+    data = dict(started=start, finished=now(), batches=list(batches), **delta)
+    print("Host write counters", json.dumps(data), flush=True)
+    try:
+        with (folder/f"writes-{time.time_ns()}.json").open("x") as out:
+            json.dump(data, out, indent=2)
+            out.write("\n")
+    except OSError as error:
+        print("Could not save write counters:", error, file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("run", "retry", "verify"))
-    parser.add_argument("folder", type=Path)
+    parser.add_argument("action", choices=("run", "retry", "verify", "compact", "incident"))
+    parser.add_argument("folder", type=Path, nargs="?")
+    parser.add_argument("--at", help="incident time in ISO 8601 with Z or UTC offset")
+    parser.add_argument("--support", action="store_true", help="omit paths and test identifiers")
     parser.add_argument("batches", nargs="*")
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=1)
     args = parser.parse_args()
+    if args.action == "incident":
+        require(not args.batches, "choose one report or its parent directory")
+        print(json.dumps(timeline.incident(args.folder or ROOT/"docs/outputs", args.at, args.support), indent=2))
+        return
+    require(args.folder and not args.at and not args.support, "specify a folder, use --at and --support only with incident")
     folder = args.folder.resolve()
     plan()
     if args.action == "retry":
@@ -287,17 +388,22 @@ def main():
         require(not args.batches, "only retry accepts batch names")
     if args.action == "run":
         freeze(folder)
-    if args.action != "verify":
+    if args.action in ("run", "retry"):
         files = snapshot(folder)
         selected = args.batches or BATCHES
         def lane(names):
             for name in names:
                 if name in selected:
                     run_batch(folder, name, files)
-        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            list(pool.map(lane, LANES))
-        lane(QUIET)
-    verify(folder)
+        # One interval across all lanes. Per-lane process deltas would double-count siblings.
+        start, before = now(), write_counters(folder)
+        try:
+            with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+                list(pool.map(lane, LANES))
+            lane(QUIET)
+        finally:
+            report_writes(folder, start, before, selected)
+    verify(folder, pack=args.action == "compact")
 
 
 if __name__ == "__main__":

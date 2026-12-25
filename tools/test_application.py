@@ -10,6 +10,7 @@ import time
 
 from application import HEADER
 from bundle import BUILD, make_image
+from pairing import new_serial
 from storage import GRID_APPS, GRID_DEVICES, exclusive, prepare, prepare_display
 from test_display import boot, configure_q35, monitor
 from test_grid import BANNER, PROMPT, Grid, editor_rows, publication_fault
@@ -224,7 +225,7 @@ def check_stage_change(folder, data):
         # Exactly enough room for the source, one stage, and the competing edit.
         disk = workspace/"tiny.img"
         identity = create(disk, blocks=DATA+33)
-        state = dict(disks=[dict(id=identity, name=disk.name, kind="virtio")],
+        state = dict(disks=[dict(id=identity, name=disk.name, kind="virtio", serial=new_serial())],
                      bindings=dict.fromkeys(NAMES, identity))
         devices = GRID_DEVICES + prepare(workspace, state, image,
                                          {**GRID_APPS, "filesystem": "operation-filesystem"})
@@ -271,7 +272,7 @@ def check_stage_full(folder, data):
         disk = workspace/"tiny.img"
         size = (len(data)+4095)//4096
         identity = create(disk, blocks=DATA+2*size)
-        state = dict(disks=[dict(id=identity, name=disk.name, kind="virtio")],
+        state = dict(disks=[dict(id=identity, name=disk.name, kind="virtio", serial=new_serial())],
                      bindings=dict.fromkeys(NAMES, identity))
         devices = GRID_DEVICES + prepare(workspace, state, image, GRID_APPS)
         v = append(Volume(disk), "home/greet.pkg", data)

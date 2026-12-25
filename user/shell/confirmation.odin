@@ -10,6 +10,22 @@ Confirmation :: struct {
 	child, stage, control, input, line: int,
 }
 
+// Take the keyboard from this shell for a question, if it has one to give back.
+open_prompt :: proc "contextless" (p: ^Confirmation) -> int {
+	if foreground <= 0 { return 0 }
+	p.control = rt.foreground_grant(foreground, .Editor)
+	if p.control <= 0 { return p.control }
+	drop_pair()
+	return 0
+}
+
+close_prompt :: proc "contextless" (p: ^Confirmation) {
+	if p.control <= 0 { return }
+	if p.input > 0 { rt.close(p.input) }
+	if p.line > 0 { rt.close(p.line) }
+	rt.close(p.control)
+}
+
 // Use a temporary interactive context, keeping the install command
 // tracked for Ctrl+C. Only this shell ever gets its reader and line.
 prompt_input :: proc "contextless" (p: ^Confirmation) -> int {
@@ -36,10 +52,14 @@ prompt_input :: proc "contextless" (p: ^Confirmation) -> int {
 
 prompt_key :: proc "contextless" (p: ^Confirmation) -> (u8, int) {
 	key: [1]u8
+	// A question the shell asks for itself has no worker and may have no ticket.
+	watches: [3]int
+	n := 0
+	for h in ([3]int{p.child, p.input, p.stage}) { if h > 0 { watches[n] = h; n += 1 } }
 	for {
 		_, rc := rt.try_read(p.input, key[:])
 		if rc != abi.WOULD_BLOCK { return key[0], rc }
-		events, status := rt.wait_events([]int{p.child, p.input, p.stage})
+		events, status := rt.wait_events(watches[:n])
 		if status != 0 { return 0, status }
 		if events.result.closed != 0 || rt.is_ready(&events, p.child) { return 0, abi.CLOSED }
 	}
@@ -92,18 +112,8 @@ review_build :: proc "contextless" (label, name: string, digest: [32]u8) {
 
 confirm_update :: proc "contextless" (child, stage: int, old: ^fs.Registration, c: ^fs.Candidate) -> int {
 	p := Confirmation{child=child, stage=stage}
-	if foreground > 0 {
-		p.control = rt.foreground_grant(foreground, .Editor)
-		if p.control <= 0 { return p.control }
-		drop_pair()
-	}
-	defer {
-		if p.control > 0 {
-			if p.input > 0 { rt.close(p.input) }
-			if p.line > 0 { rt.close(p.line) }
-			rt.close(p.control)
-		}
-	}
+	if rc := open_prompt(&p); rc != 0 { return rc }
+	defer close_prompt(&p)
 	before, after: [4*255]u8
 	a, b := escaped_name(&old.build, &before), escaped_name(c, &after)
 	if rc := review_name(&p, "Old", a); rc != 0 { return rc }
@@ -113,11 +123,17 @@ confirm_update :: proc "contextless" (child, stage: int, old: ^fs.Registration, 
 	// Both candidates have passed the output-only rights check.
 	print("Rev "); print_number(old.revision); print(" Both use os.output\r\n")
 	print("Replace? Type yes + Enter or Esc> ")
-	if rc := prompt_input(&p); rc != 0 { return rc }
+	return prompt_yes(&p)
+}
+
+// Only a whole fresh answer counts. Earlier typing never reaches this reader,
+// and an answer that lost a key is not an answer.
+prompt_yes :: proc "contextless" (p: ^Confirmation) -> int {
+	if rc := prompt_input(p); rc != 0 { return rc }
 	defer print("\r\n")
 	answer := "yes"
 	for i in 0..=len(answer) {
-		key, rc := prompt_key(&p)
+		key, rc := prompt_key(p)
 		if rc != 0 { return rc }
 		if i == len(answer) && (key == '\r' || key == '\n') { return 0 }
 		if i == len(answer) || key != answer[i] { return abi.CANCELLED }

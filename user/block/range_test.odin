@@ -7,18 +7,25 @@ import "os:store"
 
 @(test)
 block_grant_is_private_to_one_attached_lifetime :: proc(t: ^testing.T) {
-	g := fs.Block_Grant{fs.BLOCK_GRANT_VERSION,13,{100,5,90,3}}
+	g := fs.Block_Grant{version=fs.BLOCK_GRANT_VERSION, lifetime=13}
+	testing.expect(t, !valid_grant(g, 13))
+	g.volumes[1] = {region={100,5,90,3}, layout={kind=.Raw}}
 	testing.expect(t, valid_grant(g, 13) && !valid_grant(g, 12))
 	g.lifetime = 0
 	testing.expect(t, !valid_grant(g, 0))
 	g.lifetime, g.version = 13, 0
 	testing.expect(t, !valid_grant(g, 13))
-	g.version = fs.BLOCK_GRANT_VERSION
+	g.version, g.volumes[1].layout.kind = fs.BLOCK_GRANT_VERSION, .None
+	testing.expect(t, !valid_grant(g, 13))
+	g.volumes[1].layout.kind = .Raw
+	testing.expect(t, valid_grant(g, 13))
 	for bad in ([]fs.Block_Range{{100,0,0,3}, {100,0,store.DATA,3}, {100,100,1,3},
 	                            {100,11,90,3}, {max(u64),max(u64)-3,90,3},
 	                            {100,0,90,0}, {100,0,90,2}, {100,0,90,7},
 	                            {max(u64),0,store.MAX_BLOCKS+1,3}}) {
-		g.region = bad
+		// One bad entry spoils the packet, whatever else it holds.
+		g.volumes[0] = {region={100,5,90,3}, layout={kind=.Raw}}
+		g.volumes[1].region = bad
 		testing.expect(t, !valid_grant(g, 13))
 	}
 }
@@ -92,4 +99,32 @@ nvme_uses_the_active_format_including_upper_index_bits :: proc(t: ^testing.T) {
 	testing.expect(t, nvme_sectors_per_block(&ns) == 0)
 	ns[29], ns[134] = 0,10
 	testing.expect(t, nvme_sectors_per_block(&ns) == 0)
+}
+
+@(test)
+volumes_match_their_own_drive_and_never_overlap :: proc(t: ^testing.T) {
+	named :: proc(c: u8) -> fs.Drive_Identity { serial: [20]u8; serial[0] = c; return fs.drive_identity(.Assigned, 0, serial) }
+	heard :: proc(c: u8) -> fs.Drive_Identity { serial: [20]u8; serial[0] = c; return fs.drive_identity(.ATA, 0, serial) }
+	part :: proc(c, id: u8, first: u64) -> fs.Block_Volume {
+		return {{1000,first,90,3}, named(c), {kind=.GPT, partition={0=id}}}
+	}
+	expected := []fs.Block_Volume{part('A',1,100), part('A',2,190), part('B',3,100)}
+	held: [fs.VOLUMES]Volume
+	match_drive(held[:], expected, heard('B'), {child=4})
+	match_drive(held[:], expected, heard('C'), {child=5})
+	testing.expect(t, held[0].state == .Absent && held[2].state == .Found && held[2].unit.child == 4)
+	match_drive(held[:], expected, heard('A'), {child=1})
+	refuse_overlaps(held[:], expected)
+	for v in held { testing.expect(t, v.state == .Found) }
+	// A second drive with B's identity leaves only the volumes on A.
+	match_drive(held[:], expected, heard('B'), {child=2})
+	testing.expect(t, held[0].state == .Found && held[2].state == .Shared)
+	for bad in ([]fs.Block_Volume{part('A',2,189), part('A',2,11), part('A',2,100), part('A',1,190), {{1000,190,90,3}, named('A'), {kind=.Raw}}}) {
+		held = {}
+		expected[1] = bad
+		match_drive(held[:], expected, heard('A'), {child=1})
+		match_drive(held[:], expected, heard('B'), {child=2})
+		refuse_overlaps(held[:], expected)
+		testing.expect(t, held[0].state == .Refused && held[1].state == .Refused && held[2].state == .Found)
+	}
 }

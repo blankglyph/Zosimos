@@ -185,7 +185,8 @@ when #config(RECOVERY_TEST, false) {
 			   h == rt.handle(fs.UNINSTALL_ACCESS) || h == rt.handle(protocol.PREPARE_APP) { continue }
 			if start < 0 && h == rt.handle("independent") { continue }
 			if start > 0 && (h == start || h == namespace || h == rt.handle(protocol.COMMANDS) ||
-			                 h == rt.handle(protocol.INSPECTOR) || h == rt.handle(protocol.STOPPER) || h == rt.handle(protocol.POWER)) { continue }
+			                 h == rt.handle(protocol.INSPECTOR) || h == rt.handle(protocol.STOPPER) || h == rt.handle(protocol.POWER) ||
+			                 h == rt.handle(protocol.CHOICE) || h == rt.handle(protocol.CHOICE_GRANT)) { continue }
 			if h != abi.CLOSED && h != input && h != output && h != launcher { rt.exit(1) }
 		}
 	}

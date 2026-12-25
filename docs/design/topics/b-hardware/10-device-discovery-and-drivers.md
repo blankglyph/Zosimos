@@ -90,7 +90,7 @@ The [selector](../../../../shared/drivers/match.odin) evaluates at most 16 build
 
 **Two different timeouts.** A stalled matcher has no hardware access. A stalled driver may already have written registers or prepared DMA. The diagnostic stops the failed task, withholds the pointer endpoint and retains the existing one-attachment limit. A general supervisor can try another driver only after a proven refusal before hardware effects or verified safe retirement. A process exit alone cannot establish that the device has stopped.
 
-**Current boot.** The [compiled declarations](../../../../shared/drivers/boot.odin) also run inside the block, keyboard, pointer and Virtio GPU drivers. Each checks the read-only grant before requesting interrupts or programming hardware. The [paired boot](../../../../user/init/hardware.odin) requests one session-bound selection before direct grants. A clean loss before commitment permits a bounded rematch of an unissued role. The default 64-descriptor keyboard and separate 32-entry build compete in the same sealed set. The kernel projects only unique candidates for each logical role. The profile still assumes trusted DMA.
+**Current boot.** The [compiled declarations](../../../../shared/drivers/boot.odin) also run inside the block, keyboard, pointer and Virtio GPU drivers. Each checks the read-only grant before requesting interrupts or programming hardware. The [paired boot](../../../../user/init/hardware.odin) requests one session-bound selection before direct grants. A clean loss before commitment permits a bounded rematch of an unissued role. The default 64-descriptor keyboard and separate 32-entry build compete in the same sealed set. The kernel requires a unique GPU and keyboard. For data it can expose up to three candidates. [Init](../../../../user/init/storage.odin) checks for one matching drive before any volume lookup. The profile still assumes trusted DMA.
 
 ### Shared hardware ownership
 
@@ -108,12 +108,12 @@ Under [ADR 142](../../decisions.md#142--reserve-device-resources-before-activati
 
 ### Device grants
 
-Only init can attach a device, and only to a child it is still building. `ATTACH(control, slot, driver, lifetime)` uses logical roles 5, 8 and 9 on paired Q35 and fixed bus 0 slots in diagnostics ([manual 10.2](../../../manual/10-devices-and-drivers.md#102-device-grants)):
+Only init can attach a device, and only to a child it is still building. `ATTACH(control, slot, driver, lifetime)` uses logical roles 5–7 for data, 8 for the GPU and 9 for the keyboard on paired Q35. In the diagnostic profiles these numbers denote fixed bus 0 slots ([manual 10.2](../../../manual/10-devices-and-drivers.md#102-device-grants)):
 
 | Slot | Device | Driver |
 |---|---|---|
 | 4 | Bochs display | [Display service](../../../../user/display/main.odin) |
-| 5, 6, 7 | Modern virtio-blk, Intel AHCI or QEMU NVMe | [Block driver](../../../../user/block/) |
+| 5, 6, 7 | Modern virtio-blk, QEMU NVMe or a [separate Intel AHCI controller](../../decisions.md#sata-data-disks) | [Block driver](../../../../user/block/) |
 | 8 | Virtio-GPU 2D (release grid or serial diagnostic) | Display service |
 | 9 | Virtio keyboard | [Keyboard driver](../../../../user/keyboard/main.odin) |
 | 11 | Virtio tablet or mouse (diagnostic only) | [Pointer driver](../../../../user/pointer/main.odin) |

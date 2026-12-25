@@ -148,7 +148,7 @@ driver_active :: proc "contextless" (control, slot: int) -> bool {
 // No other client has been admitted yet. Termination retires the exact
 // task synchronously. A concurrent exit closes the right but leaves its
 // completion on Control. Neither outcome permits DMA reuse this boot.
-stop_unadmitted :: proc "contextless" (owner, stop: int) {
+stop_unadmitted :: proc "contextless" (owner, stop: int) -> abi.Completion {
 	rc := rt.invoke(abi.SYS_TERMINATE, stop)
 	if rc != 0 && rc != abi.CLOSED { rt.exit(1) }
 	rt.close(stop)
@@ -156,6 +156,7 @@ stop_unadmitted :: proc "contextless" (owner, stop: int) {
 	if wait <= 0 { rt.exit(1) }
 	result, status := rt.wait(wait)
 	if status != 0 || result.kind == .None || rc == 0 && result.kind != .Terminated { rt.exit(1) }
+	return result
 }
 
 start_keyboard :: proc "contextless" (index: catalog.Index, pending_stop: ^int = nil) -> int {

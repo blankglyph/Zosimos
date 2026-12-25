@@ -22,6 +22,7 @@ Device :: struct {
 	active: bool,
 	irq_reg, irq_enable: u32,
 	pending: bool,
+	later: [abi.EXCHANGE_PAGES-1]u64, // exchange pages for further volumes
 }
 GPU_INDEX :: 4
 DEVICE_SLOTS := [GPU_INDEX+2]u64{5, 6, 7, abi.KEYBOARD_SLOT, abi.GPU_SLOT, abi.POINTER_SLOT}
@@ -77,6 +78,8 @@ device_signal :: proc "contextless" (dev: ^Device) {
 
 attach :: proc "contextless" (caller, child: ^Task, slot, source: u64, expected: abi.PCI_Lifetime) -> int {
 	if caller != pci_claim.owner { return abi.DENIED }
+	page, slot := slot>>abi.EXCHANGE_SHIFT, slot&(1<<abi.EXCHANGE_SHIFT-1)
+	if page >= abi.EXCHANGE_PAGES || page != 0 && source == 0 { return abi.INVALID }
 	when #config(TRACE_PCI, false) {
 		if slot == abi.POINTER_SLOT && source == 0 {
 			log("PCI pointer requested\r\n")
@@ -84,7 +87,7 @@ attach :: proc "contextless" (caller, child: ^Task, slot, source: u64, expected:
 		}
 	}
 	when abi.OFFLINE_KIT {
-		if slot == PAIRED_DISK && (paired_origin == nil ||
+		if slot >= PAIRED_DISK && slot < PAIRED_DISK+PAIRED_DISKS && (paired_origin == nil ||
 		   !pci_current(&pci_inventory, paired_origin, paired_origin.lifetime, pci_read)) { return abi.DENIED }
 	}
 	pde := &table(child.space.user_pd)[(abi.DEVICE_BASE-abi.USER_BASE)>>21]
@@ -96,10 +99,19 @@ attach :: proc "contextless" (caller, child: ^Task, slot, source: u64, expected:
 		if driver.kind != .Control || dev.member == nil || driver.target != dev.member.driver ||
 		   expected != dev.lifetime || !device_current(dev) { return abi.DENIED }
 		if pde^ != 0 { return abi.BUSY }
+		// Volumes behind one controller never see each other's transfers.
+		// Like the first page, a later one stays with the device.
+		frame := &dev.exchange if page == 0 else &dev.later[page-1]
+		if frame^ == 0 {
+			frame^ = alloc()
+			if frame^ == 0 { return abi.NO_SPACE }
+			own := table(driver.target.space.user_pd)[(abi.DEVICE_BASE-abi.USER_BASE)>>21]&ADDRESS
+			table(own)[33+page] = frame^|BRANCH|NX
+		}
 		pt := private_frame(&child.space)
 		if pt == 0 { return abi.NO_SPACE }
 		pde^=pt|BRANCH
-		table(pt)[33] = dev.exchange|BRANCH|NX
+		table(pt)[33] = frame^|BRANCH|NX
 		return 0
 	}
 	queue: u64

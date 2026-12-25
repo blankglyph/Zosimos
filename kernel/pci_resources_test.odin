@@ -134,6 +134,17 @@ paired_minima_retire_once_and_expire_without_a_client :: proc(t: ^testing.T) {
 	testing.expect(t, pending_deadline(deadline, -1) == -1 && held_frames == 73 && paired_hold == {})
 	release_pending()
 	testing.expect(t, held_frames == 73)
+	other: PCI_Function
+	claim.slots[PAIRED_DISK+2].function = &other
+	h = paired_minimum(&claim)
+	testing.expect(t, pending_dma(h) == 24 && h.disk == 22)
+	hold_pending(h,1)
+	release_pending(PAIRED_DISK+1)
+	release_pending(PAIRED_DISK+2)
+	testing.expect(t, held_frames == 95 && paired_hold.disk == 11)
+	release_pending()
+	testing.expect(t, held_frames == 73 && paired_hold == {})
+	claim.slots[PAIRED_DISK+2] = {}
 	keys.retired, claim.slots[PAIRED_DISK].quarantined = true,true
 	testing.expect(t, paired_minimum(&claim) == {})
 }

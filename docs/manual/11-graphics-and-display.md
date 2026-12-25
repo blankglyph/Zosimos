@@ -1,6 +1,8 @@
 # 11 · Graphics and display
 
-Zosimos keeps display ownership, composition and rendering in separate processes. The guest draws on the CPU. The default KVM window presents these images through Vulkan on the host. The legacy Bochs path sends pixels in IPC messages. The paired Virtio grid also lends protected window images for bulk reads. This chapter covers the display protocol and service, the serial console mirror, the compositor, layout and recovery, the memory budget, and the accepted direction for accelerated graphics.
+When a command prints a line, the terminal view turns the text into pixels. This is **rendering**. The compositor places the resulting window image alongside other windows to form one desktop. This is **composition**. The display service updates the image the device presents, called the **scanout**. Separate processes handle these three jobs.
+
+The guest draws on the CPU. The paired Virtio grid can lend protected window images to the compositor for bulk reads. The older Bochs path sends pixels in messages. On the default KVM profile, a host application uses Vulkan to present the guest’s finished image in a window. Guest applications still draw without a Vulkan API.
 
 Source: [`shared/protocol/display.odin`](../../shared/protocol/display.odin), [`user/display/`](../../user/display/), [`shared/terminal/display.odin`](../../shared/terminal/display.odin), [`user/compositor/`](../../user/compositor/). See the [display tests](16-testing.md#165-display-and-graphical-scenarios). Decisions: [ADR 024](../design/decisions.md#024--qualify-hardware-by-profile), [HW-10 to HW-14](../design/hardware-profiles.md#graphics-and-display), [ADR 036](../design/decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions), [ADR 039](../design/decisions.md#039--allocate-private-memory-separately-at-launch).
 

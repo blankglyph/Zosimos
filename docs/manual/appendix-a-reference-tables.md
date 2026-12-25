@@ -70,6 +70,8 @@ Quick lookup for numbers, methods, labels and messages. Definitions live in [`sh
 
 ## System call numbers
 
+These are the 42 standard calls in native ABI 22. The [private extensions](07-system-call-reference.md#private-build-extensions) depend on the image.
+
 | # | Name | # | Name |
 |---:|---|---:|---|
 | 0 | VERSION | 16 | MAKE_WAIT |
@@ -162,10 +164,12 @@ Methods are meaningful only for the service that defines them. The same number c
 | Diagnostic view | CONTROL | 11 | value | Diagnostic supervisor |
 | Keyboard driver | KEY_EVENT | 20 | value | Input service (`os.keyboard`) |
 | Keyboard driver | KEY_RESET | 22 | value | Input service |
-| Filesystem | QUIESCE | 0x53460016 | handle | Power barrier requested through init |
+| Filesystem | QUIESCE | 0x53460016 | handle | Power barrier requested through init. The message carries `Held`: version, generation and entries |
 | Keyboard driver | KEY_READY | 21 | value | Init (start-up check) |
 | Filesystem | ROOT + *n* | `0x53460000` + *n* | handle | Init (one per collection, *n* = 0–5) |
 | Filesystem | session | from `0x100000001` | handle (collections) or value | The client that opened it |
+| [Paired coordinator](../../user/hwcoord/main.odin) | SELECT_BOOT | `0x534710` | value | Init requests a driver selection |
+| Block driver | BLOCK_READY | `0x534711` | value | Init checks a candidate before starting the provider |
 | Block driver | BLOCK | `0x424c4b` | value | Its filesystem provider (`disk`) |
 
 ## Grant labels
@@ -222,14 +226,18 @@ Methods are meaningful only for the service that defines them. The same number c
 
 | Member | Kind |
 |---|---|
-| `init`, `console`, `display`, `virtio-display`, `shell`, `filesystem`, `block`, `grid`, `grid-view`, `keyboard`, `appload` | Boot roles, loaded by fixed key |
+| `init`, `console`, `display`, `virtio-display`, `shell`, `filesystem`, `block`, `grid`, `grid-view`, `keyboard`, `appload` | Boot roles, loaded by fixed key according to the image |
+| `hwcoord`, `keyboard32` | Hardware coordinator and alternate keyboard build in the paired kit |
+| `matcher`, `boot-origin`, `pointer` | Roles in separate diagnostic images |
 | `app.N` | Applications, reachable only through `apps` |
 | `apps` | [Application index](09-init-and-supervision.md#96-the-application-index) (format 2 with an action byte per entry) |
-| `mounts` | Volume bindings (storage images) |
+| `mounts` | [Drives, layouts, volume bindings and data ranges](14-storage.md#boot-record-and-host-tools) in storage images |
 | `font-license.txt` | Font notice |
 | `notices.txt` | Third-party notices (shaping image) |
 
 ## PCI functions
+
+These are the default or diagnostic addresses. The paired guest discovers devices and uses [logical roles](10-devices-and-drivers.md#102-device-grants) 5–7 for candidate data drives, 8 for graphics and 9 for the keyboard. An address can change across boots. The boot controller is excluded from data grants.
 
 | Address | Device | Owner |
 |---|---|---|
@@ -252,6 +260,8 @@ Methods are meaningful only for the service that defines them. The same number c
 | 255 | Local APIC spurious vector (Q35) |
 
 ## Kernel and init messages
+
+Serial logs can contain the following messages. The paired kit disconnects COM1 and uses [launcher status reports](../guides/getting-started.md#if-the-desktop-never-appears).
 
 | Message | Meaning |
 |---|---|
