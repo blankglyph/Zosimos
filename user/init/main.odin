@@ -84,8 +84,15 @@ configure :: proc "contextless" (start: ^abi.Startup, child, peer: int, role: Ro
 		setup := protocol.add_grant(start, protocol.CONSOLE_SETUP)
 		return rt.grant_endpoint(child, setup, abi.SELF, protocol.CONSOLE_READY)
 	}
-	if role == .Keyboard { return attach_device(child, abi.KEYBOARD_SLOT) }
+	if role == .Keyboard {
+		when abi.OFFLINE_KIT {
+			if rc := add_notice(start,child,abi.HOST_RETRY); rc != 0 { return rc }
+			if peer == abi.SPARE_KEYBOARD { return attach_device(child,peer) }
+		}
+		return attach_device(child, abi.KEYBOARD_SLOT)
+	}
 	if role == .Pointer {
+		when abi.OFFLINE_KIT { if peer == abi.SPARE_POINTER { return attach_device(child,peer) } }
 		when #config(PCI_MATCH_TEST, false) {
 			return rt.invoke(abi.SYS_ATTACH, child, abi.POINTER_SLOT, 0, peer)
 		}
@@ -261,7 +268,8 @@ configure :: proc "contextless" (start: ^abi.Startup, child, peer: int, role: Ro
 
 // Only trusted launch paths assign these keys. They are private to the
 // factory and never decoded from a launch message.
-SHELL_KEY :: 1 // plus terminal slot
+SHELL_KEY :: abi.FIRST_SHELL // plus terminal slot
+#assert(protocol.GRID_WINDOWS == abi.SHELL_COUNT)
 VIEW_KEY :: SHELL_KEY+protocol.GRID_WINDOWS // plus terminal slot
 DISPLAY_KEY :: VIEW_KEY+protocol.GRID_WINDOWS
 INPUT_KEY :: DISPLAY_KEY+1
@@ -275,9 +283,8 @@ SESSION_KEY :: COMMAND_KEY+protocol.GRID_WINDOWS
 // use the ordinary pool. Only the ticket's method supplies the slot.
 COMMAND_FRAMES :: abi.LAUNCH_FRAMES + 8
 
-// Setup holds for the two drivers that launch after the display. Each is
-// released just before its launch. Until the first image is shared only
-// init takes general frames, so nothing can claim that space in between.
+// Setup holds for the two drivers that launch after the display. Keep
+// the keyboard launch slot across collection when a standby exists.
 KEYBOARD_KEY :: SESSION_KEY+protocol.GRID_WINDOWS+1 // after COORD_KEY
 DRIVER_KEY :: KEYBOARD_KEY+1
 
@@ -328,6 +335,11 @@ role_frames :: proc "contextless" (key: string, role: Role) -> int {
 create :: proc "contextless" (elf: ^abi.Image, role: Role, private_pages, reserve: int, execution: u64 = 0) -> int {
 	if reserve == 0 && execution == 0 { return rt.invoke(abi.SYS_CREATE, abi.FACTORY) }
 	pages := launch_frames(elf, role, private_pages)
+	when abi.OFFLINE_KIT {
+		if reserve == KEYBOARD_KEY {
+			pages = max(role_frames("keyboard",.Keyboard),role_frames("keyboard32",.Keyboard))
+		}
+	}
 	if execution != 0 {
 		key := command_reservation(execution, pages)
 		if key == 0 { return rt.invoke(abi.SYS_CREATE, abi.FACTORY) }
@@ -344,9 +356,9 @@ spawn :: proc "contextless" (entry: catalog.Entry, launch: []u8, role: Role, pee
 		}
 		rc := try_spawn(candidate,launch,role,peer,names,reserve,access,execution)
 		when abi.OFFLINE_KIT {
-			if rc == abi.SELECT_AGAIN && (role == .Keyboard || role == .Driver || role == .Display) {
+			if rc == abi.SELECT_AGAIN && (role == .Keyboard || role == .Driver || role == .Display || role == .Pointer) {
 				if rematch() { continue }
-				match_failed = true
+				if role != .Pointer { match_failed = true }
 				return abi.DENIED
 			}
 		}
@@ -387,10 +399,13 @@ start_image :: proc "contextless" (child: int, entry: u64, label: string, launch
 	copy(start.label[:], transmute([]u8)label)
 	copy(start.data[:], launch)
 	rc := configure(start, child, peer, role, names, reserve)
+	if rc == 0 && role == .Shell && grid.sessions[reserve-SHELL_KEY] > 0 {
+		rc = rt.invoke(abi.SYS_TASK_ACCESS, child, abi.RETAIN_SHELL_STOP)
+	}
 	right: int
 	if rc == 0 && access != nil {
 		rights := abi.INSPECT | abi.TERMINATE
-		if role == .Display || role == .Keyboard || role == .Driver { rights = abi.TERMINATE }
+		if role == .Display || role == .Keyboard || role == .Driver || role == .Pointer { rights = abi.TERMINATE }
 		right = rt.invoke(abi.SYS_TASK_ACCESS, child, rights)
 		if right < 0 { rc = right }
 	}
@@ -417,9 +432,7 @@ boot_service :: proc "contextless" (role: Role, peer: int, slot := 0, access: ^i
 	n, ok := protocol.encode_launch(launch[:], key, nil)
 	if !ok { return abi.INVALID }
 	reserve := SHELL_KEY+slot if role == .Shell else DISPLAY_KEY if role == .Display else 0
-	right := access
-	if role == .Shell && grid.sessions[slot] > 0 { right = &shell_access[slot] }
-	return spawn({key=key, label=key}, launch[:n], role, peer, reserve=reserve, access=right)
+	return spawn({key=key, label=key}, launch[:n], role, peer, reserve=reserve, access=access)
 }
 
 console_ready: bool
@@ -428,6 +441,14 @@ serve_launch :: proc "contextless" (index: catalog.Index, desktop_wait := 0) {
 	// Keep a copy on our own stack. Loading ELF overwrites the IPC page.
 	m, count := rt.receive_offers(poll=true)
 	if m == nil { return }
+	when abi.OFFLINE_KIT {
+		if m.op == protocol.POINT_SPARE {
+			h := replace_point(m,count)
+			m^ = {}
+			if h > 0 { rt.reply(0,h) } else { rt.reply(h) }
+			return
+		}
+	}
 	if m.op == protocol.CONSOLE_READY {
 		if m.length != 0 || count != 0 || console_ready { rt.reply(abi.INVALID); return }
 		console_ready = true
@@ -735,9 +756,15 @@ user_main :: proc "c" () -> ! {
 					rc := rt.invoke(abi.BOOT_STATUS, abi.FACTORY, int(abi.Boot_Stage.Admitted), display, grid.keyboard)
 					if rc == 0 {
 						prompt_pending = true
-						rt.close(keyboard_stop)
 						rt.close(display_stop)
-						when abi.OFFLINE_KIT { finish_selection() }
+						when abi.OFFLINE_KIT {
+							// Only after the essential grants commit and the
+							// complete desktop has protected launch capacity.
+							start_pointing()
+							if protect_keyboard() { keyboard_right = keyboard_stop }
+							else { rt.close(keyboard_stop) }
+							finish_selection()
+						} else { rt.close(keyboard_stop) }
 						start_grid(index, display)
 					}
 					if rc != int(abi.Boot_Stage.Display) && rc != int(abi.Boot_Stage.Keyboard) { rt.exit(1) }

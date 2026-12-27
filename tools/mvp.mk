@@ -4,12 +4,43 @@ MVP_BOCHS_FOLDER ?= .zosimos-mvp
 MVP_PAIRED_FOLDER ?= .zosimos-mvp-paired
 MVP_VULKAN_FOLDER ?= .zosimos-mvp-vulkan
 
-.PHONY: run-mvp-vulkan test-mvp-vulkan
+.PHONY: run-mvp-vulkan test-mvp-vulkan test-mvp-gtk test-mvp-gtk-functional
 run-mvp-vulkan: mvp-paired-programs build/presenter-interactive
 	python3 tools/mvp.py run "$(MVP_VULKAN_FOLDER)" --frontend vulkan $(ACCEL_OPTION)
 
 test-mvp-vulkan: build/zosimos-mvp.zip build/presenter-interactive
 	python3 tools/test_interactive.py $(ACCEL_OPTION)
+
+test-mvp-gtk: mvp-paired-image
+	python3 tools/test_interactive.py --gtk --accel tcg
+
+test-mvp-gtk-functional: mvp-paired-image
+	python3 tools/test_interactive.py --gtk-functional --accel tcg
+
+.PHONY: test-mvp-gtk-focus
+test-mvp-gtk-focus: mvp-paired-image
+	python3 -u tools/test_focus_return.py
+
+.PHONY: test-mvp-gtk-recovery
+test-mvp-gtk-recovery: mvp-paired-image
+	python3 -u tools/test_fallback_recovery.py
+
+.PHONY: test-mvp-gtk-capture
+test-mvp-gtk-capture: mvp-paired-image
+	python3 -u tools/test_capture_recovery.py
+
+.PHONY: test-input-reverse
+test-input-reverse:
+	python3 -B tools/test_input_reverse.py
+
+.PHONY: test-present-input
+test-present-input: build/test-present-input
+	build/test-present-input
+
+build/test-present-input: tools/test_present_input.c tools/present_window.h tools/present_input.h \
+                         tools/present_pointer.h tools/present_delivery.h tools/present_warning.h tools/mvp.mk | build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -o $@ $< \
+	    $$(pkg-config --cflags --libs gio-unix-2.0 xcb xcb-icccm xkbcommon-x11 xcb-xkb cairo)
 
 .PHONY: mvp-programs mvp-image run-mvp test-mvp
 .PHONY: mvp-paired-programs mvp-paired-image run-mvp-paired test-mvp-paired
@@ -21,7 +52,7 @@ mvp-programs mvp-paired-programs:
 
 .PHONY: mvp-binaries
 ifeq ($(MVP_BUILD),paired)
-mvp-binaries: $(GUEST)/hwcoord.elf $(GUEST)/keyboard32.elf
+mvp-binaries: $(GUEST)/hwcoord.elf $(GUEST)/keyboard32.elf $(GUEST)/pointer.elf
 
 $(GUEST)/keyboard32.elf: $(wildcard user/keyboard/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
 	$(ODIN) build user/keyboard $(ELF) -define:SHORT_INPUT_RING=true -out:$(@:.elf=.o)
@@ -30,12 +61,16 @@ endif
 mvp-binaries: $(GUEST)/BOOTX64.EFI $(GUEST)/kernel.elf \
               $(addprefix $(GUEST)/,$(addsuffix .elf,$(PROGRAMS) block workspace))
 
-mvp-image: mvp-paired-programs build/presenter-interactive
+mvp-image: mvp-paired-programs build/presenter-interactive build/presenter-gtk
 	python3 tools/mvp.py image
 
 # GTK and TCG source launches need no Vulkan development packages.
 run-mvp: mvp-paired-programs
-ifeq ($(filter gtk,$(FRONTEND))$(filter tcg,$(ACCEL)),)
+ifeq ($(FRONTEND),qemu-gtk)
+# The keyboard-only fallback uses QEMU's own window.
+else ifneq ($(filter gtk,$(FRONTEND))$(filter tcg,$(ACCEL)),)
+run-mvp: build/presenter-gtk
+else
 run-mvp: build/presenter-interactive
 endif
 	python3 tools/mvp.py run "$(MVP_FOLDER)" $(ACCEL_OPTION) $(if $(FRONTEND),--frontend "$(FRONTEND)") $(if $(CONTROLLER),--controller "$(CONTROLLER)")
@@ -57,7 +92,7 @@ test-hardware-move-matrix: mvp-paired-programs
 
 mvp-paired-image: mvp-image
 
-run-mvp-paired: mvp-paired-programs
+run-mvp-paired: mvp-paired-programs build/presenter-gtk
 	python3 tools/mvp.py run "$(MVP_PAIRED_FOLDER)" --frontend gtk $(ACCEL_OPTION)
 
 .PHONY: mvp-paired-probes
@@ -93,7 +128,37 @@ test-save-recovery: test-files mvp-paired-programs
 # One installation across an interrupted edit, guest reboot and cold moves.
 .PHONY: test-system
 test-system: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
 	python3 tools/test_system.py
+
+.PHONY: test-shortened-draft
+test-shortened-draft: mvp-paired-image
+	python3 -u tools/test_shortened_draft.py
+
+.PHONY: test-input-layout
+test-input-layout: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	python3 -u tools/test_input_layout.py
+
+.PHONY: test-input-controls
+test-input-controls: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	python3 -u tools/test_input_controls.py
+
+.PHONY: test-standby-order
+test-standby-order: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	python3 -u tools/test_standby_order.py
+
+.PHONY: test-standby-delays
+test-standby-delays: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	python3 -u tools/test_standby_order.py --delays
+
+.PHONY: test-retirement
+test-retirement: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true
+	python3 tools/test_retirement.py
 
 .PHONY: test-slow-save
 test-slow-save: image build/block.elf mvp-paired-image
@@ -135,15 +200,17 @@ measure-mvp-host: $(if $(filter both window compare,$(HOST_MODE)),build/observe-
 	python3 tools/mvp_cadence.py --window --host $(HOST_MODE) $(MVP_CADENCE_FLAGS) $(ACCEL_OPTION)
 
 .PHONY: measure-mvp-present
-build/presenter build/presenter-vulkan build/presenter-latest build/presenter-interactive: tools/presenter.c tools/present_window.h tools/cadence_digits.h | build
+build/presenter build/presenter-vulkan build/presenter-latest build/presenter-interactive build/presenter-gtk: tools/presenter.c tools/present_window.h tools/cadence_digits.h | build
+build/presenter-gtk: tools/present_gtk.h tools/present_input.h tools/present_pointer.h tools/present_delivery.h tools/present_warning.h
+	$(CC) -O2 -Wall -Wextra -Wno-unused-parameter -DHOST_GTK -DHOST_INTERACTIVE -o $@ tools/presenter.c $$(pkg-config --cflags --libs gio-unix-2.0 pixman-1 gtk+-3.0 x11 xcb-icccm xcb xkbcommon-x11 xkbcommon xcb-xkb)
 build/presenter: tools/present_x11.h
 	$(CC) -O2 -Wall -Wextra -Wno-unused-parameter -o $@ tools/presenter.c $$(pkg-config --cflags --libs gio-unix-2.0 pixman-1 xcb-present xcb-shm xcb-icccm xcb)
 
 build/presenter-latest: private LATEST := -DHOST_LATEST
 build/presenter-latest build/presenter-interactive: tools/present_latest.h
 build/presenter-interactive: private LATEST := -DHOST_LATEST -DHOST_INTERACTIVE
-build/presenter-interactive: private INPUT_LIBS := xkbcommon-x11 xkbcommon xcb-xkb
-build/presenter-interactive: tools/present_input.h
+build/presenter-interactive: private INPUT_LIBS := xkbcommon-x11 xkbcommon xcb-xkb cairo
+build/presenter-interactive: tools/present_input.h tools/present_pointer.h tools/present_delivery.h tools/present_warning.h
 build/presenter-vulkan build/presenter-latest build/presenter-interactive: tools/present_vulkan.h tools/present_clock.h
 	$(CC) -O2 -Wall -Wextra -Wno-unused-parameter -DHOST_VULKAN $(LATEST) -o $@ tools/presenter.c $$(pkg-config --cflags --libs gio-unix-2.0 pixman-1 vulkan xcb-icccm xcb $(INPUT_LIBS))
 
@@ -181,6 +248,11 @@ mvp-timing-programs:
 
 measure-mvp-timing: mvp-timing-programs mvp-cadence-app build/presenter-vulkan $(if $(filter 0,$(MVP_SAMPLE)),,build/observe-window)
 	python3 tools/mvp_cadence.py --window --vulkan --feedback $(if $(filter 0,$(MVP_SAMPLE)),,--sample) $(MVP_CADENCE_FLAGS) $(ACCEL_OPTION)
+
+.PHONY: test-offline-functional
+test-offline-functional: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	python3 -u tools/test_offline_functional.py
 
 .PHONY: test-offline
 test-offline: mvp-paired-image

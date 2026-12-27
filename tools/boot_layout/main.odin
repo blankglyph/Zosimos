@@ -32,6 +32,9 @@ import d "../../user/display"
 #assert(offset_of(abi.Device_Info, dma) == 256 && offset_of(abi.GPU_Info, ranges) == 344)
 #assert(abi.DEVICE_DMA == 0x48010000 && k.GPU_INDEX == 4)
 #assert(offset_of(d.Gpu_Queue, doorbell) == 0 && offset_of(d.Gpu_Queue, sequence) == 8)
+#assert(int(k.State.Exited) == 8 && offset_of(k.Device, active) == 88)
+#assert(abi.GPU_SLOT == 8 && abi.KEYBOARD_SLOT == 9 && abi.POINTER_SLOT == 11)
+#assert(abi.SYS_EXIT == 1 && abi.SYS_MONOTONIC_NS == 32 && d.TRANSFER_2D == 0x105)
 
 // Storage recovery schedules in test_recovery.py.
 import fs "os:storage"
@@ -68,7 +71,7 @@ import "os:protocol"
 
 import hw "os:drivers"
 #assert(offset_of(hw.Selection, builds) == 16 && size_of(hw.Build) == 4)
-#assert(offset_of(hw.Selection, keyboard_modes) == 36 && abi.PAIRED_MODE_OFFSET == 4056)
+#assert(offset_of(hw.Selection, keyboard_modes) == 48 && abi.PAIRED_MODE_OFFSET == 4056)
 #assert(int(k.State.Exited) == 8 && offset_of(k.Task, space)+offset_of(k.Space, leaves) == 712)
 #assert(offset_of(k.Device, base) == 32 && offset_of(k.Device, irq_base) == 64)
 #assert(size_of(k.Paired_Hold) == 32 && offset_of(k.Paired_Hold, disk) == 8)

@@ -10,7 +10,7 @@ import tempfile
 from uuid import UUID
 
 from bundle import BUILD, make_image
-from fixture_io import copy_image
+from fixture_io import copy_image, write_image
 from storage import APPS, encode_drive, encode_layout, encode_mounts, provision
 from test import boot
 from test_display import configure_q35
@@ -30,8 +30,9 @@ def drive(name, file):
     return ["-drive", f"if=none,format=raw,id={name},file={file}"]
 
 
-def virtio(file, serial=""):
-    return [*drive("d", file), "-device", "virtio-blk-pci,disable-legacy=on,drive=d,addr=05.0"+(f",serial={serial}" if serial else "")]
+def virtio(file, serial="", *, address="05.0", drive_id="d"):
+    device = f"virtio-blk-pci,disable-legacy=on,drive={drive_id},addr={address}"
+    return [*drive(drive_id, file), "-device", device+(f",serial={serial}" if serial else "")]
 
 
 def sata(ports, options=""):
@@ -46,12 +47,13 @@ def sata(ports, options=""):
     return args
 
 
-def nvme(serial, namespaces, options=""):
+def nvme(serial, namespaces, options="", *, address="05.0", controller="n", prefix="d"):
     """One controller. Each namespace holds (file, eui64)."""
-    args = ["-device", f"nvme,id=n,serial={serial},addr=05.0"]
+    args = ["-device", f"nvme,id={controller},serial={serial},addr={address}"]
     for number, (file, unique) in namespaces.items():
-        args += [*drive(f"d{number}", file), "-device",
-                 f"nvme-ns,drive=d{number},bus=n,nsid={number}"+(f",eui64={unique:#x}" if unique else "")+options]
+        drive_id = f"{prefix}{number}"
+        args += [*drive(drive_id, file), "-device",
+                 f"nvme-ns,drive={drive_id},bus={controller},nsid={number}"+(f",eui64={unique:#x}" if unique else "")+options]
     return args
 
 
@@ -105,7 +107,7 @@ class Fixture:
         path = self.disk
         if body is not None:
             path = self.folder/"inside.img"
-            path.write_bytes(body)
+            write_image(path, body)
         v = Volume(path)
         v.verify()
         return v.read("documents/note")
@@ -229,9 +231,8 @@ def partition(path, sector, first, size, total, *, start=None, name=OURS):
     unit = PAGE//sector
     begin = first if start is None else start
     body = path.read_bytes()[:size*PAGE] if start is None else None
-    with path.open("r+b" if start is not None else "wb") as f:
-        if body is not None:
-            f.write(b"\x53"*(first*PAGE) + body + b"\x97"*((total-first-size)*PAGE))
+    if body is not None:
+        write_image(path, b"\x53"*(first*PAGE) + body + b"\x97"*((total-first-size)*PAGE))
     script = [f"label: gpt\nlabel-id: {DISK}\nfirst-lba: {6*unit}",
               f"start={8*unit}, size={8*unit}, type={LINUX}",
               f"start={begin*unit}, size={size*unit}, type={LINUX}, uuid={name}",
@@ -249,7 +250,7 @@ def partitions(base):
         size, first = f.volume.blocks, 32
         total = first+size+48
         medium = f.folder/"medium.img"
-        medium.write_bytes(f.disk.read_bytes())
+        copy_image(f.disk, medium)
         partition(medium, sector, first, size, total)
         region, layout = (total, first, size, 3), encode_layout(DISK, OURS)
         edge = first*PAGE, (first+size)*PAGE
@@ -263,16 +264,16 @@ def partitions(base):
 
         def refuse(name):
             f.run(f"partition-{label}-{name}", attach(medium), used=False, medium=medium)
-            medium.write_bytes(good)
+            write_image(medium, good)
 
         # Firmware repairs a damaged copy before any OS runs. Host tests cover
         # damage. Here both copies are whole and firmware leaves them alone.
         partition(medium, sector, first, size, total, start=first+1)
         backup = medium.read_bytes()[-5*PAGE:]
         refuse("moved")
-        medium.write_bytes(good[:-5*PAGE]+backup)
+        write_image(medium, good[:-5*PAGE]+backup)
         refuse("copies-disagree")
-        medium.write_bytes(good[:466]+b"\x83"+good[467:])
+        write_image(medium, good[:466]+b"\x83"+good[467:])
         refuse("hybrid")
         partition(medium, sector, first, size, total, start=first, name=UUID(int=7))
         refuse("replaced")

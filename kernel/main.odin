@@ -90,6 +90,7 @@ kernel_main :: proc "c" (boot: ^abi.Boot) -> ! {
 		}
 		paired_status(.Init)
 	}
+	when abi.OFFLINE_KIT { notice_setup() }
 	bootstrap(boot)
 	log("Zosimos kernel: starting init\r\n")
 	dispatch(false)

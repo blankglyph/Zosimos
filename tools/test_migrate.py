@@ -11,13 +11,13 @@ import os
 from pathlib import Path
 import re
 import shlex
-import shutil
 import signal
 import struct
 import subprocess
 import sys
 import tempfile
 
+from fixture_io import copy_entry
 from bundle import BUILD
 import pairing
 import storage
@@ -350,13 +350,16 @@ def meanwhile(s):
 import json, os, runpy, sys
 sys.path.insert(0, "tools")
 import migrate, volume
+from fixture_io import copy_image
 from pathlib import Path
 what, place, folder = sys.argv[1], int(sys.argv[2]), Path(sys.argv[3])
 def flip(path, at=-1):
     with path.open("r+b") as f:
         f.seek(at, 2 if at < 0 else 0); old = f.read(1); f.seek(at, 2 if at < 0 else 0); f.write(bytes([old[0] ^ 1]))
 def swap(path):
-    new = path.with_suffix(".new"); new.write_bytes(path.read_bytes()); new.replace(path)
+    new = path.with_suffix(".new")
+    copy_image(path, new)
+    new.replace(path)
 def after(call, act):
     def step(*args, **kw):
         result = call(*args, **kw); act(); return result
@@ -560,7 +563,7 @@ def unrecognized(s):
     whole = template(s)
 
     def replaced(path):
-        shutil.copy2(path, path.with_suffix(".new"))
+        copy_entry(path, path.with_suffix(".new"))
         os.replace(path.with_suffix(".new"), path)
 
     def changed(path):

@@ -13,7 +13,8 @@ foreign {
 	putc :: proc "c" (c: u8) ---
 	boot_status :: proc "c" (stage: abi.Boot_Stage) ---
 	bridge_address :: proc "c" () -> u64 ---
-	enter_kernel :: proc "c" (entry, info, root: u64) -> ! ---
+	alternate_address :: proc "c" () -> u64 ---
+	enter_kernel :: proc "c" (entry, info, root, alternate: u64) -> ! ---
 }
 
 log :: proc "contextless" (s: string) {
@@ -102,12 +103,22 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 	memory_map := reserve(bs, MAP_BYTES)
 	if memory_map == 0 { return fail("out of memory") }
 	defer bs.free(memory_map, pages_for(MAP_BYTES))
-	tables := reserve(bs,abi.BOOT_TABLE_PAGES*abi.PAGE)
+	pages := u64(abi.BOOT_TABLE_PAGES)
+	when abi.OFFLINE_KIT {
+		// Only a sizing hint. Reacquire and validate the final map after
+		// every allocation, including all kernel runs and the tables.
+		size, hint_key, stride, hint_version := u64(MAP_BYTES), u64(0), u64(0), u32(0)
+		if bs.get_map(&size, rawptr(uintptr(memory_map)), &hint_key, &stride, &hint_version) == 0 &&
+		   abi.classify(&firmware_ranges,rawptr(uintptr(memory_map)),size,stride,u64(hint_version),{}) {
+			pages = table_budget(&firmware_ranges)
+		}
+	}
+	tables := reserve(bs,pages*abi.PAGE)
 	if tables == 0 { return fail("no transition tables") }
-	defer bs.free(tables,abi.BOOT_TABLE_PAGES)
+	defer bs.free(tables,pages)
 	b := cast(^abi.Boot)uintptr(info)
 	b^ = abi.Boot{magic=abi.MAGIC, version=abi.BOOT_VERSION, bundle=bundle, memory_map=memory_map,
-	              info=info, raw=raw, tables=tables}
+	              info=info, raw=raw, tables=tables, table_pages=pages}
 	capture_origin(bs, source, &b.origin)
 	if problem := read_set(bs, root, b, raw, RAW_BYTES, KERNEL_BYTES, false); problem != "" {
 		when abi.OFFLINE_KIT {
@@ -138,7 +149,9 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 		}
 		b.map_version = u64(version)
 		if !abi.classify(&firmware_ranges,rawptr(uintptr(memory_map)),b.map_size,b.stride,b.map_version,b.display) ||
-		   !transition(b,&firmware_ranges,bridge_address()) { return fail("unsupported boot memory layout") }
+		   !abi.check_placement(&firmware_ranges,b) { return fail("unsupported boot memory layout") }
+		site, alternate := jump_site(b, bridge_address(), alternate_address())
+		if site == 0 || !transition(b,&firmware_ranges,site) { return fail("unsupported boot memory layout") }
 		platform(system, b)
 		status := bs.exit_boot_services(handle, key)
 		if status == 0 {
@@ -149,7 +162,7 @@ efi_main :: proc "c" (handle: rawptr, system: ^System_Table) -> u64 {
 					stop_loader()
 				}
 			}
-			enter_kernel(b.kernel.entry, abi.DIRECT_BASE+info, tables)
+			enter_kernel(b.kernel.entry, abi.DIRECT_BASE+info, tables, u64(alternate))
 		}
 		if status != 0x8000_0000_0000_0002 { break }
 	}

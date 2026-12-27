@@ -9,7 +9,7 @@ import "os:protocol"
 // Keep session and input controls as exit watches so init can derive
 // fresh routes when any one of the other processes is replaced.
 grid: struct {
-	display, keyboard, input, scene: int,
+	display, keyboard, input, scene, pointer: int,
 	sessions: [protocol.GRID_WINDOWS]int,
 }
 ROUTING_TEST :: #config(INPUT_ROUTING_TEST, false)
@@ -112,6 +112,16 @@ when abi.GPU_GRID {
 	}
 }
 
+when abi.OFFLINE_KIT {
+	start_pointing :: proc "contextless" () {
+		if abi.pci_observation(rt.startup(), abi.POINTER_SLOT).lifetime == 0 { return }
+		// The input service receives the driver's first validated mode
+		// asynchronously. An optional device cannot hold up first focus.
+		owner := launch_role("pointer", "pointer", .Pointer)
+		if owner > 0 { grid.pointer = owner }
+	}
+}
+
 start_grid :: proc "contextless" (index: catalog.Index, display: int) -> ! {
 	// The graphical path is committed. Retire the serial delegation
 	// and diagnostic counter before admitting the two command roles.
@@ -161,8 +171,12 @@ stop_unadmitted :: proc "contextless" (owner, stop: int) -> abi.Completion {
 
 start_keyboard :: proc "contextless" (index: catalog.Index, pending_stop: ^int = nil) -> int {
 	stop: int
-	retire(KEYBOARD_KEY)
-	owner := launch_role("keyboard", "keyboard", .Keyboard, access=&stop if abi.GPU_GRID else nil)
+	reserve := 0
+	when abi.OFFLINE_KIT {
+		if has_standby(abi.SPARE_KEYBOARD) { reserve = KEYBOARD_KEY }
+	}
+	if reserve == 0 { retire(KEYBOARD_KEY) }
+	owner := launch_role("keyboard", "keyboard", .Keyboard, reserve, access=&stop if abi.GPU_GRID else nil)
 	if owner <= 0 { return owner }
 	check := rt.invoke(abi.SYS_CONTROL_ENDPOINT, owner, protocol.KEY_READY)
 	if check > 0 {
@@ -209,10 +223,29 @@ configure_grid :: proc "contextless" (start: ^abi.Startup, child: int, role: Rol
 				if rc != 0 && rc != abi.INVALID { return rc }
 			}
 		}
-		return grant_grid(start, child, []Grid_Grant{
+		rc := grant_grid(start, child, []Grid_Grant{
 			{protocol.KEYBOARD, grid.keyboard, protocol.KEY_EVENT},
 			{"reset", grid.keyboard, protocol.KEY_RESET},
 		})
+		if rc != 0 { return rc }
+		if grid.pointer > 0 {
+			// A concurrent loss can only remove optional input. The
+			// essential grants above remain available on this child.
+			_ = grant_grid(start, child, []Grid_Grant{{protocol.POINTER, grid.pointer, protocol.POINTER_READ}})
+		}
+		when abi.OFFLINE_KIT {
+			if rc = add_notice(start,child,abi.HOST_READER); rc != 0 { return rc }
+			if !spare_point.spent && has_standby(abi.SPARE_POINTER) {
+				rc = grant_grid(start,child,[]Grid_Grant{{"spare",abi.SELF,protocol.POINT_SPARE}})
+				// Revoking the old reader also cleared the ready bit. A
+				// current match can invite the new reader, never confirm it.
+				if rc == 0 && coord.online && spare_point.choice.session != 0 &&
+				   spare_point.choice.session == coord.session && retired_input(abi.SPARE_POINTER) {
+					_ = rt.set_ready(protocol.POINT_SPARE,true)
+				}
+			}
+		}
+		return 0
 	} else if role == .Terminal || role == .Input_Probe {
 		if role == .Input_Probe {
 			when #config(INPUT_STATUS_TEST, false) {
@@ -274,7 +307,7 @@ grant_grid :: proc "contextless" (start: ^abi.Startup, child: int, grants: []Gri
 		slot := protocol.add_grant(start, g.label)
 		if slot < 0 { return slot }
 		handle := g.op == protocol.POWER_METHOD || protocol.is_command_launch(g.op) || g.op == protocol.WINDOW_LAUNCH || g.op == protocol.SESSION_RENEW || g.op == protocol.REPLACE_INPUT ||
-		          g.op == protocol.REPLACE_SCENE || g.op == protocol.SCENE_FOCUS
+		          g.op == protocol.REPLACE_SCENE || g.op == protocol.SCENE_FOCUS || g.op == protocol.POINT_SPARE
 		rc := rt.grant_endpoint(child, slot, g.owner, g.op, handle)
 		if rc != 0 { start.grants[slot] = {}; return rc }
 	}

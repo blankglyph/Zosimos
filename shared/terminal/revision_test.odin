@@ -162,7 +162,7 @@ reject_stale_and_conflicting_snapshots_before_publication :: proc(t: ^testing.T)
 }
 
 @(test)
-version_five_fits_the_full_ascii_grid_and_largest_flow_row :: proc(t: ^testing.T) {
+version_six_fits_the_full_ascii_grid_and_largest_flow_row :: proc(t: ^testing.T) {
 	for layout in ([2]protocol.Terminal_Layout{.Grid,.Flow}) {
 		doc := Text_Buffer{revision=1, layout=layout, rows=8}
 		if layout == .Grid { doc.columns = 44 }
@@ -177,10 +177,86 @@ version_five_fits_the_full_ascii_grid_and_largest_flow_row :: proc(t: ^testing.T
 		old := m
 		old.length, old.bytes[8] = 18, 4
 		accepted, _ := screen_reply(&frozen, &doc, &old)
-		testing.expect(t, !accepted && m.length == 26 && m.bytes[8] == 5)
+		testing.expect(t, !accepted && m.length == 28 && m.bytes[8] == 6)
 		ok, _ := screen_reply(&frozen, &doc, &m)
 		valid, done := accept_screen(&pending, &view, &m)
 		testing.expect(t, ok && valid && done && view == doc)
-		testing.expect(t, m.length == (394 if layout == .Grid else 508))
+		testing.expect(t, m.length == (396 if layout == .Grid else 510))
 	}
+}
+
+@(test)
+history_preserves_wrapped_commands_and_the_frozen_view :: proc(t: ^testing.T) {
+	doc := Text_Buffer{columns=44,rows=8,revision=1,history={enabled=true}}
+	view := Text_Buffer{columns=44,rows=8}
+	frozen, pending: Screen_Transfer
+	input: Queue
+	m: abi.Message
+	output := "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n> "
+	testing.expect(t,write_text(&doc,output) == len(output))
+	command := "echo this command covers more than a row of text"
+	testing.expect(t,protocol.encode_line(&m,transmute([]u8)command,3))
+	rc, _ := session_request(&doc,&input,&m)
+	testing.expect(t,rc == 0 && scroll_rows(&doc,2))
+	tail := doc.lines[7]
+	screen_request(&m,18,&pending)
+	ok, began := screen_reply(&frozen,&doc,&m)
+	valid, done := accept_screen(&pending,&view,&m)
+	testing.expect(t,ok && began && valid && done && view.history == {})
+	testing.expect(t,view.track.count == 3 && view.track.back == 2)
+	testing.expect(t,row_text(&view.lines[0]) == "two" && view.lines[7] == tail &&
+	               view.lines[6] == doc.lines[6] && view.cursor_back == len(command)-3)
+	testing.expect(t,scroll_rows(&doc,-100) && !scroll_rows(&doc,-1))
+	testing.expect(t,scroll_rows(&doc,1))
+	for i in 0..<60 { testing.expect(t,write_text(&doc,"x\n") == 2) }
+	testing.expect(t,doc.history.clipped && doc.history.back == 56)
+	visible_rows(&doc,view.lines[:8])
+	testing.expect(t,row_text(&view.lines[6]) == "-- oldest kept / live below --")
+	m = {op=protocol.TERMINAL_CLEAR,length=1}
+	m.bytes[0] = protocol.CLEAR_VERSION
+	rc, _ = session_request(&doc,&input,&m)
+	testing.expect(t,rc == 0 && doc.history == History{enabled=true} && !scroll_rows(&doc,1))
+}
+
+@(test)
+shortened_review_freezes_the_shift_and_caret_across_an_edit :: proc(t: ^testing.T) {
+	doc := Text_Buffer{columns=44,rows=8,revision=1,history={enabled=true}}
+	view := Text_Buffer{columns=44,rows=8}
+	frozen, pending: Screen_Transfer
+	input: Queue
+	m: abi.Message
+	// A retained row wider in bytes than in cells forces two packets.
+	// Put it immediately before the last completed output and the prompt.
+	padded: [201]u8
+	padded[0] = 'a'
+	for i in 0..<100 { padded[1+i*2],padded[2+i*2] = 0xcc,0x81 }
+	testing.expect(t,write_text(&doc,string(padded[:])) == len(padded))
+	testing.expect(t,write_text(&doc,"\nlast\nzosimos> ") == 15)
+	draft: [256]u8
+	for &c in draft { c = 'x' }
+	for n in ([2]int{256,255}) {
+		testing.expect(t,protocol.encode_line(&m,draft[:n],1))
+		rc,changed := session_request(&doc,&input,&m)
+		testing.expect(t,rc == 0 && changed)
+	}
+	testing.expect(t,doc.row == 6 && scroll_rows(&doc,1))
+	old := doc.revision
+	screen_request(&m,18,&pending)
+	ok,began := screen_reply(&frozen,&doc,&m)
+	valid,done := accept_screen(&pending,&view,&m)
+	testing.expect(t,ok && began && valid && !done && view.revision == 0 && frozen.header.row == 7)
+	testing.expect(t,protocol.encode_line(&m,draft[:],256))
+	rc,changed := session_request(&doc,&input,&m)
+	testing.expect(t,rc == 0 && changed && doc.history.back == 0)
+	screen_request(&m,18,&pending)
+	ok,began = screen_reply(&frozen,&doc,&m)
+	valid,done = accept_screen(&pending,&view,&m)
+	x,y,fits := line_position(view.lines[:],view.column,view.row,view.cursor_back)
+	testing.expect(t,ok && !began && valid && done && view.revision == old && view.track.back == 1)
+	testing.expect(t,row_text(&view.lines[0]) == string(padded[:]) && fits && x == 10 && y == 2)
+	screen_request(&m,18,&pending)
+	ok,began = screen_reply(&frozen,&doc,&m)
+	valid,done = accept_screen(&pending,&view,&m)
+	testing.expect(t,ok && began && valid && done && view.revision == old+1 && view.track == {})
+	testing.expect(t,row_text(&view.lines[0]) == "last" && view.row == 7 && view.column == 1)
 }

@@ -47,7 +47,9 @@ decode_rect :: proc "contextless" (m: ^abi.Message, extent: Extent) -> (Rect, []
 // Only init derives this method on the diagnostic boot display. The
 // versioned recovery packet never contains text or client pixels.
 DISPLAY_STOPPED :: 0x4449_5350
-Stopped :: enum u8 { None, Input, Scene, Desktop, Keyboard }
+// Keyboard is final for this boot. Standby can offer a retry only
+// after a newly admitted keyboard has parked ordinary delivery.
+Stopped :: enum u8 { None, Input, Scene, Desktop, Keyboard, Standby }
 
 // Optional advice in a successful timing-build commit reply, entirely
 // in guest monotonic nanoseconds. No change to the completion contract.

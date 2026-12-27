@@ -84,6 +84,7 @@ cycle_key :: proc "contextless" (c: ^Focus_Cycle, key: protocol.Key) {
 }
 
 Input_Service :: struct {
+	reader: ^Reader,
 	keys: Keymap,
 	cycle: Focus_Cycle,
 	switch_keys: Switch_Keys,
@@ -140,10 +141,29 @@ observe_input :: proc "contextless" (s: ^Input_Service) -> protocol.Input_Status
 }
 
 drop_text :: proc "contextless" (s: ^Input_Service) {
+	if s.reader != nil {
+		s.reader.pending, s.reader.copied = 0,0
+		s.reader.wait, s.reader.selection_typing = {},false
+		cancel_events(&s.reader.box,.Keys)
+		clear_reader_pointer(s)
+	}
 	s.keys.held = {}
 	s.cycle = {}
 	s.switch_keys, s.switch_other = {},false
 	s.head, s.count, s.repeating, s.due = 0, 0, 0, 0
+}
+
+// Walk only a bounded, validated snapshot. Examine releases as well so
+// the next tap of the same key is distinct. Never apply discarded input.
+interrupted_typing :: proc "contextless" (layout: ^Keymap, generation: u64, m: ^abi.Message, snapshot: bool) -> bool {
+	batch: protocol.Key_Batch
+	n := protocol.decode_keys(m,snapshot,&batch)
+	if n == 0 || batch.generation != generation { return true }
+	for key in batch.keys[:n] {
+		if key.value == 2 { continue }
+		if translate(layout,key) != 0 { return true }
+	}
+	return false
 }
 
 // The same reader is continuing. Preserve cancellation, pending desktop
@@ -216,11 +236,23 @@ read_input :: proc "contextless" (s: ^Input_Service, generation: u64) -> int {
 
 // Validate the complete reply before applying even its first key. The
 // generation belongs to the driver snapshot, including any prefetched key.
-input_reports :: proc "contextless" (s: ^Input_Service, m: ^abi.Message, expired: bool, now: int) -> bool {
+input_reports :: proc "contextless" (s: ^Input_Service, m: ^abi.Message, expired: bool, now: int,
+                                     recovery: ^Point_Recovery = nil, current: ^bool = nil) -> bool {
 	batch: protocol.Key_Batch
 	n := protocol.decode_keys(m, expired, &batch)
 	if n == 0 { return false }
-	for key in batch.keys[:n] { input_key(s, {batch.generation, key}, now) }
+	// Validate the interval before any protected key or snapshot side
+	// effect. A well-formed late batch is consumed without acting on it.
+	if current != nil { current^ = batch.generation == s.generation }
+	if batch.generation != s.generation { return true }
+	if recovery != nil { check_key_interval(recovery,s.generation) }
+	for key in batch.keys[:n] {
+		if recovery != nil && key.code == 87 {
+			confirm_key(recovery,key)
+			continue
+		}
+		input_key(s, {batch.generation, key}, now)
+	}
 	return true
 }
 
@@ -263,9 +295,25 @@ input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report,
 	when #config(INPUT_ROUTING_TEST, false) {
 		if routing_switch_key(s,event) { return }
 	}
+	page := s.reader != nil && (event.code == 104 || event.code == 109) &&
+	        event.value == 1 && !s.keys.held[event.code] && (s.keys.held[42] || s.keys.held[54]) &&
+	        !s.keys.held[29] && !s.keys.held[97] && !s.keys.held[56] && !s.keys.held[100]
 	key := translate(&s.keys, event)
+	if page && s.action == .None && s.active {
+		s.repeating, s.due = 0, 0
+		reader_key(s,SCROLL_BACK if event.code == 104 else SCROLL_FORWARD,false,now)
+		return
+	}
 	if event.value == 0 && s.repeating == event.code { s.due, s.repeating = 0, 0 }
 	if key == 0 || s.action != .None { return }
+	if key == protocol.KEY_ESCAPE && s.reader != nil {
+		held := s.reader.box.held || s.reader.wait.press != 0
+		cancel_reader_pointer(s)
+		if held {
+			s.repeating, s.due = 0,0
+			return
+		}
+	}
 	// The desktop arms a numbered shortcut only after its loss panel
 	// is visible. Never deliver these private codes as application bytes.
 	if key == 0xf1 || key == 0xf2 {
@@ -307,7 +355,8 @@ input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report,
 		return
 	}
 	if s.paused || !s.active { return }
-	queue_input(s, key, false)
+	if s.reader != nil { reader_key(s,u16(key),false,now) }
+	else { queue_input(s, key, false) }
 	// Only the latest repeatable press owns the timer. Control chords,
 	// Enter and Tab act once per press.
 	s.repeating, s.due = 0, 0
@@ -322,5 +371,8 @@ repeat_input :: proc "contextless" (s: ^Input_Service, now: int) {
 	delta := REPEAT_PERIOD_NS - (now-s.due)%REPEAT_PERIOD_NS
 	s.due = now+delta if now <= max(int)-delta else 0
 	key := translate(&s.keys, {s.repeating, 2})
-	if key != 0 { queue_input(s, key, true) }
+	if key != 0 {
+		if s.reader != nil { reader_key(s,u16(key),true,now) }
+		else { queue_input(s, key, true) }
+	}
 }

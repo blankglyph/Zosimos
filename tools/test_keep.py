@@ -6,20 +6,20 @@ shut down or restarted by itself, and only for the exact file a person chose.
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
 
+from fixture_io import copy_image
 from bundle import BUILD
 import pairing
 from test_choice import STOPPED, TEMPORARY, USED, answer, ask, question
 from test_grid import BANNER, DRAFT_NOTICE, PROMPT, editor_rows
 from test_power_cut import FAILED, failing_from
 from test_release import Copy, Desktop, Screen, prepared, rebooted, registrations, serial_of
-from test_workspace import NOTE, OFFLINE, alive, gone
+from test_workspace import NOTE, OFFLINE, alive, command, gone
 
 KEEP = "Keep it? yes + Enter or Esc> "
 PENDING = ("This disk will become your permanent disk", "after a successful shutdown or reboot.", "To undo that: storage keep --cancel")
@@ -162,10 +162,72 @@ def replaced(base, kind=Kept):
     assert (base/"volume-0.img").read_bytes() == prepared
     # An identical copy under the same name is still another file.
     kit.disk.rename(kit.root/"mine.img")
-    shutil.copyfile(kit.root/"mine.img", kit.disk)
+    copy_image(kit.root/"mine.img", kit.disk)
     kit.refused("copy")
     os.replace(kit.root/"mine.img", kit.disk)
     kit.recognized("restored", (f"read {NOTE}", "fourth"))
+
+
+# Run the extracted launcher. Only the host storage calls during its one
+# requested keep see an error. The next VM uses the actual record on disk.
+FAILED_SYNC = """
+import os, runpy, stat, sys
+from pathlib import Path
+from unittest.mock import patch
+
+_, point, *sys.argv = sys.argv
+sys.path.insert(0, str(Path(sys.argv[0]).parent))
+import pairing
+original = pairing.Workspace.keep
+
+def keep(workspace, image):
+    sync, read, failed = os.fsync, pairing.read, False
+    def store(fd):
+        nonlocal failed
+        if stat.S_ISDIR(os.fstat(fd).st_mode) == (point == "directory"):
+            assert not failed
+            failed = True
+            raise OSError(5, "test record sync failure")
+        sync(fd)
+    def verify(folder):
+        return (None, None) if failed else read(folder)
+    with patch.object(os, "fsync", store), patch.object(pairing, "read", verify):
+        return original(workspace, image)
+
+pairing.Workspace.keep = keep
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def confirmation(base):
+    """The same host error before or after replacement calls for different advice."""
+    for point in ("temporary", "directory"):
+        kit = Kept(base, "confirmation-" + point)
+        python, *args = command(kit.folder)
+        with kit.start("save", launcher=[python, "-c", FAILED_SYNC, point, *args]) as s:
+            kit.choose(s)
+            s.g.submit("write", f"write {NOTE} second", "saved revision 2 (durable)")
+            kit.keep(s)
+            if point == "directory":
+                s.g.type("reboot\n")
+                rebooted(s, "confirmation-recheck")
+                s.g.submit("open", f"read {NOTE}", "second")
+            s.finish()
+            text = s.log.read_text()
+            assert "test record sync failure" in text and DONE not in text, text
+            if point == "temporary":
+                assert "The earlier record is unchanged" in text and "could not confirm" not in text, text
+                assert len(s.started()) == 1
+            else:
+                assert "could not confirm that the record is safely stored" in text and "will check" in text, text
+                assert all(p not in text for p in ("unchanged", "protected again", "disk you kept")), text
+                assert len(s.started()) == 2
+        if point == "temporary":
+            assert kit.same_record() and kit.text() == "second"
+            kit.refused("next")
+        else:
+            assert kit.names()
+            kit.recognized("next", (f"read {NOTE}", "second"))
 
 
 def interrupted(base, kind=Kept):
@@ -225,7 +287,7 @@ def returned(base):
         s.finish()
     old = kit.disk.read_bytes()
     kit.disk.rename(other)
-    shutil.copyfile(base/"volume-0.img", kit.disk)
+    copy_image(base/"volume-0.img", kit.disk)
     with kit.start("two") as s:
         kit.choose(s)
         kit.keep(s)
@@ -299,7 +361,7 @@ def moved(base, kind=Kept):
     mine = kit.root/"mine.img"
 
     def swap():
-        shutil.copyfile(kit.disk, kit.root/"twin.img")
+        copy_image(kit.disk, kit.root/"twin.img")
         kit.disk.rename(mine)
         (kit.root/"twin.img").rename(kit.disk)
 
@@ -501,30 +563,30 @@ def slow(base):
 
 def windowed(base, frontend, kind=Kept):
     """The shipped launcher with its own window. Closing it settles nothing. A reboot from Zosimos does."""
-    accel, title = dict(gtk=("tcg", "QEMU"), vulkan=("kvm", "Vulkan"))[frontend]
+    accel, title = {"qemu-gtk": ("tcg", "QEMU"), "gtk": ("tcg", "Zosimos - GTK"), "vulkan": ("kvm", "Vulkan")}[frontend]
     kit = kind(base, "window-"+frontend)
-    with (Screen if frontend == "gtk" else Desktop)() as screen:
-        with kit.start("closed", window=True, accel=accel, env=screen.env) as s:
+    with (Screen if frontend != "vulkan" else Desktop)() as screen:
+        with kit.start("closed", window=frontend, accel=accel, env=screen.env) as s:
             screen.launcher = s.launcher.pid
             shown = screen.one(title)
             kit.choose(s)
             kit.keep(s)
             s.g.submit("save", f"write {NOTE} second", "saved revision 2 (durable)")
             screen.close(shown)
-            if frontend == "vulkan":
+            if frontend != "qemu-gtk":
                 # This window only gives advice. Losing it pauses the VM, and Ctrl+C then ends the session.
                 assert screen.one("type shutdown in the guest") == shown
                 os.kill(s.launcher.pid, signal.SIGINT)
-            assert (s.launcher.wait(timeout=20) == 0) == (frontend == "gtk")
+            assert (s.launcher.wait(timeout=20) == 0) == (frontend == "qemu-gtk")
             text = s.log.read_text()
             assert "was not made permanent" in text and DONE not in text, text
         assert kit.same_record() and kit.text() == "second"
-        with kit.start("kept", window=True, accel=accel, env=screen.env) as s:
+        with kit.start("kept", window=frontend, accel=accel, env=screen.env) as s:
             screen.launcher = s.launcher.pid
             shown = screen.one(title)
             kit.choose(s)
             kit.keep(s)
-            if frontend == "vulkan":
+            if frontend != "qemu-gtk":
                 os.kill(shown[1], signal.SIGKILL)
                 shown = screen.one(title, other=shown)
                 until = time.monotonic()+10
@@ -542,8 +604,8 @@ def windowed(base, frontend, kind=Kept):
 
 
 # Run by hand, like the two window cases in test_release.py and for the same reasons.
-WINDOWS = dict(gtk=lambda b: windowed(b, "gtk"), vulkan=lambda b: windowed(b, "vulkan"))
-CASES = dict(replaced=replaced, interrupted=interrupted, returned=returned, cancelled=cancelled, moved=moved, unrecorded=unrecorded,
+WINDOWS = {n: lambda b, n=n: windowed(b, n) for n in ("qemu-gtk", "gtk", "vulkan")}
+CASES = dict(replaced=replaced, confirmation=confirmation, interrupted=interrupted, returned=returned, cancelled=cancelled, moved=moved, unrecorded=unrecorded,
              **{name: lambda b, name=name: ended(b, name) for name in ENDINGS}, failure=failure, slow=slow)
 
 

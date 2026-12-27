@@ -19,6 +19,8 @@ Text_Buffer :: struct {
 	layout: protocol.Terminal_Layout,
 	columns, rows, column, row: int,
 	edit_length, cursor_back: int, // Grid only. Row and column still mark the output tail.
+	history: History,
+	track: Scroll_Position, // Receiver only, no access to hidden rows.
 	lines: [len(Terminal{}.lines)]Text_Row,
 }
 
@@ -90,6 +92,7 @@ next_line :: proc "contextless" (doc: ^Text_Buffer, continued: bool) {
 	if doc.row+1 < doc.rows {
 		doc.row += 1
 	} else {
+		remember_row(doc)
 		for i in 1..<doc.rows { doc.lines[i-1] = doc.lines[i] }
 		doc.lines[0].continued = false
 	}

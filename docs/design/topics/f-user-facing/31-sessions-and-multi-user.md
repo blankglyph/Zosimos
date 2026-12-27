@@ -86,6 +86,7 @@ No user-session decision exists. These records already set boundaries:
 - [040 · Bind input generations to authorized targets](../../decisions.md#040--bind-input-generations-to-authorized-targets)
 - [105 · Select windows by lifetime](../../decisions.md#105--select-windows-by-lifetime)
 - [125 · Recover the desktop independently of its layout policy](../../decisions.md#125--recover-the-desktop-independently-of-its-layout-policy)
+- [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
 
 **Diagnostic**

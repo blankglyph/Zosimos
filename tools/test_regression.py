@@ -1,5 +1,6 @@
 """Reporting failures must not turn partial guest work into verified coverage."""
 import contextlib
+import errno
 import io
 import json
 from pathlib import Path
@@ -12,6 +13,7 @@ from unittest.mock import patch
 import zipfile
 
 import fixture_io
+import offline_functional_report as functional
 import regression as r
 
 
@@ -26,7 +28,7 @@ def transcript(batch):
             continue
         lines.append("python3 tools/"+script)
         if batch == "kit":
-            own = "bc"[script == "test_offline.py"]
+            own = {"test_system.py": "b", "test_offline.py": "c", "test_retirement.py": "d"}[script]
             lines += ["Boot SHA-256 "+own*64+" volume "+str(ord(own)), "Shipped kit "+"a"*64+" volume 42"]
         if batch == "ordinary" and script in KITS:
             lines += ["Shipped kit "+"a"*64+" volume 42"]*KITS[script]
@@ -37,10 +39,34 @@ def transcript(batch):
 class ReportingTests(unittest.TestCase):
     def test_inventory(self):
         targets = [t for name in (*sum(r.LANES, ()), *r.QUIET) for t in r.BATCHES[name].split()]
-        self.assertEqual(len(set(targets)), 29)
+        self.assertEqual(len(set(targets)), 30)
         self.assertCountEqual(targets, " ".join(r.BATCHES.values()).split())
-        self.assertEqual(sum(map(len, r.plan().values())), 906)
-        self.assertEqual(r.command("kit")[-2:], ["test-system", "test-offline"])
+        self.assertEqual(sum(map(len, r.plan().values())), 942)
+        self.assertEqual(r.command("kit")[-3:], ["test-system", "test-offline", "test-retirement"])
+
+    def test_reuse_inventory(self):
+        from test_input_reuse import CASES
+
+        labels = list(CASES.values())
+        self.assertEqual(r.plan()["test-system", "test_system.py"][-9:-5], labels)
+        log = transcript("kit")
+        self.assertFalse(r.observations("kit", log)["errors"])
+        block = "".join("PASS "+label+"\n" for label in labels)
+        self.assertEqual(log.count(block), 1)
+        for replacement in ("", block*2, "".join(reversed(block.splitlines(keepends=True)))):
+            self.assertTrue(r.observations("kit", log.replace(block, replacement))["errors"])
+
+    def test_selection_inventory(self):
+        from test_input_selection import CASES
+
+        labels = list(CASES.values())
+        self.assertEqual(r.plan()["test-system", "test_system.py"][-5:], labels)
+        log = transcript("kit")
+        self.assertFalse(r.observations("kit", log)["errors"])
+        block = "".join("PASS "+label+"\n" for label in labels)
+        self.assertEqual(log.count(block), 1)
+        for replacement in ("", block*2, "".join(reversed(block.splitlines(keepends=True)))):
+            self.assertTrue(r.observations("kit", log.replace(block, replacement))["errors"])
 
     def test_same_count_different_coverage(self):
         log = transcript("kit")
@@ -48,7 +74,8 @@ class ReportingTests(unittest.TestCase):
         for old, new in (("refused origin", "refused twins"), ("volume 42", "volume 43"),
                          ("PASS changed", "SKIP changed"), ("test_system.py", "test_offline.py"),
                          ("Shipped kit a", "Shipped kit b"), ("Shipped kit", "Another line"),
-                         ("Boot SHA-256", "Another line"), ("b"*64, "c"*64), (" volume 98", " volume 99")):
+                         ("Boot SHA-256", "Another line"), ("b"*64, "c"*64), (" volume 98", " volume 99"),
+                         ("d"*64, "b"*64), (" volume 100", " volume 99"), ("PASS late keyboard", "SKIP late keyboard")):
             with self.subTest(old=old):
                 self.assertTrue(r.observations("kit", log.replace(old, new, 1))["errors"])
 
@@ -113,7 +140,182 @@ class ReportingTests(unittest.TestCase):
             self.assertEqual(len({x["attempt"] for x in history}), 2)
 
 
+class OfflineFunctionalReportTests(unittest.TestCase):
+    # The standalone reader requires the unsilenced build, including the nested
+    # package recipe. These are transcript lines only. Never invoke Make here.
+    preamble = (
+        "python3 tools/decisions.py check\n"
+        "python3 tools/test_decisions.py\n"
+        "python3 tools/test_regression.py\n"
+        "make MVP_BUILD=paired mvp-binaries\n"
+        "make[1]: Entering directory '/tmp/paired build'\n"
+        "make[1]: Leaving directory '/tmp/paired build'\n"
+        "make local-app APP=examples/greet PACKAGE=build/mvp-paired/greet.pkg\n"
+        "make[1]: Entering directory '/tmp/paired build'\n"
+        'python3 tools/application.py "examples/greet" "build/mvp-paired/greet.pkg"\n'
+        "make[1]: Leaving directory '/tmp/paired build'\n"
+        "python3 tools/mvp.py image\n"
+    )
+
+    def blocks(self):
+        for i, (script, (_, labels)) in enumerate(functional.suites().items(), 1):
+            offline = script == "test_offline_functional.py"
+            python = "python3 -u" if offline else "python3"
+            comma = "" if offline else ","
+            lines = [f"{python} tools/{script}", f"Boot SHA-256 {i:064x}{comma} volume {i}",
+                     "Shipped kit "+"a"*64+" volume 42"]
+            for label in labels:
+                stages = " [176, 179, 182, 201, 186, 189]" if label == "storage refused absent" else ""
+                lines.append("PASS "+label+stages)
+            yield "\n".join(lines)+"\n"
+
+    def setUp(self):
+        self.system, self.offline, self.retirement = self.blocks()
+        self.log = self.preamble+self.system+self.offline+self.retirement
+
+    def test_ordered_observations(self):
+        result = functional.check(self.log, 0)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["exit_code"], 0)
+        expected = [(target, script, label) for script, (target, labels) in functional.suites().items()
+                    for label in labels]
+        self.assertEqual([(c["target"], c["script"], c["case"]) for c in result["cases"]], expected)
+        self.assertEqual(len(set(expected)), len(expected))
+        self.assertIn(("test-offline-functional", "test_offline_functional.py",
+                       "interrupted save beside blocked greet"), expected)
+        lines = self.log.splitlines()
+        for case in result["cases"]:
+            self.assertEqual(lines[case["line"]-1], "PASS "+case["observed"])
+
+    def test_registration_growth(self):
+        # Check against the common plan independently of suites(). A new
+        # label shared by several scripts must stay distinct under each.
+        plan = {key: labels.copy() for key, labels in r.plan().items()}
+        shared = [
+            ("test-system", "test_system.py", plan["test-system", "test_system.py"]),
+            ("test-offline-functional", "test_offline_functional.py", plan["test-offline", "test_offline.py"]),
+            ("test-retirement", "test_retirement.py", plan["test-retirement", "test_retirement.py"]),
+        ]
+        for _, _, labels in shared:
+            labels.insert(1, "synthetic addition")
+        with patch.object(r, "plan", return_value=plan):
+            self.assertTrue(functional.check(self.log, 0)["errors"])
+            result = functional.check(self.preamble+"".join(self.blocks()), 0)
+        self.assertEqual(result["errors"], [])
+        for target, script, labels in shared:
+            observed = [c["case"] for c in result["cases"] if (c["target"], c["script"]) == (target, script)]
+            # Allow additional functional-only observations between shared ones.
+            self.assertEqual([case for case in observed if case in labels], labels)
+
+    def test_missing_or_duplicate_observation(self):
+        lines = self.log.splitlines(keepends=True)
+        for i, line in enumerate(lines):
+            if line.startswith("PASS "):
+                for copies in (0, 2):
+                    with self.subTest(line=i+1, label=line.strip(), copies=copies):
+                        changed = "".join(lines[:i]+[line]*copies+lines[i+1:])
+                        self.assertTrue(functional.check(changed, 0)["errors"])
+
+    def test_functional_installation_and_shipped_kit(self):
+        # Corrupt only the middle suite. Check each identity field independently.
+        for before, after in (("a"*64, "b"*64), ("volume 42", "volume 43"),
+                              (f"{2:064x}", f"{1:064x}"), ("volume 2", "volume 1")):
+            with self.subTest(field=before):
+                changed = self.offline.replace(before, after, 1)
+                self.assertTrue(functional.check(self.preamble+self.system+changed+self.retirement, 0)["errors"])
+
+    def test_incomplete_or_reordered_attempt(self):
+        # Keep all the labels and command lines for the within-suite swap.
+        first, second = [line for line in self.offline.splitlines(keepends=True) if line.startswith("PASS ")][:2]
+        attempts = {
+            "swapped observations": self.log.replace(first+second, second+first, 1),
+            "missing build": self.system+self.offline+self.retirement,
+            "interrupted": self.preamble+self.system+self.offline,
+            "truncated": self.log[:-3],
+            "swapped suites": self.preamble+self.offline+self.system+self.retirement,
+            "cleanup failed": self.log+"make: *** [cleanup] Error 1\n",
+        }
+        for reason, log in attempts.items():
+            with self.subTest(reason=reason):
+                self.assertTrue(functional.check(log, 0)["errors"])
+        for code in (2, -9):
+            result = functional.check(self.log, code)
+            self.assertEqual(result["exit_code"], code)
+            self.assertTrue(result["errors"])
+
+    def test_nested_make_recipes(self):
+        lines = self.log.splitlines(keepends=True)
+        paired, greet = [line for line in lines if line.startswith("make ")]
+        without_notices = "".join(line for line in lines if not line.startswith("make["))
+        self.assertEqual(functional.check(without_notices, 0)["errors"], [])
+        for recipe in (paired, greet):
+            for copies in (0, 2):
+                with self.subTest(recipe=recipe, copies=copies):
+                    changed = self.log.replace(recipe, recipe*copies, 1)
+                    self.assertTrue(functional.check(changed, 0)["errors"])
+        # The right submakes in the right relative order still have to
+        # precede the package recipe, even when all observations survive.
+        late = self.log.replace(greet, "", 1).replace("python3 tools/mvp.py", greet+"python3 tools/mvp.py")
+        self.assertTrue(functional.check(late, 0)["errors"])
+
+    def test_unexpected_commands_without_results(self):
+        for command in ("make test-compute", "make measure-mvp-host", "make -j1 test-offline",
+                        "make local-app APP=examples/compute PACKAGE=build/compute.pkg",
+                        "make MVP_BUILD=timing mvp-binaries", "make\ttest-pressure",
+                        "python3 tools/test_compute.py", "python3 -u tools/test_offline.py",
+                        'python3 tools/application.py "examples/compute" "build/compute.pkg"',
+                        "python3 tools/mvp_cadence.py --window", "python3 tools/cadence.py gtk --host both"):
+            with self.subTest(command=command):
+                errors = functional.check(self.log+command+"\n", 0)["errors"]
+                self.assertIn(repr(command), "\n".join(errors))
+
+    def test_no_full_batch_credit(self):
+        self.assertNotIn("status", functional.check(self.log, 0))
+        self.assertTrue(r.observations("kit", self.log)["errors"])
+        full = transcript("kit").replace("python3 tools/test_offline.py", "python3 -u tools/test_offline.py")
+        self.assertFalse(r.observations("kit", full)["errors"])
+        self.assertTrue(functional.check(self.preamble+full, 0)["errors"])
+
+
 class FixtureTests(unittest.TestCase):
+    def test_restore_truncates_stale_bytes_without_changing_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            disk, source = folder/"disk.img", folder/"source.img"
+            disk.write_bytes(b"!"*500000)
+            inode = disk.stat().st_ino
+            for payload in (bytes(131072), b"x"+bytes(200000), b""):
+                source.write_bytes(payload)
+                fixture_io.restore_image(source, disk)
+                self.assertEqual(disk.read_bytes(), payload)
+                self.assertEqual(disk.stat().st_ino, inode)
+                with self.assertRaises(shutil.SameFileError):
+                    fixture_io.restore_image(disk, disk)
+                fixture_io.write_image(disk, payload+b"tail")
+                self.assertEqual(disk.read_bytes(), payload+b"tail")
+                self.assertEqual(disk.stat().st_ino, inode)
+
+    def test_reserved_images_and_allocation_failures(self):
+        import provision
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"boot.img"
+            data = bytes(65536)+b"nonzero"+bytes(131065)
+            path.write_bytes(b"original")
+            original = provision.look(path)
+            for code in (errno.ENOSPC, errno.EDQUOT, errno.EIO):
+                with patch.object(provision.os, "posix_fallocate", side_effect=OSError(code, "failed"), create=True):
+                    with self.assertRaises(OSError) as caught:
+                        provision.replace(path, data, original[1], "test")
+                    self.assertEqual(caught.exception.errno, code)
+                self.assertEqual(provision.look(path), original)
+                self.assertEqual(list(path.parent.iterdir()), [path])
+            with patch.object(provision.os, "posix_fallocate", side_effect=OSError(errno.EOPNOTSUPP, "unsupported"), create=True):
+                provision.replace(path, data, original[1], "test")
+            self.assertEqual(path.read_bytes(), data)
+            for payload in (data, bytes(131072), data+b"tail"):
+                provision.replace(path, payload, provision.look(path)[1], "test")
+                self.assertEqual(path.read_bytes(), payload)
+
     def test_independent_image_and_tree(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -322,7 +524,7 @@ class FrameTests(unittest.TestCase):
     def test_pack_each_finished_attempt_before_retry(self):
         # Exercise run, retry and read-only verification with two short Make transcripts.
         folder = self.root/"run"
-        batches = {"ordinary": "test-contention", "kit": "test-system test-offline"}
+        batches = {"ordinary": "test-contention", "kit": r.BATCHES["kit"]}
         cases = {k:v for k,v in r.plan().items() if k[0] in " ".join(batches.values()).split()}
         def freeze(path):
             (path/"source").mkdir(parents=True)

@@ -19,7 +19,7 @@ from regression_timeline import phase as report_phase
 from fixture_io import scratch
 from bundle import BUILD
 from mvp import PAIRED_BUILD
-from mvp_vm import FUNCTIONAL, boot_channel, flags, select_profile
+from mvp_vm import FUNCTIONAL, boot_channel, flags, paired_inputs, select_profile
 from test_display import monitor, verify_accel
 from test_grid import Grid
 from test_mvp import report_kit
@@ -94,10 +94,10 @@ def inject(folder, name, kernel, display, init, keyboard, shell, grid, filesyste
         check(f"*(long long*){kernel['kernel::unissued']} >= 4120")
         cap = 4103 if name == "short-dma" else 4119
         commands.append(f"set {{long long}}{kernel['kernel::unissued']} = {cap}")
-    elif name == "short-keyboard":
-        # Take the general frames after the display is attached. Nothing in
-        # the ordinary startup can do this. The late refusal must keep its
-        # reason. Return them once the driver's launch has been undone.
+    elif name in ("short-keyboard", "reserved-keyboard"):
+        # Withhold general frames at primary keyboard attachment. Only
+        # the configuration with the retained task budget can finish on
+        # its own protected pages. Return general capacity after ATTACH.
         caller = "*(unsigned int*)0x401ff020 == 0x74696e69"
         stop(init["invoke"], f"{caller} && $rdi == 28 && $rdx == 9 && $rcx == 0")
         free, held = (f"*(long long*){kernel['kernel::'+n]}" for n in ("free_count", "held_frames"))
@@ -309,8 +309,21 @@ def machine(folder, name, images, notices, stages, ram=None, media=None):
         profile[profile.index("-m")+1] = "56M"
     if name in MASKS:
         profile[profile.index("max")] = f"max,-{name}"
+    if name == "apic":
+        # Root ports require MSI-X in QEMU, so this CPU cannot even
+        # reach firmware with the standby branches attached. Keep both
+        # primary devices and require the same guest CPU refusal.
+        inputs = paired_inputs()
+        at = profile.index(inputs[1]) - 1
+        assert profile[at:at+len(inputs)] == inputs
+        del profile[at+2:at+len(inputs)]
     if name in ("keyboard", "serial"):
         at = profile.index(next(arg for arg in profile if arg.startswith("virtio-keyboard")))
+        del profile[at-1:at+1]
+    if name == "short-keyboard":
+        at, = [i for i, value in enumerate(profile)
+               if value.startswith("virtio-keyboard-pci") and "bus=keys," in value]
+        assert profile[at-1] == "-device"
         del profile[at-1:at+1]
     if name in ("serial", "serial-crash"):
         profile[profile.index("-serial")+1] = "stdio"
@@ -427,7 +440,7 @@ def check_storage_recovery(g, read, kernel):
     raise AssertionError(("no storage recovery after B8", before, current))
 
 
-def check_withheld(read, kernel, pinned):
+def check_withheld(read, kernel, pinned, *, detached=False):
     """No quarantined page may be available for another allocation."""
     count, = struct.unpack("<Q", read(kernel["kernel::free_count"], 8))
     name = "kernel::free_list"
@@ -439,12 +452,36 @@ def check_withheld(read, kernel, pinned):
                            for i in range(2))
     assert 0 < count <= capacity
 
-    # No protected leaf groups exist yet. Fail if the free stack changes shape.
-    for first in range(0, count, 65536):
-        n = min(65536, count-first)
+    # Reproduce alloc's pop order without modifying the stack. Only the top
+    # of a returned object leaf is valid. Its low bits count data frames.
+    # Boot refusal and disk recovery still require a plain stack.
+    mask = 0x000f_ffff_ffff_f000
+    end = count
+    while end:
+        n = min(65536, end)
+        first = end-n
         free = struct.unpack(f"<{n}Q", read(stack+first*8, n*8))
-        assert all(frame and frame % 4096 == 0 for frame in free)
-        assert pinned.isdisjoint(free)
+        while end > first:
+            end -= 1
+            top = free[end-first]
+            frame, pages = top & mask, top & 4095
+            assert frame and frame not in pinned and top == frame + pages
+            if pages:
+                assert detached and pages <= min(512, end)
+                entries = struct.unpack(f"<{pages}Q", read(frame, pages*8, physical=True))
+                assert all(p & 1 and p & mask and (p & mask) not in pinned for p in entries)
+                end -= pages
+
+
+def display_pages(read, info):
+    grant = read(info, 4096, physical=True)
+    pinned = {info, *struct.unpack_from("<8Q", grant, 256)}
+    runs, = struct.unpack_from("<I", grant, 340)
+    for i in range(runs):
+        base, size = struct.unpack_from("<QI", grant, 344+16*i)
+        pinned.update(range(base, base+size, 4096))
+    assert len(pinned) == 4105 and 0 not in pinned
+    return pinned
 
 
 def refused(g, read, kernel, code, name):
@@ -495,13 +532,7 @@ def refused(g, read, kernel, code, name):
         print("GPU withheld before issue, storage served", reads, "completions")
         return
     info, = struct.unpack_from("<Q", gpu, 16)
-    grant = read(info, 4096, physical=True)
-    pinned = {info, *struct.unpack_from("<8Q", grant, 256)}
-    runs, = struct.unpack_from("<I", grant, 340)
-    for i in range(runs):
-        base, size = struct.unpack_from("<QI", grant, 344+16*i)
-        pinned.update(range(base, base+size, 4096))
-    assert len(pinned) == 4105 and 0 not in pinned
+    pinned = display_pages(read, info)
     if held_keyboard:
         keys = devices[3*120:4*120]
         assert not any(keys[92:96]) and keys[100] == 0
@@ -514,7 +545,8 @@ def refused(g, read, kernel, code, name):
 
 MASKS = {"nx": "B1", "tsc": "BC", "msr": "BC", "apic": "BC"}
 CASES = {**MASKS, "scarce": "B2", "ecam": "C5", "root": "C6", "version": "C7", "bad-map": "C7",
-         "short-dma": "CE", "short-pair": "CE", "short-keyboard": "CE", "missing": "B4", "frozen": "B4", "masked": "B5",
+         "short-dma": "CE", "short-pair": "CE", "short-keyboard": "CE", "reserved-keyboard": None,
+         "missing": "B4", "frozen": "B4", "masked": "B5",
          "incomplete": "B7", "stale": "B7", "unread": "B8", "accepted": "B8",
          "late": "B8", "keyboard": "B9", "key-delay": "B9", "serial": "B9",
          "reply-crash": "B7", "serial-crash": "B7", "key-reply": "B9",
@@ -562,7 +594,10 @@ def main(names):
                     while 0xbd not in stages and time.monotonic() < end:
                         time.sleep(.02)
                     assert stages == [0xb0, 0xb3, 0xb6, 0xba, 0xbd], stages
-                    if name == "slow-reader":
+                    if name == "reserved-keyboard":
+                        assert any(read(kernel["kernel::key_hold"], 8))
+                        g.submit("ready", "echo protected", "protected")
+                    elif name == "slow-reader":
                         g.submit("fresh", "echo live", "live")
                     else:
                         samples = []

@@ -20,6 +20,7 @@ PCI_Function :: struct {
 	header: PCI_Header,
 	parent: ^PCI_Function,
 	retired: bool,
+	input_port: Input_Port, // Sealed Q35 claim only, after discovery.
 }
 PCI_Bus :: struct {
 	number, limit: u8,
@@ -186,7 +187,8 @@ pci_current :: proc "contextless" (inv: ^PCI_Inventory, f: ^PCI_Function, expect
 		n -= 1
 		p := path[n]
 		id := read(p.address)
-		if id != p.header.id || pci_header(p.address, id, read) != p.header {
+		if id != p.header.id || pci_header(p.address, id, read) != p.header ||
+		   !paired_port_current(p, read) {
 			pci_retire(inv, p)
 			return false
 		}

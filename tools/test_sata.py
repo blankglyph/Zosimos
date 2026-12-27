@@ -10,13 +10,13 @@ attaches a single disk.
 from contextlib import contextmanager
 import os
 from pathlib import Path
-import shutil
 import signal
 import sys
 import tempfile
 import time
 import zipfile
 
+from fixture_io import copy_image, restore_image
 from bundle import BUILD
 from desk import CHECKING, SAVED, WORDS, Desk
 from mvp import ARCHIVE
@@ -52,7 +52,8 @@ class Sata(Kept):
             "-drive", f"if=none,format=raw,id=beside{n},file={file}", "-device", f"ide-hd,bus=sata.{at},drive=beside{n},serial={serial}")]
         if port != 1:
             options["swap"] = "bus=sata.1,", f"bus=sata.{port},"
-        with super().start(step, point, launcher=[*command(self.folder, options.get("accel", "tcg")), "--controller", "sata"], extra=[*options.pop("extra", ()), *extra], **options) as s:
+        launcher = command(self.folder, options.get("accel", "tcg"), options.get("window"))
+        with super().start(step, point, launcher=[*launcher, "--controller", "sata"], extra=[*options.pop("extra", ()), *extra], **options) as s:
             if not options.get("window") and self.disk.exists():
                 line = Path(f"/proc/{s.vm}/cmdline").read_text()
                 assert f"ide-hd,bus=sata.{port},drive=data0" in line and "virtio-blk-pci,disable-legacy" not in line, line
@@ -74,7 +75,7 @@ def prepared(base):
         assert "offline" not in s.log.read_text(), s.log.read_text()
         s.g.submit("write", f"write {PLAN} early", "saved revision 1 (durable)")
         s.finish()
-    shutil.copyfile(base/"volume-0.img", base/"early.img")
+    copy_image(base/"volume-0.img", base/"early.img")
     with start(base, "prepared", **how) as s:
         s.g.submit("install", "install @downloads/greet.pkg", "Checking package... Ctrl+C to stop.",
                    "Installed. Use apps to check the build.")
@@ -91,7 +92,7 @@ def ordinary(base):
         kit.keep(s)
         s.finish()
     copy = kit.root/"copy.img"
-    shutil.copyfile(kit.disk, copy)
+    copy_image(kit.disk, copy)
     append(Volume(copy), "projects/copy", b"newer")
     held = digest(copy)
     recorded = pairing.json.loads((kit.folder/"mounts.json").read_text())["disks"][0]["serial"]
@@ -128,12 +129,12 @@ def ports(base, mine):
     kit = Sata(base, "ports-"+mine)
     others = {n: kit.root/f"{n}.img" for n in ("other", "unrelated", "twin")}
     if mine == "older":
-        shutil.copyfile(base/"early.img", kit.disk)
-    shutil.copyfile(base/("volume-0.img" if mine == "older" else "early.img"), others["other"])
+        restore_image(base/"early.img", kit.disk)
+    copy_image(base/("volume-0.img" if mine == "older" else "early.img"), others["other"])
     append(Volume(others["other"]), "projects/copy", b"went its own way")
     create(others["unrelated"])
     append(Volume(others["unrelated"]), "projects/note", b"not yours")
-    shutil.copyfile(kit.disk, others["twin"])
+    copy_image(kit.disk, others["twin"])
     held = {n: digest(p) for n, p in others.items()}
     names = {n: f"DISK-{n.upper()}" for n in others}
     apps = registrations(kit.folder)
@@ -223,7 +224,7 @@ def changed(base):
         s.g.submit("late", "read @projects/late", "late")
         kit.keep(s)
         mine = kit.root/"mine.img"
-        shutil.copyfile(kit.disk, kit.root/"twin.img")
+        copy_image(kit.disk, kit.root/"twin.img")
         kit.disk.rename(mine)
         (kit.root/"twin.img").rename(kit.disk)
         s.g.submit("noticed", "storage keep", *SWAPPED)
@@ -354,7 +355,7 @@ JOURNEYS = dict(replaced=lambda b: keep.replaced(b, Sata), interrupted=lambda b:
 CASES = dict(ordinary=ordinary, older=lambda b: ports(b, "older"), newer=lambda b: ports(b, "newer"), changed=changed, lost=lost, away=away,
              ending=ending, healthy=healthy, **JOURNEYS)
 # Run by hand, like the window cases in test_keep.py and for the same reasons.
-WINDOWS = {n: lambda b, n=n: keep.windowed(b, n, Sata) for n in ("gtk", "vulkan")}
+WINDOWS = {n: lambda b, n=n: keep.windowed(b, n, Sata) for n in ("qemu-gtk", "gtk", "vulkan")}
 
 
 def main(names):

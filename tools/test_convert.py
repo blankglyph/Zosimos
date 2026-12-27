@@ -22,7 +22,7 @@ import sys
 import tempfile
 
 from bundle import BUILD
-from fixture_io import copy_entry
+from fixture_io import copy_entry, write_image
 import pairing
 from test_application import variant
 from test_legacy import Suite, at_terminal, contents, disk, record, recorded, refused, state
@@ -60,7 +60,7 @@ def write_old(path, identity, rows, generation, next_id, blocks=4096):
         raw[(2+gen%2*BANK)*PAGE:(2+gen%2*BANK+BANK)*PAGE] = index
         head = struct.pack("<8s5Q", pairing.OLD_MAGIC, identity, gen, next_id, blocks, digest(index))
         raw[gen%2*PAGE:gen%2*PAGE+56] = head+struct.pack("<Q", digest(head))
-    path.write_bytes(raw)
+    write_image(path, raw)
 
 
 def used(path, package=b"one build", app=APP, write=write_old):
@@ -208,7 +208,7 @@ def damaged(s):
 
     def fail(name):
         folder, target, (raw, reason) = folders[name], s.base/f"failed-{name}", bad[name]
-        disk(folder, 1).write_bytes(raw)
+        write_image(disk(folder, 1), raw)
         before = contents(folder)
         said = attempt(s, folder, target)
         assert said and reason in said and f"`{reason}`" in guide, (name, said)
@@ -217,7 +217,7 @@ def damaged(s):
 
     def repair(name):
         folder = folders[name]
-        disk(folder, 1).write_bytes(good)
+        write_image(disk(folder, 1), good)
         assert "new destination folder" in attempt(s, folder, s.base/f"failed-{name}") and attempt(s, folder, s.base/f"repaired-{name}") is None, name
 
     with ThreadPoolExecutor(4) as pool:
@@ -287,7 +287,7 @@ def explained(s):
     kinds = dict(ordinary=ordinary, old=old, **{name: s.copy(ordinary) for name in ("later", "foreign", "damaged", "payload", "recorded", "incomplete")})
     with disk(kinds["later"]).open("r+b") as f:
         f.write(b"DINOSFP2")
-    disk(kinds["foreign"]).write_bytes(b"something else".ljust(4096*PAGE))
+    write_image(disk(kinds["foreign"]), b"something else".ljust(4096*PAGE))
     note = Volume(disk(ordinary))
     for name, places in (("damaged", (PAGE+99, (1+SECOND)*PAGE+99)), ("payload", (note.entries[note.paths["home/note"]][3]*PAGE,))):
         with disk(kinds[name]).open("r+b") as f:
@@ -385,7 +385,7 @@ def follow(s, original, kind="grid"):
         if not name.name.startswith("."):
             (checkout/name.name).symlink_to(name)
     folder = checkout/(".zosimos-grid" if kind == "grid" else ".zosimos-data")
-    shutil.copytree(original, folder)
+    shutil.copytree(original, folder, copy_function=copy_entry)
     before = contents(folder)
     check, keep, unpack, convert, look, register, start = steps(kind, len(state(folder)["disks"]))
 

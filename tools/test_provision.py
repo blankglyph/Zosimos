@@ -22,6 +22,7 @@ from unittest.mock import patch
 import zipfile
 import zlib
 
+from fixture_io import copy_image, unpack_kit
 from bundle import BUILD
 import mvp
 import pairing
@@ -124,7 +125,7 @@ def environment(**extra):
 def launch(folder, *how, limit=None):
     """Start the kit as its README says. The stand-in for QEMU ends like a normal shutdown."""
     command = [folder/"run.py"] if not how else ["-c", STEPS, folder/"run.py", *map(str, how)]
-    return subprocess.run([sys.executable, *command, "--accel", "tcg"], capture_output=True, text=True, env=environment(),
+    return subprocess.run([sys.executable, *command, "--accel", "tcg", "--frontend", "qemu-gtk"], capture_output=True, text=True, env=environment(),
                           preexec_fn=limit and (lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))))
 
 
@@ -202,9 +203,11 @@ def independent(s):
 def genuine(s):
     """The shipped kit. A copy equals, file by file, what the builder makes for that identity from the start."""
     folders = [s.base/name for name in ("one", "two")]
-    for folder in folders:
-        with zipfile.ZipFile(mvp.ARCHIVE) as kit:
-            kit.extractall(folder)
+    with zipfile.ZipFile(mvp.ARCHIVE) as kit:
+        kit.extractall(folders[0])  # Independent reference using the ordinary ZIP reader.
+        unpack_kit(kit, folders[1])
+        for name in kit.namelist():
+            assert (folders[0]/name).read_bytes() == (folders[1]/name).read_bytes(), name
     was = identity(folders[0])
     assert was == identity(folders[1])
     package = Volume(disk(folders[0])).read("downloads/greet.pkg")
@@ -234,11 +237,11 @@ def entries(s):
     assert (s.base/"export").read_bytes() == b"package "*700
     # Without QEMU nothing starts, so nothing is set up either.
     folder = unpack(s, kit)
-    done = subprocess.run([sys.executable, folder/"run.py", "--accel", "tcg"], capture_output=True, text=True, env=environment(QEMU="no-such-program"))
+    done = subprocess.run([sys.executable, folder/"run.py", "--accel", "tcg", "--frontend", "qemu-gtk"], capture_output=True, text=True, env=environment(QEMU="no-such-program"))
     assert done.returncode and "QEMU was not found" in done.stderr and state(folder) == state(kit), done
     given = set()
-    for program in ([sys.executable, "FOLDER/run.py", "--accel", "tcg"],
-                    [sys.executable, "tools/mvp.py", "run", "FOLDER", "--accel", "tcg"],
+    for program in ([sys.executable, "FOLDER/run.py", "--accel", "tcg", "--frontend", "qemu-gtk"],
+                    [sys.executable, "tools/mvp.py", "run", "FOLDER", "--accel", "tcg", "--frontend", "qemu-gtk"],
                     [sys.executable, "-c", FAST, "--folder", "FOLDER", "run"],
                     [sys.executable, "-c", FAST, "--folder", "FOLDER", "display"]):
         folder = unpack(s, kit)
@@ -533,7 +536,7 @@ def replaced(s):
 
     def damage(image=kit/"boot.img"):
         (folder/"boot.img").unlink(missing_ok=True)
-        shutil.copyfile(image, folder/"boot.img")
+        copy_image(image, folder/"boot.img")
 
     def same():
         assert (folder/"boot.img").read_bytes() == good and contents(folder)["volume-0.img"] == held_disk
@@ -577,7 +580,7 @@ def replaced(s):
     other = s.base/"other"
     other.mkdir()
     broken = s.base/"broken.img"
-    shutil.copyfile(kit/"boot.img", broken)
+    copy_image(kit/"boot.img", broken)
     flip(broken, 1_000_000)
     for image in (ready(s, kit, "x")/"boot.img", small(other)/"boot.img", broken):
         damage(image)
@@ -603,7 +606,7 @@ def lone(s):
     """Only the disk file is left. It opens in no other copy of the kit, but its documents can still be copied out."""
     kit = small(s.base)
     folder, backup, out = ready(s, kit, "earlier work"), s.base/"backup.img", s.base/"out"
-    shutil.copyfile(disk(folder), backup)
+    copy_image(disk(folder), backup)
     backup.chmod(0o400)
     held = backup.read_bytes(), backup.stat()
 
@@ -614,7 +617,7 @@ def lone(s):
     fine(launch(other))
     own = disk(other).read_bytes()
     disk(other).rename(s.base/"own.img")
-    shutil.copyfile(backup, disk(other))
+    copy_image(backup, disk(other))
     assert "it is a different file from the recorded disk" in fine(launch(other)).stderr and disk(other).read_bytes() == held[0]
     disk(other).unlink()
     (s.base/"own.img").rename(disk(other))
@@ -629,7 +632,7 @@ def lone(s):
     assert export("@projects/note", s.base/"note").returncode and (s.base/"note").read_text() == "newer"
     link, broken = s.base/"link.img", s.base/"broken.img"
     link.symlink_to(backup)
-    shutil.copyfile(backup, broken)
+    copy_image(backup, broken)
     flip(broken, backup.read_bytes().index(b"earlier work"))
     for done, reason in ((export("@projects/none", s.base/"x"), "there is no @projects/none"), (export("@projects", s.base/"x", link), "symbolic links"),
                          (export("@projects", s.base/"x", broken), ""), (export("@projects", s.base/"x", backup, "--volume", "5"), "without --volume"),

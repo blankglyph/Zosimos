@@ -7,6 +7,7 @@ KERNEL_WINDOW :: 8<<20
 RAW_BYTES :: 4<<20
 MAP_BYTES :: 128<<10
 BOOT_TABLE_PAGES :: 160
+SMALL_BOOT_TABLE_PAGES :: 64
 DIRECT_BASE :: u64(0xffff_8000_0000_0000)
 DIRECT_SPAN :: u64(1)<<39 // One PML4 slot. Independent of usable byte count.
 MAX_PHYSICAL :: u64(1)<<52
@@ -121,7 +122,8 @@ check_placement :: proc "contextless" (m: ^Physical_Map, b: ^Boot) -> bool {
 	used[1] = {0,b.memory_map,MAP_BYTES}
 	used[2] = {0,b.raw,RAW_BYTES}
 	used[3] = {0,b.bundle,MAX_BUNDLE}
-	used[4] = {0,b.tables,BOOT_TABLE_PAGES*PAGE}
+	if b.table_pages != SMALL_BOOT_TABLE_PAGES && b.table_pages != BOOT_TABLE_PAGES { return false }
+	used[4] = {0,b.tables,b.table_pages*PAGE}
 	copy(used[5:], b.runs[:b.run_count])
 	for u, i in used[:5+b.run_count] {
 		if !boot_extent(u.physical,u.bytes) { return false }

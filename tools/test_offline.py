@@ -15,7 +15,7 @@ from regression_timeline import phase as report_phase
 from fixture_io import copy_image
 from bundle import BUILD
 from desk import CHANGED, CHECKING, KEPT, SAVED, WORDS, Desk
-from mvp_vm import boot_channel
+from mvp_vm import boot_channel, say
 from test import recorded_drive, recorded_serial
 from test_application import inventory
 from test_boot import memory, symbols, tasks
@@ -31,7 +31,8 @@ from volume import Volume
 
 def moved():
     # Put the boot controller in the old data slot. The relocated keyboard
-    # needs both windows of one bridge. Neither tablet has an approved role.
+    # needs both windows of one bridge. Extra unmarked tablets make the
+    # optional pointer role ambiguous, leaving keyboard-only operation.
     args = profile(B)
     args = [arg.replace("addr=08.0", "addr=0e.0").replace("addr=05.0", "addr=0a.0")
             .replace("addr=0c.0", "addr=05.0").replace("addr=09.0", "bus=p1,addr=00.0")
@@ -44,17 +45,22 @@ def moved():
 
 
 @contextmanager
-def machine(folder, name, args, *, debug=False, wait=True, stages=None, unlock=None):
+def machine(folder, name, args, *, debug=False, wait=True, stages=None, unlock=None, window=None):
     stages = [] if stages is None else stages
-    with monitor() as (qmp, execute), boot_channel(observe=stages.append, unlock=unlock) as channel:
+    with monitor() as (qmp, execute), boot_channel(notify=say, observe=stages.append, unlock=unlock) as channel:
         if any("drive=data0," in arg for arg in args):
             args = recorded_drive(args, folder/"boot.img")
         cmd = [os.environ["QEMU"], *args, *qmp, *channel, *(unlock.flags if unlock else [])]
+        fds = list(unlock.fds) if unlock else []
+        if window is not None:
+            from interactive import notice_device
+            fds.append(window.fileno())
+            cmd.extend(notice_device(window.fileno()))
         if debug:
             cmd.extend(["-gdb", "unix:debug,server=on,wait=off"])
             if not wait:
                 cmd.append("-S")
-        with subprocess.Popen(cmd, cwd=folder, pass_fds=unlock.fds if unlock else ()) as vm:
+        with subprocess.Popen(cmd, cwd=folder, pass_fds=fds) as vm:
             try:
                 g = Grid(during_debug(execute), "offline-"+name, single=wait, stages=stages)
                 verify_accel(execute, "tcg")
@@ -79,6 +85,8 @@ def grant_check(g, read, k, changed=False, storage=True, failed=(), bridge=False
     regions = dict(region_inventory(bus["devices"]))
     expected = {8: (0, 14 if changed else 8, 0x10501af4),
                 9: (1, 0, 0x10521af4) if changed or bridge else (0, 9, 0x10521af4)}
+    if not changed:
+        expected[11] = (0, 0x15, 0x10521af4)
     if storage:
         expected[5] = (0, 10, 0x00101b36) if changed else (0, 5, 0x10421af4)
     if twin:
@@ -96,7 +104,8 @@ def grant_check(g, read, k, changed=False, storage=True, failed=(), bridge=False
         assert address == 0x80000000 | bus << 16 | device << 11
         match, = [row for row in inventory if row[0] == address]
         assert match[2] == ident and bool(match[1]) == bool(bus)
-        expected_task, index = {5: (b"block", 0), 6: (b"block", 1), 8: (b"display", 4), 9: (b"keyboard", 3)}[slot]
+        expected_task, index = {5: (b"block", 0), 6: (b"block", 1), 8: (b"display", 4),
+                                9: (b"keyboard", 3), 11: (b"pointer", 5)}[slot]
         assert read(task+3088, 32).rstrip(b"\0") == expected_task
         dev = read(k["kernel::devices"]+120*index, 104)
         member, lifetime, info = struct.unpack_from("<QQQ", dev)
@@ -146,6 +155,17 @@ def wait_coordinator(g, read, k, first):
     raise AssertionError("no receiving replacement coordinator")
 
 
+def replacement_plan(images, coord):
+    plan = schedule(images, "crash")
+    # At this stop the original provider has faulted after committing.
+    # Its replacement is asleep before its first metadata read. Make
+    # the parked coordinator resume at an unmapped user address.
+    plan.commands.extend([f"if *(long long*)({coord}+728) != 3", "quit 21", "end",
+                          f"set {{long long}}({coord}+648) = 0",
+                          f"set {{long long}}({coord}+728) = 2"])
+    return plan
+
+
 def interrupted(folder, images, before):
     k = images["kernel"]
     with machine(folder, "interrupted", profile(A), debug=True) as (g, vm):
@@ -161,13 +181,7 @@ def interrupted(folder, images, before):
         left, running, _ = open_pair(g)
         g.key("ctrl", "bracket_right")
         g.verify_pair("return", 0, left, running)
-        plan = schedule(images, "crash")
-        # At this stop the original provider has faulted after committing.
-        # Its replacement is asleep before its first metadata read. Make
-        # the parked coordinator resume at an unmapped user address.
-        plan.commands.extend([f"if *(long long*)({coord}+728) != 3", "quit 21", "end",
-                              f"set {{long long}}({coord}+648) = 0",
-                              f"set {{long long}}({coord}+728) = 2"])
+        plan = replacement_plan(images, coord)
         with plan.run(folder) as finish:
             g.key("ctrl", "s")
             progress = "Checking save... Keep editing."
@@ -211,12 +225,12 @@ def interrupted(folder, images, before):
     return state
 
 
-def cold(folder, k, package, changed):
+def cold(folder, k, package, changed, *, command):
     with machine(folder, "move" if changed else "back", moved() if changed else profile(A)) as (g, vm):
         grant_check(g, lambda a, n: memory(g, folder, a, n), k, changed)
         g.submit("original", f"read @{NOTE}", "my base")
         g.submit("final", "read @projects/final", "my new base")
-        g.submit("installed", "apps", *inventory(package, 1, "compute"))
+        g.submit("installed", "apps", *inventory(package, 1, command))
         g.type("shutdown\n")
         assert vm.wait(timeout=15) == 0
 
@@ -413,6 +427,22 @@ def supervision(folder, images):
     print("PASS critical owner loss", stages)
 
 
+def controls(folder, images, state, package, digest, *, command):
+    for changed in (True, False):
+        if not changed:
+            unavailable(folder, images, "absent")
+        report_phase("changed" if changed else "return")
+        cold(folder, images["kernel"], package, changed, command=command)
+        assert state == stored(folder/"volume-0.img")
+        assert Volume(folder/"volume-0.img").read("projects/final") == b"my new base"
+        assert sha256((folder/"boot.img").read_bytes()).digest() == digest
+        print("PASS changed" if changed else "PASS return", flush=True)
+    for case in ("origin", "twins", "block", "memory"):
+        unavailable(folder, images, case)
+    supervision(folder, images)
+    damaged(folder)
+
+
 def main():
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         folder = Path(tmp).resolve()
@@ -422,19 +452,7 @@ def main():
         report_kit(folder)
         report_phase("interrupted save")
         state = interrupted(folder, images, before)
-        for changed in (True, False):
-            if not changed:
-                unavailable(folder, images, "absent")
-            report_phase("changed" if changed else "return")
-            cold(folder, images["kernel"], package, changed)
-            assert state == stored(folder/"volume-0.img")
-            assert Volume(folder/"volume-0.img").read("projects/final") == b"my new base"
-            assert sha256((folder/"boot.img").read_bytes()).digest() == digest
-            print("PASS changed" if changed else "PASS return", flush=True)
-        for case in ("origin", "twins", "block", "memory"):
-            unavailable(folder, images, case)
-        supervision(folder, images)
-        damaged(folder)
+        controls(folder, images, state, package, digest, command="compute")
 
 
 if __name__ == "__main__":

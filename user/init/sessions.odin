@@ -8,14 +8,6 @@ import "os:protocol"
 // cannot be replaced by retrying its shell. Keep its reservation and
 // publish a one-use offer only after retiring the exact old processes.
 session_attempts: [protocol.GRID_WINDOWS]u64
-shell_access: [protocol.GRID_WINDOWS]int
-
-release_shell_access :: proc "contextless" (i: int) {
-	if shell_access[i] > 0 {
-		rt.close(shell_access[i])
-		shell_access[i] = 0
-	}
-}
 
 offer_session :: proc "contextless" (i: int) {
 	if session_attempts[i] == max(u64) { return }
@@ -24,7 +16,7 @@ offer_session :: proc "contextless" (i: int) {
 }
 
 // WAIT_ANY observed the retained exit. Termination is synchronous and
-// the shell's separate wait is still required before issuing new grants.
+// the shell's unique wait is still required before issuing new grants.
 collect_session :: proc "contextless" (i: int) {
 	wait := rt.invoke(abi.SYS_MAKE_WAIT, grid.sessions[i])
 	result, rc := rt.wait(wait)
@@ -37,12 +29,9 @@ collect_session :: proc "contextless" (i: int) {
 	if rt.set_ready(protocol.session_log(i), false) != 0 { rt.exit(1) }
 	stop_command(&commands[i])
 	if commands[i].row.id != 0 { rt.exit(1) }
-	if shell_access[i] > 0 {
-		status := rt.invoke(abi.SYS_TERMINATE, shell_access[i])
-		if status != 0 && status != abi.CLOSED { rt.exit(1) }
-		release_shell_access(i)
-	}
 	if shells[i].wait > 0 {
+		status := rt.invoke(abi.SYS_TERMINATE, shells[i].wait)
+		if status != 0 && status != abi.CLOSED { rt.exit(1) }
 		completion, err := rt.wait(shells[i].wait)
 		if err != 0 || completion.kind == .None { rt.exit(1) }
 	}

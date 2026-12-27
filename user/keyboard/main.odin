@@ -10,21 +10,70 @@ COUNT :: virtio.INPUT_COUNT
 #assert(COUNT <= protocol.KEY_RING)
 Ring :: virtio.Input_Ring
 
+// Only the paired guest without a window link uses this state. Keep
+// physical levels even when discarding input at a reader boundary.
+Local_Retry :: struct {
+	f11, f12, pressed, requested: bool,
+}
+
+local_edge :: proc "contextless" (r: ^Local_Retry, key: protocol.Key, action: protocol.Recovery_Action) -> bool {
+	if key.value > 1 { return false }
+	down := key.value == 1
+	switch key.code {
+	case 87:
+		fresh := down && !r.f11
+		r.f11 = down
+		return action == .Accept && r.requested && fresh && !r.f12
+	case 88:
+		if down && !r.f12 { r.pressed = action == .Ask }
+		r.f12 = down
+		if !down {
+			ready := r.pressed && action == .Ask
+			r.pressed = false
+			return ready
+		}
+	}
+	return false
+}
+
 // A nil destination discards the current snapshot on reset.
-read_keys :: proc "contextless" (ring: ^Ring, dst: []protocol.Key) -> int {
+read_keys :: proc "contextless" (ring: ^Ring, dst: []protocol.Key, levels: ^Local_Retry = nil) -> int {
 	pending := virtio.input_pending(ring)
 	if pending < 0 { return -1 }
 	n := 0
 	for _ in 0..<pending {
 		event, ok := virtio.take_input(ring)
 		if !ok { return -1 }
-		if len(dst) > 0 && event.kind == 1 && event.value <= 2 {
-			dst[n] = {event.code, u16(event.value)}
+		if event.kind == 1 && event.value <= 2 {
+			key := protocol.Key{event.code, u16(event.value)}
+			if levels != nil { local_edge(levels,key,.Park) }
+			if len(dst) == 0 { continue }
+			dst[n] = key
 			n += 1
 			if n == len(dst) { break }
 		}
 	}
 	return n
+}
+
+// Each request follows its own successful display reply. Drop the
+// entire waiting snapshot, including any pre-typed confirmation.
+await_local :: proc "contextless" (ring: ^Ring, irq: int, r: ^Local_Retry, action: protocol.Recovery_Action) -> bool {
+	if read_keys(ring,nil,r) < 0 { return false }
+	keys: [COUNT]protocol.Key
+	for {
+		n := read_keys(ring,keys[:])
+		if n < 0 { return false }
+		done := false
+		for key in keys[:n] {
+			if local_edge(r,key,action) { done = true }
+		}
+		if done {
+			r.requested, r.pressed = action == .Ask, false
+			return read_keys(ring,nil,r) == 0
+		}
+		if rt.wait_any([]int{irq}) <= 0 || rt.invoke(abi.SYS_DEVICE_IRQ, irq) != 0 { return false }
+	}
 }
 
 // Only the driver sees raw keys while normal delivery is revoked. Require
@@ -38,17 +87,49 @@ retry_edge :: proc "contextless" (pressed: ^bool, k: protocol.Key) -> bool {
 	return true
 }
 
+key_room :: proc "contextless" (ring: ^Ring) -> bool {
+	#assert(COUNT >= protocol.WINDOW_KEYS)
+	n := virtio.input_pending(ring)
+	if n < 0 { rt.exit(1) }
+	return n <= COUNT-protocol.WINDOW_KEYS
+}
+
 await_retry :: proc "contextless" (ring: ^Ring, irq: int) -> bool {
 	if read_keys(ring, nil) < 0 { return false }
 	pressed := false
 	keys: [COUNT]protocol.Key
+	window := 0
+	when abi.OFFLINE_KIT {
+		window = rt.handle(protocol.HOST_NOTICE)
+		if window <= 0 { return false }
+	}
+	watch := [2]int{irq,window}
 	for {
 		n := read_keys(ring, keys[:])
 		if n < 0 { return false }
+		// Observe loss after sampling. A release in this snapshot may
+		// never pair with a press from the other side of a focus change.
+		if window > 0 {
+			signal := rt.invoke(abi.SYS_IN,window)
+			if signal != abi.WOULD_BLOCK {
+				if signal < 0 { return false }
+				if abi.capture_notice(signal) {
+					// Echo a refusal. This keyboard owns only F12 recovery.
+				} else if signal&3 == 0 {
+					if signal&protocol.HOST_POINT != 0 { signal |= protocol.HOST_OFFLINE }
+					else if !key_room(ring) { signal |= protocol.HOST_BUSY }
+				} else if signal&3 != protocol.HOST_LEAVE {
+					pressed, n = false, 0
+					if read_keys(ring,nil) < 0 { return false }
+				}
+				if rt.invoke(abi.SYS_OUT,window,0,signal) != 0 { return false }
+			}
+		}
 		for key in keys[:n] {
 			if retry_edge(&pressed, key) { return read_keys(ring, nil) == 0 }
 		}
-		if rt.wait_any([]int{irq}) <= 0 || rt.invoke(abi.SYS_DEVICE_IRQ, irq) != 0 { return false }
+		ready := rt.wait_any(watch[:1+int(window > 0)])
+		if ready <= 0 || rt.ready(ready,irq) && rt.invoke(abi.SYS_DEVICE_IRQ, irq) != 0 { return false }
 	}
 }
 
@@ -68,9 +149,14 @@ user_main :: proc "c" () -> ! {
 	batch := protocol.Key_Batch{generation=1}
 	when #config(GENERATION_TEST, false) { final_interval := false }
 	parked: protocol.Stopped
+	local_keys: Local_Retry
+	levels: ^Local_Retry
+	when abi.OFFLINE_KIT {
+		if protocol.find_grant(rt.startup(),protocol.HOST_NOTICE) == abi.NOT_FOUND { levels = &local_keys }
+	}
 	n := 0
 	for {
-		if n == 0 && parked == .None { n = read_keys(&ring, batch.keys[:1]) }
+		if n == 0 && parked == .None { n = read_keys(&ring, batch.keys[:1], levels) }
 		if n < 0 || rt.set_ready(protocol.KEY_EVENT, n > 0) != 0 { rt.exit(1) }
 		events := rt.wait_any([]int{abi.SELF, irq})
 		if events < 0 { rt.exit(1) }
@@ -83,16 +169,28 @@ user_main :: proc "c" () -> ! {
 			if ok && p.action == .Park && parked == .None {
 				if rt.revoke(protocol.KEY_EVENT) != 0 || rt.revoke(protocol.KEY_RESET) != 0 { rt.exit(1) }
 				parked, n = p.reason, 0
-				if read_keys(&ring, nil) < 0 { rt.exit(1) }
-			} else if ok && p.action == .Retry && parked == p.reason {
+				if read_keys(&ring, nil, levels) < 0 { rt.exit(1) }
+			} else if ok && p.action == .Retry && parked == p.reason && levels == nil {
 				if !await_retry(&ring, irq) { rt.exit(1) }
 				parked = .None
+			} else if ok && parked == p.reason && levels != nil &&
+			          p.action == (.Accept if levels.requested else .Ask) {
+				if !await_local(&ring,irq,levels,p.action) { rt.exit(1) }
+				if p.action == .Accept { parked = .None }
 			} else { ok = false }
 			m^ = {}
 			rt.reply(0 if ok else abi.INVALID)
 			continue
 		}
 		if parked != .None { m^ = {}; rt.reply(abi.CLOSED); continue }
+		when abi.OFFLINE_KIT {
+			if count == 0 && m.op == protocol.KEY_EVENT && m.length == len(protocol.INPUT_ROOM) &&
+			   protocol.room_request(m.bytes[:m.length]) {
+				m.length = 0
+				rt.reply(0 if key_room(&ring) else abi.WOULD_BLOCK)
+				continue
+			}
+		}
 		snapshot := (m.op == protocol.KEY_EVENT || m.op == protocol.KEY_RESET) && m.length == len(protocol.KEY_SNAPSHOT) &&
 		            string(m.bytes[:m.length]) == protocol.KEY_SNAPSHOT
 		if count != 0 || (m.length != 0 && !snapshot) { m^ = {}; rt.reply(abi.INVALID); continue }
@@ -105,11 +203,11 @@ user_main :: proc "c" () -> ! {
 			if snapshot {
 				// Include releases behind a prefetched key in the same
 				// sample that establishes the new stream boundary.
-				read := read_keys(&ring, batch.keys[n:])
+				read := read_keys(&ring, batch.keys[n:], levels)
 				if read < 0 { rt.exit(1) }
 				n += read
 				if n > 0 && !protocol.encode_keys(m, &batch, n) { rt.exit(1) }
-			} else if read_keys(&ring, nil) < 0 { rt.exit(1) }
+			} else if read_keys(&ring, nil, levels) < 0 { rt.exit(1) }
 			n = 0
 			when #config(GENERATION_TEST, false) {
 				if final_interval { batch.generation = u64(max(int))-1; final_interval = false }
@@ -119,7 +217,7 @@ user_main :: proc "c" () -> ! {
 		case protocol.KEY_EVENT:
 			if n == 0 || snapshot {
 				limit := len(batch.keys) if snapshot else 1
-				read := read_keys(&ring, batch.keys[n:limit])
+				read := read_keys(&ring, batch.keys[n:limit], levels)
 				if read < 0 { rt.exit(1) }
 				n += read
 			}

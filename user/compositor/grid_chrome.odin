@@ -71,7 +71,11 @@ draw_indicator :: proc "contextless" (screen, i: int, s: ^Surface, c: Grid_Caret
 		term.fill(t, 0, 2, 1, 62, {55,72,92})
 		term.fill(t, WIDTH-1, 2, 1, 62, {55,72,92})
 		term.fill(t, 0, 63, WIDTH, 1, {41,55,72})
-		term.draw_title(t, false)
+		when abi.OFFLINE_KIT {
+			for ch, x in point_title(scene_cue.state) {
+				term.glyph(t,t.left+40+x*term.CELL_W,19,u8(ch))
+			}
+		} else { term.draw_title(t, false) }
 	} else {
 		if old == .Focused { erase_caret(screen, s, c) }
 		width := max(len(term.status_text(old)), len(term.status_text(mode)))*term.CELL_W+21

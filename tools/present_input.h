@@ -8,7 +8,12 @@ static xcb_atom_t wm_protocols, wm_delete, input_notice;
 static GThread *input_thread;
 static _Atomic int input_stopping, visible, redraw_queued;
 static _Atomic unsigned enable_from, completed;
-static int test_input;
+static int test_input, relative;
+static int window_fd = -1, window_live;
+static int output_fd = -1;
+static _Atomic int output_stopped;
+enum { HOST_LEAVE = 1, HOST_BLUR, HOST_RESET, ROOM_KEYS, ROOM_POINT,
+       CAPTURE_ARM, CAPTURE_CHECK, HOST_UNSENT = 0x42 };
 static gboolean redraw(void *unused);
 
 typedef struct {
@@ -25,9 +30,9 @@ static const char *const physical[256] = {
     "BKSP","TAB","AD01","AD02","AD03","AD04","AD05","AD06","AD07","AD08","AD09","AD10","AD11","AD12",
     "RTRN","LCTL","AC01","AC02","AC03","AC04","AC05","AC06","AC07","AC08","AC09","AC10","AC11",
     "TLDE","LFSH","BKSL","AB01","AB02","AB03","AB04","AB05","AB06","AB07","AB08","AB09","AB10","RTSH",
-    [56]="LALT","SPCE","CAPS", [88]="FK12",
-    [0x9c]="KPEN", [0x9d]="RCTL", [0xb8]="RALT", [0xc7]="HOME", [0xc8]="UP",
-    [0xcb]="LEFT", [0xcd]="RGHT", [0xcf]="END", [0xd0]="DOWN", [0xd3]="DELE"
+    [56]="LALT","SPCE","CAPS", [67]="FK09","FK10", [87]="FK11","FK12",
+    [0x9c]="KPEN", [0x9d]="RCTL", [0xb8]="RALT", [0xc7]="HOME", [0xc8]="UP", [0xc9]="PGUP",
+    [0xcb]="LEFT", [0xcd]="RGHT", [0xcf]="END", [0xd0]="DOWN", [0xd1]="PGDN", [0xd3]="DELE"
 };
 
 static void load_keys(void) {
@@ -61,7 +66,8 @@ static void load_keys(void) {
 static void notice(unsigned serial) {
     xcb_client_message_event_t ev = {.response_type=XCB_CLIENT_MESSAGE, .format=32,
         .window=window, .type=input_notice, .data.data32={serial}};
-    xcb_send_event(display, 0, window, 0, (const char *)&ev);
+    // Address the input connection even when GTK owns the window.
+    xcb_send_event(display, 0, window, XCB_EVENT_MASK_EXPOSURE, (const char *)&ev);
     xcb_flush(display);
 }
 
@@ -83,22 +89,89 @@ static void key_edge(GDBusConnection *peer, unsigned code, int down) {
     if (!ack && !input_stopping) fail(error->message);
 }
 
-static void clear_keys(GDBusConnection *peer) {
-    for (unsigned i = 8; i < 256; ++i) {
-        if (keyboard.held[i] == 1) key_edge(peer, keyboard.code[i], 0);
-        keyboard.held[i] = 0;
+enum action_kind { KEY_CHANGE, BUTTON_CHANGE, ABSOLUTE_MOVE, RELATIVE_MOVE };
+static void enqueue(enum action_kind kind, int x, int y);
+static void interrupt_delivery(uint8_t *kind);
+static unsigned sent_buttons;
+static uint8_t sent_keys[256];
+
+// The launcher keeps a single byte readable across host reconnects.
+// Never wait out a guest acknowledgement while the host needs its mouse.
+static int lost_output(void) {
+    if (output_stopped) return 1;
+    struct pollfd watch = {.fd=output_fd, .events=POLLIN};
+    return output_fd >= 0 && poll(&watch, 1, 0) > 0;
+}
+
+static int wait_window(int timeout) {
+    struct pollfd wait[] = {{.fd=window_fd, .events=POLLIN}, {.fd=output_fd, .events=POLLIN}};
+    int n = poll(wait, 2, timeout);
+    return wait[1].revents ? -1 : n;
+}
+
+static void host_change(uint8_t kind) {
+    if (window_fd < 0 || input_stopping || lost_output()) return;
+    interrupt_delivery(&kind);
+    if (lost_output()) return;
+    uint8_t reply;
+    if (send(window_fd, &kind, 1, MSG_NOSIGNAL) != 1 ||
+        wait_window(6500) != 1 || recv(window_fd, &reply, 1, 0) != 1 || reply != kind) {
+        if (!input_stopping && !lost_output()) fail("guest did not acknowledge input cancellation");
     }
+}
+
+static void begin_input(void) {
+    if (!window_live) host_change(HOST_RESET);
+    window_live = 1;
+}
+
+static int accepting_input(void) {
+    return keyboard.armed && visible && enable_from && keyboard.focus && !keyboard.waiting_map;
+}
+
+#include "present_pointer.h"
+#include "present_delivery.h"
+#include "present_warning.h"
+
+static void clear_keys(GDBusConnection *peer) {
+    release_local();
+    if (window_live) host_change(HOST_BLUR);
+    if (lost_output()) return;
+    clear_buttons(peer);
+    window_live = 0;
+    unsigned releases = 0;
+    for (unsigned i = 1; i < 256; ++i) {
+        if (sent_keys[i]) {
+            if (releases == 8) { host_change(HOST_BLUR); releases = 0; }
+            key_edge(peer, i, 0);
+            sent_keys[i] = 0;
+            ++releases;
+        }
+    }
+    // Releasing virtual XT keys doesn't release the physical X keys.
+    // Suppress repeats until key-up or the next focus keymap snapshot.
+    for (unsigned key = 8; key < G_N_ELEMENTS(keyboard.held); ++key)
+        if (keyboard.held[key]) keyboard.held[key] = 2;
 }
 
 static void handle_key(GDBusConnection *peer, uint8_t key, int down) {
     if (!keyboard.code[key]) return;
+    if (keyboard.code[key] == 67 || keyboard.code[key] == 68) {
+        if (relative) capture_key(peer, key, down);
+        return;
+    }
+    // A recovery action must never finish a pending F10, even if its
+    // press is still waiting for the guest to observe it.
+    if (relative && !pointer.captured && down && (keyboard.code[key] == 87 || keyboard.code[key] == 88))
+        release_local();
     if (!down) {
-        if (keyboard.held[key] == 1) key_edge(peer, keyboard.code[key], 0);
+        if (keyboard.held[key] == 1) enqueue(KEY_CHANGE, keyboard.code[key], 0);
         keyboard.held[key] = 0;
     } else if (!keyboard.held[key]) {
-        if (keyboard.armed && visible && enable_from && keyboard.focus && !keyboard.waiting_map) {
+        if (accepting_input()) {
+            begin_input();
             keyboard.held[key] = 1;
-            key_edge(peer, keyboard.code[key], 1);
+            enqueue(KEY_CHANGE, keyboard.code[key], 1);
         } else {
             keyboard.held[key] = 2; // Suppress until a real release.
         }
@@ -107,11 +180,29 @@ static void handle_key(GDBusConnection *peer, uint8_t key, int down) {
 
 static void *input_loop(void *data) {
     GDBusConnection *peer = data;
+#ifdef HOST_VULKAN
+    int remapped = 0;
+#endif
+    movement = g_main_context_new();
+    g_main_context_push_thread_default(movement);
+    GSource *wake_x = g_unix_fd_source_new(xcb_get_file_descriptor(display), G_IO_IN);
+    g_source_set_callback(wake_x, G_SOURCE_FUNC(wake_for_x), NULL, NULL);
+    g_source_attach(wake_x, movement);
     while (!input_stopping) {
-        xcb_generic_event_t *ev = xcb_wait_for_event(display);
+        xcb_generic_event_t *ev = next_input(peer);
+        if (input_stopping) { free(ev); break; }
+        if (!output_stopped && lost_output()) {
+            free(ev);
+            stop_window_input();
+            continue;
+        }
         if (!ev) fail("lost X11 event connection");
         unsigned type = ev->response_type & 127;
-        if (input_stopping) { free(ev); break; }
+        if (output_stopped && type != XCB_EXPOSE && type != XCB_MAP_NOTIFY &&
+            type != XCB_UNMAP_NOTIFY && type != XCB_DESTROY_NOTIFY) {
+            free(ev);
+            continue;
+        }
         if (type == XCB_CLIENT_MESSAGE) {
             xcb_client_message_event_t *msg = (void *)ev;
             if (msg->window == window && msg->format == 32) {
@@ -126,6 +217,18 @@ static void *input_loop(void *data) {
                         keyboard.armed = 0;
                         clear_keys(peer);
                     } else if (enable_from && serial >= enable_from && serial <= completed && visible) {
+#ifdef HOST_VULKAN
+                        // The X11 window can still be partly stale after the
+                        // first reported present on return. Request the
+                        // latest full frame again before admitting input.
+                        if (remapped) {
+                            remapped = 0;
+                            enable_from = 0;
+                            if (!atomic_exchange(&redraw_queued, 1)) g_idle_add(redraw, NULL);
+                            free(ev);
+                            continue;
+                        }
+#endif
                         keyboard.armed = 1;
                         if (test_input) puts("ARMED");
                     }
@@ -135,8 +238,16 @@ static void *input_loop(void *data) {
             xcb_key_press_event_t *key = (void *)ev;
             if (key->event == window && (test_input == !!(ev->response_type & 128)))
                 handle_key(peer, key->detail, type == XCB_KEY_PRESS);
+        } else if (type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE || type == XCB_MOTION_NOTIFY) {
+            xcb_button_press_event_t *point = (void *)ev;
+            int synthetic = test_input && !(relative && type == XCB_MOTION_NOTIFY);
+            if (point->event == window && window_fd >= 0 && (synthetic == !!(ev->response_type & 128)))
+                handle_pointer(peer, type, point, ev->full_sequence);
         } else if (!(ev->response_type & 128)) {
             switch (type) {
+            case XCB_LEAVE_NOTIFY:
+                leave_pointer(peer);
+                break;
             case XCB_FOCUS_IN:
                 if (test_input) fprintf(stderr, "test window gained focus at %lld\n", now());
                 clear_keys(peer);
@@ -160,6 +271,9 @@ static void *input_loop(void *data) {
                 keyboard.focus = keyboard.waiting_map = 0;
                 clear_keys(peer);
                 if (type == XCB_UNMAP_NOTIFY) {
+#ifdef HOST_VULKAN
+                    remapped = 1;
+#endif
                     visible = 0;
                     keyboard.armed = 0;
                     enable_from = 0;
@@ -179,5 +293,10 @@ static void *input_loop(void *data) {
         }
         free(ev);
     }
+    g_source_destroy(wake_x);
+    g_source_unref(wake_x);
+    finish_motion();
+    g_main_context_pop_thread_default(movement);
+    g_main_context_unref(movement);
     return NULL;
 }

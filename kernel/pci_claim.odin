@@ -34,7 +34,7 @@ pci_claim_boot :: proc "contextless" (claim: ^PCI_Claim, inv: ^PCI_Inventory, ow
 	if claim.owner != nil || owner == nil || inv.state != .Ready { return false }
 	when abi.OFFLINE_KIT {
 		if !paired_root(paired_ecam, pci_read) { return false }
-		paired_claim(inv, claim)
+		paired_claim(inv, claim, pci_read)
 		claim.owner = owner
 		return true
 	}

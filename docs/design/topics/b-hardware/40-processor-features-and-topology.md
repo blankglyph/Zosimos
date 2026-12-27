@@ -109,6 +109,7 @@ These questions are open. No decision has been recorded.
 - [151 · Check physical ranges and live claims together](../../decisions.md#151--check-physical-ranges-and-live-claims-together)
 - [152 · Size frame stacks by admitted memory](../../decisions.md#152--size-frame-stacks-by-admitted-memory)
 - [153 · Map managed RAM through a sparse supervisor region](../../decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region)
+- [160 · Identify standby input by a dedicated Q35 port](../../decisions.md#160--identify-standby-input-by-a-dedicated-q35-port)
 - [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
 - [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
 - [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)

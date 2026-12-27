@@ -96,6 +96,10 @@ def check(image, absolute, failure=False, keyboard_stall=False, visible=False):
             nonlocal x, y, presses, click, held
             events = []
             for change in changes:
+                if isinstance(change, str):
+                    events.extend(dict(type="btn", data=dict(button=change, down=down))
+                                  for down in (True, False))
+                    continue
                 if isinstance(change, bool):
                     held = change
                     if held:
@@ -176,6 +180,8 @@ def check(image, absolute, failure=False, keyboard_stall=False, visible=False):
             key(execute, serial, "w", 17, False)
         report((0, 32767) if absolute else (-5100, 300))
         report(False)
+        report("wheel-up")
+        report("wheel-down")
         if absolute:
             # The two middle samples land on opposite sides of the divider.
             report((16383, 16384), True, (16384, 16383))

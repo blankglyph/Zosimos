@@ -85,7 +85,7 @@ Use this example when applying the [design priorities](../../decisions.md#design
 
 | Area | Existing direction | What still needs a demonstration or decision |
 |---|---|---|
-| Simulation and controls | An engine could use [absolute deadlines](../a-kernel-core/09-time.md) for simulation and interpret [authorized input](../../decisions.md#105--select-windows-by-lifetime) without waiting for widget gestures. | The desktop uses the keyboard. Mouse aiming runs in a diagnostic. Can the engine distinguish [motion before and after a simulation tick](../f-user-facing/28-input.md#pointer-input)? How do two players reconnect controllers without exchanging assignments or inheriting a held button? |
+| Simulation and controls | An engine could use [absolute deadlines](../a-kernel-core/09-time.md) for simulation and interpret [authorized input](../../decisions.md#105--select-windows-by-lifetime) without waiting for widget gestures. | The paired terminals support a keyboard and tablet. Mouse aiming remains diagnostic. Can the engine distinguish [motion before and after a simulation tick](../f-user-facing/28-input.md#pointer-input)? How do two players reconnect controllers without exchanging assignments or inheriting a held button? |
 | Rendering | [HW-11](../../hardware-profiles.md#graphics-api-and-vulkan-baseline) allows software clients and direct Vulkan clients. [Buffer release](../../decisions.md#085--release-each-buffer-after-its-last-use) and presentation are separate events. | The guest uses software rendering. Vulkan in the release runs on the host. Can an engine pace frames, identify a dropped frame, handle a refused resize and rebuild after GPU loss through public calls? |
 | Streaming and parallel work | [Waitable operations and isolated workers](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations) provide a starting point for loading the next area. | One CPU, single-threaded tasks and [fixed limits](25-resource-limits-and-accounting.md) constrain the prototype. Can a real engine run its jobs, stream assets and save concurrently within memory and I/O budgets? |
 | Shipping and saves | [Immutable builds](../../decisions.md#3--bundles-and-versions) keep code and assets together. [Private profiles](../../decisions.md#5--private-profiles) distinguish persistent saves from rebuildable shader caches. | Packages contain a single executable. How does a patch migrate a save safely if an older build is still running or the player rolls back? |
@@ -159,6 +159,8 @@ These questions guide reviews across subsystems. The [v0.2.0 application exercis
 - [105 · Select windows by lifetime](../../decisions.md#105--select-windows-by-lifetime)
 - [111 · Close a window independently of its process](../../decisions.md#111--close-a-window-independently-of-its-process)
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [163 · Keep the live command visible during scrollback](../../decisions.md#163--keep-the-live-command-visible-during-scrollback)
+- [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [HW-11 · Graphics API, Vulkan version, surface transport](../../hardware-profiles.md#accepted-choices)
 - [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
 

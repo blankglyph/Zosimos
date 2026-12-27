@@ -1,11 +1,11 @@
 """Exercise direct boot and same-session recovery through x64 UEFI GRUB."""
 from hashlib import sha256
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 from bundle import BUILD, make_image
+from fixture_io import copy_image, fill_empty_region
 from test import boot
 
 
@@ -24,7 +24,10 @@ def gpt_disk(esp, name):
     run("sfdisk", "--quiet", disk, input=layout.encode())
     with disk.open("r+b") as target, esp.open("rb") as source:
         target.seek(1 << 20)
-        shutil.copyfileobj(source, target)
+        fill_empty_region(source, target)
+        target.seek(1 << 20)
+        source.seek(0)
+        assert sha256(target.read(size)).digest() == sha256(source.read()).digest()
     return disk
 
 
@@ -48,7 +51,7 @@ def origins(folder):
     make_image(esp, dict(programs, init="origin-init"))
     original = gpt_disk(esp, "original.img")
     clone = folder / "clone.img"
-    shutil.copyfile(original, clone)
+    copy_image(original, clone)
     digest = sha256(original.read_bytes()).digest()
     for slot, chosen, other in [(5, original, clone), (6, clone, original)]:
         with boot(f"uefi-clone-{slot}", chosen, clone_device(other, 11-slot), boot_slot=slot) as serial:
@@ -81,7 +84,7 @@ boot
 
 def exercise(folder):
     esp = folder / "esp.img"
-    shutil.copyfile(BUILD / "zosimos.img", esp)
+    copy_image(BUILD / "zosimos.img", esp)
     with boot("uefi-direct", gpt_disk(esp, "direct.img")) as serial:
         serial.prompt()
         serial.command("echo direct", "direct\r\n")

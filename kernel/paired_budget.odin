@@ -17,6 +17,42 @@ Paired_Hold :: struct {
 }
 paired_hold: Paired_Hold
 
+// Separate from the short boot holds. The task and launch pages remain
+// on the original keyboard reservation. This protects the spare device
+// budget until the only attempt or an explicit withdrawal by its owner.
+key_hold: abi.PCI_Lifetime
+
+release_keyboard_hold :: proc "contextless" () {
+	if key_hold == 0 { return }
+	held_frames -= PAIR_KEY_MIN
+	key_hold = 0
+}
+
+keyboard_room :: proc "contextless" (pages: []u64, available: int) -> bool {
+	return available >= PAIR_KEY_MIN && dma_candidate(pages,PAIR_QUEUE_PAGES,abi.dma_limit(abi.VIRTIO_INPUT))
+}
+
+hold_keyboard :: proc "contextless" (task: ^Task, factory: Cap, control, lifetime, version: u64) -> int {
+	if task != pci_claim.owner || factory.kind != .Factory || version != abi.PAIRED_POLICY { return abi.DENIED }
+	if control == 0 && lifetime == 0 { release_keyboard_hold(); return 0 }
+	if lifetime == 0 || key_hold == 0 && !prompt_pending { return abi.INVALID }
+	source := lookup(task,control)
+	primary, spare := pci_claim.slots[abi.KEYBOARD_SLOT],pci_claim.slots[abi.SPARE_KEYBOARD]
+	a,b := primary.function,spare.function
+	if source.kind != .Control || primary.driver == nil || primary.driver != source.target ||
+	   primary.driver.space.reservation == nil || spare.driver != nil || spare.quarantined ||
+	   a == nil || b == nil || a.lifetime == b.lifetime || b.lifetime != abi.PCI_Lifetime(lifetime) ||
+	   b.parent == nil || b.parent.input_port.role != .Keyboard || !paired_role(b,abi.KEYBOARD_SLOT) ||
+	   !pci_current(&pci_inventory,b,b.lifetime,pci_read) || !paired_regions_current(&pci_inventory,pci_read) ||
+	   pci_grant_state(&pci_inventory,&pci_claim,&devices,task,source.target,abi.KEYBOARD_SLOT,a.lifetime,pci_read) !=
+	   int(abi.PCI_Grant_State.Active) { return abi.DENIED }
+	if key_hold != 0 { return 0 if key_hold == b.lifetime else abi.DENIED }
+	if !keyboard_room(free_list[:unissued],free_count-held_frames) { return abi.NO_SPACE }
+	key_hold = b.lifetime
+	held_frames += PAIR_KEY_MIN
+	return 0
+}
+
 paired_minimum :: proc "contextless" (claim: ^PCI_Claim) -> Paired_Hold {
 	h: Paired_Hold
 	pending := proc "contextless" (m: ^PCI_Member) -> bool {

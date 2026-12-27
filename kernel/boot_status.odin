@@ -55,7 +55,7 @@ launcher_release :: proc "contextless" (task: ^Task, cap: Cap, stage, c, d: u64)
 	return 0
 }
 
-admission_reported, prompt_pending: bool
+admission_reported, prompt_pending, prompt_confirmed: bool
 
 check_boot_status :: proc "contextless" (task: ^Task, cap: Cap, stage, c, d: u64) -> int {
 	if task != &tasks[0] || cap.kind != .Factory { return abi.DENIED }
@@ -132,6 +132,7 @@ report_admission :: proc "contextless" (task: ^Task, cap: Cap, stage, c, d: u64)
 		first := !admission_reported
 		admission_reported = true
 		prompt_pending = stage == u64(abi.Boot_Stage.Admitted)
+		prompt_confirmed = stage == u64(abi.Boot_Stage.Interactive)
 		paired_status(abi.Boot_Stage(stage))
 		if first && !prompt_pending && !serial_present() { return abi.NOT_FOUND }
 		return 0

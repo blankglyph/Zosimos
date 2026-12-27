@@ -69,13 +69,34 @@ def digest(data):
     return sha256(data).hexdigest()
 
 
+def write_image(f, data):
+    """Reserve the whole new file, then leave zero ranges unwritten."""
+    if not hasattr(os, "posix_fallocate"):
+        f.write(data)
+        return
+    try:
+        os.posix_fallocate(f.fileno(), 0, len(data))
+    except OSError as error:
+        if error.errno not in (errno.EOPNOTSUPP, errno.ENOSYS, errno.EINVAL):
+            raise  # In particular, never turn a full disk into a sparse disk.
+        f.write(data)
+        return
+    # Only valid on the exclusively created, empty file in replace().
+    zero = bytes(64 * 1024)
+    for offset in range(0, len(data), len(zero)):
+        block = data[offset:offset+len(zero)]
+        if block != zero:
+            f.seek(offset)
+            f.write(block)
+
+
 def replace(path, data, before, serial):
     """Put a complete, synced file in place of the one that was checked. The new serial makes its working name ours alone."""
     new = path.with_name(f"{path.name}.{serial}")
     new.unlink(missing_ok=True)  # From an attempt that was stopped.
     try:
         with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600), "wb") as f:
-            f.write(data)
+            write_image(f, data)
             os.fchmod(f.fileno(), stat.S_IMODE(os.lstat(path).st_mode))
             f.flush()
             os.fsync(f.fileno())

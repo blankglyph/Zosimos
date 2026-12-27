@@ -77,12 +77,15 @@ No compatibility decision exists. These records already set boundaries:
 - [095 · Qualify paired output on a separate persistent candidate](../../decisions.md#095--qualify-paired-output-on-a-separate-persistent-candidate)
 - [102 · Bound latest-ready presentation on the host](../../decisions.md#102--bound-latest-ready-presentation-on-the-host)
 - [103 · Integrate the host window with the guest keyboard](../../decisions.md#103--integrate-the-host-window-with-the-guest-keyboard)
-- [104 · Ship one paired kit with two host windows](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows)
 
 **Partial**
 
 - [024 · Qualify hardware by profile](../../decisions.md#024--qualify-hardware-by-profile)
 - [089 · Verify presentation by displayed content](../../decisions.md#089--verify-presentation-by-displayed-content)
+- [104 · Ship one paired kit with two host windows](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows)
+- [164 · Acknowledge host input interruptions independently](../../decisions.md#164--acknowledge-host-input-interruptions-independently)
+- [165 · Warn outside a failed guest display](../../decisions.md#165--warn-outside-a-failed-guest-display)
+- [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
 - [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
 - [HW-13 · GPU hardware](../../hardware-profiles.md#accepted-choices)

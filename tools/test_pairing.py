@@ -21,7 +21,7 @@ import unittest
 from unittest.mock import patch
 
 from bundle import BUILD
-from fixture_io import copy_entry, copy_image
+from fixture_io import copy_entry, copy_image, write_image
 import mvp_vm
 import pairing
 import release
@@ -85,7 +85,7 @@ class Workspace(unittest.TestCase):
         return json.loads(((folder or self.folder)/pairing.RECORD).read_text())["images"]["volume-0.img"]
 
     def command(self, folder=None):
-        return [sys.executable, (folder or self.folder)/"run.py", "--accel", "tcg"]
+        return [sys.executable, (folder or self.folder)/"run.py", "--accel", "tcg", "--frontend", "qemu-gtk"]
 
     def start(self, folder=None, mode=""):
         self.note.unlink(missing_ok=True)
@@ -147,16 +147,16 @@ class Workspace(unittest.TestCase):
         for replace in ("rename", "remove"):
             aside = self.base/"original.img"
             self.disk().rename(aside)
-            shutil.copy2(aside, self.disk())
+            copy_entry(aside, self.disk())
             if replace == "rename":
-                shutil.copy2(aside, self.base/"new.img")
+                copy_entry(aside, self.base/"new.img")
                 (self.base/"new.img").rename(self.disk())
             self.refused(OTHER)
             aside.rename(self.disk())  # Bringing the original back settles it.
             self.used()
         # An older copy written into the same file keeps its identity.
         when = os.stat(self.disk())
-        self.disk().write_bytes(older)
+        write_image(self.disk(), older)
         self.refused(CHANGED)
         os.utime(self.disk(), ns=(when.st_atime_ns, when.st_mtime_ns-10**9))
         self.refused(CHANGED)
@@ -349,7 +349,7 @@ class Workspace(unittest.TestCase):
             self.assertIsNone(disks.images[0].reason)
         self.assertEqual(record.read_bytes(), held)
         # The whole backup needs a choice, however often it is restored and used for one boot.
-        self.disk().write_bytes(aside)
+        write_image(self.disk(), aside)
         for way in ("cp -a ../backup/. .", "cp -p ../backup/* ."):
             subprocess.run(way, shell=True, cwd=self.folder, check=True)
             self.assertEqual(json.loads(record.read_text()), saved)
@@ -628,7 +628,7 @@ class Workspace(unittest.TestCase):
         self.assertEqual(self.region(), expected)
         for size in (blocks+1, blocks-1, blocks):
             candidate = self.base/"candidate"
-            shutil.copy2(self.disk(), candidate)
+            copy_entry(self.disk(), candidate)
             os.truncate(candidate, size*4096)
             os.replace(candidate, self.disk())
             self.refused(OTHER)
@@ -696,7 +696,7 @@ class Workspace(unittest.TestCase):
         shutil.copytree(self.folder, third, copy_function=copy_entry, ignore=shutil.ignore_patterns(pairing.RECORD))
         self.refused("no record of this disk", third)
         # Two workspaces from one archive never accept each other's disk.
-        shutil.copy2(self.disk(second), self.base/"kept.img")
+        copy_entry(self.disk(second), self.base/"kept.img")
         self.disk(second).unlink()
         os.link(self.disk(), self.disk(second))
         self.refused(OTHER, second)
@@ -706,7 +706,7 @@ class Workspace(unittest.TestCase):
         with pairing.workspace(self.folder, state) as held:
             held.begin()
             self.disk().rename(self.base/"aside.img")
-            shutil.copy2(self.base/"aside.img", self.disk())
+            copy_entry(self.base/"aside.img", self.disk())
             with self.assertRaisesRegex(ValueError, "moved or replaced"):
                 held.finish()
         self.assertEqual(self.record()["state"], "in use")
@@ -723,7 +723,9 @@ class Workspace(unittest.TestCase):
             def finish(self):
                 return reason
 
-        def launch(folder, qemu, paired, profile, binary, keep):
+        def launch(folder, qemu, paired, profile, binary, keep, *, watch):
+            self.assertIsNotNone(watch)
+            self.assertNotIn(watch, keep)
             drive, = self.drives
             self.renew(drive.image)  # As the launcher does before it unlocks a disk.
             drive.state, drive.pending = "released", pending
@@ -816,6 +818,57 @@ class Workspace(unittest.TestCase):
                 for left in self.folder.glob("tmp*"):
                     left.unlink()
 
+    def test_keep_reports_the_replacement_step_even_if_verification_is_lost(self):
+        for reason, last in (("guest-shutdown", 0xd3), ("guest-reset", 0xd4)):
+            for at in (2, 3):  # Image first, then the temporary record, then its directory.
+                with self.subTest(reason=reason, at=at):
+                    before = self.replace()
+                    sync, read, calls = os.fsync, pairing.read, []
+
+                    def fail(fd):
+                        calls.append(fd)
+                        if len(calls) == at:
+                            raise OSError(5, "same sync error")
+                        sync(fd)
+
+                    def verify(folder):
+                        return (None, None) if len(calls) >= at else read(folder)
+
+                    with patch.object(os, "fsync", fail), patch.object(pairing, "read", verify):
+                        said = self.session([0xb0, last], reason)
+                    self.assertEqual(len(calls), at)
+                    self.assertIn("same sync error", said)
+                    self.assertNotIn("is now", said)
+                    self.assertEqual(self.again is not None, reason == "guest-reset")
+                    if at == 2:
+                        self.assertEqual((self.folder/pairing.RECORD).read_bytes(), before)
+                        self.assertIn("The earlier record is unchanged", said)
+                        self.assertNotIn("could not confirm", said)
+                    else:
+                        with self.disk().open("rb") as f:
+                            self.assertEqual(self.record()["file"], pairing.file_identity(f.fileno()))
+                        self.assertIn("could not confirm that the record is safely stored", said)
+                        self.assertNotIn("unchanged", said)
+                        self.assertNotIn("asks about this disk again", said)
+                        if self.again:
+                            self.assertIn("check", self.again)
+                            self.assertNotIn("protected again", self.again)
+                            self.assertNotIn("disk you kept", self.again)
+
+    def test_unsynced_image_never_promises_durable_saves(self):
+        for pending in (False, True):
+            with self.subTest(pending=pending):
+                before = self.replace()
+                with patch.object(os, "fsync", side_effect=OSError(5, "image sync failed")) as sync:
+                    said = self.session([0xb0, 0xd4], "guest-reset", pending=pending)
+                sync.assert_called_once()
+                self.assertEqual((self.folder/pairing.RECORD).read_bytes(), before)
+                self.assertIn("could not confirm the last saves", said)
+                self.assertIn("image sync failed", said)
+                self.assertEqual("was not made permanent" in said, pending)
+                self.assertIn("protected again", self.again)
+                self.assertNotIn("Durable saves", said + self.again)
+
     def test_keeping_one_disk_leaves_the_others_alone(self):
         self.replace()
         record = json.loads((self.folder/pairing.RECORD).read_text())
@@ -896,7 +949,7 @@ class Workspace(unittest.TestCase):
         target = self.state(folder)["disks"][1]
         self.assertEqual(Volume(folder/target["name"]).read("projects/file"), b"moved")
         # One unknown disk leaves the other usable.
-        os.replace(shutil.copy2(folder/target["name"], self.base/"t"), folder/target["name"])
+        os.replace(copy_entry(folder/target["name"], self.base/"t"), folder/target["name"])
         self.assertEqual(self.tool("import", note, "@documents/file", folder=folder).returncode, 0)
         self.assertIn(OTHER, self.tool("import", note, "@projects/again", folder=folder).stderr)
         self.assertEqual(states(), ["closed"]*2)

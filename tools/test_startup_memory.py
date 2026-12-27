@@ -8,7 +8,6 @@ from contextlib import contextmanager, redirect_stderr
 from hashlib import sha256
 from io import StringIO
 from pathlib import Path
-import shutil
 import struct
 import sys
 import tempfile
@@ -22,9 +21,10 @@ import test_boot
 from test_boot import SUBJECT, memory, refused, symbols, tasks
 from test_compute import NOTE, SAVED, check_saved, open_pair, prepare, stored
 from test_grid import PROMPT
-from test_mvp import report_kit
+from test_mvp import report_kit, workflow
 from test_offline import data_media, grant_check
 from test_recovery import stop_sibling
+from volume import Volume
 
 REFUSED = [0xb0, 0xb3, 0xb6, 0xce]
 PROMPTED = [0xb0, 0xb3, 0xb6, 0xba, 0xbd]
@@ -36,9 +36,9 @@ FINAL = {*FAILURES, INTERACTIVE}
 
 
 @contextmanager
-def boot(folder, size, *, cold=False, media=None):
+def boot(folder, size, *, cold=False, media=None, case="ram"):
     notices, stages = [], []
-    label = "ram-"+size+("-cold" if cold else "")
+    label = case+"-"+size+("-cold" if cold else "")
     with test_boot.machine(folder, label, None, notices, stages, ram=size, media=media) as (g, vm, _):
         end = time.monotonic()+20
         while not FINAL & set(stages) and vm.poll() is None and time.monotonic() < end:
@@ -106,7 +106,44 @@ def boundary(folder, k):
             high = mid
         else:
             low = mid
+    input_priority(folder, k, high)
     print(f"PASS boundary {low}K refused, {high}K starts", flush=True)
+
+
+def input_priority(folder, k, minimum):
+    """Find the small interval with a primary pointer but no spare-key hold."""
+    from test_system import point_at
+
+    def observe(size):
+        with boot(folder, f"{size}K") as (g, _, notices, stages):
+            assert stages == PROMPTED and not notices
+            g.verify("boot")
+            g.submit("saved", f"read @{NOTE}", "base")
+            def read(addr, n):
+                return memory(g, folder, addr, n)
+
+            pointing = read(k["kernel::devices"]+120*5+88, 1)[0]
+            standby, = struct.unpack("<Q", read(k["kernel::key_hold"], 8))
+            free, held = spare(read, k)
+            assert not any(read(k["kernel::devices"]+120*6, 240))
+            if pointing:
+                point_at(g, "pointer", 300, 505)
+            print(f"{size}K pointer {pointing}, keyboard reserve {standby}, free {free-held}", flush=True)
+            return bool(pointing), bool(standby), free-held
+
+    low, high = minimum, 88*1024
+    assert observe(high)[:2] == (True, True)
+    while high-low > 8:
+        mid = (low+high)//16*8
+        pointing, protected, left = observe(mid)
+        if not pointing:
+            low = mid
+        elif protected:
+            high = mid
+        else:
+            assert 0 <= left < 11
+            return
+    raise AssertionError("no usable pointer before the keyboard hold")
 
 
 def limit(folder, k, case):
@@ -152,6 +189,39 @@ def limit(folder, k, case):
     assert all((folder/name).read_bytes() == before for name in
                ("volume-0.img", *(() if absent else ("copy.img",))))
     print("PASS limit", case, flush=True)
+
+
+def application(folder, before):
+    # Reaching the prompt and installing a package can both succeed even
+    # when the installed app no longer fits beside the second terminal.
+    disk = folder/"volume-0.img"
+    path = "projects/demo/note"
+    with boot(folder, "88M", case="application") as (g, vm, notices, stages):
+        assert stages == PROMPTED and not notices, (stages, notices)
+        assert g.execute("query-memory-size-summary")["base-memory"] == 88 << 20
+        g.verify("boot")
+        expected = workflow(g)
+        assert expected == b"first second"
+        assert vm.wait(timeout=15) == 0
+
+    def saved_object():
+        volume = Volume(disk)
+        volume.verify()
+        assert volume.identity == before["volume"]
+        oid = volume.paths[path]
+        assert volume.entries[oid][7] == 2 and volume.read(path) == b"first second"
+        return oid
+
+    saved = saved_object()
+    with boot(folder, "88M", cold=True, case="application") as (g, vm, notices, stages):
+        assert stages == PROMPTED and not notices, (stages, notices)
+        g.verify("boot")
+        g.submit("read", "read @projects/demo/note", "first second")
+        g.submit("run", "greet", "Hello from a local application!")
+        g.type("shutdown\n")
+        assert vm.wait(timeout=15) == 0
+    assert saved_object() == saved
+    print("PASS installed app, cancellation and cold launch at 88M", flush=True)
 
 
 def journey(folder, k, before, size):
@@ -208,9 +278,15 @@ def main(names):
                 report_phase("refused "+name)
                 refuse(folder, k, name)
             else:
-                report_phase("journey "+name)
-                journey(folder, k, before, name)
-                shutil.copyfile(folder/"pristine.img", disk)
+                if name == "application":
+                    report_phase("installed app at 88M")
+                    application(folder, before)
+                else:
+                    report_phase("journey "+name)
+                    journey(folder, k, before, name)
+                restored = folder/"restore.img"
+                copy_image(folder/"pristine.img", restored)
+                restored.replace(disk)
             assert sha256(disk.read_bytes()).digest() == original, name
             assert sha256((folder/"boot.img").read_bytes()).digest() == digest
 
@@ -218,4 +294,4 @@ def main(names):
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run with Python assertions enabled")
-    main(sys.argv[1:] or ["64M", *SHORT, "boundary", *LIMITS, *JOURNEYS])
+    main(sys.argv[1:] or ["64M", *SHORT, "boundary", *LIMITS, "application", *JOURNEYS])

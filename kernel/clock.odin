@@ -166,7 +166,12 @@ arm :: proc "contextless" (now, due: int, running: bool) {
 }
 
 serial_mask :: proc "contextless" (masked: bool) {
-	mask := u8(0xfe) if masked else u8(0xee)
-	if ticks_per_slice != 0 { mask |= 1 }
-	port_out(0x21, mask)
+	mask_pic_line(4,masked)
+}
+
+// Shared PIC. Neither serial device owns the other's mask or the PIT.
+mask_pic_line :: proc "contextless" (line: uint, masked: bool) {
+	old := port_in(0x21)
+	bit := u8(1)<<line
+	port_out(0x21, old|bit if masked else old &~ bit)
 }

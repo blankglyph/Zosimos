@@ -11,13 +11,13 @@ and an interruption at every step.
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import zipfile
 
+from fixture_io import copy_image
 from bundle import BUILD
 from desk import SAVED, Desk
 from mvp import ARCHIVE
@@ -35,7 +35,7 @@ HELLO = ("greet", "Hello from a local application!")
 RESTORED, OLDER = "record was restored or copied", "record is from an earlier version"
 WHOLE, FILES = "cp -a ../backup/. .", "cp -p ../backup/* ."
 # What docs/guides/storage.md tells a person to take from the current ZIP.
-LAUNCHER = ("run.py", "interactive.py", "pairing.py", "provision.py", "release.py", "presenter-interactive")
+LAUNCHER = ("run.py", "interactive.py", "pairing.py", "provision.py", "release.py", "presenter-interactive", "presenter-gtk")
 
 
 class Used(Kept):
@@ -274,7 +274,7 @@ def returns(base, kind=Used):
     kit = kind(base, "returns")
     recorded, other = kit.root/"recorded.img", kit.root/"other.img"
     kit.disk.rename(recorded)
-    shutil.copyfile(recorded, kit.disk)
+    copy_image(recorded, kit.disk)
     before = (kit.folder/pairing.RECORD).read_bytes()
     with kit.start("other") as s:
         kit.choose(s)

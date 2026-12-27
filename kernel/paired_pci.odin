@@ -15,7 +15,7 @@ paired_role :: proc "contextless" (f: ^PCI_Function, role: int) -> bool {
 	h := f.header
 	if h.kind&0x7f != 0 { return false }
 	switch role {
-	case abi.GPU_SLOT, abi.KEYBOARD_SLOT: return pci_fixture_role(u64(role), h)
+	case abi.GPU_SLOT, abi.KEYBOARD_SLOT, abi.POINTER_SLOT: return pci_fixture_role(u64(role), h)
 	case PAIRED_DISK..<PAIRED_DISK+PAIRED_DISKS:
 		// Only a SATA controller that is a root-bus device of its own. The one built
 		// into Q35 shares its device with other functions. It and any behind a bridge
@@ -60,8 +60,18 @@ paired_disk :: proc "contextless" (inv: ^PCI_Inventory, n: int) -> ^PCI_Function
 	return found
 }
 
-paired_claim :: proc "contextless" (inv: ^PCI_Inventory, claim: ^PCI_Claim) {
-	for role in ([?]int{abi.GPU_SLOT, abi.KEYBOARD_SLOT}) { claim.slots[role].function = paired_unique(inv, role) }
+paired_claim :: proc "contextless" (inv: ^PCI_Inventory, claim: ^PCI_Claim, read: PCI_Read) {
+	if inv.state != .Ready || inv.count == 0 || inv.functions[0].header.id != 0x29c08086 { return }
+	claim.slots[abi.GPU_SLOT].function = paired_unique(inv, abi.GPU_SLOT)
+	for &f in inv.functions[:inv.count] {
+		if f.header.id == 0x000c1b36 && f.header.kind&0x7f == 1 && f.parent == nil && !f.retired {
+			f.input_port = paired_input_port(&f, read)
+		}
+	}
+	for primary in ([?]int{abi.KEYBOARD_SLOT, abi.POINTER_SLOT}) {
+		spare := abi.SPARE_KEYBOARD if primary == abi.KEYBOARD_SLOT else abi.SPARE_POINTER
+		claim.slots[primary].function, claim.slots[spare].function = paired_inputs(inv, primary)
+	}
 	if paired_unique(inv, 0) == nil { return }
 	for i in 0..<PAIRED_DISKS { claim.slots[PAIRED_DISK+i].function = paired_disk(inv, i) }
 }
@@ -124,7 +134,7 @@ paired_regions_current :: proc "contextless" (inv: ^PCI_Inventory, read: PCI_Rea
 	for &p in inv.functions[:inv.count] {
 		if p.retired { return false }
 		id := read(p.address)
-		if id != p.header.id || pci_header(p.address,id,read) != p.header {
+		if id != p.header.id || pci_header(p.address,id,read) != p.header || !paired_port_current(&p, read) {
 			pci_retire(inv,&inv.functions[0])
 			return false
 		}
@@ -176,13 +186,15 @@ paired_authority :: proc "contextless" (owner: ^Task, slot: u64, request: abi.Pa
 	queue: u64
 	switch slot {
 	case abi.GPU_SLOT: if request.build != 1 { return 0, abi.DENIED }
+	case abi.POINTER_SLOT, abi.SPARE_POINTER: if request.build != 5 { return 0, abi.DENIED }
 	case PAIRED_DISK..<PAIRED_DISK+PAIRED_DISKS: if request.build != 3 { return 0, abi.DENIED }
-	case abi.KEYBOARD_SLOT:
+	case abi.KEYBOARD_SLOT, abi.SPARE_KEYBOARD:
 		if request.build == 2 && request.keyboard_modes&abi.KEYBOARD_64 != 0 { queue = 64 }
 		else if request.build == 4 && request.keyboard_modes == abi.KEYBOARD_32 { queue = 32 }
 		else { return 0, abi.DENIED }
 	case: return 0, abi.DENIED
 	}
+	if !standby_allowed(&pci_claim,slot) { return 0,abi.DENIED }
 	cap := lookup(owner,request.control)
 	coordinator := cap.target
 	if cap.kind != .Control || coordinator == nil { return 0, abi.DENIED }

@@ -300,14 +300,16 @@ A move that v0.1.0 left unfinished stays unfinished. The workspace does not star
 
 ### How a session ends
 
-The launcher prints what happened. A saved document marked `durable` survives every row. Unsaved work and `@temporary` do not.
+The table describes what happens to each disk. The host launcher's exit status alone cannot confirm a guest shutdown, a saved file or a request to keep a disk. If its output is unavailable, you can miss the reason a disk stayed protected. Check the [launcher messages](../guides/getting-started.md#restart-and-shut-down) and verify the disk at the next start.
+
+A saved document marked `durable` survives every row. Unsaved work and `@temporary` do not.
 
 | Ending | What happens | Recognized disk at the next start | Chosen disk at the next start |
 |---|---|---|---|
 | `shutdown` | The VM exits. The launcher does not start another. | Recognized | Asks again. [Recognized](#keeping-a-chosen-disk) if you kept it |
 | `reboot` | Zosimos restarts in the same VM. After a disk was chosen, that VM exits and the launcher opens a new one with the disk protected, or in use if you kept it. | Recognized | Asks again. [Recognized](#keeping-a-chosen-disk) if you kept it |
 | Closing the GTK window | QEMU exits normally without a Zosimos shutdown. | Recognized | Asks again |
-| Vulkan window closed or lost | The close button only shows advice. If the window process ends, the VM pauses and the launcher reconnects. | Same session | Same session |
+| Vulkan or Zosimos GTK window closed or lost | The close button shows advice. If the window process ends, the launcher pauses the VM and reconnects. It lifts this pause on confirmed guest display failure so a save can continue. | Same session | Same session |
 | VM crash or forced stop | The launcher reports that the VM stopped without a shutdown. | Offline until chosen | Asks again |
 | Launcher killed | The VM keeps running. A disk already in use stays usable. An unrecognized one can no longer be chosen. A reboot after a choice ends the VM. | Offline until chosen | Asks again |
 

@@ -311,7 +311,7 @@ def check_scene_recovery():
         step(b"A", "focused", scene_pixels(initial[0], ord("z"), ord("A")))
 
 
-def terminal_grid(lines, focused, *, flow=False, caret=None, lost=False, waiting=False, stopped=False, area=(630, 368, 660, 344)):
+def terminal_grid(lines, focused, *, flow=False, caret=None, lost=False, waiting=False, stopped=False, area=(630, 368, 660, 344), title=None):
     # Build the expected grid independently, including all unused cells,
     # the cursor and the focus label. No guest transcript supplies the text.
     font = Path("user/console/ascii.bin").read_bytes()
@@ -392,6 +392,8 @@ def terminal_grid(lines, focused, *, flow=False, caret=None, lost=False, waiting
     if stopped:
         line_at(x+margin+40, y+19, "Zosimos  /  Terminal")
         label = "Retry with Ctrl+R" if focused else "Stopped - Ctrl+]"
+    if title is not None:
+        line_at(x+margin+40, y+19, title.ljust(20))
     line_at(x+width-margin-13*len(label), y+19, label)
     expected.append(((y*1920+x)*3, accent*width))
     expected.extend(mercury_pixels(1920, x+margin, y, accent))

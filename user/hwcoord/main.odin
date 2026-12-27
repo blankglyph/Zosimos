@@ -40,7 +40,7 @@ paired :: proc "contextless" () -> ! {
 	if v.version != drivers.PAIRED_POLICY || v.session == 0 { rt.exit(abi.DENIED) }
 	choice := drivers.select_boot(v)
 	for state, i in v.grants {
-		if state != .Active { continue }
+		if state != u8(abi.PCI_Grant_State.Active) { continue }
 		// Refuse a replacement session with unexpected authority. Even a
 		// confirmed live name confers no claim or reset rights here.
 		slot, id := drivers.PAIRED_ROLES[i], int(v.devices[i].lifetime)
@@ -51,8 +51,23 @@ paired :: proc "contextless" () -> ! {
 		   rt.invoke(abi.PCI_CHECK_LOCAL_RESET) != abi.DENIED { rt.exit(abi.DENIED) }
 	}
 	sent := false
+	used: [2]bool
 	for {
 		m, count := rt.receive_offers()
+		if m.op == drivers.SELECT_STANDBY && count == 0 && m.length == size_of(drivers.Standby_Check) {
+			check := (cast(^drivers.Standby_Check)&m.bytes[0])^
+			if check.role != abi.SPARE_KEYBOARD && check.role != abi.SPARE_POINTER { rt.reply(abi.DENIED); continue }
+			s := drivers.choose_standby(v,check)
+			if s.session == 0 || used[check.role-abi.SPARE_KEYBOARD] { rt.reply(abi.DENIED); continue }
+			m.length = size_of(s)
+			(cast(^drivers.Selection)&m.bytes[0])^ = s
+			// Init can withdraw a pointer question to display a keyboard
+			// interruption. Only a delivered choice spends this role.
+			rc := rt.try_reply(0)
+			if rc == 0 { used[check.role-abi.SPARE_KEYBOARD] = true }
+			else if rc != abi.ABANDONED { rt.exit(1) }
+			continue
+		}
 		if count != 0 || m.op != drivers.SELECT_BOOT || m.length != 0 || sent {
 			rt.reply(abi.DENIED)
 			continue

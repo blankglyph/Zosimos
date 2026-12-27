@@ -32,6 +32,7 @@ when abi.BULK {
 	changes: Damage
 	unsent, awaiting_switch: bool
 	snapshot_route, submitted_route: u64
+	when abi.OFFLINE_KIT { view_track, old_track: term.Scroll_Position }
 
 	local_tile :: proc "contextless" (endpoint: int, m: ^abi.Message) -> int {
 		r, colors, ok := protocol.decode_rect(m, {WIDTH,HEIGHT})
@@ -62,6 +63,12 @@ when abi.BULK {
 				move_rows(&working, &changes, t, &shown.image, next, find_rows(&shown.image, next))
 			}
 			term.redraw_grid(t, &shown.image, next)
+		}
+		when abi.OFFLINE_KIT {
+			if base == 0 || view_track != old_track {
+				draw_track(&working, &changes, view_track)
+				old_track = view_track
+			}
 		}
 		require(t.submit != nil)
 		t.submit = nil

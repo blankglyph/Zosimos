@@ -352,7 +352,7 @@ composite :: proc "contextless" () -> ! {
 	for {
 		when abi.BULK {
 			synchronous_control = false
-			m, offers := receive_scene(screen, &keyboard, surfaces[:], frames[:])
+			m, offers := receive_scene(screen, &keyboard, surfaces[:], frames[:], &windows, extent)
 		} else { m, offers := rt.receive_offers() }
 		if offers != 0 { m^ = {}; rt.reply(abi.INVALID); continue }
 		when SERVICE_TEST {
@@ -432,8 +432,23 @@ composite :: proc "contextless" () -> ! {
 				}
 				slot := -1
 				if paint { slot = int(m.bytes[2]) }
+				when abi.OFFLINE_KIT {
+					before: [WINDOWS]protocol.Rect
+					for s, i in surfaces { before[i] = s.area }
+				}
 				h := grid_control(m, &windows, slot, &keyboard, screen, extent, storage, surfaces[:], frames[:])
 				finish_output(screen)
+				when abi.OFFLINE_KIT {
+					// A moving sibling keeps its already published image.
+					// Establish the new hit region only after the switch.
+					if h > 0 && !paint {
+						for s, i in surfaces {
+							if s.area != before[i] && frames[i].published != 0 {
+								scene_point.confirmed_at[i] = u64(rt.monotonic_ns())
+							}
+						}
+					}
+				}
 				m^ = {}
 				if h > 0 && paint {
 					bytes := transmute([size_of(Window_Id)]u8)windows.ids[slot]

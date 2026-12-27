@@ -2,7 +2,7 @@
 
 Zosimos runs in a 1920 × 1080 window on an x86-64 Linux desktop. Use a new directory for your first launch. A reset can lose unsaved work.
 
-The **published v0.1.0 kit** and a **current source build** have the same shell banner and keyboard controls. The source build adds startup reporting and checks the host file behind each virtual disk. Keep each workspace with its own launcher.
+The **published v0.1.0 kit** and a **current source build** have the same shell banner and keyboard controls. The source build adds startup reporting, a separate GTK window and checks of the host file behind each virtual disk. Keep each workspace with its own launcher.
 
 ## Choose an execution profile
 
@@ -11,13 +11,15 @@ The **published v0.1.0 kit** and a **current source build** have the same shell 
 | KVM with Vulkan (default) | `python3 run.py` | `make run-mvp` |
 | KVM with GTK | `python3 run.py --frontend gtk` | `make run-mvp FRONTEND=gtk` |
 | TCG with GTK | `python3 run.py --accel tcg` | `make run-mvp ACCEL=tcg` |
+| TCG with keyboard-only QEMU GTK (current builds) | `python3 run.py --accel tcg --frontend qemu-gtk` | `make run-mvp ACCEL=tcg FRONTEND=qemu-gtk` |
 
-KVM needs hardware virtualization, QEMU KVM support and access to `/dev/kvm`. Use TCG for software emulation if KVM is unavailable. The launcher stops if the chosen configuration cannot start. The same paired Virtio-GPU 2D guest and data disk work with all three choices. Type `shutdown` in the guest and wait for it to exit before switching.
+KVM needs hardware virtualization, QEMU KVM support and access to `/dev/kvm`. Use TCG for software emulation if KVM is unavailable. The launcher stops if the chosen configuration cannot start. The same paired Virtio-GPU 2D guest and data disk work with every supported window. Type `shutdown` in the guest and wait for it to exit before switching.
 
 ## Choose a window
 
-- **Vulkan** uses a separate X11 window with QEMU’s D-Bus display and keyboard. Leave room for an unscaled 1920 × 1080 client area. The tested x86-64 presenter needs glibc 2.38 or newer, GLib and GIO, Pixman, Vulkan, XCB with ICCCM and XKB, and xkbcommon with X11 support. The Vulkan driver must support FIFO latest-ready with four images, present ID and wait version 2, calibrated timestamps and display-stage presentation timing. Only the tested KVM and Vulkan configuration passed the 60 Hz software check. Physical delivery and tearing remain unverified.
-- **GTK** uses QEMU’s own GTK window with host GL off. Select it if Vulkan, X11 or the D-Bus display is unavailable. It requires QEMU with GTK support and makes no timing guarantee. The GTK source launch does not compile the Vulkan presenter.
+- **Vulkan** uses a separate X11 window with QEMU’s D-Bus display, keyboard and pointer. Leave room for an unscaled 1920 × 1080 client area. The tested x86-64 presenter needs glibc 2.38 or newer, GLib and GIO, Pixman, Vulkan, XCB with ICCCM and XKB, and xkbcommon with X11 support. The Vulkan driver must support FIFO latest-ready with four images, present ID and wait version 2, calibrated timestamps and display-stage presentation timing. Only the tested KVM and Vulkan configuration passed the 60 Hz software check. Physical delivery and tearing remain unverified.
+- **Zosimos GTK** in current builds draws in software. It needs GTK 3, QEMU’s D-Bus display and the same native 1920 × 1080 X11 setup and input libraries as the Vulkan window. It requires no Vulkan driver. Leave room for the full client area at 100% scaling.
+- **QEMU GTK** uses QEMU’s own window with host GL off. If X11 or the D-Bus display is unavailable, select `qemu-gtk` with either accelerator. This mode requires QEMU with GTK support, omits both pointing devices and retains the keyboard and its standby. Use Ctrl+] to switch terminals. Closing this window ends the VM and risks unsaved work. The published v0.1.0 kit uses this window for `gtk` and has no `qemu-gtk` flag. Neither GTK path makes a timing guarantee.
 
 ## Start from the image kit
 
@@ -35,7 +37,7 @@ pwd &&
 python3 run.py
 ```
 
-Keep the directory printed by `pwd` to reopen the same workspace. For GTK or TCG, substitute the corresponding [launch command](#choose-an-execution-profile) on the last line. Python’s ZIP extractor drops the executable bit. The `chmod` command restores it for the presenter. You can also extract with `unzip` and run one of the commands above from the extracted directory. Keep all extracted files together, including `pairing.py`, `provision.py` and `release.py` in kits built from current source. Use a terminal so that you can see errors and recovery prompts.
+Keep the directory printed by `pwd` to reopen the same workspace. For GTK or TCG, substitute the corresponding [launch command](#choose-an-execution-profile) on the last line. Python’s ZIP extractor drops the executable bit. The `chmod` command restores it for the Vulkan presenter. When extracting a newly built kit this way, also run `chmod u+x presenter-gtk` before starting GTK. You can also extract with `unzip` and run one of the commands above from the extracted directory. Keep all extracted files together, including `pairing.py`, `provision.py` and `release.py` in kits built from current source. Use a terminal so that you can see errors and recovery prompts.
 
 If firmware detection fails, point `OVMF` at the combined file, for example `OVMF=/usr/share/edk2/x64/OVMF.4m.fd python3 run.py`. The same override works with Make.
 
@@ -45,7 +47,7 @@ If firmware detection fails, point `OVMF` at the combined file, for example `OVM
 
 ## Start from source
 
-In addition to the VM tools above, install GNU Make, Odin, NASM, LLVM LLD (`ld.lld` and `lld-link`) and mtools (`mformat`, `mmd`, `mcopy`). Odin also needs a working host C toolchain with Clang, `ld` and development libraries to link the package checker. For a Vulkan launch or a complete kit build, also install `pkg-config`, a C compiler, recent Vulkan headers with the extensions above and the development packages for `gio-unix-2.0`, `pixman-1`, `vulkan`, `xcb-icccm`, `xcb`, `xkbcommon-x11`, `xkbcommon` and `xcb-xkb`. The reference environment uses Odin `dev-2026-12:709b1cf51` and QEMU 11.1.3. From the repository root run
+In addition to the VM tools above, install GNU Make, Odin, NASM, LLVM LLD (`ld.lld` and `lld-link`) and mtools (`mformat`, `mmd`, `mcopy`). Odin also needs a working host C toolchain with Clang, `ld` and development libraries to link the package checker. For either Zosimos window install `pkg-config`, a C compiler and development packages for `gio-unix-2.0`, `pixman-1`, `xcb-icccm`, `xcb`, `xkbcommon-x11`, `xkbcommon` and `xcb-xkb`. Add `gtk+-3.0` for GTK and `cairo` plus `vulkan` with recent headers supporting the extensions above for Vulkan. A complete kit build needs both. A source launch with `FRONTEND=qemu-gtk` skips both presenter builds. The reference environment uses Odin `dev-2026-12:709b1cf51` and QEMU 11.1.3. From the repository root run
 
 ```sh
 make run-mvp
@@ -127,6 +129,8 @@ See [local applications](local-applications.md) for package checks, updates and 
 
 Finish active jobs in both terminals. In a main shell, `reboot` restarts the guest and `shutdown` powers it off. If you chose an unrecognized disk in this session, `reboot` closes the window and opens a new one, and [asks about the disk again](../manual/14-storage.md#how-a-session-ends). Wait for QEMU to exit before moving the workspace. Durable documents and installed applications survive a restart. Files under `@temporary` disappear.
 
+**If the launcher reports an error as it exits**, keep the workspace intact and check the last messages from the launcher. A closed terminal or log pipe can hide a warning. Python can return status `120` if it cannot finish writing output, even after the VM exits normally. A VM or storage error can occur in the same run. Wait for QEMU to stop, check any reported drive problem and use a working terminal for the next start. Verify your files before relying on a save.
+
 ### Shut down without a disk
 
 If a disk is missing or was never opened, `shutdown` and `reboot` work as usual. If `@temporary` then holds files or folders, they may be your only copy. Zosimos asks once:
@@ -143,6 +147,14 @@ A disk that was already in use and then failed is different. Zosimos refuses to 
 
 If an unsaved draft blocks shutdown, return to its shell and run `edit` to recover the text under a fresh name. Use `edit discard draft` only if you intend to lose that draft.
 
+## Point and scroll in current builds
+
+In the focused terminal, press **Shift+Page Up** to read earlier output above the separator. Your prompt and unfinished command stay visible. To return without running the command, press **Shift+Page Down** until the separator disappears. If there’s no room above the prompt for both the separator and an earlier row, the terminal shows only the live view.
+
+In Zosimos GTK and Vulkan, move the arrow over a terminal and click once to focus it. Wait for **Focused** before typing. Turning the wheel over the other terminal scrolls it without moving keyboard focus. In the focused terminal you can click or drag the bar on the right. **Escape** ends a drag.
+
+Moving outside the window or switching to another application ends a drag. Release any held buttons, move back into the window and begin a new gesture. If you see **F11 resume pointer** or **F11 spare pointer**, release the buttons and press and release **F11** once. Typing and saving remain available with **Pointer offline**.
+
 ## Keyboard reference
 
 The editor writes `^` for Ctrl. Use the US keyboard layout. **Ctrl+]** means hold Ctrl and tap the right square bracket key. Wait for **Focused** before typing. Try `help`, `help keys` and `help edit` at the prompt.
@@ -151,6 +163,7 @@ The editor writes `^` for Ctrl. Use the US keyboard layout. **Ctrl+]** means hol
 |---|---|---|
 | Desktop | Ctrl+Enter, Ctrl+W | Open or reopen a terminal, close the focused view. Closing keeps its job alive and focuses the remaining window. |
 | Desktop | Ctrl+] | Switch terminals, toggle focus with one window or resume after recovery. |
+| Terminal (current builds) | Shift+Page Up, Shift+Page Down | Page through output in the focused terminal without changing the draft. |
 | Foreground job | Ctrl+C | Stop the focused command, including an editor. Check for changes before retrying a write. |
 | Shell | Enter, Tab | Run the line, complete a command, help topic or path. |
 | Shell | Up, Down | Recall older or newer commands. Down past the newest returns to your draft. |
@@ -164,7 +177,7 @@ The editor writes `^` for Ctrl. Use the US keyboard layout. **Ctrl+]** means hol
 
 ## Recovery
 
-In Vulkan mode a window close request reminds you to type `shutdown`. If the presenter exits unexpectedly, the launcher pauses the same VM and tries one replacement window. Refocus it to continue. A further loss prompts in the launching terminal. Press Enter to reconnect. Typing `poweroff` forces the VM off and can lose unsaved work. Reconnection requires QEMU to be running.
+In Vulkan and Zosimos GTK a window close request reminds you to type `shutdown`. If the presenter exits unexpectedly, the launcher pauses the same VM and tries one replacement window. Refocus it to continue. A further loss prompts in the launching terminal. Press Enter to reconnect. Typing `poweroff` forces the VM off and can lose unsaved work. Reconnection requires QEMU to be running.
 
 | What you see | What to do |
 |---|---|
@@ -173,11 +186,17 @@ In Vulkan mode a window close request reminds you to type `shutdown`. If the pre
 | `Terminal view unavailable` | Press **Ctrl+T** to retry the view. With healthy views this replaces the selected view. |
 | `Stopped - Ctrl+]`, then `Retry with Ctrl+R` | Select the window with **Ctrl+]** and press **Ctrl+R** for one shell restart within its session. |
 | `Terminal session ended` | Use the displayed **Ctrl+1** or **Ctrl+2** to start a fresh session. Unsaved text there may be lost. |
-| Full-screen desktop retry | Press and release **F12** once. Wait for the desktop to redraw. |
+| `Display stopped` in the host window or launcher | The picture is stale. Input is disabled and F12 cannot restore this display. Work can continue without a picture. Even if the replacement window fails, the launcher lifts its own reconnect pause so a save can finish. A manually paused VM stays paused. Forcing an exit can lose unsaved work. Check the file on the next boot. |
+| `Stopping desktop services...` or `Checking the standby keyboard...` | Wait without typing. |
+| `Press and release F12 to retry the desktop.` or `Press and release F12 to use the spare keyboard.` | If F12 is already down, release it. Press and release **F12** once while the instruction is visible. |
+| `Press and release F12 for the next step.` | In keyboard-only QEMU GTK, press and release **F12**. Wait for the next instruction. |
+| `Press F11 to confirm the spare keyboard.` or `Press F11 to confirm desktop recovery.` | Release any held keys. Press **F11** once when you’re ready to restore the desktop. |
+| `Restoring the desktop...` | Wait for the desktop to redraw before selecting a terminal. |
+| `Keyboard unavailable` or any screen saying `Input is disabled for this boot.` | F12 cannot restore input. Resetting the VM can lose unsaved changes. |
 
-Use **Ctrl+]** to restore focus after a restart. If a session ended during a save, inspect the destination before repeating the command.
+After desktop recovery, reopen a terminal with **Ctrl+Enter** if the desktop is empty. Press **Ctrl+]** to select a terminal and wait for **Focused** before typing. If a session ended during a save, check the destination before repeating the command.
 
-The paired display can reset once after a graphics failure. If it fails again, the last image can stay on screen with **Focused** still visible and input disabled. Only press F12 when the recovery prompt appears. If the VM remains unresponsive, a forced restart can lose unsaved work. Reopen the same workspace and check the destination of any interrupted save.
+The paired display can reset once after a graphics failure. If it fails again, the picture can freeze. When the host reports **Display stopped**, ignore any F12 prompt or **Focused** label still on screen. A forced restart can lose unsaved work. Reopen the same workspace and check the destination of any interrupted save.
 
 ## Supported VM and limits
 

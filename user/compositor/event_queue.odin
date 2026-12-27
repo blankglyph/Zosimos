@@ -19,6 +19,10 @@ Input_Event :: struct {
 	point: gesture.Point, // Signed local position, or deltas for Relative and Wheel.
 	// Set only after resolving hit regions, acceleration and path requirements.
 	combine: bool,
+	// A key waiting for a point occupies its normal storage, without a
+	// delivery sequence. The point slot cannot be reused until resolved.
+	after_point: u8,
+	new_click: bool, // This press cannot continue the preceding click.
 }
 
 // Floors are admission guarantees. They do not partition the backing
@@ -29,7 +33,7 @@ DEFAULT_EVENT_LIMITS :: Event_Limits{EVENT_FLOOR, EVENT_FLOOR, EVENT_BURST}
 Event_Queue :: struct {
 	generation: u64,
 	active: bool,
-	head, tail: u8,
+	head, tail, waiting: u8,
 	count, peak: int,
 	combined, suppressed, losses, cancellations: u64,
 }
@@ -83,7 +87,7 @@ release_events :: proc "contextless" (box: ^Event_Inbox, q: ^Event_Queue) {
 		box.free = q.head
 	}
 	if q.active { q.cancellations += 1 }
-	q.active, q.head, q.tail, q.count = false, 0, 0, 0
+	q.active, q.head, q.tail, q.waiting, q.count = false, 0, 0, 0, 0
 }
 
 // Invalidate already copied batches too. The last generation remains a
@@ -152,21 +156,41 @@ merge_motion :: proc "contextless" (box: ^Event_Inbox, last: ^Input_Event, next:
 
 Admission :: enum { Queued, Combined, Suppressed, Stale, Lost }
 
+// Reserve slots for dependent keys immediately. Only the eligible prefix
+// participates in the merge. Assign order when the dependency is decided,
+// before the next point, even when both points share a timestamp.
+sequence_event :: proc "contextless" (order: ^Event_Order, box: ^Event_Inbox, e: ^Input_Event) -> bool {
+	if order.last == max(u64) {
+		source := event_source(e.kind)
+		box.queues[source].losses += 1
+		cancel_events(box,source)
+		return false
+	}
+	order.last += 1
+	e.sequence = order.last
+	return true
+}
+
+keys_ready :: proc "contextless" (q: ^Event_Queue) -> bool {
+	return q.head != 0 && q.head != q.waiting
+}
+
 // Called in fair source order after trusted controls and authorization.
 // Admission order resolves ties. Timestamps belong to the original samples.
 admit_event :: proc "contextless" (order: ^Event_Order, box: ^Event_Inbox, sample: Input_Event) -> Admission {
 	source := event_source(sample.kind)
 	q := &box.queues[source]
 	if !event_current(box, sample) { return .Stale }
-	if order.last == max(u64) {
-		q.losses += 1
-		cancel_events(box, source)
-		return .Lost
-	}
-	order.last += 1
 	e := sample
-	e.sequence = order.last
-	if e.kind == .Repeat && q.count >= box.limits.keys/2 {
+	if e.after_point != 0 {
+		if source != .Keys { return .Stale }
+		e.sequence = 0
+	} else {
+		if q.waiting != 0 { return .Stale }
+		if !sequence_event(order,box,&e) { return .Lost }
+	}
+	// Never catch up a delayed automatic repeat in a burst.
+	if e.kind == .Repeat && (e.after_point != 0 || q.count >= box.limits.keys/2) {
 		q.suppressed += 1
 		return .Suppressed
 	}
@@ -228,6 +252,7 @@ admit_event :: proc "contextless" (order: ^Event_Order, box: ^Event_Inbox, sampl
 	box.events[slot-1], box.first_ns[slot-1] = e, e.time_ns
 	if q.tail != 0 { box.next[q.tail-1] = slot }
 	else { q.head = slot }
+	if e.after_point != 0 && q.waiting == 0 { q.waiting = slot }
 	q.tail = slot
 	q.count += 1
 	q.peak = max(q.peak,q.count)
@@ -239,9 +264,9 @@ admit_event :: proc "contextless" (order: ^Event_Order, box: ^Event_Inbox, sampl
 read_events :: proc "contextless" (box: ^Event_Inbox, dst: []Input_Event) -> int {
 	keys, pointer := &box.queues[.Keys], &box.queues[.Pointer]
 	for &e, i in dst {
-		if keys.count == 0 && pointer.count == 0 { return i }
+		if !keys_ready(keys) && pointer.count == 0 { return i }
 		q := keys
-		if keys.count == 0 || pointer.count > 0 &&
+		if !keys_ready(keys) || pointer.count > 0 &&
 		   box.events[pointer.head-1].sequence < box.events[keys.head-1].sequence { q = pointer }
 		slot := q.head
 		e = box.events[slot-1]

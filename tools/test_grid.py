@@ -57,6 +57,18 @@ def accepts_keys(stages, timeout=10):
         time.sleep(.002)
 
 
+def move_pointer(g, x, y, *, console=False):
+    axes = [dict(type="abs", data=dict(axis=axis, value=p*32767//(last+1) if console else (p*32767+last//2)//last))
+            for axis, p, last in (("x", x, 1919), ("y", y, 1079))]
+    g.execute("input-send-event", events=axes)
+
+
+def pointer_tip(x, y):
+    # Check the tip, outline and white interior on the actual guest image.
+    tip = (1920*y+x)*3
+    return [(tip, bytes(3)), (tip+2*1920*3, bytes.fromhex("000000ffffff000000"))]
+
+
 class Grid:
     def __init__(self, execute, name, *, single=True, stages=None):
         self.execute = execute
@@ -76,18 +88,26 @@ class Grid:
             accepts_keys(self.stages)
         return frame
 
-    def verify_pair(self, step, active, left, right, lost=None, caret=None, *, waiting=None, timeout=15, stopped=()):
-        expected = []
+    def verify_pair(self, step, active, left, right, lost=None, caret=None, *, waiting=None, timeout=15, stopped=(),
+                    left_after=None):
         self.lines = [left, right]
-        for i, text in enumerate(self.lines):
+
+        def panel(i, text):
             x = 270 + 720*i
-            expected.extend(terminal_grid(text, active == i, lost=lost == i, waiting=waiting == i, stopped=i in stopped,
-                                          caret=caret or editor_caret(text),
-                                          area=(x, 368, 660, 344)))
+            expected = terminal_grid(text, active == i, lost=lost == i, waiting=waiting == i, stopped=i in stopped,
+                                     caret=caret or editor_caret(text), area=(x, 368, 660, 344))
             # Composition scans top to bottom. The label and text may
             # already match while the recovered frame is still incomplete.
             expected.append(((711*1920+x)*3, bytes((55, 72, 92))*660))
-        return self.verify_pixels(step, expected, timeout)
+            return expected
+
+        sibling = panel(1, right)
+        expected = panel(0, left) + sibling
+        if left_after is None:
+            return self.verify_pixels(step, expected, timeout)
+        # The left command can complete while focus is changing. Require
+        # either complete pair in one capture under the same deadline.
+        return self.verify_pixels(step, expected, timeout, alternative=panel(0, left_after) + sibling)
 
     def centered(self, step, lines, active):
         self.lines = lines
@@ -98,7 +118,7 @@ class Grid:
                 expected.append(((row*1920+x)*3, bytes((27, 40, 57))*360))
         return self.verify_pixels(step, expected)
 
-    def verify_pixels(self, step, expected, timeout=15):
+    def verify_pixels(self, step, expected, timeout=15, *, alternative=None):
         deadline = time.monotonic() + timeout
         while True:
             try:
@@ -109,6 +129,8 @@ class Grid:
                     raise
             else:
                 if all(frame[at:at+len(pixels)] == pixels for at, pixels in expected):
+                    return frame
+                if alternative is not None and all(frame[at:at+len(pixels)] == pixels for at, pixels in alternative):
                     return frame
             if time.monotonic() > deadline:
                 raise AssertionError(f"{self.name} {step}: expected {self.lines!r}")

@@ -28,6 +28,8 @@ static FILE *records;
 #include "present_window.h"
 #ifdef HOST_VULKAN
 #include "present_vulkan.h"
+#elif defined(HOST_GTK)
+#include "present_gtk.h"
 #else
 #include "present_x11.h"
 #endif
@@ -59,13 +61,20 @@ static void snapshot(const uint8_t *data) {
 #ifdef HOST_INTERACTIVE
 static gboolean redraw(void *unused) {
     redraw_queued = 0;
-    if (visible && sequence && native_image)
+    if (visible && sequence && native_image) {
+#ifdef HOST_GTK
+        snapshot(software_pixels);
+#else
         snapshot(mapped+ready_slot*BYTES);
+#endif
+    }
     return G_SOURCE_REMOVE;
 }
 
 static void blank(void) {
-    static const uint8_t empty[BYTES];
+    // Zero-initialized storage keeps an entire black frame out of each
+    // executable. Only pass it on as read-only pixels.
+    static uint8_t empty[BYTES];
     native_image = NULL;
     enable_from = 0;
     notice(0);
@@ -217,9 +226,25 @@ static void *send_keys(void *control) {
 int main(int argc, char **argv) {
     records = stdout;
 #ifdef HOST_INTERACTIVE
+    if (argc >= 3 && !strcmp(argv[argc-2], "--window-fd")) {
+        window_fd = atoi(argv[argc-1]);
+        if (window_fd < 3) fail("invalid window link");
+        argc -= 2;
+        if (argc >= 3 && !strcmp(argv[argc-2], "--output-watch")) {
+            output_fd = atoi(argv[argc-1]);
+            if (output_fd < 3 || output_fd == window_fd) fail("invalid output watch");
+            argc -= 2;
+        }
+    }
+    if (argc > 1 && !strcmp(argv[argc-1], "--relative")) {
+        relative = 1;
+        --argc;
+    }
     record_frames = argc == 3 && !strcmp(argv[1], "--measure");
+    if (relative && record_frames) fail("measure uses the normal desktop");
     test_input = record_frames || (argc == 2 && !strcmp(argv[1], "--test-input"));
     if (argc != 1 && !test_input) fail("invalid interactive arguments");
+    if (window_fd < 0 && !record_frames) fail("missing window link");
     if (record_frames) {
         int fd = atoi(argv[2]);
         if (fd < 3 || !(records = fdopen(fd, "w"))) fail("invalid measurement stream");
@@ -234,6 +259,9 @@ int main(int argc, char **argv) {
     if (record_frames && !load_font("user/console/ascii.bin")) fail("test font");
     setvbuf(stdout, NULL, _IOLBF, 0);
     open_window();
+#ifdef HOST_INTERACTIVE
+    if (relative) capture_title();
+#endif
 #ifdef HOST_INTERACTIVE
     printf("WINDOW %u\n", window);
 #endif
@@ -258,11 +286,11 @@ int main(int argc, char **argv) {
     g_signal_connect(listener, "closed", G_CALLBACK(disconnected), loop);
 #ifdef HOST_INTERACTIVE
     g_signal_connect(control, "closed", G_CALLBACK(disconnected), loop);
-    input_thread = g_thread_new("X11 keyboard", input_loop, control);
 #endif
     g_dbus_connection_start_message_processing(listener);
 #ifdef HOST_INTERACTIVE
     puts("CONNECTED");
+    input_thread = g_thread_new("Window input", input_loop, control);
 #endif
 #ifndef HOST_INTERACTIVE
     GThread *keyboard = NULL;

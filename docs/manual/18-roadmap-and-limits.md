@@ -140,12 +140,14 @@ Run `make test-mvp` for the persistent Virtio-GPU guest or [`make test-mvp-paire
 
 **Planned.** Launch Notepad in its own movable, resizable window on the software-rendered Q35 desktop. Create a plain-text file or open one from guest storage, edit it with the keyboard and mouse, then save it in place or under a new name. The [bundled terminal editor](13-shell-and-commands.md#138-the-editor) remains available. The current [package format](../../shared/application/package.odin) supports output only.
 
+[The release target](../design/decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) is one workspace and one native-size display on paired Q35 with one active guest CPU. Use a read-only boot image and a separate writable data image. Keep the [paired host choices](../design/decisions.md#104--ship-one-paired-kit-with-two-host-windows) and keyboard recovery.
+
 | Milestone | What the user should be able to do |
 |---|---|
-| M9 · Mouse and cursor | Move one visible cursor, hover, click to focus, double-click, scroll and hold a button across a window boundary. Recover control if a drag is interrupted. Start with the existing terminal windows. |
-| M10 · Window management | Create, overlap, move, resize and close windows. Minimize, maximize, restore, snap and switch with Alt+Tab. Recover placement and unfinished work after compositor replacement. |
-| M11 · Graphical applications | Build and install Notepad as a separate Odin package without rebuilding the OS. Use the same interfaces as other apps to draw, receive input, resize, close and access only user-selected files. |
-| M12 · Toolkit and desktop | Launch Notepad from the desktop and switch windows through the taskbar. Use menus, file dialogs and keyboard shortcuts. Move the caret, select and replace text, cut, copy, paste and undo across multiple lines. |
+| M9 · Mouse and cursor | Follow one software cursor. Hover, focus, double-click, scroll and drag a selection across an edge. Cancel a gesture or regain focus without a stuck key or click. |
+| M10 · Window management | Overlap, move and resize floating windows with the mouse or keyboard. Minimize, maximize, restore, close and switch with Alt+Tab. Retrieve a minimized window from the taskbar. A refused resize leaves usable content. |
+| M11 · Graphical applications | Build and install Notepad separately. Use common interfaces to draw, receive scoped input, resize, close and access selected files. Each instance has one main window and one current document. |
+| M12 · Toolkit and desktop | Use the launcher, menus, file picker, shortcuts and keyboard-accessible dialogs. See focus and unsaved changes. Scroll, select, cut, copy, paste and undo multiline edits. Copy and paste stay within the instance. |
 
 ### Release exercise
 
@@ -157,8 +159,6 @@ Run `make test-mvp` for the persistent Virtio-GPU guest or [`make test-mvp-paire
 
 Preserve the [v0.1.0 workflow](#185-acceptance-test) as regression coverage. Verify [focus and recovery](../design/hardware-profiles.md#window-focus-and-keyboard-input) during interrupted gestures and service replacement. The previous keyboard timing results do not establish pointer performance.
 
-**Hardware portability.** The v0.2.0 target includes [device discovery and access](../design/topics/b-hardware/10-device-discovery-and-drivers.md), [physical memory across holes and above 4 GiB](04-memory.md#41-physical-memory), multiple drives per controller, recovery from device loss and a review of [platform requirements](../design/hardware-profiles.md#processor-and-platform-requirements). The same installed application should keep working when devices move. Losing a destination during a save must leave the draft available and make any uncertainty about the saved copy clear.
+During a delayed save, keep typing. Only the submitted revision can become saved. Preserve subsequent edits on conflict or uncertain completion and avoid an automatic retry. Deny unrelated files, input and pixels. Repeat the failure with Notepad stopped and verify both terminal drafts. Check renderer recovery, safe cleanup, update and rollback without losing the last usable build. Verify ordinary response under contention and a clean shutdown.
 
-**[Moving an installation](../design/hardware-profiles.md#moving-an-installation).** After a hardware change, use the available capabilities and keep the user's files and settings. The [Q35 round trip](16-testing.md#moving-the-same-installation) moves the boot and data images together between virtual configurations and back. A single system drive with writable user data remains a separate case.
-
-The paired Q35 guest supports [limited device relocation](10-devices-and-drivers.md#101-the-device-model) and still requires trusted DMA drivers. Full application ports, multi-user login, networking, native GPU acceleration and physical hardware qualification remain separate goals.
+Snapping, tiling, extra workspaces, cross-application clipboard and drag-and-drop, game input qualification and a general toolkit can follow. Keep working device checks and refusal of unsupported writes. [Moving an installation](../design/hardware-profiles.md#moving-an-installation), shared system and data drives, native storage boot and a wider hardware matrix remain separate goals. The paired guest still requires trusted DMA drivers.

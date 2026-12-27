@@ -89,7 +89,6 @@ start_shell :: proc "contextless" (r: ^Retry, slot, session: int) {
 	}
 	child := boot_service(.Shell, session, slot)
 	if child < 0 {
-		release_shell_access(slot)
 		withdraw_shell_output(slot)
 		report(slot, "init: shell start failed\r\n")
 		retry_shell(r, slot)
@@ -112,7 +111,6 @@ start_shell :: proc "contextless" (r: ^Retry, slot, session: int) {
 collect_shell :: proc "contextless" (r: ^Retry, slot: int) {
 	result, rc := rt.wait(r.wait)
 	if rc != 0 || result.kind == .None { rt.exit(1) }
-	release_shell_access(slot)
 	withdraw_shell_output(slot)
 	when #config(SHELL_STRESS, false) {
 		if baseline_frames <= 0 || rt.invoke(abi.SYS_STATS, abi.FRAME_STATS) != baseline_frames ||
@@ -170,6 +168,9 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 	desktop: Retry
 	for {
 		now := rt.monotonic_ns()
+		when abi.OFFLINE_KIT {
+			if stopped == .None && !restoring { begin_match(abi.SPARE_POINTER) }
+		}
 		if stopped != .None {
 			desktop.due = 0
 			drive_stop(&desktop)
@@ -182,13 +183,19 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 		for session, i in sessions {
 			if session > 0 && shell_outputs[i] > 0 && retry_ready(shells[i], now) { start_shell(&shells[i], i, session) }
 		}
-		watches: [8+len(shells)+len(grid.sessions)+len(providers)]int
+		watches: [10+len(shells)+len(grid.sessions)+len(providers)]int
 		watches[0] = abi.SELF
 		n := 1
-		when abi.OFFLINE_KIT {
-			if coord_control > 0 { watches[n] = coord_control; n += 1 }
-		}
 		due := desktop.due
+		if notice_due > 0 && (due == 0 || notice_due < due) { due = notice_due }
+		when abi.OFFLINE_KIT {
+			if matching.request > 0 {
+				watches[n] = matching.request; n += 1
+				if due == 0 || matching.due < due { due = matching.due }
+			}
+			if coord_control > 0 { watches[n] = coord_control; n += 1 }
+			if grid.pointer > 0 { watches[n] = grid.pointer; n += 1 }
+		}
 		for r in shells {
 			if r.wait > 0 { watches[n] = r.wait; n += 1 }
 			if r.due > 0 && (due == 0 || r.due < due) { due = r.due }
@@ -196,7 +203,7 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 		for h in ([5]int{input_service.wait, scene_service.wait, desktop.wait, display_watch, notice_request}) {
 			if h > 0 { watches[n] = h; n += 1 }
 		}
-		if prompt_pending && grid.keyboard > 0 { watches[n] = grid.keyboard; n += 1 }
+		if (prompt_pending || abi.OFFLINE_KIT) && grid.keyboard > 0 { watches[n] = grid.keyboard; n += 1 }
 		when !ROUTING_TEST {
 			for session in grid.sessions { if session > 0 { watches[n] = session; n += 1 } }
 		}
@@ -216,10 +223,26 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 		for &command in commands {
 			if command.loading != nil && rt.is_ready(&events, command.root) { refresh_command(&command) }
 		}
-		if rt.is_ready(&events, notice_request) { finish_notice(&desktop) }
+		if rt.is_ready(&events, notice_request) || notice_due > 0 && rt.monotonic_ns() >= notice_due {
+			finish_notice(&desktop)
+		}
 		// Collect every ready instance before admitting another launch.
 		if rt.is_ready(&events, display_watch) { finish_startup(.Display_Lost) }
-		if rt.is_ready(&events, grid.keyboard) { finish_startup(.Keyboard_Lost) }
+		when abi.OFFLINE_KIT {
+			if rt.is_ready(&events, grid.pointer) {
+				// Authority already closed at exit. Collect only this
+				// instance and never try to reuse its device.
+				wait := rt.invoke(abi.SYS_MAKE_WAIT, grid.pointer)
+				grid.pointer = 0
+				result, status := rt.wait(wait)
+				if status != 0 || result.kind == .None { rt.exit(1) }
+				spare_point.pending = !spare_point.spent && retired_input(abi.SPARE_POINTER)
+			}
+		}
+		if rt.is_ready(&events, grid.keyboard) {
+			when abi.OFFLINE_KIT { keyboard_exited() }
+			else { finish_startup(.Keyboard_Lost) }
+		}
 		mask := int(events.result.ready)
 		for session, i in grid.sessions {
 			if rt.is_ready(&events, session) { collect_session(i) }
@@ -264,7 +287,10 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 				}
 			}
 		}
-		when abi.OFFLINE_KIT { recover_hardware(&events) }
+		when abi.OFFLINE_KIT {
+			recover_hardware(&events)
+			finish_match(&events)
+		}
 		recover_storage(&events)
 		if rt.is_ready(&events, display_watch) {
 			when abi.GPU_GRID {

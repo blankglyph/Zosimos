@@ -2,105 +2,109 @@
 
 [Design by topic](../README.md) › [F · User-facing](README.md) · Previous: [27 · Graphics stack](27-graphics-stack.md) · Next: [29 · Audio](29-audio.md)
 
-**Status: Partial.** One virtual keyboard flows through a dedicated input service with careful focus, repeat and overflow handling. A virtual pointer runs only in diagnostics. Touch, USB and non-US layouts are missing.
+**Status: Partial.** The paired Q35 kit supports a US keyboard and virtual tablet in two built-in terminals, with general graphical clients and physical devices still outside its scope.
 
 ## Overview
 
-The input path takes a physical event to the right application:
+Which window gets a keystroke when the pointer rests over another one? On the paired desktop you can type in the left terminal and turn the wheel over the right to read earlier output. The left terminal keeps the keyboard. Click the right terminal once to select it, wait for **Focused**, then type there.
 
-1. A device driver reads raw events, such as "key 30 pressed".
-2. A translation layer applies the keyboard layout and modifiers, generates key repeat and composes text in an input method.
-3. Focus routing picks the window that should receive it.
-4. The application acts on it.
-
-Getting this wrong is visible immediately: doubled characters, keys typed into the wrong window, or a stuck key after switching apps.
+Input routing answers three different questions. The compositor knows which window is under the pointer. Keyboard focus determines where typing goes. Within that terminal, only the current foreground program can read the resulting bytes. A drag can stay with its original control even when the pointer crosses another window.
 
 ## How it works
 
-The [host Vulkan window](../../decisions.md#103--integrate-the-host-window-with-the-guest-keyboard) forwards physical key transitions to QEMU while focused and armed. It releases forwarded keys on focus loss and suppresses keys held across reentry until release. GTK uses QEMU’s own window. In both cases the guest receives Virtio keyboard events and decides which terminal may read them.
+### Which configuration?
 
-**The path** ([manual 12.6](../../../manual/12-terminal-and-input.md#126-the-keyboard-path)):
+| Configuration | Input path |
+|---|---|
+| [Paired Q35 kit](../../../guides/getting-started.md#choose-a-window) | Vulkan by default on KVM, Zosimos GTK on TCG or by choice on KVM. Both use a private QEMU display connection and offer a Virtio keyboard and an absolute tablet. The desktop can run without pointing. |
+| Explicit `qemu-gtk` fallback | QEMU owns the window. The launcher omits both tablets. This is a keyboard-only option on the same paired guest. |
+| [Device diagnostic](../../../manual/16-testing.md#virtual-pointer) and [routing diagnostic](../../../../user/compositor/routing_probe.odin) | A separate observer reads a keyboard and tablet or mouse. An aiming fixture draws shots. The routing diagnostic supplies synthetic hits and gestures. Neither path delivers input to the paired terminals. |
+| Separate relative-motion tests | A fresh F10 press and release toggles host capture. F9 releases it locally. Withdrawal or an expired check also frees the mouse. After recovery use a new F10. Escape remains available to the guest. |
 
-1. The [keyboard driver](../../../../user/keyboard/main.odin) reads a 64-entry virtio-input ring. Only the input service may read its key stream.
-2. The [input service](../../../../user/compositor/input_service.odin) applies the US layout and modifiers. It schedules repeat (first after 450 ms, then every 40 ms) and ignores device repeat reports. It turns shortcuts such as Ctrl+] and Ctrl+Enter into named actions for the desktop.
-3. The compositor decides which window has focus from the visible scene.
-4. The focused terminal session pulls input when it has room and delivers it to its current foreground job.
+### From the window to a program
 
-In this diagram arrows show which way input travels:
+The [Zosimos presenters](../../../../tools/present_input.h) forward key transitions while focused and armed. On focus loss they release forwarded keys and suppress inherited holds until release or a fresh keymap shows the keys up. The [host checks room](../../../../tools/present_delivery.h) separately for bounded groups of keyboard and pointer reports, leaving room for cleanup. The guest acknowledges available space and interruptions on a separate link. Actual events travel through the two Virtio devices.
 
 ```mermaid
 flowchart LR
-    hw[("Virtual keyboard")] --> drv["Keyboard driver<br/>64-entry ring"]
-    drv -->|"raw key events"| ins["Input service<br/>US layout, repeat,<br/>shortcuts, generations"]
-    ins -->|"named shortcuts"| desk["Desktop supervisor"]
-    comp["Compositor<br/>picks the focused window"] -.->|"which target is active"| ins
-    ins -->|"text and edits,<br/>pulled when ready"| sess["Focused terminal session"]
-    sess -->|"READ"| job["Foreground job:<br/>shell or editor"]
+    K["Keyboard driver"] -->|"key transitions"| I["Session input service"]
+    P["Tablet driver"] -->|"pointer reports"| I
+    I -->|"pending points"| C["Scene controller"]
+    C -->|"hits and confirmed focus"| I
+    I -->|"named actions"| D["Desktop supervisor"]
+    D -->|"select by window identity"| C
+    C -->|"cursor and focus cues"| V["Display service"]
+    I -->|"events and separate status"| T["Terminal sessions"]
+    T -->|"READ replies"| J["Foreground jobs"]
 ```
 
-**Generations stop stale keys.** Each uninterrupted delivery interval has a *generation*, bound to the current window focus and foreground job. A focus or job change does three things: it resets the driver stream, cancels held keys and repeat, and starts a new generation. A delayed key from the old interval is rejected, even if it arrives through a valid grant ([ADR 040](../../decisions.md#040--bind-input-generations-to-authorized-targets)). Holding Backspace while switching windows stops deleting at the switch. The desktop gesture can continue while Ctrl stays down. Each new ] press switches focus once.
+The arrows show **information flow**. Each driver checks its device and owns a separate queue and interrupt. The scene collects pending points from the input service, leaving both device reads available.
 
-```mermaid
-sequenceDiagram
-    participant K as Keyboard driver
-    participant In as Input service
-    participant A as Window A
-    participant B as Window B
-    Note over In,A: generation 7, focus on A
-    K->>In: Backspace pressed
-    In-->>A: Backspace, tagged 7
-    In-->>A: repeat, tagged 7
-    Note over In: the user presses Ctrl+] to switch
-    In->>In: cancel held keys and the repeat schedule
-    In->>K: reset the stream, check for shortcut releases and taps
-    In--xA: a queued repeat tagged 7 is dropped
-    Note over In,B: generation 8, focus on B after its frame is shown
-    K->>In: x pressed
-    In-->>B: x, tagged 8
-```
+**Keyboard.** The [input service](../../../../user/compositor/device_input.odin) reads the drivers independently. It translates the US layout and modifiers, ignores device repeat reports and checks queued releases before repeating a held key. It schedules the first repeat after 450 ms and further repeats every 40 ms, skipping missed intervals. Enter and shortcuts never repeat. The desktop receives named actions such as Ctrl+] to switch windows and Ctrl+Enter to open the second terminal.
 
-**Pull, not push.** The input service never calls a recipient to deliver input. It publishes readiness, and the recipient reads when it has capacity. A stalled application therefore cannot freeze the input service or another window ([ADR 042](../../decisions.md#042--let-recipients-read-input-when-ready)).
+**A fresh start for each reader.** A grant determines who can read. A generation identifies an uninterrupted interval of focus and foreground ownership. Switching terminals while holding Backspace cancels the old repeat. Hold Ctrl and tap ] once per switch. Changing foreground jobs also retires undelivered keys. The driver discards prefetched and completed input at the handoff.
 
-**Status on a separate channel.** Cancellation, Ctrl+C and lost-input warnings travel on a status endpoint separate from keys. A full or stalled reader still sees them ([ADR 043](../../decisions.md#043--publish-input-status-separately-from-queued-keys)).
+**Delivery.** Each [terminal pulls input](../../../manual/12-terminal-and-input.md#input-in-the-session) when it has space. It watches separate status for Ctrl+C, cancellation and loss even when full. It rechecks status between copied events. The paired sessions read ordered events. Older diagnostic readers pull single bytes. Programs keep their ordinary READ grants.
 
-**When queues fill.** Extra automatic repeats are suppressed first, which keeps deliberate taps. If an intentional key cannot be kept, delivery stops for that generation, a pending Enter is discarded and a trusted warning appears. The user presses Ctrl+] to resume deliberately, so a half-typed command can never run by accident ([ADR 041](../../decisions.md#041--keep-controls-responsive-when-input-queues-fill)).
+**Uncertain typing.** When a queue fills, the service limits automatic repeats first. If it loses a deliberate key or cannot confirm delivery on interruption, it retires the affected interval and discards pending keys including Enter. When the header says **Input lost - Ctrl+]**, press Ctrl+] to resume and check the line before submitting it.
+
+**What a receipt means.** Sending a report or confirming room in the guest cannot establish receipt. A typing receipt confirms handoff to the foreground reader. Command completion and durable saving require separate evidence.
 
 ### Pointer input
 
-The normal desktop is keyboard-only. Two separate diagnostics cover the pointer:
+**One point for drawing and targeting.** The [scene controller](../../../../user/compositor/live_point.odin) collects pending reports and [projects each position](../../../../user/compositor/point_stream.odin) to a pixel. That pixel is both the tip of the arrow and the point tested against visible content. The [display service](../../../../user/display/scanout_pair.odin) repairs the old position and overlays a clipped software arrow. A cursor update can travel without a new terminal image. The scene refuses a new press or wheel step if the cursor position or window placement is uncertain.
 
-- **Device path.** A [second driver](../../../../user/pointer/main.odin) reads a virtual tablet or mouse in its own process. An observer holds separate read grants for the pointer and keyboard, so one can stall or fail while the other keeps working ([virtual pointer tests](../../../manual/16-testing.md#virtual-pointer)).
-- **Routing.** The [targeting rules](../../../../user/compositor/targeting.odin) and [gesture library](../../../../shared/gesture/gesture.odin) run on synthetic input in the compositor's [routing diagnostic](../../../../user/compositor/routing_probe.odin).
+**Selection.** Hover leaves focus alone. An inactive window consumes the entire first primary click, even over a scroll arrow. The desktop requests the live window by identity. Closing a window retires its identity even if the session survives. Once the window has a complete image, the scene can update its header and caret from retained content. Only display acceptance of the current selection can activate typing. A cursor update alone cannot do that. While the target is uncertain, dependent keys wait. Confirming the same active reader releases them in order. A switch discards the old interval's Enter.
 
-[ADR 105](../../decisions.md#105--select-windows-by-lifetime) sets the rules the desktop will follow:
+**Scroll without switching.** With no buttons held, a wheel step over eligible terminal content moves only that terminal's history. The scroll grant exposes no keys or modifiers. A refused step never falls back to the keyboard target. Shift+Page Up and Shift+Page Down scroll the focused terminal. [Earlier rows](../../../manual/12-terminal-and-input.md#123-the-sessions-text-model) appear above a separator when there is room. The live command and caret have priority. Scrolling leaves shell command recall alone.
 
-- **Clicking an inactive window only selects it.** The whole gesture is consumed, so it cannot also press a control.
-- **Hover never changes focus.** Scrolling can reach an authorized, visible area under the pointer without moving the typing target.
-- **A held press stays with its window** until it completes or is cancelled. Losing focus or the device cancels it.
-- **Uncertain presses are dropped.** If the window or control under the pointer is unclear during a screen change, nothing receives the press.
+**A held gesture.** In the focused terminal, click a [right-margin arrow](../../../../user/compositor/scroll_control.odin) to step, double-click it to reach that end, or drag the thumb. Moving off the arrow and returning starts a new click sequence. Crossing the other terminal keeps the original owner. Escape ends a drag and leaves the rows already reached in place. Losing tracking, leaving the guest window or losing the target cancels the gesture. A late release cannot click a replacement control. Independent typing survives pointer cancellation. After an ordinary cancellation, release held buttons, move back and begin a fresh gesture. Uncertain typing during a selection can still trigger the loss warning.
 
-**Aiming and simulation.** A [game developer](../e-programs/24-application-platform.md#game-developers) may need to know the aim at each simulation step. Suppose the player moves one unit before a step and three after it. Moving three before and one after gives the same total but a different aim at that step. The [diagnostic queue](../../../../user/compositor/event_queue.odin#L129) can combine adjacent compatible movements. It [preserves aim at a button press](../../../../user/compositor/event_queue_test.odin#L32), but a simulation step creates no button event. Which timestamped samples a client can request, and how it learns that detail was lost, remain open. [Raw input](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session) also requires separate authority and a verified source.
+**Paired checks.** The [two-terminal check](../../../../tools/test_system.py) verifies the arrow and the pixels it leaves behind. It checks that scrolling, switching, dragging and Escape work during a save, then reopens the file after restart. [Separate checks](../../../../tools/test_input_reuse.py) cover a window closing and returning while an old press or copied release is pending.
+
+**Aiming and simulation.** Suppose a player moves one unit before a simulation step and three after. Reversing those amounts gives the same final aim but a different aim at that step. The [event queue](../../../../user/compositor/event_queue.odin) can combine compatible adjacent motion. A [component test](../../../../user/compositor/event_queue_test.odin) checks aim at a button press. A simulation tick supplies no such event. [Game developers](../e-programs/24-application-platform.md#game-developers) still need a way to request bounded timestamped detail and detect its loss. Returning to play must require deliberate recapture without firing. Raw motion needs a verified source and separate authority.
+
+### Recovery on paired Q35
+
+Init watches the drivers. The normal kit provides a dormant spare for each configured input device. A missed read alone cannot authorize a switch. Replacement requires confirmed driver exit, quarantine of the old resources and a fresh match for the distinct spare.
+
+- **Pointer.** After a stalled read, the service can try once to resynchronize with the same driver. Release held buttons. Only after **F11 resume pointer** or **F11 spare pointer** appears, press and release F11 once. Move again before clicking. No old drag resumes. **Pointer offline** leaves independent keyboard use and saving available.
+- **Keyboard.** After a stall the original keyboard may answer a separate check. Only a confirmed persistent failure with protected recovery resources allows init to stop the primary. If the driver exits and a standby is eligible, init settles any pending pointer inquiry, posts the warning and collects the old desktop before requesting a fresh match. Press and release F12 only when the [recovery screen](../../../manual/12-terminal-and-input.md#full-screen-recovery-messages) invites it. In keyboard-only QEMU GTK, wait for the second prompt and press F11 to confirm. After redraw, reopen a terminal with Ctrl+Enter if necessary, then press Ctrl+] and wait for **Focused**. Surviving sessions keep their drafts. Without a usable keyboard, work can remain inaccessible.
+- **Services.** A replacement input service rebinds surviving terminals. A replacement scene acquires fresh focus authority. Use Ctrl+] to refocus after [reconstruction](../../../manual/12-terminal-and-input.md#128-recovery).
+- **Display.** If the paired display driver exits after the first confirmed prompt, the last picture can be stale. Input stops. If the host reports **Display stopped**, ignore any visible recovery prompt. A save can still be running.
 
 ## Design decisions
 
 | Record | Choice |
 |---|---|
-| [ADR 034](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session) | One dedicated user-space input service per graphical session, separate from the driver and compositor. |
-| [ADR 040](../../decisions.md#040--bind-input-generations-to-authorized-targets) | Bind each delivery interval to the current focus and foreground job. Reject stale input. |
-| [ADR 041](../../decisions.md#041--keep-controls-responsive-when-input-queues-fill), [ADR 042](../../decisions.md#042--let-recipients-read-input-when-ready), [ADR 043](../../decisions.md#043--publish-input-status-separately-from-queued-keys) | Keep controls responsive when queues fill. Recipients read when ready. Status travels separately from keys. |
-| [ADR 044](../../decisions.md#044--schedule-key-repeat-in-the-input-service), [ADR 059](../../decisions.md#059--sample-queued-key-releases-before-repeating) | The input service schedules key repeat and checks queued releases first. |
-| [ADR 054](../../decisions.md#054--construct-related-grants-from-one-authorized-session) | One trusted issuer builds each terminal's read, status and target grants together. |
-| [ADR 060](../../decisions.md#060--activate-input-after-the-selected-frame) | Activate input only after the selected window's frame is presented. |
-| [ADR 105](../../decisions.md#105--select-windows-by-lifetime) | Select windows by identity and target the pointer by confirmed position. Bind each gesture to its original window. |
-| [HW-14 focus and keyboard](../../hardware-profiles.md#window-focus-and-keyboard-input) | Focus changes explicitly by default, with optional pointer dwell. Offer physical keys and composed text. A named shortcut grants only its action. |
+| [ADR 034](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session) | One dedicated input service per graphical session, separate from drivers and compositor. |
+| [ADR 040](../../decisions.md#040--bind-input-generations-to-authorized-targets) | Check authority and freshness independently. |
+| [ADR 041](../../decisions.md#041--keep-controls-responsive-when-input-queues-fill) | Protect controls and releases when queues fill. |
+| [ADR 042](../../decisions.md#042--let-recipients-read-input-when-ready) | Let recipients pull events when ready. |
+| [ADR 043](../../decisions.md#043--publish-input-status-separately-from-queued-keys) | Keep cancellation visible through separate status. |
+| [ADR 044](../../decisions.md#044--schedule-key-repeat-in-the-input-service) | Schedule repeat in the input service. |
+| [ADR 054](../../decisions.md#054--construct-related-grants-from-one-authorized-session) | Issue each terminal's read, status and target grants together. |
+| [ADR 059](../../decisions.md#059--sample-queued-key-releases-before-repeating) | Check queued releases before repeating. |
+| [ADR 060](../../decisions.md#060--activate-input-after-the-selected-frame) | Activate only after the selected frame is accepted. |
+| [ADR 104](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows) | Use the same paired guest with both Zosimos presenters. |
+| [ADR 105](../../decisions.md#105--select-windows-by-lifetime) | Bind selection and held gestures to a live window. |
+| [ADR 157](../../decisions.md#157--recover-a-stalled-pointer-without-replaying-input) | Require fresh confirmation after pointer loss. |
+| [ADR 158](../../decisions.md#158--keep-a-spare-pointer-available-on-paired-q35) | Allow one verified spare pointer. |
+| [ADR 159](../../decisions.md#159--recover-the-desktop-with-a-standby-keyboard) | Rebuild without focus after keyboard replacement. |
+| [ADR 160](../../decisions.md#160--identify-standby-input-by-a-dedicated-q35-port) | Identify each standby by its verified Q35 port and inventory. |
+| [ADR 161](../../decisions.md#161--let-the-scene-controller-collect-pending-targeting-questions) | Leave device reads available during hit testing. |
+| [ADR 162](../../decisions.md#162--retire-a-persistently-unresponsive-primary-keyboard-driver) | Require independent evidence before stopping a stalled keyboard driver. |
+| [ADR 163](../../decisions.md#163--keep-the-live-command-visible-during-scrollback) | Protect the live line during scrollback. |
+| [ADR 164](../../decisions.md#164--acknowledge-host-input-interruptions-independently) | Acknowledge interruptions independently of ordinary input. |
+| [ADR 165](../../decisions.md#165--warn-outside-a-failed-guest-display) | Warn outside a failed display. |
+| [HW-14](../../hardware-profiles.md#window-focus-and-keyboard-input) | Default to explicit focus. Offer physical keys and composed text. Grant shortcuts by action. |
 
 ## Missing and open
 
-- **Pointer.** The normal desktop has no cursor or pointer delivery. The device path and the routing rules have not been joined.
-- **Devices.** No touch, USB HID or gamepad support. Player assignment, remapping, feedback and reconnection remain open.
-- **Text.** No other layouts, text composition or input methods.
-- **Shortcuts.** Not configurable.
-- **Driver recovery.** The keyboard driver is not supervised.
+- **Applications.** The paired path covers the built-in terminals and their history control. General graphical clients, arbitrary overlapping windows, changing transforms, editable document gestures and application capture remain open.
+- **Accessibility and text.** Keep keyboard alternatives to precision pointing. The design calls for optional dwell focus and separate authority for assistive tools, remote viewing and input injection. Other layouts, configurable shortcuts, composition and input methods remain future work.
+- **Devices.** Physical hardware remains unverified. USB HID, touch, hotplug and general driver restart are outside the paired implementation. Gamepad assignment, remapping, feedback and reconnection remain open.
+- **Verification.** Guest display acceptance cannot establish physical visibility. Current Vulkan delivery, continuous tracking across both presenters, hardware cursor handover, full motion histories under bursts and responsiveness under load still need verification. Relative capture has only partial test coverage.
 
 ## Related topics
 
@@ -108,9 +112,9 @@ The normal desktop is keyboard-only. Two separate diagnostics cover the pointer:
 
 ## Where to look
 
-- **Source.** [`user/keyboard/`](../../../../user/keyboard/), [`user/pointer/`](../../../../user/pointer/), [`user/compositor/input_service.odin`](../../../../user/compositor/input_service.odin), [`user/compositor/boot_input.odin`](../../../../user/compositor/boot_input.odin), [`user/compositor/keymap.odin`](../../../../user/compositor/keymap.odin).
-- **Tests.** [`tools/test_grid.py`](../../../../tools/test_grid.py), [`tools/test_pointer.py`](../../../../tools/test_pointer.py), [`user/compositor/input_service_test.odin`](../../../../user/compositor/input_service_test.odin).
-- **Manual.** [The keyboard path](../../../manual/12-terminal-and-input.md#126-the-keyboard-path), [Keyboard driver](../../../manual/10-devices-and-drivers.md#109-keyboard-driver).
+- **Source.** [Keyboard](../../../../user/keyboard/main.odin), [pointer](../../../../user/pointer/main.odin), [input service](../../../../user/compositor/boot_input.odin), [keymap](../../../../user/compositor/keymap.odin), [terminal](../../../../user/compositor/terminal_session.odin) and [standby checks](../../../../user/init/standby.odin).
+- **Tests.** [Paired terminals](../../../../tools/test_system.py), [selection](../../../../tools/test_input_selection.py), [recovery](../../../../tools/test_input_recovery.py), [fixed histories](../../../../user/compositor/input_partial_test.odin) and [device diagnostic](../../../../tools/test_pointer.py).
+- **Manual.** [The keyboard path](../../../manual/12-terminal-and-input.md#126-the-keyboard-path), [keyboard driver](../../../manual/10-devices-and-drivers.md#109-keyboard-driver) and [display recovery](../../../manual/09-init-and-supervision.md#911-display-recovery).
 
 <!-- decision-index -->
 ## Decision coverage
@@ -130,7 +134,6 @@ The normal desktop is keyboard-only. Two separate diagnostics cover the pointer:
 - [086 · Bound each output to one pending presentation](../../decisions.md#086--bound-each-output-to-one-pending-presentation)
 - [090 · Keep output staging and commit asynchronous](../../decisions.md#090--keep-output-staging-and-commit-asynchronous)
 - [103 · Integrate the host window with the guest keyboard](../../decisions.md#103--integrate-the-host-window-with-the-guest-keyboard)
-- [104 · Ship one paired kit with two host windows](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows)
 
 **Partial**
 
@@ -143,8 +146,19 @@ The normal desktop is keyboard-only. Two separate diagnostics cover the pointer:
 - [042 · Let recipients read input when ready](../../decisions.md#042--let-recipients-read-input-when-ready)
 - [043 · Publish input status separately from queued keys](../../decisions.md#043--publish-input-status-separately-from-queued-keys)
 - [085 · Release each buffer after its last use](../../decisions.md#085--release-each-buffer-after-its-last-use)
+- [104 · Ship one paired kit with two host windows](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows)
 - [105 · Select windows by lifetime](../../decisions.md#105--select-windows-by-lifetime)
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [157 · Recover a stalled pointer without replaying input](../../decisions.md#157--recover-a-stalled-pointer-without-replaying-input)
+- [158 · Keep a spare pointer available on paired Q35](../../decisions.md#158--keep-a-spare-pointer-available-on-paired-q35)
+- [159 · Recover the desktop with a standby keyboard](../../decisions.md#159--recover-the-desktop-with-a-standby-keyboard)
+- [160 · Identify standby input by a dedicated Q35 port](../../decisions.md#160--identify-standby-input-by-a-dedicated-q35-port)
+- [161 · Let the scene controller collect pending targeting questions](../../decisions.md#161--let-the-scene-controller-collect-pending-targeting-questions)
+- [162 · Retire a persistently unresponsive primary keyboard driver](../../decisions.md#162--retire-a-persistently-unresponsive-primary-keyboard-driver)
+- [163 · Keep the live command visible during scrollback](../../decisions.md#163--keep-the-live-command-visible-during-scrollback)
+- [164 · Acknowledge host input interruptions independently](../../decisions.md#164--acknowledge-host-input-interruptions-independently)
+- [165 · Warn outside a failed guest display](../../decisions.md#165--warn-outside-a-failed-guest-display)
+- [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
 
 **Diagnostic**

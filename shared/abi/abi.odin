@@ -33,6 +33,7 @@ Boot :: struct {
 	origin: Boot_Origin,
 	info, raw, raw_size, tables, map_version, run_count: u64,
 	runs: [BOOT_RUNS]Boot_Run,
+	table_pages: u64,
 }
 #assert(size_of(Boot) <= PAGE)
 
@@ -187,6 +188,22 @@ Device_Info :: struct {
 }
 SYS_CONTROL_ENDPOINT :: 29
 SYS_REARM_SERIAL :: 30
+// Private paired Q35 grants on the factory. No arbitrary port access.
+HOST_READER :: 0x484901
+HOST_RETRY :: 0x484902
+HOST_ROUTE :: 0x484903
+HOST_VERSION :: 1
+
+// Private paired COM2 capture requests. An unchanged reply refuses.
+// Permission is explicit and never aliases the firmware marker (0xf4).
+HOST_ARM :: 0xe0
+HOST_CHECK :: 0xe8
+HOST_CHECK_NEXT :: 0xec
+HOST_ALLOW :: 0x10
+
+capture_notice :: proc "contextless" (value: int) -> bool {
+	return value == HOST_ARM || value == HOST_CHECK || value == HOST_CHECK_NEXT
+}
 SYS_DEVICE_IRQ :: 31
 SYS_MONOTONIC_NS :: 32
 // Factory-private keys name reservations, never tasks or client authority.
@@ -207,6 +224,11 @@ POWER_OFF :: 1
 POWER_RESET :: 2
 INSPECT :: 1
 TERMINATE :: 2
+// Private TASK_ACCESS operation for init's two reserved shell roles.
+// Attach only the stop bit at construction, returning no second handle.
+RETAIN_SHELL_STOP :: 0x534801
+FIRST_SHELL :: 1
+SHELL_COUNT :: 2
 RUNNABLE :: 1
 BLOCKED :: 2
 SPACE_TABLES :: 4

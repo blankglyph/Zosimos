@@ -151,11 +151,13 @@ trap_entry:
     ; Return the vector so device interrupts never advance scheduler time.
     cmp qword [rsp], 32
     je .check_idle
+    cmp qword [rsp], 35
+    je .check_idle
     cmp qword [rsp], 36
     je .check_idle
     cmp qword [rsp], 48
     jb .save
-    cmp qword [rsp], 53
+    cmp qword [rsp], 55
     ja .save
 .check_idle:
     test byte [rsp+24], 3

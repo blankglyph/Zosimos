@@ -26,7 +26,7 @@ Every OS takes a device through the same stages. The middle column is general ba
 | Identify | Read IDs, class and capabilities. Tell two identical devices apart. | One entry per observed function for this boot. Matching IDs and addresses cannot establish continuity after replacement. |
 | Match | Choose a driver, or report that none fits | The [paired coordinator](../../../../user/hwcoord/main.odin) chooses approved builds for observed functions. A [separate test](../../../../tools/test_pci.py) runs the user-space matcher before requesting a pointer grant. |
 | Grant | Give the driver only its registers, interrupt and DMA memory | Kernel-checked device grants |
-| Supervise | Notice failure and decide whether to restart | Block and keyboard drivers are unsupervised. The displays have limited recovery. |
+| Supervise | Notice failure and decide whether to restart | Paired init watches the keyboard and optional pointer. Block drivers have no restart. The displays have limited recovery. |
 | Release | Stop the device and reclaim what it used | The kernel checks the recorded function before disabling it and quarantines DMA memory |
 
 ### Discovery
@@ -108,7 +108,7 @@ Under [ADR 142](../../decisions.md#142--reserve-device-resources-before-activati
 
 ### Device grants
 
-Only init can attach a device, and only to a child it is still building. `ATTACH(control, slot, driver, lifetime)` uses logical roles 5–7 for data, 8 for the GPU and 9 for the keyboard on paired Q35. In the diagnostic profiles these numbers denote fixed bus 0 slots ([manual 10.2](../../../manual/10-devices-and-drivers.md#102-device-grants)):
+Only init can attach a device, and only to a child it is still building. `ATTACH(control, slot, driver, lifetime)` uses logical roles on paired Q35. Roles 5–7 cover data, 8 the GPU, 9 the primary keyboard and 11 the optional pointer. Roles 2 and 3 identify the standby keyboard and pointer. In the fixed-slot diagnostics these numbers refer to bus 0 slots ([manual 10.2](../../../manual/10-devices-and-drivers.md#102-device-grants)):
 
 | Slot | Device | Driver |
 |---|---|---|
@@ -116,7 +116,7 @@ Only init can attach a device, and only to a child it is still building. `ATTACH
 | 5, 6, 7 | Modern virtio-blk, QEMU NVMe or a [separate Intel AHCI controller](../../decisions.md#sata-data-disks) | [Block driver](../../../../user/block/) |
 | 8 | Virtio-GPU 2D (release grid or serial diagnostic) | Display service |
 | 9 | Virtio keyboard | [Keyboard driver](../../../../user/keyboard/main.odin) |
-| 11 | Virtio tablet or mouse (diagnostic only) | [Pointer driver](../../../../user/pointer/main.odin) |
+| 11 | Virtio tablet in the paired kit, tablet or mouse in diagnostics | [Pointer driver](../../../../user/pointer/main.odin) |
 
 The kernel rechecks the recorded function, applies the slot’s ID, class and BAR requirements, and rejects overlaps with existing device grants. It maps four things into the driver's device window at `0x48000000`:
 
@@ -188,7 +188,8 @@ Some drivers can recover without exiting:
 | virtio-blk | Up to two device resets. Only reads are replayed. | Volume offline until reboot |
 | AHCI, NVMe | None | Volume offline until reboot |
 | [Paired display](../../../manual/11-graphics-and-display.md#paired-scanout) | One device reset per boot | Input is parked. No replacement. |
-| Keyboard | None | Not restarted |
+| Paired keyboard | The driver can answer a separate check and wait for F12. | One [verified standby](../../../manual/12-terminal-and-input.md#128-recovery) can offer F12. Without a host focus link both paths also require F11 at a second prompt. |
+| Paired pointer | One attempt to resynchronize after a lost read, with F11 confirmation. | One [verified spare](../../../manual/12-terminal-and-input.md#input-recovery-and-its-limits) can take over after F11. |
 | Serial Bochs display | None | Replaced up to three times. It uses no DMA. |
 
 ### Reset authority
@@ -254,7 +255,7 @@ The authority boundary is settled. These questions remain open.
 - **Configuration access.** No ECAM, so extended PCIe capabilities are out of reach.
 - **Interrupts.** One vector per device.
 - **Device classes.** No USB, hotplug or physical device drivers.
-- **Driver restart.** Block and keyboard drivers are not restarted ([manual 9.12](../../../manual/09-init-and-supervision.md#912-what-is-not-supervised-yet)).
+- **Driver restart.** Block drivers stay offline after exit. Paired input recovery uses a distinct spare and keeps failed device resources quarantined ([manual 9.12](../../../manual/09-init-and-supervision.md#912-what-is-not-supervised-yet)).
 - **Concurrency.** One outstanding request per storage volume, and one volume per controller.
 
 ## Related topics
@@ -302,6 +303,14 @@ The authority boundary is settled. These questions remain open.
 - [153 · Map managed RAM through a sparse supervisor region](../../decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region)
 - [154 · Limit device addresses to verified paths](../../decisions.md#154--limit-device-addresses-to-verified-paths)
 - [155 · Preserve independent evidence for each regression case](../../decisions.md#155--preserve-independent-evidence-for-each-regression-case)
+- [157 · Recover a stalled pointer without replaying input](../../decisions.md#157--recover-a-stalled-pointer-without-replaying-input)
+- [158 · Keep a spare pointer available on paired Q35](../../decisions.md#158--keep-a-spare-pointer-available-on-paired-q35)
+- [159 · Recover the desktop with a standby keyboard](../../decisions.md#159--recover-the-desktop-with-a-standby-keyboard)
+- [160 · Identify standby input by a dedicated Q35 port](../../decisions.md#160--identify-standby-input-by-a-dedicated-q35-port)
+- [162 · Retire a persistently unresponsive primary keyboard driver](../../decisions.md#162--retire-a-persistently-unresponsive-primary-keyboard-driver)
+- [164 · Acknowledge host input interruptions independently](../../decisions.md#164--acknowledge-host-input-interruptions-independently)
+- [165 · Warn outside a failed guest display](../../decisions.md#165--warn-outside-a-failed-guest-display)
+- [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
 - [HW-12 · GPU driver strategy](../../hardware-profiles.md#accepted-choices)

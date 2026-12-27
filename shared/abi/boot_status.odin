@@ -47,4 +47,7 @@ Boot_Stage :: enum u8 {
 	Keep_Disk,
 	Shutdown,
 	Restart,
+	// Kernel only. The one output has retired after a confirmed prompt.
+	Output_Stopped,
 }
+#assert(u8(Boot_Stage.Output_Stopped) == 0xd5)

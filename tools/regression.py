@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BATCHES = {
     "ordinary": "test-boot test-activation test-pressure test-recovery test-compute",
     "grid": "test-grid",
-    "kit": "test-system test-offline",
+    "kit": "test-system test-offline test-retirement",
     "platform": "test test-q35 test-pci test-uefi test-storage test-memory-objects",
     "moves": "test-slow-save test-save-recovery test-hardware-move test-hardware-move-matrix test-mvp-paired",
     "drives": "test-drives",
@@ -62,7 +62,7 @@ def plan():
 
 def label(script, result):
     # Measurements and observed stage lists remain in the raw record.
-    if script in ("test_activation.py", "test_offline.py"):
+    if script in ("test_activation.py", "test_offline.py", "test_offline_functional.py"):
         return re.sub(r" \[[0-9, ]+\]$", "", result)
     if script == "test_startup_memory.py":
         if re.fullmatch(r"boundary \d+K refused, \d+K starts", result):
@@ -78,6 +78,11 @@ def label(script, result):
 def observations(batch, text):
     """Match each observation to its script, including nested and repeated Make targets."""
     expected = {s: (t, cases) for (t, s), cases in plan().items() if t in BATCHES[batch].split()}
+    return match_observations(batch, text, expected)
+
+
+def match_observations(batch, text, expected):
+    """Match a fixed script inventory without scheduling any Make targets."""
     commands, records, identities, kits, errors = [], [], {}, {}, []
     script = None
     started = {}
@@ -137,12 +142,13 @@ def observations(batch, text):
         errors.append(f"case sequence mismatch, missing {missing}, unexpected or duplicated {extra}")
     if batch == "kit":
         baseline = kits.get("test_system.py", [])
-        if len(baseline) != 1 or baseline != kits.get("test_offline.py"):
-            errors.append("missing or inconsistent baseline and offline boot or volume identity")
-        # Two extractions of that kit are two installations.
-        own = [i for script in ("test_system.py", "test_offline.py") for i in identities.get(script, [])]
-        if len(own) != 2 or any(len({i[k] for i in own}) != 2 for k in ("boot", "volume")):
-            errors.append("the baseline and offline installations share an identity or report none")
+        if len(baseline) != 1 or any(kits.get(s) != baseline for s in expected):
+            errors.append("missing or inconsistent paired boot or volume identity")
+        # Every kit suite gets exactly one independent installation.
+        own = [i for script in expected for i in identities.get(script, [])]
+        if (any(len(identities.get(s, [])) != 1 for s in expected) or
+                any(len({i[k] for i in own}) != len(expected) for k in ("boot", "volume"))):
+            errors.append("the kit installations share an identity or report the wrong count")
     if batch == "ordinary":
         boots = [tuple(kit.values()) for found in kits.values() for kit in found]
         if len(boots) != 7 or len(set(boots)) != 1:
@@ -217,7 +223,7 @@ def rebuildable(work, protected):
     """Only direct Make products in a fresh export. Never enter kits or temporary workspaces."""
     for path, info in frames.private_files(work, protected, "*"):
         if (path.suffix in {".o", ".obj", ".lib", ".bin", ".elf", ".EFI"} or
-                path.name in {"appcheck", "presenter-interactive", "zosimos.img", "test.img",
+                path.name in {"appcheck", "presenter-interactive", "presenter-gtk", "zosimos.img", "test.img",
                               "contention.img", "memory-objects.img", "storage.img", "terminal.img"} or
                 re.fullmatch(r"(boot-stalled|display|gpu|grid|limit|pci|pointer|virtio)(-[\w-]+)?\.img", path.name)):
             yield path, info

@@ -13,7 +13,7 @@ This chapter explains how the source becomes a bootable disk image, which images
 | mtools | Creates the FAT boot volume without mounting it (`mformat`, `mmd`, `mcopy`). |
 | `nm` | The contention test locates the diagnostic buffer in the kernel ELF. |
 | Clang, host `ld` and the C development libraries | Odin links the native host package checker used when building the example. |
-| C compiler, `pkg-config` and [presenter development packages](../guides/getting-started.md#start-from-source) | Vulkan source launch and complete kit builds, including headless kit tests. GTK and TCG source launches skip the presenter build. |
+| C compiler, `pkg-config` and [presenter development packages](../guides/getting-started.md#start-from-source) | Vulkan and Zosimos GTK source launches. Full kit builds and headless kit tests need both. Only `FRONTEND=qemu-gtk` skips both presenters on the paired desktop. |
 | Python 3.11 or later | The [image builder](../../tools/bundle.py), storage tools and test harnesses. |
 | `qemu-system-x86_64` | The virtual machine. The tested host uses QEMU 11.1.3 with KVM and TCG. |
 | x64 OVMF | UEFI firmware. The Makefile looks for a combined image, for example `/usr/share/edk2/x64/OVMF.4m.fd`. Override with `OVMF=/path/to/OVMF.fd`. A split CODE/VARS installation needs a combined image or an adapted QEMU command. |
@@ -112,7 +112,7 @@ The [base image](../../Makefile) contains the programs in `PROGRAMS` plus `works
 |---|---|---|---|
 | `make run-mvp` | `.zosimos-mvp-paired/boot.img` | [Q35 paired profile](../guides/getting-started.md#supported-vm-and-limits) | Persistent terminal, Vulkan on KVM or GTK on TCG. Use `FRONTEND=gtk` to select GTK on KVM and `CONTROLLER=sata` to attach the same disk through a [separate SATA controller](../design/decisions.md#sata-data-disks). |
 | `make run-mvp-bochs` | `.zosimos-mvp/boot.img` | Legacy Q35 Bochs display | Keeps older source workspaces separate. |
-| `make mvp-image` | `build/zosimos-mvp.zip` | Q35 with Virtio-GPU 2D | Boot and data images, inventory, launcher, Vulkan presenter and [guide](../guides/getting-started.md#start-from-the-image-kit). |
+| `make mvp-image` | `build/zosimos-mvp.zip` | Q35 with Virtio-GPU 2D | Boot and data images, inventory, launcher, GTK and Vulkan presenters and [guide](../guides/getting-started.md#start-from-the-image-kit). |
 | `make run` | `build/zosimos.img` | PC, serial | Serial shell in the host terminal with two RAM storage providers. Ctrl+C stops QEMU. |
 | `make run-display` | `build/grid-storage.img` | Q35, Bochs display, Virtio keyboard and block device, **no serial port** | Graphical grid with [persistent storage](../guides/storage.md#pick-a-boot-mode) in `.zosimos-grid/`. Type in the QEMU window. |
 | `make run-volatile-display` | `build/zosimos.img` | Q35, same display and keyboard, **no serial port** | Disposable grid session with RAM storage. |
@@ -140,7 +140,7 @@ The PC machine has no PCIe ECAM table, so the kernel keeps the legacy PIT timer 
 
 **Q35 graphical profile.** `make run-mvp` and a kit built from the same source use [the same launcher](../../tools/mvp_vm.py). They expose one CPU, allow guest reboot, disconnect serial and use Virtio-GPU at slot 08.0, the Virtio keyboard and persistent block device. The boot drive is read-only. The data disk is writable.
 
-The [execution profile](../design/decisions.md#091--qualify-graphical-performance-on-kvm) changes host options for one guest image. The default is `-cpu host -accel kvm` with a separate Vulkan window on x86-64 Linux. Use `FRONTEND=gtk` with Make or `--frontend gtk` in the kit for the GTK window. Without access to `/dev/kvm`, select `ACCEL=tcg` or `--accel tcg` to request `-cpu max -accel tcg` with GTK. See [host requirements](../guides/getting-started.md#choose-a-window). The legacy `run-mvp-paired` target opens GTK on the paired workspace. `run-mvp-vulkan` keeps its separate earlier workspace. The old serial and display diagnostics keep their own machine settings.
+The [execution profile](../design/decisions.md#091--qualify-graphical-performance-on-kvm) changes host options for one guest image. The default is `-cpu host -accel kvm` with a separate Vulkan window on x86-64 Linux. Use `FRONTEND=gtk` with Make or `--frontend gtk` in the kit for the GTK window. Without access to `/dev/kvm`, select `ACCEL=tcg` or `--accel tcg` to request `-cpu max -accel tcg` with GTK. Use `FRONTEND=qemu-gtk` or `--frontend qemu-gtk` for keyboard-only operation with QEMU’s own GTK window. See [host requirements](../guides/getting-started.md#choose-a-window). The legacy `run-mvp-paired` target opens GTK on the paired workspace. `run-mvp-vulkan` keeps its separate earlier workspace. The old serial and display diagnostics keep their own machine settings.
 
 **Q35 diagnostic display profile** (the `run-*display` and `run-terminal` targets)
 

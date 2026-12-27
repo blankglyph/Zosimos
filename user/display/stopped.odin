@@ -12,12 +12,22 @@ stopped_notice :: proc "contextless" (screen: ^Scanout, reason: u8, action := pr
 	detail := "Press and release F12 to retry the desktop."
 	if action == .Freeze { detail = "Stopping desktop services..." }
 	if action == .Resume { detail = "Restoring the desktop..." }
+	if action == .Offer_Local { detail = "Press and release F12 for the next step." }
+	if action == .Confirm { detail = "Press F11 to confirm desktop recovery." }
 	switch reason {
 	case u8(protocol.Stopped.Input):   title = "Keyboard service stopped"
 	case u8(protocol.Stopped.Scene):   title = "Compositor stopped"
 	case u8(protocol.Stopped.Desktop): title = "Desktop supervisor stopped"
+	case u8(protocol.Stopped.Standby):
+		title = "Keyboard driver stopped"
+		if action == .Offer { detail = "Press and release F12 to use the spare keyboard." }
+		if action == .Confirm { detail = "Press F11 to confirm the spare keyboard." }
+		if action == .Freeze { detail = "Checking the standby keyboard..." }
 	case u8(protocol.Stopped.Keyboard):
 		title, detail = "Keyboard driver stopped", "Input is disabled for this boot."
+		// A missing standby or inconclusive timeout can leave the
+		// original driver alive without a trusted input route.
+		when abi.OFFLINE_KIT { title = "Keyboard unavailable" }
 	case: return false
 	}
 	d := screen.layout
@@ -50,22 +60,28 @@ stopped_notice :: proc "contextless" (screen: ^Scanout, reason: u8, action := pr
 
 Display_Gate :: struct {
 	reason: protocol.Stopped,
-	offered: bool,
+	offer: enum { None, Local, Ready },
 }
 
 advance_display :: proc "contextless" (gate: ^Display_Gate, p: protocol.Recovery_Packet) -> bool {
 	if gate.reason == .Keyboard { return false }
 	switch p.action {
 	case .Freeze, .Disable:
-		if gate.reason != .None && p.action != .Disable { return false }
+		// The init-only check of a stalled service may end in a
+		// confirmed driver exit. Never reinterpret an offered retry.
+		rechecking := gate.reason == .Input && gate.offer == .None && p.reason == .Standby
+		if gate.reason != .None && p.action != .Disable && !rechecking { return false }
 		gate^ = {reason=p.reason}
-	case .Offer:
-		if gate.reason != p.reason || gate.offered { return false }
-		gate.offered = true
+	case .Offer, .Offer_Local:
+		if gate.reason != p.reason || gate.offer != .None { return false }
+		gate.offer = .Local if p.action == .Offer_Local else .Ready
+	case .Confirm:
+		if gate.reason != p.reason || gate.offer != .Local { return false }
+		gate.offer = .Ready
 	case .Resume:
-		if gate.reason != p.reason || !gate.offered { return false }
+		if gate.reason != p.reason || gate.offer != .Ready { return false }
 		gate^ = {}
-	case .Retry, .Park: return false
+	case .Retry, .Park, .Ask, .Accept: return false
 	}
 	return true
 }

@@ -86,10 +86,12 @@ exit_request :: proc "contextless" (pending: ^Exit_Report, m: ^abi.Message) -> i
 
 // Private emergency controls are derived from device controls held by
 // init. The devices have no ordinary client method for these actions.
-RECOVERY_VERSION :: 1
+RECOVERY_VERSION :: 3
 KEY_RECOVERY :: 0x4b52_4554
 GRID_READY :: 47
-Recovery_Action :: enum u8 { Park, Freeze, Offer, Retry, Resume, Disable }
+// Without ordered host focus notices, Offer_Local and Confirm are
+// separately displayed. Ask and Accept belong to the parked keyboard.
+Recovery_Action :: enum u8 { Park, Freeze, Offer, Retry, Resume, Disable, Offer_Local, Ask, Confirm, Accept }
 Recovery_Packet :: struct #packed {
 	version: u8,
 	action: Recovery_Action,
@@ -99,7 +101,7 @@ Recovery_Packet :: struct #packed {
 recovery_action :: proc "contextless" (m: ^abi.Message, offers: int) -> (Recovery_Packet, bool) {
 	p: Recovery_Packet
 	if offers != 0 || m.length != size_of(p) || m.bytes[0] != RECOVERY_VERSION ||
-	   m.bytes[1] > u8(Recovery_Action.Disable) || m.bytes[2] == 0 || m.bytes[2] > u8(Stopped.Keyboard) {
+	   m.bytes[1] > u8(Recovery_Action.Accept) || m.bytes[2] == 0 || m.bytes[2] > u8(Stopped.Standby) {
 		return {}, false
 	}
 	copy((cast(^[size_of(p)]u8)&p)[:], m.bytes[:m.length])

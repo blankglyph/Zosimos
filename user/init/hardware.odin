@@ -30,12 +30,15 @@ when abi.OFFLINE_KIT {
 		                    boot=view.slots[0], origin=view.origin}
 		for slot, i in hw.PAIRED_ROLES {
 			v.devices[i] = view.slots[slot]
-			control := grid.display if i == 0 else grid.keyboard if i == 1 else 0
+			control := grid.display if i == 0 else 0
+			if slot == (abi.SPARE_KEYBOARD if spare_keys.spent else abi.KEYBOARD_SLOT) { control = grid.keyboard }
+			if slot == (abi.SPARE_POINTER if spare_point.spent else abi.POINTER_SLOT) { control = grid.pointer }
 			if slot >= DISK_SLOT && slot < DISK_SLOT+len(controllers) { control = controllers[slot-DISK_SLOT] }
 			if i == 0 && control <= 0 { control = pending_display }
-			if control <= 0 { continue }
+			if control <= 0 && i != 1 && i < 5 { continue }
+			if v.devices[i].lifetime == 0 { continue }
 			status := rt.invoke(abi.PCI_GRANT_STATE, control, slot, int(v.devices[i].lifetime))
-			if status > 0 { v.grants[i] = abi.PCI_Grant_State(status) }
+			if status > 0 && status <= int(abi.PCI_Grant_State.Quarantined) { v.grants[i] = u8(status) }
 		}
 		data := (cast(^[size_of(v)]u8)&v)[:]
 		child := spawn({key="hwcoord", label="hwcoord"}, data, .App, 0, reserve=COORD_KEY, access=access)
@@ -75,13 +78,13 @@ when abi.OFFLINE_KIT {
 	// point between validation and the first possible hardware effect.
 	prepare_selection :: proc "contextless" (slot: int, lifetime: abi.PCI_Lifetime) -> int {
 		if !coord.online || !hw.selected(selection, coord.session, slot, lifetime) {
-			if slot < DISK_SLOT || slot > DISK_SLOT+2 { match_failed = true }
+			if slot == abi.GPU_SLOT || slot == abi.KEYBOARD_SLOT { match_failed = true }
 			return abi.DENIED
 		}
 		events, rc := rt.wait_events([]int{coord_control}, 0)
 		if rc != 0 { return abi.DENIED }
 		if rt.is_ready(&events, coord_control) { return abi.SELECT_AGAIN }
-		if slot == abi.KEYBOARD_SLOT && selection.keyboard_modes != keyboard_modes { return abi.SELECT_AGAIN }
+		if (slot == abi.KEYBOARD_SLOT || slot == abi.SPARE_KEYBOARD) && selection.keyboard_modes != keyboard_modes { return abi.SELECT_AGAIN }
 		for role, i in hw.PAIRED_ROLES {
 			if role != slot { continue }
 			request := cast(^abi.Paired_Attachment)uintptr(abi.BUFFER+abi.ATTACHMENT_OFFSET)
@@ -109,7 +112,7 @@ when abi.OFFLINE_KIT {
 	}
 
 	keyboard_key :: proc "contextless" () -> string {
-		return "keyboard32" if selection.builds[1] == hw.SHORT_KEYS else "keyboard"
+		return "keyboard32" if selection.builds[6 if spare_keys.spent else 1] == hw.SHORT_KEYS else "keyboard"
 	}
 
 	storage_notice :: proc "contextless" () -> abi.Boot_Stage {
@@ -137,6 +140,7 @@ when abi.OFFLINE_KIT {
 		exit, rc := rt.wait(wait)
 		if rc != 0 || exit.kind == .None { rt.exit(1) }
 		coord_exit, coord_control, selection = exit, 0, {}
+		forget_matches()
 		hw.lose_coordinator(&coord, coord.session)
 		// No call, retry of an old request, or unverified regrant.
 		if !start_hardware() { hardware_stopped() }

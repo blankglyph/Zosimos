@@ -226,3 +226,39 @@ repair_only_uncovered_stale_pixels :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+cursor_moves_over_a_repaint_then_hides_without_a_trail :: proc(t: ^testing.T) {
+	a, b: [9*8]u32
+	s := Scanout{{8,8,9,abi.BGRX},a[:]}
+	pair := Scanout_Pair{front=b[:], hidden=1}
+	accept :: proc "contextless" (d: abi.Display_Layout, r: protocol.Rect, resource: u32) -> bool {
+		return r.x+r.width <= d.width && r.y+r.height <= d.height
+	}
+	bodies: [protocol.GRID_WINDOWS]protocol.Bulk_Output
+	batch := protocol.Output_Batch{version=protocol.OUTPUT_VERSION}
+	for bad in ([]protocol.Cursor_Update{{3,{}}, {0,{1,2}}, {1,{0,1}}, {2,{8,2}}, {2,{7,8}}}) {
+		batch.cursor = bad
+		testing.expect(t, !decode_batch(&batch, s.layout, &bodies))
+	}
+	testing.expect(t, stage(&pair,&s,{0,0,8,8}))
+	for y in 0..<8 { for &p in s.pixels[y*9:][:8] { p = 17 } }
+	testing.expect(t, commit(&pair,&s,accept))
+	for move, i in ([]protocol.Cursor_Update{{2,{1,1}}, {}, {2,{7,7}}, {1,{}}}) {
+		if i == 1 {
+			testing.expect(t, stage(&pair,&s,{1,1,1,1}))
+			s.pixels[10] = 29
+		} else {
+			batch.cursor = move
+			testing.expect(t, decode_batch(&batch, s.layout, &bodies))
+			testing.expect(t, stage_batch(&pair,&s,&batch,&bodies,nil))
+		}
+		overlay_cursor(&pair,&s)
+		testing.expect(t, commit(&pair,&s,accept))
+		if i < 2 { testing.expect(t, pair.front[10] == 0 && pair.front[29] == 0xffffff) }
+		if i == 2 { testing.expect(t, pair.front[70] == 0 && pair.front[10] == 29) }
+	}
+	for px, i in pair.front {
+		testing.expect_value(t, px, u32(0 if i%9 == 8 else 29 if i == 10 else 17))
+	}
+}

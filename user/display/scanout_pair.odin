@@ -2,6 +2,7 @@ package display
 
 import "os:abi"
 import "os:protocol"
+import "os:render"
 
 // The service writes only screen.pixels. The other image stays read-only
 // until the switch and flush have both completed.
@@ -9,6 +10,8 @@ Scanout_Pair :: struct {
 	front: []u32,
 	hidden: u32,
 	repair, changed: protocol.Rect,
+	cursor: render.Cursor_Sprite,
+	under: [16][12]u32,
 }
 
 cover :: proc "contextless" (a, b: protocol.Rect) -> protocol.Rect {
@@ -21,9 +24,10 @@ cover :: proc "contextless" (a, b: protocol.Rect) -> protocol.Rect {
 // Called only for validated tiles. On the first partial write bring the
 // older backing up to date once. A replacement scene starts with a full
 // fill, superseding even an abandoned, partially written batch.
-stage :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout, r: protocol.Rect) -> bool {
+stage :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout, r: protocol.Rect, opaque := true) -> bool {
 	d := s.layout
-	if r == (protocol.Rect{0,0,d.width,d.height}) {
+	if opaque && r == (protocol.Rect{0,0,d.width,d.height}) {
+		pair.cursor = {}
 		pair.changed = r
 		return true
 	}
@@ -36,7 +40,7 @@ stage :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout, r: protocol.Rect)
 		left_edge, right_edge := max(old.x,r.x), min(right,r.x+r.width)
 		for y in old.y..<old.y+old.height {
 			row := y*d.stride
-			if y < r.y || y >= r.y+r.height || left_edge >= right_edge {
+			if !opaque || y < r.y || y >= r.y+r.height || left_edge >= right_edge {
 				copy(s.pixels[row+old.x:row+right], pair.front[row+old.x:row+right])
 				continue
 			}
@@ -47,6 +51,14 @@ stage :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout, r: protocol.Rect)
 				copy(s.pixels[row+right_edge:row+right], pair.front[row+right_edge:row+right])
 			}
 		}
+		// The repaired copy still includes the last visible cursor.
+		// Restore its whole clean rectangle before any new drawing.
+		c := pair.cursor.area
+		for y in 0..<c.height {
+			at := (c.y+y)*d.stride+c.x
+			copy(s.pixels[at:][:c.width], pair.under[y][:c.width])
+		}
+		pair.changed = c
 	}
 	pair.changed = cover(pair.changed, r)
 	return true
@@ -69,6 +81,14 @@ valid_output :: proc "contextless" (p: ^protocol.Bulk_Output, d: abi.Display_Lay
 decode_batch :: proc "contextless" (batch: ^protocol.Output_Batch, d: abi.Display_Layout,
                                     bodies: ^[protocol.GRID_WINDOWS]protocol.Bulk_Output) -> bool {
 	if batch.version != protocol.OUTPUT_VERSION { return false }
+	c := batch.cursor
+	switch c.shape {
+	case 0, protocol.CURSOR_HIDE:
+		if c.pixel != {} { return false }
+	case protocol.CURSOR_ARROW:
+		if c.pixel[0] >= d.width || c.pixel[1] >= d.height { return false }
+	case: return false
+	}
 	right: u32
 	for &w, i in batch.windows {
 		if w == {} { continue }
@@ -87,7 +107,43 @@ decode_batch :: proc "contextless" (batch: ^protocol.Output_Batch, d: abi.Displa
 		}
 		if w.count != 0 && !valid_output(p, d) { return false }
 	}
-	return right != 0
+	return right != 0 || c.shape != 0
+}
+
+stage_cursor :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout, update: protocol.Cursor_Update) -> bool {
+	if update.shape == 0 { return true }
+	next: render.Cursor_Sprite
+	if update.shape == protocol.CURSOR_ARROW {
+		ok: bool
+		next, ok = render.place_cursor({s.layout.width,s.layout.height}, update.pixel, render.system_arrow())
+		if !ok || next.area.width > len(pair.under[0]) || next.area.height > len(pair.under) { return false }
+	}
+	// A hide following a replacement scene is idempotent. Still complete
+	// the requested switch, even when there is no old sprite to remove.
+	r := next.area
+	if r == {} { r = {0,0,1,1} }
+	if !stage(pair, s, r, false) { return false }
+	pair.cursor = next
+	return true
+}
+
+// Called once per publication, after caret and header updates. A retry
+// after GPU reset transfers the exact same finished image.
+overlay_cursor :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout) {
+	sprite := pair.cursor
+	c := sprite.area
+	for y in 0..<c.height {
+		at := (c.y+y)*s.layout.stride+c.x
+		row := s.pixels[at:][:c.width]
+		copy(pair.under[y][:], row)
+		for &px, x in row {
+			switch sprite.mask[int(y)*sprite.stride+x] {
+			case '#': px = 0
+			case '.': px = 0xffffff
+			}
+		}
+	}
+	pair.changed = cover(pair.changed, c)
 }
 
 stage_batch :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout, batch: ^protocol.Output_Batch,
@@ -112,7 +168,7 @@ stage_batch :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout, batch: ^pro
 			}
 		}
 	}
-	return true
+	return stage_cursor(pair, s, batch.cursor)
 }
 
 // Source and destination bounds were checked before accepting the loan.
@@ -166,6 +222,7 @@ when #config(GPU_RECOVERY_TEST, false) {
 
 publish :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout) -> bool {
 	if pair.changed == {} { return false }
+	overlay_cursor(pair, s)
 	when #config(GPU_RECOVERY_TEST, false) {
 		// First character, two successful alternating updates, then a
 		// second lost switch after the single recovery has been spent.

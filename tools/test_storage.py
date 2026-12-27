@@ -11,6 +11,7 @@ import time
 from unittest.mock import patch
 
 import pairing
+from fixture_io import write_image
 from test import boot, BUILD, make_image
 from sparse_disk import CLUSTER, SparseDisk
 from volume import BANK, DATA, ENTRY, PAGE, SECOND, Volume, append, check, create, digest
@@ -354,7 +355,7 @@ def bounded_disk(base, name, profile, *, native_4k=False):
         flags[-1] += ",logical_block_size=4096,physical_block_size=4096"
     volume = Volume(path)
     prefix, suffix = bytes([0x53])*3*PAGE, bytes([0x97])*5*PAGE
-    path.write_bytes(prefix + path.read_bytes() + suffix)
+    write_image(path, prefix + path.read_bytes() + suffix)
     ids, bindings = [volume.identity, 0, 0], [volume.identity]*5
     drives = [encode_drive(state["disks"][0]["serial"])]
     medium = volume.blocks + 8
@@ -376,7 +377,7 @@ def bounded_disk(base, name, profile, *, native_4k=False):
     body = raw[len(prefix):-len(suffix)]
     check(body[-PAGE:] == b"\xab" + bytes(PAGE-2) + b"\xcd", "wrong final block")
     copy = folder/"inside.img"
-    copy.write_bytes(body)
+    write_image(copy, body)
     saved = Volume(copy)
     saved.verify()
     check(saved.read("documents/note") == b"bounded", "bounded save missing")
@@ -448,7 +449,7 @@ def far_disk(base, name, profile, boundary, options=""):
     raw = disk.read(start, end-start)
     check(raw[:before] == b"\x97"*before and raw[len(raw)-after:] == b"\x61"*after, "write escaped the approved range")
     copy = folder/"inside.img"
-    copy.write_bytes(raw[before:len(raw)-after])
+    write_image(copy, raw[before:len(raw)-after])
     saved = Volume(copy)
     saved.verify()
     check(saved.entries[saved.paths["documents/copy.bin"]][3] == DATA+3, "copy does not cross the boundary")

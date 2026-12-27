@@ -47,6 +47,11 @@ Session :: struct {
 	log_method: u64,
 	route: protocol.Input_Route,
 	generation: u64,
+	pointer, mapping, sequence: u64,
+	receipt: u64,
+	packet: Reader_Packet,
+	position: u32,
+	track: Track_Gesture,
 	active: bool,
 	prompt_announced: bool,
 	window: View_Record,
@@ -55,6 +60,7 @@ Session :: struct {
 
 suspend_input :: proc "contextless" (s: ^Session) {
 	s.active = false
+	s.receipt = 0
 	s.input = {}
 }
 
@@ -64,6 +70,9 @@ unbind_keys :: proc "contextless" (s: ^Session) {
 	if s.keys > 0 { rt.close(s.keys) }
 	if s.status > 0 { rt.close(s.status) }
 	s.keys, s.status, s.generation = 0, 0, 0
+	s.pointer, s.mapping, s.sequence = 0,0,0
+	s.packet.count, s.position = 0,0
+	s.track = {}
 	s.prompt_announced = false
 	when BOOT_GRID {
 		if s.job.target > 0 { rt.close(s.job.target) }
@@ -214,9 +223,19 @@ receive_key :: proc "contextless" (s: ^Session) {
 // A generation transition also invalidates bytes already pulled locally.
 sync_input :: proc "contextless" (s: ^Session) {
 	status: protocol.Input_Status
-	rc := rt.request(s.status, s.route.status, "")
-	if rc != 0 || rt.message().length != size_of(status) { unbind_keys(s); return }
-	copy((cast(^[size_of(status)]u8)&status)[:], rt.message().bytes[:size_of(status)])
+	when abi.OFFLINE_KIT {
+		both: Reader_Status
+		rc := rt.request(s.status,s.route.status,READER_STATUS)
+		if rc != 0 || rt.message().length != size_of(both) { unbind_keys(s); return }
+		copy((cast(^[size_of(both)]u8)&both)[:],rt.message().bytes[:size_of(both)])
+		if (both.pointer.generation == 0) != (both.pointer.layout == 0) { unbind_keys(s); return }
+		if s.pointer != both.pointer.generation || s.mapping != both.pointer.layout { s.track = {} }
+		status, s.pointer, s.mapping = both.keys, both.pointer.generation, both.pointer.layout
+	} else {
+		rc := rt.request(s.status, s.route.status, "")
+		if rc != 0 || rt.message().length != size_of(status) { unbind_keys(s); return }
+		copy((cast(^[size_of(status)]u8)&status)[:], rt.message().bytes[:size_of(status)])
+	}
 	if status.generation == 0 || status.generation < s.generation ||
 	   status.cancel > 1 || status.active > 1 || status.lost > 1 || (status.active == 1 && status.lost == 1) {
 		unbind_keys(s)
@@ -235,7 +254,7 @@ sync_input :: proc "contextless" (s: ^Session) {
 // A snapshot can already be obsolete when its reply arrives. Never deliver
 // from the observation that led to a status read. Wait for a fresh check
 // of both grants, even if the returned generation and focus look unchanged.
-input_current :: proc "contextless" (s: ^Session, events: ^rt.Events) -> bool {
+input_current :: proc "contextless" (s: ^Session, events: ^rt.Events, include_pointer := false) -> bool {
 	if s.status <= 0 || s.keys <= 0 { return false }
 	if rt.is_closed(events, s.status) || rt.is_closed(events, s.keys) {
 		unbind_keys(s)
@@ -245,7 +264,62 @@ input_current :: proc "contextless" (s: ^Session, events: ^rt.Events) -> bool {
 		sync_input(s)
 		return false
 	}
-	return s.active && reading(&s.job.stack)
+	return include_pointer && s.pointer != 0 || s.active && reading(&s.job.stack)
+}
+
+when abi.OFFLINE_KIT {
+	copy_events :: proc "contextless" (s: ^Session) {
+		// A shorter turn must not change the packet layout.
+		turn :: #config(INPUT_READER_LIMIT, READER_TURN)
+		#assert(turn >= 1 && turn <= READER_TURN)
+		limit := min(turn,len(s.input.bytes)-s.input.count)
+		if limit <= 0 { return }
+		req := Reader_Request{READER_VERSION,u32(limit),s.generation,s.pointer,s.mapping}
+		token := transmute([size_of(req)]u8)req
+		rc := rt.request(s.keys,s.route.read,string(token[:]))
+		if rc == abi.DENIED { sync_input(s); return }
+		if rc == abi.WOULD_BLOCK { return }
+		packet: Reader_Packet
+		if rc != 0 || !decode_reader(req,s.sequence,rt.message(),&packet) { unbind_keys(s); return }
+		s.packet, s.position = packet,0
+	}
+
+	receive_events :: proc "contextless" (s: ^Session) {
+		if s.position == s.packet.count { copy_events(s) }
+		for s.position < s.packet.count {
+			// A batch is a copy, never continued authority. Refresh independent
+			// status even between events. A change yields the turn without
+			// losing unrelated keys. Recheck both grants on the next turn.
+			events, result := rt.wait_events([]int{s.status,s.keys},0)
+			if result != 0 { unbind_keys(s); return }
+			if !input_current(s,&events,true) {
+				if s.keys != 0 && !rt.is_ready(&events,s.status) { s.position = s.packet.count }
+				return
+			}
+			e := s.packet.events[s.position]
+			s.position += 1
+			s.sequence = e.sequence
+			delta := 0
+			if e.kind == u16(Event_Kind.Wheel) {
+				if e.generation != s.pointer || e.mapping != s.mapping { continue }
+				delta = int(e.y)
+			} else if e.mapping != 0 {
+				if e.generation != s.pointer || e.mapping != s.mapping || !s.active { continue }
+				if track_event(&s.track,&s.doc,e) { require(rt.set_ready(SCREEN_READ,true) == 0) }
+			} else {
+				if e.generation != s.generation || !s.active || !reading(&s.job.stack) { continue }
+				switch e.code {
+				case SCROLL_BACK: delta = max(term.history_room(&s.doc),1)
+				case SCROLL_FORWARD: delta = -max(term.history_room(&s.doc),1)
+				case:
+					term.push(&s.input,u8(e.code))
+					if e.kind == u16(Event_Kind.Key_Down) { s.receipt = e.sequence }
+					if e.code == 13 { delta = -len(s.doc.lines) }
+				}
+			}
+			if delta != 0 && navigate_history(&s.track,&s.doc,delta) { require(rt.set_ready(SCREEN_READ,true) == 0) }
+		}
+	}
 }
 
 can_deliver :: proc "contextless" (s: ^Session) -> bool {
@@ -279,21 +353,26 @@ wait_session :: proc "contextless" (s: ^Session) -> bool {
 	if s.status > 0 {
 		watches[n] = s.status
 		n += 1
-		if reading(&s.job.stack) && s.active && s.input.count < len(s.input.bytes) {
+		if (reading(&s.job.stack) && s.active || s.pointer != 0) && s.input.count < len(s.input.bytes) {
 			watches[n] = s.keys
 			n += 1
 		}
 	}
-	events, rc := rt.wait_events(watches[:n])
+	pending := abi.OFFLINE_KIT && s.position < s.packet.count
+	events, rc := rt.wait_events(watches[:n],0 if pending else abi.FOREVER)
 	require(rc == 0)
 	if rt.is_closed(&events, s.job.owner) {
 		shell_lost(s)
-	} else if input_current(s, &events) && rt.is_ready(&events, s.keys) {
+	} else if pending && !rt.is_ready(&events,s.status) {
+		when abi.OFFLINE_KIT { receive_events(s) }
+	} else if input_current(s, &events, abi.OFFLINE_KIT) && rt.is_ready(&events, s.keys) {
+		when abi.OFFLINE_KIT { receive_events(s) } else {
 		token := transmute([8]u8)s.generation
 		key := rt.request(s.keys, s.route.read, string(token[:]))
 		if key == abi.CLOSED { unbind_keys(s) } else if key == abi.DENIED { sync_input(s) } else if key != abi.WOULD_BLOCK {
 			require(key > 0 && key <= 255)
 			term.push(&s.input, u8(key))
+		}
 		}
 	}
 	if rt.is_ready(&events, s.log) {
@@ -320,6 +399,7 @@ terminal_session :: proc "contextless" () -> ! {
 	draft: Draft_Store
 	s.job.draft = &draft
 	init_text(&s.doc)
+	when abi.OFFLINE_KIT { s.doc.history.enabled = s.doc.layout == .Grid }
 	s.doc.revision = 1
 	when BOOT_GRID {
 		if rt.program() == "fresh-terminal" { s.window.state = .Open }
@@ -449,8 +529,33 @@ terminal_session :: proc "contextless" () -> ! {
 		when #config(SESSION_TEST, false) {
 			if m.op == protocol.TERMINAL_CLEAR { rt.exit(73) }
 		}
+		// Editing an unchanged prompt row does not move the scroll
+		// control. A new history range or different wrapping does.
+		line_edit := m.op == protocol.LINE_EDIT
+		history, room := s.doc.history, term.history_room(&s.doc)
 		status, changed := term.session_request(&s.doc, &s.input, m)
-		if changed { require(rt.set_ready(SCREEN_READ, true) == 0) }
+		if changed {
+			if !line_edit || history != s.doc.history || room != term.history_room(&s.doc) {
+				s.track = {}
+			}
+			require(rt.set_ready(SCREEN_READ, true) == 0)
+		}
+		when abi.OFFLINE_KIT {
+			if m.op == protocol.READ && status == 0 && m.length > 0 && s.input.count == 0 && s.receipt != 0 {
+				// Only the successful reply transfers these bytes. A later
+				// confirmation cannot undo a concurrent loss warning.
+				rc := rt.try_reply(status)
+				if rc == abi.ABANDONED { continue }
+				require(rc == 0)
+				answer := Reader_Receipt{READER_VERSION,0,s.generation,s.receipt}
+				token := transmute([size_of(answer)]u8)answer
+				s.receipt = 0
+				rc = rt.request(s.keys,s.route.read,string(token[:]))
+				if rc == abi.CLOSED { unbind_keys(s) }
+				else { require(rc == 0 || rc == abi.DENIED) }
+				continue
+			}
+		}
 		rt.reply(status)
 	}
 }

@@ -1,6 +1,6 @@
-"""Vulkan host window and VM lifecycle shared by the kit and source launcher."""
+"""Host window and VM lifecycle shared by the kit and source launcher."""
 from array import array
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 DISPLAY = ["-display", "dbus,p2p=on,gl=off", "-qmp", "unix:present-control,server=on,wait=off"]
@@ -33,7 +34,7 @@ def display_monitor(folder):
                     if "event" not in response:
                         if "return" not in response:
                             raise AssertionError(response)
-                        return
+                        return response["return"]
             command("qmp_capabilities")
             yield command
 
@@ -53,8 +54,138 @@ def status(ui, expected, timeout=10):
     raise RuntimeError(f"presenter did not report {expected}")
 
 
+def notice_device(fd):
+    return ["-chardev", f"socket,id=transition,fd={fd}",
+            "-device", "isa-serial,chardev=transition,iobase=0x2f8,irq=3"]
+
+
+class WindowLink:
+    """One outstanding cancellation or capacity check, sequenced here."""
+    def __init__(self, channel):
+        self.channel = channel
+        self.channel.settimeout(3)
+        self.pending = None
+        self.retired = None
+        self.replacing = False
+        self.sequence = 0
+        self.started = False
+        self.prefix = 0
+
+    def drain_startup(self):
+        # Each firmware character can consume a whole socket buffer on
+        # KVM. Drain while idle too, before the next prompt can be drawn.
+        # A reply always belongs to complete(), never this prefix reader.
+        if self.pending is not None:
+            raise OSError("window reply still pending")
+        data = self.channel.recv(8192-self.prefix)
+        if not data:
+            raise OSError("guest window link closed")
+        self.started = data.endswith(b"\xf4")
+        mark = data.rfind(b"\xf4")
+        self.prefix = len(data)-mark-1 if mark >= 0 else self.prefix+len(data)
+        if self.prefix >= 8192:
+            raise OSError("missing guest window link")
+
+    def startup(self):
+        # COM2 carries OVMF text before the guest takes over, also on a
+        # reboot. No request is outstanding while reading that prefix.
+        if self.started and not select.select([self.channel], [], [], 0)[0]:
+            return
+        deadline = time.monotonic()+3
+        while time.monotonic() < deadline:
+            self.drain_startup()
+            if self.started:
+                return
+        raise OSError("missing guest window link")
+
+    def complete(self):
+        if self.pending is not None:
+            expected = self.pending[0]
+            response = self.channel.recv(1)
+            if expected in (0xe0, 0xe8, 0xec):
+                # Only an explicit grant can start or extend confinement.
+                valid = (expected | 0x10, expected)
+            else:
+                valid = (expected, expected+32, expected+64) if expected & 3 == 0 else (expected,)
+            if not response or response[0] not in valid:
+                raise OSError("lost input acknowledgement")
+            self.pending = None
+            return valid.index(response[0])
+
+    def cancel(self, kind):
+        # A late acknowledgement belongs only to its original window.
+        self.complete()
+        self.startup()
+        self.sequence = (self.sequence+1) % 16
+        # Keep replies distinct from ASCII console text and the marker.
+        if kind in (6, 7):
+            request = 0xe0 if kind == 6 else 0xe8 | ((self.sequence & 1) << 2)
+        elif kind in (4, 5):
+            # Probes use low bits 00. Bit 2 selects the pointer. A busy
+            # or unavailable answer keeps every source and sequence bit.
+            request = 0x80 | ((self.sequence & 3) << 3) | ((kind-4) << 2)
+        elif kind in (1, 2, 3, 0x42):
+            request = 0x80 | (self.sequence << 2) | kind
+        else:
+            raise OSError("invalid window notification")
+        self.pending = bytes([request])
+        self.channel.sendall(self.pending)
+        return self.complete()
+
+    def release_display(self):
+        # Only after an acknowledged reset or after the VM has exited.
+        if self.retired is not None:
+            self.retired.close()
+            self.retired = None
+
+    def finish_reset(self):
+        if self.retired is not None:
+            try:
+                self.cancel(3)  # complete() consumes any old answer first.
+            except OSError:
+                return  # Keep the handle, including across stop/cont.
+            self.release_display()
+
+    def relay(self, client, display):
+        # A replacement cannot own any input until its first reset succeeds.
+        # Keep at most one previous owner, even across failed replacements.
+        with client, ExitStack() as current:
+            current.enter_context(display)
+            active = False
+            try:
+                while True:
+                    ready, _, _ = select.select([client, self.channel], [], [])
+                    if self.channel in ready:
+                        if self.pending is None:
+                            self.drain_startup()
+                        else:
+                            self.complete()  # Discard a late result, never a new grant.
+                        if client not in ready and self.started and self.retired is not None:
+                            self.cancel(3)
+                            self.release_display()
+                    if client not in ready:
+                        continue
+                    message = client.recv(1)
+                    if not message or (self.replacing and not active and message != b"\x03"):
+                        break
+                    status = self.cancel(message[0])
+                    if not active:
+                        self.release_display()
+                        active = True
+                    client.sendall(bytes([message[0] | status << 4]))
+            except OSError:
+                # Closing this window's private channel disarms it.
+                pass
+            finally:
+                self.replacing = True
+                if active:
+                    self.retired = current.pop_all()
+                    if self.pending is None:
+                        self.finish_reset()
+
+
 @contextmanager
-def window(binary, *, test=False, records=None, log=None):
+def window(binary, *, test=False, records=None, log=None, session=None, relative=False):
     # Check the host and create the surface before allowing any guest work.
     # stdout carries only lifecycle events. No benchmark traces in a session.
     cmd = [binary]
@@ -64,10 +195,27 @@ def window(binary, *, test=False, records=None, log=None):
         cmd.extend(["--measure", str(fds[0])])
     elif test:
         cmd.append("--test-input")
+    if relative:
+        print("Separate relative VM · F10 toggles mouse capture · F9 releases", flush=True)
+        cmd.append("--relative")
     local, peer = socket.socketpair()
-    with local, peer:
+    client, server = socket.socketpair()
+    with ExitStack() as owner, peer, client, server:
+        owner.enter_context(local)
+        if session:
+            if session.watch is not None:
+                cmd.extend(["--output-watch", str(session.watch)])
+                fds += (session.watch,)
+            cmd.extend(["--window-fd", str(client.fileno())])
+            fds += (client.fileno(),)
         with subprocess.Popen(cmd, stdin=local, stdout=subprocess.PIPE, stderr=log, pass_fds=fds, bufsize=0) as ui:
-            local.close()
+            client.close()
+            if session:
+                session.relay = threading.Thread(target=session.link.relay, args=(server, local))
+                session.relay.start()
+                owner.pop_all()  # The relay now owns local beyond this window.
+            else:
+                local.close()
             try:
                 xid, = status(ui, "WINDOW")
                 ui.xid = int(xid)
@@ -75,18 +223,31 @@ def window(binary, *, test=False, records=None, log=None):
             finally:
                 if ui.poll() is None:
                     ui.kill()
+                if session:
+                    session.relay.join()
 
 
 class Session:
-    def __init__(self, vm, control):
+    def __init__(self, vm, control, channel=None):
         self.vm = vm
         self.control = control
+        self.link = WindowLink(channel) if channel else None
+        self.relay = None
+        self.watch = None
+        self._monitor = threading.Lock()
+        self._starting = True
+        self._parked = False
+        self._listener = None
+
+    def output_stopped(self):
+        return self.watch is not None and bool(select.select([self.watch], [], [], 0)[0])
 
     def connect(self, ui, peer):
         deadline = time.monotonic()+5
         while True:
             try:
-                attach(self.control, peer)
+                with self._monitor:
+                    attach(self.control, peer)
                 break
             except (FileNotFoundError, ConnectionRefusedError):
                 if self.vm.poll() is not None or time.monotonic() >= deadline:
@@ -94,12 +255,98 @@ class Session:
                 time.sleep(.02)
         peer.close()
         status(ui, "CONNECTED")
+        self.resume()
+
+    def resume(self):
+        with self._monitor:
+            if self._starting:
+                # Only the initial attach owns QEMU's -S startup stop.
+                with display_monitor(self.control) as command:
+                    command("cont")
+                self._starting = False
+            elif self._parked:
+                self._resume()
+
+    def _resume(self, *, warning=False):
+        # The private monitor has one writer. A pre-existing stop, an
+        # error or a shutdown never gives us permission to continue.
         with display_monitor(self.control) as command:
-            command("cont")
+            state = command("query-status")
+            if state["status"] == "paused":
+                command("cont")
+                # The monitor accepted the continue. Any subsequent stop
+                # belongs to someone else, even if the next query fails.
+                self._parked = False
+                if warning:
+                    if command("query-status")["running"]:
+                        print("Display stopped. Resumed the VM without input. Check saves after restart.",
+                              file=sys.stderr, flush=True)
+                    else:
+                        print("Display stopped. The VM is not running. Check the launcher.", file=sys.stderr, flush=True)
+            else:
+                self._parked = False
+
+    def _resume_on_warning(self):
+        try:
+            self._resume(warning=True)
+        except (OSError, ValueError, AssertionError) as exc:
+            print(f"Display stopped. Could not confirm VM resume: {exc}", file=sys.stderr, flush=True)
+
+    def _late_warning(self, stop):
+        # Observe the same persistent byte as the window. Do not consume
+        # it or block the boot reader, which also handles disk requests.
+        with os.fdopen(stop, "rb") as done:
+            ready, _, _ = select.select([done, self.watch], [], [])
+            with self._monitor:
+                if done in ready or not self._parked or self.vm.poll() is not None:
+                    return
+                self._resume_on_warning()
+
+    def stop_listener(self):
+        if self._listener is not None:
+            thread, cancel = self._listener
+            with self._monitor:
+                self._parked = False
+                os.close(cancel)
+            thread.join()
+            self._listener = None
+
+    def warning_state(self):
+        with self._monitor:
+            try:
+                with display_monitor(self.control) as command:
+                    state = command("query-status")
+                if state["running"]:
+                    return "Display stopped. VM still running."
+                if state["status"] == "paused":
+                    return "Display stopped. VM paused."
+            except (OSError, ValueError, AssertionError):
+                pass
+            return "Display stopped. VM progress unknown."
 
     def park(self):
-        with display_monitor(self.control) as command:
-            command("stop")
+        with self._monitor:
+            if self._parked or self.output_stopped():
+                return
+            with display_monitor(self.control) as command:
+                if not command("query-status")["running"]:
+                    return
+                command("stop")
+                self._parked = True
+            if self.output_stopped():
+                self._resume_on_warning()
+            elif self.watch is not None and self._listener is None:
+                # One sleeper at most, only after a reconnect pause. It
+                # also covers a blocked prompt or failed window creation.
+                stop, cancel = os.pipe()
+                thread = threading.Thread(target=self._late_warning, args=(stop,))
+                try:
+                    thread.start()
+                except RuntimeError:
+                    os.close(stop)
+                    os.close(cancel)
+                    raise
+                self._listener = thread, cancel
 
     def finished(self, ui):
         # A peer disconnect and clean guest power-off can race. Only a
@@ -107,8 +354,16 @@ class Session:
         try:
             result = self.vm.wait(timeout=.25)
         except subprocess.TimeoutExpired:
-            self.park()
-            return False
+            result = None
+            if self.relay:
+                self.relay.join()
+                # One bounded attempt while the guest can still answer.
+                if self.vm.poll() is None:
+                    self.link.finish_reset()
+                result = self.vm.poll()
+            if result is None:
+                self.park()
+                return False
         if result:
             raise subprocess.CalledProcessError(result, self.vm.args)
         return True
@@ -117,17 +372,23 @@ class Session:
 @contextmanager
 def machine(folder, profile, extra=(), keep=()):
     # Keep the privileged socket out of the workspace, even when its parent
-    # is shared. The presenter receives only the private display endpoint.
-    with tempfile.TemporaryDirectory(prefix="zosimos-") as directory:
+    # is shared. The window gets the display endpoint and a private relay.
+    channel, device = socket.socketpair()
+    with channel, device, tempfile.TemporaryDirectory(prefix="zosimos-") as directory:
         control = Path(directory).resolve()
         profile = profile.copy()
         i = profile.index("-display")
         profile[i:i+2] = [*DISPLAY[:3], f"unix:{control}/present-control,server=on,wait=off"]
-        cmd = [os.environ.get("QEMU", "qemu-system-x86_64"), *profile, "-S", *extra]
-        with subprocess.Popen(cmd, cwd=folder, pass_fds=keep) as vm:
+        cmd = [os.environ.get("QEMU", "qemu-system-x86_64"), *profile, "-S", *notice_device(device.fileno()), *extra]
+        # Popen waits for exit before releasing a still-unacknowledged owner.
+        with ExitStack() as cleanup, subprocess.Popen(cmd, cwd=folder, pass_fds=(*keep,device.fileno())) as vm:
+            device.close()
+            session = Session(vm, control, channel)
+            cleanup.callback(session.link.release_display)
             try:
-                yield Session(vm, control)
+                yield session
             finally:
+                session.stop_listener()
                 if vm.poll() is None:
                     print("Stopping QEMU without guest shutdown. Unsaved work can be lost.", file=sys.stderr)
                     vm.terminate()
@@ -137,14 +398,14 @@ def machine(folder, profile, extra=(), keep=()):
                         vm.kill()
 
 
-def run(folder, profile, binary, keep=()):
+def run(folder, profile, binary, keep=(), *, watch=None):
     """Return true after a successful QEMU exit and false after a forced power-off."""
-    print("Zosimos · paired Vulkan · type shutdown in the guest to exit safely", flush=True)
     with machine(folder, profile, keep=keep) as session:
+        session.watch = watch
         retries = 0
         while True:
             try:
-                with window(binary) as (ui, peer):
+                with window(binary, session=session) as (ui, peer):
                     session.connect(ui, peer)
                     ui.wait()
                     if session.finished(ui):
@@ -153,14 +414,22 @@ def run(folder, profile, binary, keep=()):
                 if not retries or session.vm.poll() is not None:
                     raise
                 print(f"Display reconnect failed: {exc}", file=sys.stderr)
+            lost = watch is not None and session.output_stopped()
             if retries:
-                print("VM paused. A forced power-off loses unsaved work.", file=sys.stderr)
+                state = session.warning_state() if lost else "VM paused."
+                print(state+" A forced power-off loses unsaved work.", file=sys.stderr)
                 while True:
-                    action = input("Press Enter to reconnect or type poweroff to force exit: ")
+                    try:
+                        action = input("Press Enter to reconnect or type poweroff to force exit: ")
+                    except EOFError:
+                        if not session.output_stopped():
+                            raise
+                        return session.vm.wait() == 0
                     if action == "poweroff":
                         return False
                     if not action:
                         break
             else:
-                print("Presenter disconnected. Reconnecting to the paused VM.", file=sys.stderr)
+                print("Reopening the display warning." if lost else
+                      "Presenter disconnected. Reconnecting to the paused VM.", file=sys.stderr)
             retries += 1

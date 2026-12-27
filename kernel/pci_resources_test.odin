@@ -185,3 +185,52 @@ paired_authority_requires_current_session_build_and_mode :: proc(t: ^testing.T) 
 	_, rc = paired_authority(&owner,abi.KEYBOARD_SLOT,r)
 	testing.expect(t, rc == abi.DENIED)
 }
+
+@(test)
+keyboard_hold_requires_both_budget_and_reachable_queue :: proc(t: ^testing.T) {
+	frames: [PAIR_QUEUE_PAGES]u64
+	for &frame,i in frames { frame = u64(i+1)*abi.PAGE }
+	testing.expect(t,keyboard_room(frames[:],11))
+	testing.expect(t,!keyboard_room(frames[:],10) && !keyboard_room(frames[:7],11))
+	frames[7] = 1<<32
+	testing.expect(t,!keyboard_room(frames[:],11))
+}
+
+@(test)
+standby_requires_distinct_matching_port_and_quarantined_primary :: proc(t: ^testing.T) {
+	for keys in ([2]bool{false,true}) {
+		old, fresh := abi.POINTER_SLOT,abi.SPARE_POINTER
+		port, a, b: PCI_Function
+		port.input_port.role = .Pointer
+		a.header.class_revision = 0x09800000
+		if keys {
+			old, fresh = abi.KEYBOARD_SLOT,abi.SPARE_KEYBOARD
+			a.header.class_revision, port.input_port.role = 0x09000000,.Keyboard
+		}
+		a.header.id, a.lifetime = abi.VIRTIO_INPUT,1
+		b = a
+		b.parent, b.lifetime = &port,2
+		claim: PCI_Claim
+		claim.slots[old].function,claim.slots[fresh].function = &a,&b
+		testing.expect(t,!standby_allowed(&claim,u64(fresh)))
+		claim.slots[old].quarantined = true
+		testing.expect(t,standby_allowed(&claim,u64(fresh)))
+		for i in 0..<8 {
+			test := claim
+			member, bridge := b,port
+			test.slots[fresh].function = &member
+			member.parent = &bridge
+			switch i {
+			case 0: bridge.input_port.role = .Ordinary
+			case 1: bridge.retired = true
+			case 2: member.lifetime = a.lifetime
+			case 3: member.header.class_revision = 0x09020000
+			case 4: test.slots[old].driver = &tasks[1]
+			case 5: test.slots[fresh].driver = &tasks[1]
+			case 6: test.slots[fresh].quarantined = true
+			case 7: test.slots[fresh].function = &a
+			}
+			testing.expect(t,!standby_allowed(&test,u64(fresh)))
+		}
+	}
+}

@@ -14,6 +14,7 @@ boot bad-map
 boot short-dma
 boot short-pair
 boot short-keyboard
+boot reserved-keyboard
 boot missing
 boot frozen
 boot masked
@@ -48,6 +49,7 @@ refused 87M
 boundary
 limit absent
 limit twins
+installed app, cancellation and cold launch at 88M
 journey 88M
 journey 96M
 journey 256M
@@ -187,6 +189,33 @@ start application, guest power, file identities and contents
 unrelated volume unchanged, temporary work available
 changed application, guest power, file identities and contents
 back application, guest power, file identities and contents
+standby ports and keyboard admission
+pointer focus, outside release, cursor repair and cold save
+pointer stall, consumed recovery and continued keyboard access
+independent standby pointer, fresh click and saved draft after both exits
+standby keyboard, displayed F12 and two drafts across driver exit
+delayed keyboard, fresh F12 and no repeated Enter on the original driver
+persistent keyboard stall, one verified stop and protected F12 recovery
+short keyboard, protected replacement and saved draft at 96 MiB
+no standby keyboard, stalled primary left intact and input disabled
+focus loss during a copied batch, independent delivery and no stale Enter
+interrupted typing, deliberate return and settled host switch
+standby pointer across keyboard replacement, both drafts and fresh aim
+resumed pointer across keyboard replacement, both drafts and fresh aim
+scene exit, old gesture suppressed and cold read
+desktop exit, old gesture suppressed and cold read
+closed track, cancelled drag, fresh gesture and cold save
+wheel cancelled on remap, independent draft, fresh scroll and cold save
+wheel during layout refused, fresh wheel at same pixel and cold save
+held press across close and restored session
+copied release and buffered typing at window revocation
+late selection from a closing foreground window
+old release after terminal owner and window renewal
+immediate selection before deliberate Enter
+same-target press releases one held Enter
+selection consumes intervening Enter and preserves both drafts
+expired selection, trusted recovery and fresh Enter
+selection and Enter during publication, sibling progress and cold bytes
 
 [test-offline test_offline.py]
 changed
@@ -200,6 +229,11 @@ stalled match, interrupted replacement, exhausted budget
 critical owner loss
 missing keyboard BOOT
 missing keyboard SAFE
+
+[test-retirement test_retirement.py]
+late keyboard release, two drafts and cold save
+late pointer release, fresh click and cold save
+late display completion during save and cold read
 
 [test test.py]
 normal
@@ -663,6 +697,10 @@ keep replaced-first
 keep replaced-next
 keep replaced-copy
 keep replaced-restored
+keep confirmation-temporary-save
+keep confirmation-temporary-next
+keep confirmation-directory-save
+keep confirmation-directory-next
 keep interrupted-first
 keep interrupted-lost
 keep interrupted-again

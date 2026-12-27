@@ -64,3 +64,33 @@ fragmented_backing_copies_zeroes_and_returns_each_run :: proc(t: ^testing.T) {
 	}
 	testing.expect(t,false,"no free low address for mock firmware")
 }
+
+@(test)
+handoff_uses_one_aligned_page_outside_all_linked_runs :: proc(t: ^testing.T) {
+	b := abi.Boot{run_count=2}
+	start, last := u64(abi.KERNEL_BASE), u64(abi.KERNEL_BASE+85*abi.PAGE)
+	b.runs[0] = {start,16<<20,2*abi.PAGE}
+	b.runs[1] = {start+2*abi.PAGE,24<<20,last-start-abi.PAGE}
+	clear := last+abi.PAGE
+	for first in ([]u64{start, start+abi.PAGE-16, last+16, 0, 1<<47, clear+1}) {
+		site, alternate := jump_site(&b,first,clear)
+		testing.expect(t, alternate && site == clear)
+		miss, _ := jump_site(&b,first,last)
+		testing.expect(t, miss == 0)
+	}
+	site, alternate := jump_site(&b,clear,start)
+	testing.expect(t, !alternate && site == clear)
+}
+
+@(test)
+small_map_leaves_room_for_the_desktop_and_stops_at_its_limit :: proc(t: ^testing.T) {
+	m := abi.Physical_Map{count=1}
+	m.ranges[0] = {base=1<<20,end=96<<20,kind=7,cache=abi.CACHE_WB}
+	testing.expect(t, table_budget(&m) == abi.SMALL_BOOT_TABLE_PAGES)
+	m.ranges[0].end += abi.PAGE
+	testing.expect(t, table_budget(&m) == abi.BOOT_TABLE_PAGES)
+	m.ranges[0].kind = 2
+	testing.expect(t, table_budget(&m) == abi.BOOT_TABLE_PAGES)
+	tables := Boot_Tables{next=abi.SMALL_BOOT_TABLE_PAGES,limit=abi.SMALL_BOOT_TABLE_PAGES}
+	testing.expect(t, new_table(&tables) == 0 && tables.next == tables.limit)
+}

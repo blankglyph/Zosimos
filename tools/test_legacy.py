@@ -22,7 +22,7 @@ import tempfile
 import time
 from unittest.mock import patch
 
-from fixture_io import copy_entry
+from fixture_io import copy_entry, restore_image, write_image
 from bundle import BUILD
 import legacy
 import pairing
@@ -245,7 +245,7 @@ def old_format(path, blocks):
         raw[start:start+len(index)] = index
         head = struct.pack("<8s5Q", pairing.OLD_MAGIC, old.identity, gen, gen+5, blocks, digest(index))
         raw[gen%2*PAGE:gen%2*PAGE+56] = head+struct.pack("<Q", digest(head))
-    path.write_bytes(raw)
+    write_image(path, raw)
 
 
 def upgraded(s, blocks, *kinds):
@@ -284,7 +284,7 @@ def sizes(s):
     # upgrade converts every disk, so no old command leaves two sizes.
     mixed, (_, target) = s.new("ssd", "hdd"), upgraded(s, 4096, "virtio")
     changed = state(mixed)
-    shutil.copyfile(disk(target), disk(mixed, 1))
+    restore_image(disk(target), disk(mixed, 1))
     keep, other = changed["disks"][1]["id"], state(target)["disks"][0]["id"]
     storage.publish(mixed/"mounts.json", json.loads(json.dumps(changed).replace(str(keep), str(other))))
     refused(mixed, "different sizes")
@@ -309,7 +309,7 @@ def sealed(folder, mounts):
 def foreign(s):
     """Another workspace's disk, two swapped disks or one bad disk refuse the whole set."""
     folder, other = s.new("virtio"), s.new("virtio")
-    shutil.copyfile(disk(other), disk(folder))
+    restore_image(disk(other), disk(folder))
     refused(folder, "belongs to another workspace")
     pair = s.new("ssd", "hdd")
     both = s.copy(pair)
@@ -318,14 +318,14 @@ def foreign(s):
     (both/"aside").rename(disk(both, 1))
     error = refused(both, "volume-0.img belongs", "volume-1.img belongs")
     assert "volume-0.img" in error and not (both/pairing.RECORD).exists()
-    shutil.copyfile(disk(other), disk(pair, 1))
+    restore_image(disk(other), disk(pair, 1))
     assert "volume-0.img" not in refused(pair, "volume-1.img belongs to another")
     disk(pair, 1).unlink()
     refused(pair, "volume-1.img cannot be used: it is missing")
     disk(pair, 1).symlink_to(disk(other))
     refused(pair, "it is a symbolic link")
     folder, other = s.new("paired"), s.new("paired")
-    shutil.copyfile(other/"boot.img", folder/"boot.img")
+    restore_image(other/"boot.img", folder/"boot.img")
     refused(folder, "boot.img belongs to another workspace")
 
 
@@ -364,7 +364,7 @@ def damage(s):
         raw = bytearray(good)
         for place in places:
             raw[place] ^= 1
-        disk(folder).write_bytes(raw)
+        write_image(disk(folder), raw)
         refused(folder, reason)
         if len(places) == 1:
             assert s.now("export", "@projects/good", s.base/"good", folder=folder).returncode == 0
@@ -372,7 +372,7 @@ def damage(s):
             for key in ("@projects/bad", "@projects"):
                 done = s.now("export", key, s.base/"bad", folder=folder)
                 assert done.returncode == 1 and "damaged data" in done.stderr and not (s.base/"bad").exists()
-    disk(folder).write_bytes(good)
+    write_image(disk(folder), good)
     text, old = (folder/"mounts.json").read_text(), state(folder)
     first = old["disks"][0]
     for change in (dict(pin=None), dict(extra=1), dict(work=["ssd"]), dict(disks=[]), dict(display="other"), dict(display="bochs"),
@@ -405,7 +405,7 @@ def changed(s):
         os.utime(p, ns=(t.st_atime_ns, t.st_mtime_ns))
 
     def swapped(p):  # The same bytes and times in another file.
-        shutil.copy2(p, p.with_name("twin"))
+        copy_entry(p, p.with_name("twin"))
         os.replace(p.with_name("twin"), p)
 
     def away_and_back(p):
@@ -414,7 +414,7 @@ def changed(s):
 
     def moved_folder(p):
         p.parent.rename(p.parent.with_name(p.parent.name+"-moved"))
-        shutil.copytree(p.parent.with_name(p.parent.name+"-moved"), p.parent)
+        shutil.copytree(p.parent.with_name(p.parent.name+"-moved"), p.parent, copy_function=copy_entry)
 
     def inventory(p):
         old = p.with_name("mounts.json").read_text()
@@ -688,7 +688,7 @@ def afterwards(s):
 def guidance(s):
     """Offline messages name a command that works as printed, and only where it can help."""
     folder = (s.base/"it's a workspace").resolve()
-    shutil.copytree(s.new("paired"), folder)
+    shutil.copytree(s.new("paired"), folder, copy_function=copy_entry)
     said = StringIO()
     with redirect_stderr(said), pairing.workspace(folder, state(folder)) as held:
         held.report()

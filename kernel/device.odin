@@ -25,10 +25,16 @@ Device :: struct {
 	later: [abi.EXCHANGE_PAGES-1]u64, // exchange pages for further volumes
 }
 GPU_INDEX :: 4
-DEVICE_SLOTS := [GPU_INDEX+2]u64{5, 6, 7, abi.KEYBOARD_SLOT, abi.GPU_SLOT, abi.POINTER_SLOT}
+// Keep the original records in place, including all retired routes.
+// The final two indices have their own MSI-X mappings and vectors.
+DEVICE_SLOTS := [GPU_INDEX+4]u64{5, 6, 7, abi.KEYBOARD_SLOT, abi.GPU_SLOT, abi.POINTER_SLOT,
+                                  abi.SPARE_KEYBOARD, abi.SPARE_POINTER}
 devices: [len(DEVICE_SLOTS)]Device
 
 device_index :: proc "contextless" (slot: u64) -> int {
+	when !abi.OFFLINE_KIT {
+		if slot == abi.SPARE_KEYBOARD || slot == abi.SPARE_POINTER { return -1 }
+	}
 	// The GPU shares interrupt routing, never the disk exchange path.
 	for n, i in DEVICE_SLOTS { if i != GPU_INDEX && n == slot { return i } }
 	return -1
@@ -182,6 +188,11 @@ attach_device :: proc "contextless" (child: ^Task, slot: u64, member: ^PCI_Membe
 		if gpu {
 			if paired_hold.until != 0 { return abi.BUSY }
 			next = paired_minimum(&pci_claim)
+		} else if slot == abi.SPARE_KEYBOARD {
+			// Consume the hold inside the admission trap. A failed
+			// final check leaves the original grant quarantined.
+			if key_hold != 0 && key_hold != f.lifetime { return abi.DENIED }
+			release_keyboard_hold()
 		} else { release_pending(slot) }
 	}
 	available := free_count-held_frames-next.keyboard-next.disk
@@ -201,7 +212,9 @@ attach_device :: proc "contextless" (child: ^Task, slot: u64, member: ^PCI_Membe
 		}
 		return rc
 	}
-	if !dma_candidate(free_list[:unissued], pages+pending_dma(next), abi.dma_limit(id)) { return abi.NO_SPACE }
+	protected := pending_dma(next)
+	when abi.OFFLINE_KIT { if key_hold != 0 { protected += PAIR_QUEUE_PAGES } }
+	if !dma_candidate(free_list[:unissued], pages+protected, abi.dma_limit(id)) { return abi.NO_SPACE }
 	pinned := free_list[:pages]
 	queue_pages := len(abi.Device_Info{}.dma)
 	backing: abi.GPU_Info
@@ -300,6 +313,8 @@ attach_device :: proc "contextless" (child: ^Task, slot: u64, member: ^PCI_Membe
 }
 
 detach :: proc "contextless" (task: ^Task) {
+	when abi.OFFLINE_KIT { drop_notice_owner(&notices,task) }
+	lost_output := false
 	for &dev, i in devices {
 		if dev.member == nil || dev.member.driver != task { continue }
 		disable_irq(&dev)
@@ -319,9 +334,17 @@ detach :: proc "contextless" (task: ^Task) {
 		when #config(TRACE_PCI, false) {
 			if DEVICE_SLOTS[i] == abi.POINTER_SLOT { log("PCI pointer detached\r\n") }
 		}
-		if i == GPU_INDEX { log("Zosimos kernel: trusted virtio GPU detached\r\n") }
+		if i == GPU_INDEX {
+			log("Zosimos kernel: trusted virtio GPU detached\r\n")
+			lost_output = true
+		}
 	}
 	pci_drop_driver(&pci_claim, task)
+	when abi.OFFLINE_KIT {
+		// Announce only a confirmed loss, even if init is still busy.
+		// Startup failures keep their original reporting path.
+		if lost_output && prompt_confirmed { paired_status(.Output_Stopped) }
+	}
 }
 
 // Route one MSI-X vector per virtio or NVMe function, or an AHCI MSI.

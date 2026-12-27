@@ -23,11 +23,13 @@ apply_report :: proc "contextless" (aim: ^Aim, mode: Mode, r: ^Report) -> bool {
 			next.position[e.code] = i64(e.value)
 			next.known[e.code] = true
 		case REL:
+			if e.code > 1 { continue } // Wheel motion never changes aim.
 			d := i64(i32(e.value))
 			old := next.position[e.code]
 			if d > 0 && old > max(i64)-d || d < 0 && old < min(i64)-d { return false }
 			next.position[e.code] += d
 		case 1:
+			if e.code != LEFT { continue }
 			if next.down == (e.value == 1) { return false }
 			next.down = e.value == 1
 			if next.down {

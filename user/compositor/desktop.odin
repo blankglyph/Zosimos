@@ -225,7 +225,14 @@ clear_selection :: proc "contextless" (d: ^Grid_Desktop) {
 request_frame :: proc "contextless" (d: ^Grid_Desktop, i: int, pause := false) {
 	v := &d.windows[i].control
 	if !v.attached { return } // Resume after the matching first presentation.
-	v.selection = select_target(d.source, {version=SELECTION_VERSION, kind=.Window, window=d.windows[i].id})
+	selection := select_target(d.source, {version=SELECTION_VERSION, kind=.Window, window=d.windows[i].id})
+	// The paired scene has a confirmed image from this binding. It can
+	// switch the trusted decoration without waking a stalled painter.
+	when abi.OFFLINE_KIT {
+		v.selection, v.due = 0, 0
+		return
+	}
+	v.selection = selection
 	when FOCUS_TEST {
 		if pause {
 			gated = true
@@ -585,6 +592,19 @@ boot_desktop :: proc "contextless" () -> ! {
 		if d.layout.count == 0 && action != .Open_Terminal { continue }
 		w := &d.windows[d.selected]
 		switch action {
+		case .Point_Window:
+			// A named selection can expire before the desktop wakes.
+			// Never turn it into a relative switch or reuse a slot.
+			id: Window_Id
+			m := rt.message()
+			if m.length != size_of(id) { continue }
+			copy((cast(^[size_of(id)]u8)&id)[:],m.bytes[:m.length])
+			for win, i in d.windows {
+				if id != 0 && win.id == id && win.state == .Open && !win.control.replace {
+					select_window(&d,i)
+					break
+				}
+			}
 		case .Toggle_Focus:
 			when FOCUS_TEST {
 				if gated {

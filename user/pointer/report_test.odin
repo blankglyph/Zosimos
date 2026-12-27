@@ -7,6 +7,19 @@ import "os:protocol"
 import v "os:virtio"
 
 @(test)
+wheel_detents_preserve_order_and_ignore_only_the_redundant_release :: proc(t: ^testing.T) {
+	for mode in ([2]Mode{.Absolute,.Relative}) {
+		r: Report
+		for e in ([]v.Input_Event{{2,8,1},{1,0x151,0},{2,8,0xffffffff},{1,0x150,0}}) {
+			testing.expect_value(t,append_event(&r,mode,e),.Pending)
+		}
+		testing.expect(t,r.count == 2 && r.events[0].value == 1 && i32(r.events[1].value) == -1)
+		testing.expect_value(t,append_event(&r,mode,{1,0x151,1}),.Invalid)
+		testing.expect_value(t,append_event(&r,mode,{1,0x152,0}),.Invalid)
+	}
+}
+
+@(test)
 relative_press_preserves_aim_during_reversal :: proc(t: ^testing.T) {
 	r: Report
 	a: Aim
@@ -86,4 +99,23 @@ session_rechecks_driver_reply_before_publication :: proc(t: ^testing.T) {
 	m.op = protocol.POINTER_READ
 	testing.expect(t, consume_pointer(&a, .Relative, &m))
 	testing.expect(t, a.down && a.click == [2]i64{120,30} && a.position == a.click)
+}
+
+@(test)
+new_reader_cannot_reset_a_pause :: proc(t: ^testing.T) {
+	stage: Barrier_Stage
+	testing.expect(t,barrier_step(&stage,.Flush) && stage == .Available)
+	testing.expect(t,barrier_step(&stage,.Start) && !barrier_step(&stage,.Pause))
+	lost_report(&stage)
+	testing.expect(t,!barrier_step(&stage,.Flush))
+	testing.expect(t,!barrier_step(&stage,.Start) && barrier_step(&stage,.Pause))
+	testing.expect(t,barrier_step(&stage,.Flush) && stage == .Paused)
+	testing.expect(t,!barrier_step(&stage,.Start) && !barrier_step(&stage,.Pause))
+	testing.expect(t,barrier_step(&stage,.Resume) && barrier_step(&stage,.Start))
+	testing.expect_value(t,stage,.Recovered)
+	testing.expect(t,barrier_step(&stage,.Flush) && stage == .Recovered)
+	testing.expect(t,!barrier_step(&stage,.Pause) && !barrier_step(&stage,.Resume))
+	lost_report(&stage)
+	testing.expect(t,!barrier_step(&stage,.Flush))
+	testing.expect(t,!barrier_step(&stage,.Start) && !barrier_step(&stage,.Pause))
 }

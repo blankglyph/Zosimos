@@ -55,7 +55,7 @@ move_rows :: proc "contextless" (s: ^Surface, damage: ^Damage, t: ^term.Terminal
 // the submission boundary. No partial paint is visible to the scene.
 check_bulk :: proc "contextless" (output: ^Frame_Output, f: ^Copy_Frame, s: ^Surface, p: ^protocol.Bulk_Frame) -> int {
 	if output.frame != nil || f.phase != .Free { return abi.BUSY }
-	if p.selection != 0 && p.selection != f.focus_request { return abi.DENIED }
+	if p.selection != 0 && (abi.OFFLINE_KIT || p.selection != f.focus_request) { return abi.DENIED }
 	if p.version != protocol.BULK_VERSION || f.sequence >= u64(max(int)) ||
 	   int(p.column) >= len(term.Grid_Image{}.cells[0]) || int(p.row) >= len(term.Grid_Image{}.cells) ||
 	   len(s.pixels) != protocol.WINDOW_PIXELS || s.area.width != protocol.WINDOW_WIDTH ||

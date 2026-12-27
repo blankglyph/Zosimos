@@ -2,6 +2,19 @@ package kernel
 
 import "os:abi"
 
+// Only the initial factory, and only during construction in a designated
+// slot. Never derive a stop right from a wait or identify a task by label.
+retain_shell_stop :: proc "contextless" (owner, root: ^Task, handle: u64) -> int {
+	if owner != root { return abi.DENIED }
+	cap := resolve(owner,handle)
+	if cap == nil || cap.kind != .Control || cap.shell_stop || cap.target.state != .Building { return abi.DENIED }
+	r := cap.target.space.reservation
+	if r == nil || r.slot != int(abi.slot_of(handle)) || r.key < abi.FIRST_SHELL ||
+	   r.key >= abi.FIRST_SHELL+abi.SHELL_COUNT { return abi.DENIED }
+	cap.shell_stop = true
+	return 0
+}
+
 // Derive only from construction authority. A wait right can never be
 // upgraded, and the target cannot exit before this allocation succeeds.
 task_access :: proc "contextless" (owner: ^Task, source: Cap, rights: u64) -> int {
@@ -15,7 +28,9 @@ task_access :: proc "contextless" (owner: ^Task, source: Cap, rights: u64) -> in
 
 check_task_access :: proc "contextless" (cap: Cap, right: u64) -> int {
 	if cap.kind == .Closed { return abi.CLOSED }
-	if cap.kind != .Task_Access || cap.op & right == 0 { return abi.DENIED }
+	if cap.kind == .Wait && cap.shell_stop {
+		if right != abi.TERMINATE { return abi.DENIED }
+	} else if cap.kind != .Task_Access || cap.op & right == 0 { return abi.DENIED }
 	if cap.target.critical || cap.target.state == .Building { return abi.DENIED }
 	if cap.target.state == .Free || cap.target.state == .Exited { return abi.CLOSED }
 	return 0

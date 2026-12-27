@@ -6,12 +6,29 @@ import "os:abi"
 import rt "os:native"
 import "os:protocol"
 
+reset_keys :: proc "contextless" (endpoint: int, snapshot := false) -> int {
+	when abi.OFFLINE_KIT {
+		// Even while replying to a focus request, a failed driver must
+		// not pin the input service and all its dependent grants.
+		d := Device_Input{endpoint=endpoint}
+		if rc := submit_input(&d,protocol.KEY_RESET,snapshot); rc != 0 { return rc }
+		_, rc := rt.wait_until([]int{d.request},d.due)
+		if rc != 0 { rt.close(d.request); return rc }
+		reply := collect_input(&d)
+		if reply.kind == .Unknown && reply.value == abi.CANCELLED { rt.exit(protocol.KEY_OVERDUE) }
+		if reply.kind != .Replied { return abi.CLOSED }
+		return reply.value
+	} else {
+		return rt.request(endpoint,protocol.KEY_RESET,protocol.KEY_SNAPSHOT if snapshot else "")
+	}
+}
+
 reset_focus :: proc "contextless" (g: ^Input_Group, reset, target: int, retry := false) -> int {
 	if target < 0 || target > len(g.targets) { return abi.INVALID }
 	s := &g.targets[g.selected]
 	if g.scene == 0 || g.desktop == 0 { s.cycle = {} }
 	snapshot := s.cycle.left || s.cycle.right
-	next := rt.request(reset, protocol.KEY_RESET, protocol.KEY_SNAPSHOT if snapshot else "")
+	next := reset_keys(reset,snapshot)
 	defer rt.message()^ = {}
 	if next <= 0 || !finish_focus_reset(g, target, u64(next), retry, rt.message()) {
 		cancel_input(s)
@@ -30,6 +47,9 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 	}
 	if m.op == protocol.INPUT_FOCUS {
 		if g.desktop == 0 { return abi.CLOSED }
+		when abi.OFFLINE_KIT {
+			if offers == 0 && m.length == size_of(Point_Answer) { return point_exchange(g,m) }
+		}
 		when abi.BULK {
 			if offers == 0 && m.length == size_of(protocol.Prompt_Route) {
 				route: protocol.Prompt_Route
@@ -48,6 +68,7 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 			h := rt.accept_endpoint(protocol.SCENE_LIFETIME, abi.REPLY_VALUE)
 			if h <= 0 { return h }
 			g.scene = h
+			when abi.OFFLINE_KIT { revoke_points(g) }
 			return reset_focus(g, reset, 0)
 		}
 		if offers != 0 { return abi.INVALID }
@@ -73,7 +94,9 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 					for op in ([3]u64{route.read, route.status, route.target}) {
 						require(rt.revoke(op) == 0)
 					}
-					s = Input_Service{generation=s.generation, paused=true, changed=true}
+					cancel_input(&s)
+					if s.reader != nil { s.reader.scroll = false }
+					s = Input_Service{generation=s.generation, paused=true, changed=true, reader=s.reader}
 				}
 				s.fresh = mask
 			}
@@ -84,18 +107,35 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 		if length != 0 { return abi.INVALID }
 		action := next_shortcut(current)
 		if action == .None { return abi.WOULD_BLOCK }
+		when abi.OFFLINE_KIT {
+			if action == .Point_Window {
+				bytes := transmute([8]u8)points.selection
+				points.selection = 0
+				m.length = u64(copy(m.bytes[:],bytes[:]))
+			}
+		}
 		return int(action)
 	}
 	s, method := input_method(g, m.op)
 	switch method {
 	case protocol.INPUT_STATUS:
+		when abi.OFFLINE_KIT {
+			if length != len(READER_STATUS) || string(m.bytes[:length]) != READER_STATUS { return abi.INVALID }
+			s.reader.scroll = true
+			status := Reader_Status{observe_input(s),pointer_status(&s.reader.box)}
+			m.length = size_of(status)
+			copy(m.bytes[:],(cast(^[size_of(status)]u8)&status)[:])
+			return 0
+		} else {
 		if length != 0 { return abi.INVALID }
 		status := observe_input(s)
 		m.length = size_of(status)
 		copy(m.bytes[:], (cast(^[size_of(status)]u8)&status)[:])
 		when INPUT_STATUS_TEST { race_status_reply(s) }
 		return 0
+		}
 	case protocol.INPUT_READ:
+		when abi.OFFLINE_KIT { return reader_reply(s,m,length) }
 		if length != size_of(u64) { return abi.INVALID }
 		generation: u64
 		copy((cast(^[8]u8)&generation)[:], m.bytes[:8])
@@ -111,7 +151,7 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 			// Inactive routes already dropped text and need a fresh
 			// generation before the scene can restore focus.
 			if s != current || !s.active { return 0 }
-			next := rt.request(reset, protocol.KEY_RESET, "")
+			next := reset_keys(reset)
 			m^ = {}
 			if next <= 0 || !refresh_target(s, u64(next)) { return abi.CLOSED }
 			return 0
@@ -127,7 +167,7 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 		}
 		// The reader has made its first READ. Drop even device input
 		// that arrived while it was loading or drawing its prompt.
-		next := rt.request(reset, protocol.KEY_RESET, "")
+		next := reset_keys(reset)
 		m^ = {}
 		if next <= 0 || !start_target(s, u64(next), action == .Recover) { return abi.CLOSED }
 		return 0
@@ -138,10 +178,14 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 // Publish the new levels before waking a caller. A status read clears only
 // the observed change and a last data read clears data readiness immediately.
 publish_input :: proc "contextless" (g: ^Input_Group) {
+	when abi.OFFLINE_KIT {
+		require(rt.set_ready(protocol.INPUT_FOCUS,g.scene > 0 && g.desktop > 0 && point_ready(&points)) == 0)
+	}
 	for &s, i in g.targets {
 		route := protocol.input_route(i)
 		require(rt.set_ready(route.status, s.changed) == 0)
-		require(rt.set_ready(route.read, s.count > 0) == 0)
+		ready := reader_pending(s.reader) if s.reader != nil else s.count > 0
+		require(rt.set_ready(route.read, ready) == 0)
 	}
 	current := &g.targets[g.selected]
 	require(rt.set_ready(protocol.INPUT_ACTION, current.action != .None || current.cycle.pending > 0) == 0)
@@ -167,12 +211,19 @@ boot_input :: proc "contextless" () -> ! {
 	require(device > 0 && reset > 0 && rt.handle(protocol.LAUNCHER) == abi.NOT_FOUND)
 	targets: [WINDOWS]Input_Service
 	for &s in targets { s = Input_Service{generation=1, changed=true, paused=true} }
+	when abi.OFFLINE_KIT {
+		for &s, i in targets {
+			s.reader = &readers[i]
+			s.reader.order = &reader_order
+		}
+	}
 	group := Input_Group{targets=targets[:]}
 	when BOOT_GRID {
 		for label, i in ([2]string{"bind", "bind2"}) {
 			if bind := rt.handle(label); bind > 0 { reconnect_reader(bind, i, &targets[i]) }
 		}
 	}
+	when abi.OFFLINE_KIT { live_input(&group,device,reset) }
 	watches := [4]int{abi.SELF, device, 0, 0}
 	publish_input(&group)
 	for {

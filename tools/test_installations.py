@@ -16,6 +16,7 @@ import tempfile
 import time
 import zipfile
 
+from fixture_io import copy_entry, copy_image, restore_boot, restore_image
 from bundle import BUILD
 from mvp import ARCHIVE
 from test_grid import BANNER, PROMPT, editor_rows
@@ -150,7 +151,7 @@ def separate(base):
     first, second = a.holds(), b.holds()
     assert first[0] != second[0] and first[1] != second[1] and (first[2], second[2]) == ({"projects/note": b"alpha"}, {"projects/note": b"bravo"})
     backup = a.root/"backup.img"
-    shutil.copyfile(a.disk, backup)
+    copy_image(a.disk, backup)
 
     # The application keeps running in one terminal while the editor saves in the other.
     with a.start("busy") as s:
@@ -205,7 +206,7 @@ def separate(base):
 
     # An older backup of A in A's folder is a copy of the same installation. It can be used and kept.
     a.disk.rename(a.root/"newer.img")
-    shutil.copyfile(backup, a.disk)
+    copy_image(backup, a.disk)
     with a.start("backup") as s:
         text = s.log.read_text()
         assert "different file" in text and FOREIGN_DISK not in text and "storage use" in text, text
@@ -219,7 +220,7 @@ def separate(base):
     assert a.holds() == (first[0], first[1], {"projects/note": b"restored"})
     # In B's folder the same backup stays out.
     b.disk.rename(b.root/"own.img")
-    shutil.copyfile(backup, b.disk)
+    copy_image(backup, b.disk)
     b.shut_out("backup", FOREIGN_DISK)
     b.disk.unlink()
     (b.root/"own.img").rename(b.disk)
@@ -231,7 +232,7 @@ def separate(base):
     a.folder, a.disk = moved, moved/"volume-0.img"
     a.opens("moved", "restored")
     copy = a.root/"copy"
-    shutil.copytree(moved, copy)
+    shutil.copytree(moved, copy, copy_function=copy_entry)
     a.folder, a.disk = copy, copy/"volume-0.img"
     with a.start("copy") as s:
         a.choose(s)
@@ -252,7 +253,7 @@ def boot_image(base):
 
     def original():
         with zipfile.ZipFile(ARCHIVE) as z:
-            z.extract("boot.img", a.folder)
+            restore_boot(z, a.folder)
         assert boot.read_bytes() != good
 
     flip(boot, normal+100_000)
@@ -268,7 +269,7 @@ def boot_image(base):
     # That launcher was killed, so its disk needs a person. Its boot image does not.
     original()
     for step in range(1, 60):
-        done = subprocess.run([sys.executable, "-c", STEPS, a.folder/"run.py", str(step), "kill", "--accel", "tcg"], capture_output=True, text=True,
+        done = subprocess.run([sys.executable, "-c", STEPS, a.folder/"run.py", str(step), "kill", "--accel", "tcg", "--frontend", "qemu-gtk"], capture_output=True, text=True,
                               env={k: v for k, v in os.environ.items() if k != "DISPLAY"} | dict(QEMU=shutil.which("true")))
         if done.returncode != -signal.SIGKILL:
             break
@@ -292,7 +293,7 @@ def boot_image(base):
         s.finish()
     a.opens("after", "alpha")
     # The boot image of another installation from the same ZIP cannot open this one's disk.
-    shutil.copyfile(b.folder/"boot.img", boot)
+    restore_image(b.folder/"boot.img", boot)
     before = boot.read_bytes()
     a.shut_out("foreign", FOREIGN_BOOT)
     assert boot.read_bytes() == before
@@ -311,7 +312,7 @@ def dead_start(a):
                        f'exec {os.environ["QEMU"]} "${{args[@]}}"\n')
     wrapper.chmod(0o700)
     hidden = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
-    with log.open("w") as out, subprocess.Popen([sys.executable, a.folder/"run.py", "--accel", "tcg"], env=hidden | dict(QEMU=str(wrapper)),
+    with log.open("w") as out, subprocess.Popen([sys.executable, a.folder/"run.py", "--accel", "tcg", "--frontend", "qemu-gtk"], env=hidden | dict(QEMU=str(wrapper)),
                                                 stdout=out, stderr=out, start_new_session=True) as launcher:
         try:
             until = time.monotonic()+30
@@ -328,16 +329,22 @@ def first_start(base):
     a = Installation(base, "C")
     stops = []
     for step in (3, 6, 9):
-        done = subprocess.run([sys.executable, "-c", STEPS, a.folder/"run.py", str(step), "kill", "--accel", "tcg"], capture_output=True, text=True,
+        done = subprocess.run([sys.executable, "-c", STEPS, a.folder/"run.py", str(step), "kill", "--accel", "tcg", "--frontend", "qemu-gtk"], capture_output=True, text=True,
                               env={k: v for k, v in os.environ.items() if k != "DISPLAY"} | dict(QEMU=shutil.which("false")))
         now = json.loads((a.folder/"mounts.json").read_text())
         stops.append((now["setup"]["id"], now["setup"]["serial"]) if "setup" in now else None)
         assert done.returncode == -signal.SIGKILL, done
     assert stops[-1] and len(set(filter(None, stops))) == 1, stops
+    planned = now["setup"]["files"]
+    assert set(planned) == {"volume-0.img", "boot.img"}
     with a.start("first") as s:
         a.new(s.log.read_text())
         assert a.own == stops[-1]
         s.finish()
+    # After resuming setup and a clean boot with no saves, even unused sectors
+    # must match the complete images promised before the interruption.
+    for name, digest in planned.items():
+        assert sha256((a.folder/name).read_bytes()).hexdigest() == digest, name
     for step in ("second", "third"):  # Nothing was ever saved here.
         with a.start(step) as s:
             assert SETUP not in s.log.read_text() and "offline" not in s.log.read_text()
@@ -362,7 +369,7 @@ def first_start(base):
 def source(base):
     """The source launcher opens an unused kit first. The kit's own launcher then goes on with it."""
     a = Installation(base, "D")
-    launcher = [sys.executable, "tools/mvp.py", "run", a.folder, "--accel", "tcg"]
+    launcher = [sys.executable, "tools/mvp.py", "run", a.folder, "--accel", "tcg", "--frontend", "qemu-gtk"]
     with a.start("source", launcher=launcher) as s:
         a.new(s.log.read_text())
         s.g.submit("write", f"write {NOTE} delta", "saved revision 1 (durable)")

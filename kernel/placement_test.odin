@@ -42,7 +42,7 @@ occupied_kernel_destination_and_fragmented_backing :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, abi.classify(&m,&data[0],size_of(data),40,1,{}))
 	b := abi.Boot{magic=abi.MAGIC,version=abi.BOOT_VERSION,info=1<<20,raw=2<<20,raw_size=4096,
-	              bundle=6<<20,bundle_size=4096,memory_map=10<<20,tables=11<<20,run_count=2}
+	              bundle=6<<20,bundle_size=4096,memory_map=10<<20,tables=11<<20,run_count=2,table_pages=abi.BOOT_TABLE_PAGES}
 	b.kernel.entry, b.kernel.count = abi.KERNEL_BASE, 1
 	b.kernel.segments[0] = {abi.KERNEL_BASE,b.raw,16,abi.PAGE+7,abi.R|abi.X}
 	b.init.entry, b.init.count = abi.USER_BASE, 1
@@ -50,6 +50,11 @@ occupied_kernel_destination_and_fragmented_backing :: proc(t: ^testing.T) {
 	b.runs[0] = {abi.KERNEL_BASE,16<<20,abi.PAGE}
 	b.runs[1] = {abi.KERNEL_BASE+abi.PAGE,128<<20,abi.PAGE}
 	testing.expect(t, abi.check_placement(&m,&b))
+	for pages in ([]u64{0,1,abi.SMALL_BOOT_TABLE_PAGES,abi.BOOT_TABLE_PAGES+1,max(u64)}) {
+		probe := b
+		probe.table_pages = pages
+		testing.expect_value(t, abi.check_placement(&m,&probe), pages == abi.SMALL_BOOT_TABLE_PAGES)
+	}
 	for addr in ([]u64{0,abi.KERNEL_BASE,b.raw,b.bundle,b.info,b.memory_map,b.tables,16<<20,max(u64)}) {
 		bad := b
 		bad.runs[1].physical = addr

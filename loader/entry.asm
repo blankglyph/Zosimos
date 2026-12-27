@@ -19,14 +19,21 @@ putc:
 
 ; Keep both instructions on one executable page. The loader maps that
 ; page at its current address and the kernel replaces the transition root.
-global bridge_address
+global bridge_address, alternate_address
 bridge_address:
     lea rax, [rel switch_root]
+    ret
+alternate_address:
+%ifdef PAIRED_HANDOFF
+    lea rax, [rel alternate_root]
+%else
+    xor eax, eax
+%endif
     ret
 enter_kernel:
     cli
     cld
-    mov r9, rcx
+    mov r10, rcx
     mov rdi, rdx
     mov ecx, 0xc0000080
     rdmsr
@@ -38,10 +45,26 @@ enter_kernel:
     mov rax, cr4
     and rax, ~(1<<7)              ; discard inherited global translations
     mov cr4, rax
+%ifdef PAIRED_HANDOFF
+    test r9, r9                   ; select from two fixed sites only
+    jnz alternate_root
+%endif
     align 16
 switch_root:
     mov cr3, r8
-    jmp r9
+    jmp r10
+
+%ifdef PAIRED_HANDOFF
+; Space between sites in the loaded image costs no file padding.
+; Check both against the actual linked segments on every boot.
+section .reserve bss align=4096
+    resb 384*1024
+section .standby code align=16
+alternate_root:
+    mov cr3, r8
+    jmp r10
+section .text
+%endif
 
 ; Check the final firmware state after ExitBootServices. The paired
 ; kernel uses four-level paging, xAPIC, RDTSC, MSRs and FXSAVE64.

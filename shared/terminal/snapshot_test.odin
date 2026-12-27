@@ -18,7 +18,7 @@ snapshot_keeps_one_revision_during_live_writes :: proc(t: ^testing.T) {
 	for part in 0..<5 {
 		screen_request(&m, 18, &pending)
 		ok, began := screen_reply(&frozen, &live, &m)
-		testing.expect(t, ok && began == (part == 0) && m.op == 18 && m.length == (436 if part < 4 else 354))
+		testing.expect(t, ok && began == (part == 0) && m.op == 18 && m.length == (438 if part < 4 else 356))
 		if part == 0 {
 			// Force a scroll and overwrite the last row before reading it.
 			testing.expect(t, write_text(&live, "xy") == 2 && live.revision == 2)
@@ -91,7 +91,7 @@ reject_bad_dimensions_versions_lengths_and_glyphs :: proc(t: ^testing.T) {
 		accepted, _ := accept_screen(&pending, &grid, &bad)
 		testing.expect(t, !accepted)
 	}
-	for offset in ([]int{8,10,12,13,14,15,16,17,26,27,28}) {
+	for offset in ([]int{8,10,12,13,14,15,16,17,26,27,28,29,30}) {
 		bad = m
 		bad.bytes[offset] = 255
 		accepted, _ := accept_screen(&pending, &grid, &bad)

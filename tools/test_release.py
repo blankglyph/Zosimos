@@ -18,7 +18,7 @@ import threading
 import time
 import zipfile
 
-from fixture_io import copy_entry
+from fixture_io import copy_entry, copy_image
 from bundle import BUILD
 from desk import Desk
 from mvp import ARCHIVE
@@ -282,7 +282,7 @@ def twins(base, order):
     """A second copy is attached before or after the launcher's own disk. Only the named one is used."""
     kit = Copy(base, "twins-"+order)
     other = kit.root/"other.img"
-    shutil.copyfile(kit.disk, other)
+    copy_image(kit.disk, other)
     held, slot = other.read_bytes(), dict(before="03", after="0b")[order]
     extra = ["-drive", f"if=none,format=raw,id=other,file={other},snapshot=on",
              "-device", f"virtio-blk-pci,disable-legacy=on,drive=other,serial=OTHER-COPY-22222222,addr={slot}.0"]
@@ -392,7 +392,7 @@ def slow(base):
         g.key("ctrl", "bracket_right")
         g.verify_pair("first", 0, left, right)
 
-        def meanwhile(step, revision):
+        def meanwhile(step, revision, completed):
             """Work in the right terminal while the left one waits for the disk."""
             nonlocal right
             g.key("ctrl", "bracket_right")
@@ -402,21 +402,25 @@ def slow(base):
             right = (right[:-1]+[PROMPT+f"write {TEMPORARY} safe{revision}", f"saved revision {revision} (volatile)", PROMPT])[-8:]
             g.verify_pair(step+"-working", 1, left, right, timeout=2)
             took = time.monotonic()-began
+            # The sibling saved while the disk was still busy. The disk
+            # may finish before the focus change reaches the display.
             g.key("ctrl", "bracket_right")
-            g.verify_pair(step+"-back", 0, left, right, timeout=2)
+            g.verify_pair(step+"-back", 0, left, right, timeout=2, left_after=completed)
             return took
 
         g.execute("block_set_io_throttle", device="data0", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=30, iops_wr=0)
         g.type("storage use\n")
         left = [BANNER, PROMPT+"storage use", ""]
-        times = [meanwhile("before", 1)]
-        left = left[:-1]+asked
+        question_rows = left[:-1]+asked
+        times = [meanwhile("before", 1, question_rows)]
+        left = question_rows
         g.verify_pair("question", 0, left, right, timeout=30)
         g.type("yes\n")
         left = (left[:-1]+[ASK+"yes", ""])[-8:]
-        times.append(meanwhile("after", 2))
+        online = (left[:-1]+[USED, PROMPT])[-8:]
+        times.append(meanwhile("after", 2, online))
         assert max(times) < 2
-        left = (left[:-1]+[USED, PROMPT])[-8:]
+        left = online
         g.verify_pair("online", 0, left, right, timeout=30)
         g.execute("block_set_io_throttle", device="data0", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=0, iops_wr=0)
         g.type(f"write {NOTE} second\n")
@@ -537,10 +541,10 @@ class Screen(Desktop):
 
 def windowed(base, frontend):
     """The shipped launcher with its own window. A reboot closes it, opens a new one and asks again."""
-    accel, title = dict(gtk=("tcg", "QEMU"), vulkan=("kvm", "Vulkan"))[frontend]
+    accel, title = {"qemu-gtk": ("tcg", "QEMU"), "gtk": ("tcg", "Zosimos - GTK"), "vulkan": ("kvm", "Vulkan")}[frontend]
     kit = Copy(base, "window-"+frontend)
     # Only a real X server has the display timing that the Vulkan window needs.
-    with (Screen if frontend == "gtk" else Desktop)() as screen, kit.start("", window=True, accel=accel, env=screen.env) as s:
+    with (Screen if frontend != "vulkan" else Desktop)() as screen, kit.start("", window=frontend, accel=accel, env=screen.env) as s:
         screen.launcher = s.launcher.pid
         first = screen.one(title)
         choose(s, kit.asks(s))
@@ -553,7 +557,7 @@ def windowed(base, frontend):
         choose(s, kit.asks(s))
         s.g.submit("save-again", f"write {NOTE} third", "saved revision 3 (durable)")
         screen.close(second)
-        if frontend == "gtk":
+        if frontend == "qemu-gtk":
             assert s.launcher.wait(timeout=20) == 0
             text = s.log.read_text()
             assert "window was closed without a Zosimos shutdown" in text and "asks about this disk again" in text, text
@@ -571,12 +575,12 @@ def windowed(base, frontend):
             s.finish()
         assert len(s.started()) == 2
     kit.unchanged(disk=True)
-    assert kit.text() == ("third" if frontend == "gtk" else "fourth")
+    assert kit.text() == ("third" if frontend == "qemu-gtk" else "fourth")
 
 
 # These open real windows. GTK uses a private off-screen desktop and needs Weston with Xwayland.
 # Vulkan appears on the person's own desktop for a moment and needs X11, KVM and a GPU.
-WINDOWS = dict(gtk=lambda b: windowed(b, "gtk"), vulkan=lambda b: windowed(b, "vulkan"))
+WINDOWS = {n: lambda b, n=n: windowed(b, n) for n in ("qemu-gtk", "gtk", "vulkan")}
 CASES = dict(chosen=chosen, declined=declined, reboot=reboot, stranded=stranded,
              before=lambda b: twins(b, "before"), after=lambda b: twins(b, "after"),
              **{p: lambda b, p=p: interrupted(b, p) for p in ("question", "commit", "ready", "answer")},

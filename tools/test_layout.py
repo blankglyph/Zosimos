@@ -44,11 +44,15 @@ def inspect_loan(g, folder, k, grants, high, occupied):
     if occupied:
         assert any(a <= 0x4000000 < b and kind != 7 for a, b, kind, _ in ranges)
         assert walk(root, DIRECT+0x4000000) == (0, 0)
+    # Four active devices own one eight-page queue each. Neither dormant
+    # input device may get a driver or any pages in this pressure case.
+    indices = {5: 0, 8: 4, 9: 3, 11: 5}
+    assert grants.keys() == indices.keys()
     pinned = set()
     for slot, (_, task, _, info) in grants.items():
         data = read(info, 4096, True)
         driver = word(read(task+688, 8))
-        index = {5: 0, 8: 4, 9: 3}[slot]
+        index = indices[slot]
         grant = read(k["kernel::devices"]+120*index, 104)
         base, end = struct.unpack_from("<QQ", grant, 32)
         interrupt = word(grant, 64)
@@ -73,7 +77,7 @@ def inspect_loan(g, folder, k, grants, high, occupied):
                 pages = range(base, base+size, 4096)
                 assert pinned.isdisjoint(pages)
                 pinned.update(pages)
-    assert len(pinned) == 4096+24
+    assert len(pinned) == 4096 + 8 * len(indices)
     assert all(0 < p < 256 << 20 and p % 4096 == 0 for p in pinned)
     tasks = read(k["kernel::tasks"], 32*3424)
     live = {tasks[i+3088:i+3120].rstrip(b"\0"): i for i in range(0, len(tasks), 3424)

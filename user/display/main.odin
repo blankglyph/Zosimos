@@ -155,7 +155,9 @@ user_main :: proc "c" () -> ! {
 					ok = stopped_notice(&screen, u8(p.reason), p.action)
 					when abi.GPU_GRID {
 						if !ok { rt.exit(1) }
-						pair.changed = {0,0,d.width,d.height}
+						// The notice replaces the whole desktop, including
+						// its last pointer and any unfinished partial update.
+						if !stage(pair,&screen,{0,0,d.width,d.height}) { rt.exit(1) }
 						if !publish(pair, &screen) { rt.exit(1) }
 					}
 					if ok { gate = next }

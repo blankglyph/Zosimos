@@ -47,6 +47,17 @@ cancel_activation :: proc "contextless" (frame: ^Copy_Frame) {
 	else { cancel_frame(frame, frame.sequence) }
 }
 
+// Queued intent and an already submitted cue have different lifetimes.
+// Only the latter names the exact retained image in this output switch.
+Retained_Cue :: struct { selection, image: u64 }
+
+confirm_retained :: proc "contextless" (cue: Retained_Cue, k: ^Keyboard, f: ^Copy_Frame, visible: bool) -> bool {
+	if !visible || k.target != 0 || cue.selection == 0 || k.revision != cue.selection ||
+	   f.focus_request != cue.selection || cue.image == 0 || f.published != cue.image { return false }
+	f.focus_request = 0
+	return true
+}
+
 prepare_selection :: proc "contextless" (k: ^Keyboard, frames: []Copy_Frame, target: int) -> int {
 	if k.target != 0 { return abi.BUSY }
 	if target <= 0 || target > len(frames) || k.revision >= u64(max(int)) { return abi.INVALID }

@@ -17,7 +17,8 @@ BOOT_ROLES = {"init", "console", "display", "virtio-display", "shell", "filesyst
 # compiled-in declarations and defaults in hwcoord. No firmware blobs.
 PAIRED_SET = {
     "init": (), "hwcoord": ("init",), "display": ("hwcoord",),
-    "keyboard": ("hwcoord",), "keyboard32": ("hwcoord",), "console": ("init",),
+    "keyboard": ("hwcoord",), "keyboard32": ("hwcoord",), "pointer": ("hwcoord",),
+    "console": ("init",),
     "grid": ("display", "keyboard"), "grid-view": ("grid",),
     "block": ("hwcoord",), "filesystem": ("block",),
     "shell": ("grid-view", "filesystem"), "files": ("shell",),
@@ -111,7 +112,7 @@ def make_image(path, programs, *, labels=None, missing_kernel=False, corrupt=Fal
     if paired:
         if not mounts:
             raise ValueError("missing paired mount policy")
-        programs = {"hwcoord": "hwcoord", "keyboard32": "keyboard32", **programs}
+        programs = {"hwcoord": "hwcoord", "keyboard32": "keyboard32", "pointer": "pointer", **programs}
         check_set(programs, PAIRED_SET)
     archive = pack(programs, labels, mounts, notices, binaries=binaries)
     if len(archive) > 4 * 1024 * 1024:

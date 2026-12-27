@@ -11,7 +11,7 @@ import struct
 import sys
 import tempfile
 
-from fixture_io import copy_image, scratch
+from fixture_io import copy_image, scratch, write_image
 from bundle import BUILD
 from mvp_vm import FUNCTIONAL, select_profile
 from regression_timeline import phase as report_phase
@@ -187,12 +187,12 @@ def main():
                         seen.add(kind)
                         samples.append((f"{step}-{'new' if saved else 'old'}{'-torn' if 'torn' in label else ''}", durable+kept, saved))
         assert {(0, False), (1, False), (1, True)} <= {k[:2] for k in seen}, seen
-        disk.write_bytes(start)
+        write_image(disk, start)
         apply(disk, [w for g in groups for w in g])
         assert revision(disk, before), "an acknowledged save is missing"
         print("PASS power cut states", checked, flush=True)
         for name, writes, saved in samples:
-            disk.write_bytes(start)
+            write_image(disk, start)
             apply(disk, writes)
             reopen(folder, name, saved, PACKAGE.read_bytes())
         writes = [len(group) for group in groups[:changed[1]+1]]
@@ -200,7 +200,7 @@ def main():
         if "--every-step" not in sys.argv:
             steps = (0, *steps[writes[0]-1:])  # The other content writes fail the same way.
         for step in steps:
-            disk.write_bytes(start)
+            write_image(disk, start)
             saved = lost_drive(folder, step, writes, before)
             # The same disk works again once it returns.
             reopen(folder, f"lost-{step}-returned", saved, PACKAGE.read_bytes())

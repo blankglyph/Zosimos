@@ -22,7 +22,7 @@ from mvp_vm import FUNCTIONAL, boot_channel, flags, select_profile
 from test import recorded_drive
 from test_application import CHECKING, INSTALLED, inventory
 from test_display import capture, monitor, terminal_grid, verify_accel
-from test_grid import BANNER, PROMPT, Grid, editor_rows
+from test_grid import BANNER, PROMPT, Grid, editor_rows, move_pointer, pointer_tip
 from test_mvp import extract_kit
 from volume import Volume
 
@@ -95,7 +95,19 @@ def repeat_beside_worker(g, left, running, done):
     g.type("echo ")
     prefix = left[:-1] + [PROMPT + "echo "]
     settle(g, "prefix", 0, prefix, running, done)
-    g.hold("a", 0.82)
+    # Cross the two panes repeatedly without selecting the worker. Keep
+    # the duration fixed even on a busy host. Do not make up missed moves.
+    g.edge(True, "a")
+    end = time.monotonic()+0.82
+    moves = 0
+    while time.monotonic()+0.016 < end:
+        move_pointer(g, 300+40*abs(moves%36-18), 505)
+        moves += 1
+        time.sleep(0.008)
+    move_pointer(g, 1020, 505)
+    time.sleep(max(0, end-time.monotonic()))
+    g.edge(False, "a")
+    assert moves >= 19, moves
 
     # Allow the last paint to arrive. Host timing varies, so match a range
     # of repeat counts, then require the exact same line through cancellation.
@@ -110,8 +122,10 @@ def repeat_beside_worker(g, left, running, done):
     else:
         raise AssertionError("expected repeated text in the focused terminal")
     time.sleep(0.6)
-    settle(g, "repeat-stopped", 0, held, running, done, timeout=0)
-    print(f"One press produced {count} letters beside compute", flush=True)
+    released = settle(g, "repeat-stopped", 0, held, running, done, timeout=0)
+    for at, pixels in pointer_tip(1020, 505):
+        assert released[at:at+len(pixels)] == pixels, "missing final pointer position beside compute"
+    print(f"One press produced {count} letters during {moves+1} moves beside compute", flush=True)
     return held, letters
 
 

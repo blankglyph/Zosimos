@@ -120,6 +120,12 @@ serve_input :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, surface
 							if k.target == 0 { probe_focus_press(m, windows, surfaces, target) }
 						}
 						rc = prepare_selection(k, frames, target)
+						when abi.OFFLINE_KIT {
+							if rc > 0 {
+								i := target-1
+								draw_indicator(screen,i,&surfaces[i],frames[i].caret,.Focused)
+							}
+						}
 					}
 				}
 			} else {

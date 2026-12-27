@@ -13,6 +13,7 @@ import tempfile
 import time
 import zipfile
 
+from fixture_io import copy_entry, write_image
 from bundle import BUILD
 from desk import Desk
 import pairing
@@ -48,8 +49,11 @@ class Session:
         assert self.launcher.wait(timeout=20) == 0, self.log.read_text()
 
 
-def command(folder, accel="tcg"):
-    return [sys.executable, folder/"run.py", "--accel", accel]
+def command(folder, accel="tcg", window=False):
+    # The headless fixture can suppress QEMU's own widget. Real presenter
+    # checks exercise the ordinary defaults on a windowed desktop.
+    how = ["--frontend", "qemu-gtk"] if not window or window == "qemu-gtk" else []
+    return [sys.executable, folder/"run.py", "--accel", accel, *how]
 
 
 @contextmanager
@@ -70,7 +74,7 @@ def start(folder, name, *, suite="workspace", extra=(), relay=(), window=False, 
         pids.unlink(missing_ok=True)
         # Never the person's own display. The launcher shows its notices there as dialogs.
         hidden = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
-        with log.open("w") as out, subprocess.Popen(launcher or command(folder, accel), env=hidden | dict(QEMU=str(wrapper)) | dict(env),
+        with log.open("w") as out, subprocess.Popen(launcher or command(folder, accel, window), env=hidden | dict(QEMU=str(wrapper)) | dict(env),
                                                     stdout=out, stderr=out, stdin=subprocess.DEVNULL) as launcher:
             s = Session(None, launcher, pids, log)
             try:
@@ -246,18 +250,18 @@ def main():
             s.g.submit("next", f"write {NOTE} second", f"saved revision {REVISION[kept]+1} (durable)")
             s.finish()
         copy = base/"copy"
-        shutil.copytree(folder, copy)
+        shutil.copytree(folder, copy, copy_function=copy_entry)
         offline(copy, "copy", "different file")
         original = folder/"aside.img"
         disk.rename(original)
-        shutil.copy2(original, disk)
+        copy_entry(original, disk)
         offline(folder, "replaced", "different file", closed=True)
         original.rename(disk)
         with start(folder, "returned") as s:
             s.g.submit("second", f"read {NOTE}", "second")
             s.finish()
         current = disk.read_bytes()
-        disk.write_bytes(older)
+        write_image(disk, older)
         offline(folder, "restored", "changed after")
         volume = Volume(disk)
         volume.verify()

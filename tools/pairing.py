@@ -76,31 +76,40 @@ def matches(fd, entry):
     return {k: entry.get(k) for k in ("file", "state", "size", "modified")} == dict(file=file_identity(fd), **closing(fd))
 
 
-def publish(path, state, current=lambda: True):
+def publish(path, state, current=lambda: True, *, keeping=False):
     """Replace a small file in one step. A disk record names the new file it is in, whoever writes it.
     Only bytes are stored as they are, so a record in doubt never comes to name its file.
     current() is asked last, so a change that somebody made meanwhile is not lost."""
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
-        try:
-            if isinstance(state, bytes):
-                f.buffer.write(state)
-            else:
-                if path.name == RECORD:
-                    state = state | dict(record=file_identity(f.fileno()))
-                json.dump(state, f, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-            if not current():
-                raise ValueError(REPLACED)
-            os.replace(f.name, path)
-        except BaseException:
-            Path(f.name).unlink(missing_ok=True)
-            raise
-    fd = os.open(path.parent, os.O_RDONLY)
+    replaced = False
     try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
+            try:
+                if isinstance(state, bytes):
+                    f.buffer.write(state)
+                else:
+                    if path.name == RECORD:
+                        state = state | dict(record=file_identity(f.fileno()))
+                    json.dump(state, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+                if not current():
+                    raise ValueError(REPLACED)
+                os.replace(f.name, path)
+                replaced = True
+            except BaseException:
+                Path(f.name).unlink(missing_ok=True)
+                raise
+        fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError as error:
+        # A failed sync can also make a later read fail. Only the replacement
+        # itself tells us which outcome to report for storage keep.
+        if keeping and replaced:
+            raise Uncertain(str(error)) from error
+        raise
 
 
 NO_IDENTITY = "this filesystem gives files no lasting identity"
@@ -135,8 +144,8 @@ def load(folder):
     return read(folder)[0]
 
 
-def save(folder, entries):
-    publish(folder/RECORD, dict(version=VERSION, images=entries))
+def save(folder, entries, **options):
+    publish(folder/RECORD, dict(version=VERSION, images=entries), **options)
 
 
 def carried(entries, doubt):
@@ -405,12 +414,7 @@ class Workspace:
         if not image.same():
             raise ValueError("its file was moved, replaced or resized during the session")
         entries = {**carried(self.entries, self.doubt), image.name: dict(file=image.identity, **closing(image.fd))}
-        try:
-            save(self.folder, entries)
-        except OSError as error:
-            if read(self.folder) == (entries, None):
-                raise Uncertain(str(error)) from error
-            raise
+        save(self.folder, entries, keeping=True)
         self.entries, self.doubt = entries, None
 
     def require(self, *names):

@@ -11,10 +11,10 @@ Frame :: struct {
 #assert(size_of(Frame) == 22*8)
 Fx_State :: [512]u8
 State :: enum { Free, Building, Ready, Receiving, Calling, Waiting, Sleeping, Watching, Exited }
-Kind :: enum { Empty, Receive, Factory, Delegate_Port, Port, Control, Endpoint, Wait, Request, Task_Access, Frame_Stats, Interrupt, Device_IRQ, Closed }
+Kind :: enum { Empty, Receive, Factory, Delegate_Port, Port, Control, Endpoint, Wait, Request, Task_Access, Frame_Stats, Interrupt, Device_IRQ, Closed, Host_Notice }
 Cap :: struct {
 	kind: Kind,
-	reply_cap: bool,
+	reply_cap, shell_stop: bool,
 	target: ^Task,
 	op: u64,
 	parent: ^Cap, // Direct source of this endpoint copy, if still held.
@@ -413,7 +413,7 @@ trap :: proc "c" (frame: ^Frame, fx: ^Fx_State) -> ! {
 	task.frame = frame^
 	task.fx = fx^
 	switch frame.vector {
-	case 32, 36, 48, 49, 50, 51, 52, 53:
+	case 32, 35, 36, 48, 49, 50, 51, 52, 53, 54, 55:
 		service_interrupt(frame.vector)
 		if ticks_per_slice == 0 { entry = pit_ns }
 		exhausted := charge(task, started_ns, entry)
@@ -463,6 +463,9 @@ service_interrupt :: proc "contextless" (vector: u64) {
 		lapic(0xb0, 0)
 		return
 	}
-	if vector == 36 { serial_pending = true } else { pit_ns += min(QUANTUM_NS, max(int)-pit_ns) }
+	if vector == 35 {
+		when abi.OFFLINE_KIT { notice_irq() }
+	} else if vector == 36 { serial_pending = true }
+	else { pit_ns += min(QUANTUM_NS, max(int)-pit_ns) }
 	port_out(0x20, 0x20)
 }

@@ -10,13 +10,15 @@ import zipfile
 
 import pairing
 from bundle import BUILD
-from mvp_vm import GRAPHICAL, PAIRED, Stopped, add_accel, add_frontend, frontend_for, paired_display, run, select_profile
+from mvp_vm import (GRAPHICAL, PAIRED, CloseFailed, Stopped, add_accel, add_frontend,
+                    frontend_for, paired_display, run, select_profile)
 from provision import SUMS, settle
 from storage import GRID_APPS, create_inventory, exclusive, prepare, publish
 from volume import PAGE, SECOND, Volume, append, check
 
 ARCHIVE = BUILD / "zosimos-mvp.zip"
 PRESENTER = BUILD / "presenter-interactive"
+GTK = BUILD / "presenter-gtk"
 PAIRED_BUILD = BUILD / "mvp-paired"
 
 
@@ -102,6 +104,7 @@ def archive():
                 kit.write("tools/provision.py", "provision.py")
                 kit.write("tools/release.py", "release.py")
                 kit.write(PRESENTER, PRESENTER.name)
+                kit.write(GTK, GTK.name)
                 kit.write("docs/guides/getting-started.md", "README.md")
             candidate.replace(target)
     print(f"Created {target}")
@@ -130,9 +133,12 @@ if __name__ == "__main__":
             args.folder.mkdir(mode=0o700, exist_ok=True)
             with exclusive(args.folder) as lock:
                 prepare_workspace(args.folder, paired=not args.bochs)
-                run(args.folder, args.accel, frontend=frontend, binary=PRESENTER, bochs=args.bochs, lock=lock, controller=args.controller)
+                binary = {"vulkan": PRESENTER, "gtk": GTK}.get(frontend)
+                run(args.folder, args.accel, frontend=frontend, binary=binary, bochs=args.bochs, lock=lock, controller=args.controller)
         except BlockingIOError:
             parser.error("This workspace is already in use.")
+        except CloseFailed as error:
+            parser.exit(2, f"{error}\n")
         except Stopped as error:
             parser.exit(1, f"{error}\n")
         except (OSError, ValueError, RuntimeError, KeyError, TypeError, IndexError, subprocess.CalledProcessError) as error:

@@ -45,9 +45,11 @@ retry_shell :: proc "contextless" (d: ^Grid_Desktop, i: int) {
 show_stopped_shells :: proc "contextless" (screen: int, keyboard: ^Keyboard, surfaces: []Surface,
                                           frames: []Copy_Frame, mask: u8) -> int {
 	refresh := false
+	when abi.OFFLINE_KIT { returning: [WINDOWS]bool }
 	for &stopped, i in stopped_shells {
 		next := mask & (1<<uint(i)) != 0
 		if stopped == next { continue }
+		when abi.OFFLINE_KIT { returning[i] = !next }
 		stopped = next
 		active := keyboard.target == i+1
 		draw_indicator(screen, i, &surfaces[i], frames[i].caret, .Focused if active else .Inactive)
@@ -56,6 +58,11 @@ show_stopped_shells :: proc "contextless" (screen: int, keyboard: ^Keyboard, sur
 	// Install both indicators even if a simultaneous input failure means
 	// the current selection has to be dropped.
 	finish_output(screen)
+	when abi.OFFLINE_KIT {
+		for restored, i in returning {
+			if restored { scene_point.confirmed_at[i] = u64(rt.monotonic_ns()) }
+		}
+	}
 	if refresh && apply_focus(keyboard.target) != 0 {
 		require(change_focus(keyboard, surfaces, 0))
 		clear_indicators(screen, surfaces, frames)

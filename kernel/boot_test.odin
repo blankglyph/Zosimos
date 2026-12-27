@@ -198,8 +198,8 @@ release_request_names_only_a_granted_disk :: proc(t: ^testing.T) {
 	expect(t, &claim, root, factory, keep, PAIRED_DISK, 7, 0, abi.INVALID)
 	expect(t, &claim, root, factory, keep, PAIRED_DISK|1<<16, 7, 0, abi.INVALID)
 	expect(t, &claim, root, factory, ask, PAIRED_DISK|1<<8, 7, 0, abi.INVALID)
-	// No program and not even init can claim that Zosimos ended the VM itself.
-	for stage in ([2]abi.Boot_Stage{.Shutdown, .Restart}) {
+	// Only the kernel reports deliberate power-off, reboot or GPU retirement.
+	for stage in ([3]abi.Boot_Stage{.Shutdown, .Restart, .Output_Stopped}) {
 		testing.expect_value(t, check_boot_status(root, factory, u64(stage), 0, 0), abi.INVALID)
 	}
 	claim.slots[PAIRED_DISK].quarantined = true

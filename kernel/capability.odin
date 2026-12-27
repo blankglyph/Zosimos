@@ -98,7 +98,7 @@ move_reply :: proc "contextless" (server, client: ^Task, handle: u64, peers: []T
 	if source == nil { return abi.DENIED }
 	if source.kind == .Closed { return abi.CLOSED }
 	if source.kind != .Endpoint && source.kind != .Wait { return abi.DENIED }
-	if source.kind == .Wait && source.target == client { return abi.DENIED }
+	if source.kind == .Wait && (source.target == client || source.shell_stop) { return abi.DENIED }
 	index := slot if slot != 0 else client.reply_slot
 	dest := &client.caps[index]
 	dest^ = source^

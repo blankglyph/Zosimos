@@ -47,14 +47,14 @@ place_kernel :: proc "contextless" (bs: ^Boot_Services, b: ^abi.Boot) -> bool {
 
 Boot_Table :: [512]u64
 Boot_Tables :: struct {
-	root, next: u64,
+	root, next, limit: u64,
 }
 NO_EXECUTE :: u64(1)<<63
 READ_ONLY :: NO_EXECUTE|1
 DATA :: NO_EXECUTE|3
 
 new_table :: proc "contextless" (t: ^Boot_Tables) -> u64 {
-	if t.next >= abi.BOOT_TABLE_PAGES { return 0 }
+	if t.next >= t.limit { return 0 }
 	page := t.root+t.next*abi.PAGE
 	t.next += 1
 	(cast(^Boot_Table)uintptr(page))^ = {}
@@ -80,12 +80,40 @@ map_run :: proc "contextless" (t: ^Boot_Tables, va, base, bytes, bits: u64) -> b
 	return true
 }
 
+// 48 direct-map leaves through 96 MiB, plus root, upper levels,
+// linked kernel window and one jump. The final map is authoritative.
+// new_table refuses a changed layout that no longer fits the pool.
+table_budget :: proc "contextless" (m: ^abi.Physical_Map) -> u64 {
+	for r in m.ranges[:m.count] {
+		if r.base < abi.BOOT_LIMIT && r.end > 96<<20 && (abi.ordinary_ram(r) || r.kind == 2) {
+			return abi.BOOT_TABLE_PAGES
+		}
+	}
+	return abi.SMALL_BOOT_TABLE_PAGES
+}
+
+// Both sites are part of the loaded EFI executable. The identity page
+// must be distinct from every linked page, including zero-filled tails.
+jump_site :: proc "contextless" (b: ^abi.Boot, first, second: u64) -> (u64, bool) {
+	if b.run_count == 0 || b.run_count > len(b.runs) { return 0, false }
+	for site, i in ([2]u64{first,second}) {
+		if site < abi.PAGE || site >= 1<<47 || site%16 != 0 { continue }
+		page := site & ~u64(abi.PAGE-1)
+		available := true
+		for r in b.runs[:b.run_count] {
+			if page >= r.virtual && page-r.virtual < r.bytes { available = false; break }
+		}
+		if available { return site, i == 1 }
+	}
+	return 0, false
+}
+
 // The only identity translation is the firmware-to-kernel jump itself.
 // The linked image supplies the kernel stack. No old stack or raw file
 // access is needed after CR3 changes. Only admitted RAM has a direct alias.
 transition :: proc "contextless" (b: ^abi.Boot, m: ^abi.Physical_Map, bridge: u64) -> bool {
-	if !abi.check_placement(m,b) || bridge < abi.PAGE || bridge >= 1<<47 { return false }
-	t := Boot_Tables{root=b.tables}
+	if bridge < abi.PAGE || bridge >= 1<<47 { return false }
+	t := Boot_Tables{root=b.tables,limit=b.table_pages}
 	stub := bridge & ~u64(abi.PAGE-1)
 	if new_table(&t) == 0 || !map_run(&t,stub,stub,abi.PAGE,1) { return false }
 	for r in b.runs[:b.run_count] {

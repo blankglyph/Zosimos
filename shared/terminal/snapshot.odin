@@ -8,7 +8,7 @@ import "core:unicode/utf8"
 // describes a view of the session. Application READ and WRITE are separate.
 // Send original text in complete rows. Each little-endian u16 counts bytes
 // with its high bit set for a soft continuation. Unused capacity stays private.
-SNAPSHOT_VERSION :: 5
+SNAPSHOT_VERSION :: 6
 Screen_Header :: struct #packed {
 	id: u64,
 	version: u8,
@@ -17,8 +17,9 @@ Screen_Header :: struct #packed {
 	columns, rows, column, row: u8,
 	cursor_back: u16,
 	revision: u64,
+	track: Scroll_Position,
 }
-#assert(size_of(Screen_Header) == 26)
+#assert(size_of(Screen_Header) == 28)
 #assert(len(Line) <= max(u8) && len(Terminal{}.lines) <= max(u8))
 #assert(size_of(Screen_Header)+2+ROW_BYTES <= len(abi.Payload))
 
@@ -36,6 +37,8 @@ valid_geometry :: proc "contextless" (layout: protocol.Terminal_Layout, columns,
 
 valid_screen :: proc "contextless" (h: Screen_Header) -> bool {
 	return h.version == SNAPSHOT_VERSION && h.id > 0 && h.revision > 0 && h.first <= u16(h.row) &&
+	       h.track.back <= h.track.count && int(h.track.count)+int(h.rows) <= len(Text_Buffer{}.lines) &&
+	       (h.track == {} || h.layout == .Grid && h.rows >= 3 && (h.track.back == 0 || h.row >= 2)) &&
 	       h.cursor_back <= protocol.LINE_MAX && (h.layout == .Grid || h.cursor_back == 0) &&
 	       valid_geometry(h.layout, int(h.columns), int(h.rows), int(h.column), int(h.row))
 }
@@ -54,15 +57,17 @@ screen_reply :: proc "contextless" (state: ^Screen_Transfer, doc: ^Text_Buffer, 
 	if m.length != size_of(req) { return false, false }
 	copy((cast(^[size_of(req)]u8)&req)[:], m.bytes[:size_of(req)])
 	if req.version != SNAPSHOT_VERSION || req.layout != doc.layout || req.columns != 0 || req.rows != 0 ||
-	   req.column != 0 || req.row != 0 || req.cursor_back != 0 { return false, false }
+	   req.column != 0 || req.row != 0 || req.cursor_back != 0 || req.track != {} { return false, false }
 	if req.id == 0 {
 		if req.first != 0 || req.revision != 0 || doc.revision == 0 || state.header.id == max(u64) ||
 		   !valid_geometry(doc.layout, doc.columns, doc.rows, doc.column, doc.row) {
 			return false, false
 		}
+		// The reviewed tail can sit below the writer's row. Freeze the
+		// matching caret and rows together, including across packet splits.
+		row := visible_rows(doc,state.lines[:doc.rows])
 		state.header = {state.header.id+1, SNAPSHOT_VERSION, doc.layout, 0, u8(doc.columns), u8(doc.rows),
-		                u8(doc.column), u8(doc.row), u16(doc.cursor_back), doc.revision}
-		for &line, i in state.lines[:doc.row+1] { line = doc.lines[i] }
+		                u8(doc.column), u8(row), u16(doc.cursor_back), doc.revision,scroll_position(doc)}
 	} else if req.layout != state.header.layout || req.id != state.header.id ||
 	          req.revision != state.header.revision || req.first != state.header.first || !valid_screen(state.header) {
 		return false, false
@@ -129,11 +134,13 @@ accept_screen :: proc "contextless" (pending: ^Screen_Transfer, doc: ^Text_Buffe
 	if !valid { return false, false }
 	// A new transfer may repeat an unchanged revision (e.g. refocus).
 	// Never let different content silently replace that same base.
-	if h.revision == doc.revision && !same_content(doc, pending.lines[:], int(h.column), int(h.row), int(h.cursor_back)) {
+	if h.revision == doc.revision && (h.track != doc.track ||
+	   !same_content(doc, pending.lines[:], int(h.column), int(h.row), int(h.cursor_back))) {
 		return false, false
 	}
 	pending.last_id = h.id
 	doc.revision = h.revision
+	doc.track = h.track
 	doc.cursor_back = int(h.cursor_back)
 	doc.column, doc.row = int(h.column), int(h.row)
 	for &line, i in doc.lines[:doc.rows] {

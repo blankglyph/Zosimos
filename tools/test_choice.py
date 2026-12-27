@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 
-from fixture_io import copy_image
+from fixture_io import copy_image, write_image
 from bundle import BUILD, make_image
 from desk import Desk
 import pairing
@@ -349,7 +349,7 @@ def unsuitable(base, root):
     """Disks that no answer can make usable. Size, format and installation still count."""
     kit = Kit(base, root, "unsuitable", "volume-0.img", "blank.img", "unrelated.img")
     for name in ("later", "older", "grown", "cut"):
-        shutil.copyfile(kit.path("volume-0.img"), kit.path(name+".img"))
+        copy_image(kit.path("volume-0.img"), kit.path(name+".img"))
     folder = kit.folder/"later"
     folder.mkdir()
     shutil.move(kit.path("later.img"), folder/"volume-0.img")
@@ -412,7 +412,7 @@ def placed(base, root):
 
 def raw_volume(kit, disk, first, blocks):
     inside = kit.folder/"inside"
-    inside.write_bytes(disk.read_bytes()[first*PAGE:(first+blocks)*PAGE])
+    write_image(inside, disk.read_bytes()[first*PAGE:(first+blocks)*PAGE])
     return inside
 
 

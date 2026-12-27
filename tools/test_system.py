@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import zipfile
 
 import regression_frames as frames
@@ -19,7 +20,8 @@ from test import recorded_drive
 from test_mvp import extract_kit, report_kit
 from test_hardware_move import A, B, profile, verify_machine
 from test_display import configure_q35, monitor
-from test_grid import Grid, BANNER, PROMPT, check_save_as, editor_rows, picker_rows, slow_data_disk
+from test_grid import (Grid, BANNER, PROMPT, check_save_as, editor_rows, move_pointer, picker_rows,
+                       pointer_tip, slow_data_disk)
 from volume import Volume, append, create
 
 
@@ -121,9 +123,292 @@ def unrelated_disk(folder, original):
     print("PASS unrelated volume unchanged, temporary work available", flush=True)
 
 
+def verify_input_ports(execute):
+    # Check what QEMU actually attached. A kit silently dropping its spares
+    # could still pass all the primary keyboard checks below.
+    root, = execute("query-pci")
+    devices = root["devices"]
+    inputs = sorted(d["class_info"]["class"] for d in devices
+                    if d["id"]["vendor"] == 0x1af4 and d["id"]["device"] == 0x1052)
+    assert inputs == [0x0900, 0x0980], inputs
+    for purpose, number, kind in (("keys", 71, 0x0900), ("pointing", 70, 0x0980)):
+        port, = [d for d in devices if d.get("qdev_id") == purpose]
+        child, = port["pci_bridge"]["devices"]
+        assert (child["id"]["vendor"], child["id"]["device"], child["class_info"]["class"]) == (0x1af4, 0x1052, kind)
+        for field in ("port", "slot"):
+            assert execute("qom-get", path=f"/machine/peripheral/{purpose}", property=field) == number
+
+
+def refuse_ambiguous_keyboard(folder):
+    # Reuse the same kit and saved data. A second unmarked keyboard, a
+    # contradictory role and a lone spare must all stop before admission.
+    disk = folder/"volume-0.img"
+    before = sha256(disk.read_bytes()).digest()
+    for name in ("duplicate", "contradictory", "spare-only"):
+        report_phase(f"keyboard-{name}")
+        args = profile(A)
+        if name == "duplicate":
+            args += ["-device", "virtio-keyboard-pci,disable-legacy=on,addr=18.0"]
+        elif name == "contradictory":
+            args = [arg.replace("port=71,", "port=72,") for arg in args]
+        else:
+            primary = args.index("virtio-keyboard-pci,disable-legacy=on,addr=09.0")
+            assert args[primary-1] == "-device"
+            del args[primary-1:primary+1]
+        stages, notices = [], []
+        ready = threading.Event()
+
+        def notice(message=None):
+            if message:
+                notices.append(message)
+                ready.set()
+
+        with boot_channel(notify=notice, observe=stages.append) as channel, \
+                (BUILD/f"system-keys-{name}.log").open("wb") as log:
+            cmd = [os.environ["QEMU"], *recorded_drive(args, folder/"boot.img"), *channel]
+            with subprocess.Popen(cmd, cwd=folder, stdout=log, stderr=subprocess.STDOUT) as vm:
+                try:
+                    assert ready.wait(20), (name, stages, vm.poll())
+                    assert stages == [0xb0, 0xb3, 0xb6, 0xb9], (name, stages)
+                    assert len(notices) == 1 and "Keyboard setup failed" in notices[0], notices
+                finally:
+                    if vm.poll() is None:
+                        vm.terminate()
+        assert sha256(disk.read_bytes()).digest() == before
+    print("PASS standby ports and keyboard admission", flush=True)
+
+
+def point_at(g, step, x, y, *, console=False):
+    move_pointer(g, x, y, console=console)
+    return g.verify_pixels(step, pointer_tip(x, y))
+
+
+def button(g, down, name="left"):
+    g.execute("input-send-event", events=[dict(type="btn", data=dict(button=name, down=down))])
+
+
+def scroll_track(g, left, history, earlier):
+    right = history[-8:]
+    oldest = history[:6]+[earlier[-2], right[-1]]
+    # Verify the actual thumb and a single step, then break and restart
+    # a click pair at the boundary between the arrow and the track.
+    def thumb(step, y):
+        g.verify_pixels(step, [((1920*y+1624)*3, bytes((111, 149, 176))*5)])
+
+    thumb("track-bottom", 639)
+    point_at(g, "track-top-arrow", 1626, 476)
+    button(g, True)
+    button(g, False)
+    g.verify_pair("track-one", 1, left, earlier)
+    # One pixel into another control, with the button up, ends the
+    # pair. The next click still steps once. Only its repeat jumps.
+    point_at(g, "track-departed", 1626, 492)
+    point_at(g, "track-back", 1626, 476)
+    button(g, True)
+    button(g, False)
+    g.verify_pair("track-two", 1, left, history[-10:-4]+earlier[-2:])
+    button(g, True)
+    button(g, False)
+    g.verify_pair("track-oldest", 1, left, oldest)
+    thumb("track-top", 504)
+    g.key("shift", "pgdn")
+    g.verify_pair("track-reset", 1, left, right)
+    # Same press and release pixel. Crossing the four-pixel tolerance
+    # by just one pixel must survive the return and the intervening keys.
+    for distance, expected in ((5, right), (4, earlier)):
+        step = f"track-{distance}"
+        g.edge(True, "shift")
+        button(g, True)
+        point_at(g, step+"-inside", 1628, 476)
+        point_at(g, step+"-turn", 1626+distance, 476)
+        g.key("t")
+        g.verify_pair(step+"-held", 1, left, right[:-1]+[right[-1]+"T"])
+        g.edge(False, "shift")
+        g.key("y")
+        g.verify_pair(step+"-unshifted", 1, left, right[:-1]+[right[-1]+"Ty"])
+        point_at(g, step+"-return", 1626, 476)
+        button(g, False)
+        g.key("backspace")
+        g.key("backspace")
+        g.verify_pair(step+"-released", 1, left, expected)
+    g.key("shift", "pgdn")
+    g.verify_pair("track-live", 1, left, right)
+    point_at(g, "track-grip", 1626, 640)
+    button(g, True)
+    point_at(g, "cross-held", 300, 495)
+    g.verify_pair("drag-other-window", 1, left, oldest)
+    button(g, True, "right")
+    button(g, False, "right")
+    point_at(g, "back-held", 1626, 640)
+    g.verify_pair("drag-return", 1, left, right)
+    point_at(g, "escape-over-left", 300, 495)
+    g.verify_pair("before-escape", 1, left, oldest)
+    g.key("esc")
+    point_at(g, "cancelled-return", 1626, 640)
+    button(g, False)
+    g.verify_pair("no-drop", 1, left, oldest)
+    g.key("shift", "pgdn")
+    g.verify_pair("after-cancel", 1, left, right)
+    # A new letter redraws the prompt but leaves the same history,
+    # scrollbar range and target in place. Keep the held drag alive.
+    button(g, True)
+    point_at(g, "drag-start", 1626, 634)
+    g.type("x")
+    draft = right[:-1]+[right[-1]+"x"]
+    g.verify_pair("drag-typing", 1, left, draft)
+    point_at(g, "drag-end", 1626, 495)
+    button(g, False)
+    g.verify_pair("drag-past-edit", 1, left, oldest[:-1]+[draft[-1]])
+    point_at(g, "released-after-edit", 1626, 640)
+    g.verify_pair("drag-ended", 1, left, oldest[:-1]+[draft[-1]])
+    g.key("backspace")
+    g.key("shift", "pgdn")
+    g.verify_pair("after-typing", 1, left, right)
+    # A keyboard page takes over from a held drag. Moving one more
+    # pixel or releasing the button must not restore the old position.
+    button(g, True)
+    point_at(g, "drag-before-page", 1626, 604)
+    g.verify_pair("drag-one", 1, left, earlier)
+    g.key("shift", "pgdn")
+    g.verify_pair("page-during-drag", 1, left, right)
+    point_at(g, "old-grip", 1626, 603)
+    button(g, False)
+    g.key("y")
+    g.verify_pair("after-old-grip", 1, left, right[:-1]+[right[-1]+"y"])
+    g.key("backspace")
+    point_at(g, "fresh-arrow", 1626, 476)
+    button(g, True)
+    button(g, False)
+    g.verify_pair("new-click", 1, left, earlier)
+    g.key("shift", "pgdn")
+    g.verify_pair("after-new-click", 1, left, right)
+
+
+def point_during_save(g, left, history, earlier):
+    """Keep a real publication in progress through selection and cancellation."""
+    def throttle(rate):
+        g.execute("block_set_io_throttle", device="data0", bps=0, bps_rd=0, bps_wr=0,
+                  iops=0, iops_rd=0, iops_wr=rate)
+
+    def writes():
+        disk, = [b for b in g.execute("query-blockstats") if b["device"] == "data0"]
+        return disk["stats"]["wr_operations"]
+
+    right = history[-8:]
+    oldest = history[:6]+earlier[-2:]
+    start = writes()
+    throttle(4)
+    g.key("ctrl", "s")
+    pending = left[:-6]+editor_rows("a new draft", column=6, status="Saving... You can keep editing.")
+    g.verify_pair("publishing", 0, pending, right)
+    button(g, True, "wheel-up")
+    button(g, False, "wheel-up")
+    g.verify_pair("wheel-during-save", 0, pending, earlier)
+    point_at(g, "select-during-save", 1626, 476)
+    button(g, True)
+    button(g, False)
+    # The first click only focuses. A second arrow step would expose another row.
+    g.verify_pair("activate-during-save", 1, pending, earlier)
+    g.key("shift", "pgdn")
+    g.verify_pair("live-during-save", 1, pending, right)
+    point_at(g, "hold-during-save", 1626, 640)
+    button(g, True)
+    point_at(g, "outside-during-save", 300, 495)
+    g.verify_pair("drag-during-save", 1, pending, oldest)
+    g.key("esc")
+    point_at(g, "return-during-save", 300, 640)
+    button(g, False)
+    g.verify_pair("cancelled-during-save", 1, pending, oldest)
+    g.key("shift", "pgdn")
+    g.verify_pair("escape-during-save", 1, pending, right)
+    half = writes()
+    throttle(0)
+    saved = left[:-6]+["saved revision 2 (durable)", PROMPT]
+    g.verify_pair("saved", 1, saved, right)
+    end = writes()
+    assert start < half < end, (start, half, end)
+    print(f"Wheel, focus, drag and Escape confirmed after {half-start} of {end-start} writes", flush=True)
+    return saved
+
+
+def scroll_history(g, left):
+    g.key("ctrl", "ret")
+    history = [BANNER, PROMPT]
+    g.verify_pair("second", 1, left, history)
+    for label in ("one", "two", "three", "four", "five"):
+        g.type(f"echo {label}\n")
+        history[-1] += f"echo {label}"
+        history += [label, PROMPT]
+        g.verify_pair(label, 1, left, history[-8:])
+    g.type("echo right")
+    history[-1] += "echo right"
+    return history
+
+
+def point_between_drafts(folder):
+    with guest(folder, "pointing", A) as (g, vm):
+        g.submit("create", "write @projects/point.txt draft", "saved revision 1 (durable)")
+        g.clear("clear")
+        g.edit("open", "edit @projects/point.txt", "draft")
+        g.type("a ")
+        left = g.lines
+        left[-6:] = editor_rows("a draft", column=2)
+        g.verify("draft")
+        history = scroll_history(g, left)
+        right = history[-8:]
+        clean = g.verify_pair("two-drafts", 1, left, right)
+        # Stay inside content, just outside the glyph rectangle.
+        point_at(g, "over-left", 300, 505)
+        g.verify_pair("hover", 1, left, right)
+        button(g, True)
+        g.verify_pair("selected", 0, left, right)
+        after = point_at(g, "over-right", 1020, 505)
+        for y in range(505, 521):
+            start = (1920*y+300)*3
+            assert after[start:start+36] == clean[start:start+36], "old arrow was not erased"
+        button(g, False)
+        button(g, True, "wheel-up")
+        button(g, False, "wheel-up")
+        marker = "-- earlier output / live below --"
+        earlier = history[-9:-3]+[marker, right[-1]]
+        g.verify_pair("scroll-inactive", 0, left, earlier)
+        g.type("new ")
+        left[-6:] = editor_rows("a new draft", column=6)
+        g.verify_pair("release-outside", 0, left, earlier)
+        button(g, True, "wheel-down")
+        button(g, False, "wheel-down")
+        g.verify_pair("live-again", 0, left, right)
+        left = point_during_save(g, left, history, earlier)
+        scroll_track(g, left, history, earlier)
+        g.key("shift", "pgup")
+        g.verify_pair("keyboard-history", 1, left, history[:6]+[marker, right[-1]])
+        g.type("z")
+        right[-1] += "z"
+        g.verify_pair("visible-draft", 1, left, history[:6]+[marker, right[-1]])
+        g.key("shift", "pgdn")
+        g.verify_pair("keyboard-live", 1, left, right)
+        # Submit directly from the wheel view. Enter must restore live
+        # output, run the visible draft once and leave the saved peer alone.
+        point_at(g, "submit-target", 1020, 505)
+        button(g, True, "wheel-up")
+        button(g, False, "wheel-up")
+        g.verify_pair("wheel-before-enter", 1, left, earlier[:-1]+[right[-1]])
+        g.key("ret")
+        right = right[2:]+["rightz", PROMPT]
+        g.verify_pair("right-only", 1, left, right)
+        g.type("shutdown\n")
+        assert vm.wait(timeout=15) == 0
+    with guest(folder, "pointing-cold", A) as (g, vm):
+        g.submit("read", "read @projects/point.txt", "a new draft")
+        g.type("shutdown\n")
+        assert vm.wait(timeout=15) == 0
+    print("PASS pointer focus, outside release, cursor repair and cold save", flush=True)
+
+
 def session(folder, name, machine, expected, *, slow=False):
     events = []
     with guest(folder, name, machine, events, slow=slow) as (g, vm):
+        verify_input_ports(g.execute)
         # One press must repeat on guest deadlines and stop after release.
         # Verify the next command still works before touching the files.
         g.repeat()
@@ -155,7 +440,7 @@ def run(*, slow=False):
     # Keep this journey discoverable from the rules behind its assertions.
     entries, areas, _ = load()
     direct, _ = lookup(entries, areas, ["tools/test_system.py"])
-    expected = {"025", "027", "044", "071", "126", "HW-16"}
+    expected = {"025", "027", "044", "071", "126", "160", "HW-16"}
     assert expected <= direct, f"Missing system scenario links: {sorted(expected - direct)}"
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp, zipfile.ZipFile(ARCHIVE) as kit:
         folder = Path(tmp)
@@ -185,6 +470,33 @@ def run(*, slow=False):
             if name == "changed":
                 unrelated_disk(folder, saved)
             print(f"PASS {name} application, guest power, file identities and contents", flush=True)
+        if not slow:
+            refuse_ambiguous_keyboard(folder)
+            point_between_drafts(folder)
+            from test_input_recovery import (combined_recovery, interrupted_batch, keyboard_replacement,
+                                             no_standby, owner_loss, pointer_replacement, pointer_stall,
+                                             pending_layout, remap_drag, remap_wheel)
+            pointer_stall(folder.resolve())
+            pointer_replacement(folder.resolve())
+            keyboard_replacement(folder.resolve())
+            keyboard_replacement(folder.resolve(), "delay")
+            keyboard_replacement(folder.resolve(), "stall")
+            keyboard_replacement(folder.resolve(), "short")
+            no_standby(folder.resolve())
+            interrupted_batch(folder.resolve())
+            interrupted_batch(folder.resolve(), host=True)
+            combined_recovery(folder.resolve(), True)
+            combined_recovery(folder.resolve(), False)
+            owner_loss(folder.resolve(), "scene")
+            owner_loss(folder.resolve(), "desktop")
+            remap_drag(folder)
+            remap_wheel(folder.resolve())
+            pending_layout(folder.resolve())
+            from test_input_reuse import run_reuse
+            run_reuse(folder.resolve())
+            from test_input_selection import run_selection
+            run_selection(folder.resolve())
+            assert sha256(boot.read_bytes()).hexdigest() == digest
 
 
 if __name__ == "__main__":

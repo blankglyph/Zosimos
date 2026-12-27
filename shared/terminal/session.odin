@@ -7,7 +7,11 @@ import "os:protocol"
 // One revision per committed change, even while no view is attached.
 // Layout and dimensions are fixed for this session.
 commit_text :: proc "contextless" (doc, staged: ^Text_Buffer, result: int) -> (int, bool) {
-	changed := !same_content(doc, staged.lines[:], staged.column, staged.row, staged.cursor_back)
+	if staged.history.back > 0 && history_room(staged) == 0 {
+		staged.history.back, staged.history.clipped = 0, false
+	}
+	changed := doc.history != staged.history ||
+	           !same_content(doc, staged.lines[:], staged.column, staged.row, staged.cursor_back)
 	if changed {
 		if doc.revision == max(u64) { return abi.NO_SPACE, false }
 		staged.revision += 1
@@ -45,6 +49,7 @@ session_request :: proc "contextless" (doc: ^Text_Buffer, input: ^Queue, m: ^abi
 			}
 			staged.revision, staged.layout = doc.revision, doc.layout
 			staged.columns, staged.rows = doc.columns, doc.rows
+			staged.history.enabled = doc.history.enabled
 			return commit_text(doc, &staged, 0)
 		}
 		staged = doc^

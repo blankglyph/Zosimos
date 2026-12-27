@@ -7,12 +7,12 @@ Everything that blocked a shutdown before still blocks it.
 from contextlib import contextmanager
 import os
 from pathlib import Path
-import shutil
 import signal
 import sys
 import tempfile
 import time
 
+from fixture_io import copy_image
 from bundle import BUILD
 from desk import BUSY, CHANGED, CHECKING, DRAFT, KEPT, MISSING, SAVED, UNREADABLE, WORDS, Desk
 from regression_timeline import phase as report_phase
@@ -241,7 +241,7 @@ def offered(base):
     """A disk was offered. Leave without it, then use it later, once before and once during the question."""
     a = Own(base, "offered")
     a.disk.rename(a.root/"own.img")
-    shutil.copyfile(a.root/"own.img", a.disk)
+    copy_image(a.root/"own.img", a.disk)
     held = a.disk.read_bytes()
 
     def choose(s, d):

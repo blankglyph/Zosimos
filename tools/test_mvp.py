@@ -9,9 +9,10 @@ import tempfile
 from unittest.mock import patch
 import zipfile
 
+from fixture_io import unpack_kit
 from bundle import BUILD
 import provision
-from mvp import ARCHIVE, PRESENTER, PAIRED_BUILD, prepare_workspace
+from mvp import ARCHIVE, GTK, PRESENTER, PAIRED_BUILD, prepare_workspace
 from mvp_vm import FUNCTIONAL, add_accel, flags, paired_display, select_profile
 from storage import exclusive
 from test import recorded_drive
@@ -126,10 +127,11 @@ def check_workspace(*, paired=False):
 
 def check_kit(folder):
     assert (folder / "interactive.py").read_bytes() == Path("tools/interactive.py").read_bytes()
-    binary = (folder / PRESENTER.name).read_bytes()
-    assert binary == PRESENTER.read_bytes()
-    assert binary.startswith(b"\x7fELF\x02\x01")
-    assert os.fsencode(Path.cwd()) not in binary and os.fsencode(Path.home()) + b"/" not in binary
+    for program in (GTK, PRESENTER):
+        binary = (folder / program.name).read_bytes()
+        assert binary == program.read_bytes()
+        assert binary.startswith(b"\x7fELF\x02\x01")
+        assert os.fsencode(Path.cwd()) not in binary and os.fsencode(Path.home()) + b"/" not in binary
     for name in ("pairing.py", "provision.py", "release.py"):
         assert (folder / name).read_bytes() == (Path("tools") / name).read_bytes()
     assert (folder / "run.py").read_bytes() == Path("tools/mvp_vm.py").read_bytes()
@@ -167,14 +169,16 @@ def check_kit(folder):
 def extract_kit(kit, folder):
     assert sorted(kit.namelist()) == [
         "README.md", "boot.img", "interactive.py", "mounts.json", "pairing.py",
-        "presenter-interactive", "provision.py", "release.py", "run.py", "volume-0.img"]
+        "presenter-gtk", "presenter-interactive", "provision.py", "release.py", "run.py", "volume-0.img"]
     assert not kit.comment and all(not info.comment and not info.extra for info in kit.infolist())
-    assert (kit.getinfo(PRESENTER.name).external_attr >> 16) & 0o100
-    kit.extractall(folder)
+    for program in (GTK, PRESENTER):
+        assert (kit.getinfo(program.name).external_attr >> 16) & 0o100
+    unpack_kit(kit, folder)
     # Python zipfile drops the executable bit. Compare against the source
     # build before running the extracted presenter in a disposable workspace.
     package = check_kit(folder)
-    (folder / PRESENTER.name).chmod(0o700)
+    for program in (GTK, PRESENTER):
+        (folder / program.name).chmod(0o700)
     return package
 
 

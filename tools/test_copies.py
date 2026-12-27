@@ -6,12 +6,11 @@ volume ID, revision and age must not matter, and no other disk may change.
 from hashlib import sha256
 import json
 from pathlib import Path
-import shutil
 import struct
 import tempfile
 import zipfile
 
-from fixture_io import copy_image
+from fixture_io import copy_image, restore_image, write_image
 from bundle import BUILD, make_image
 from desk import CHECKING, Desk
 from mvp import ARCHIVE
@@ -61,7 +60,7 @@ def journey(g, vm, before, folder, placed=None):
     disk = folder/"volume-0.img"
     if placed:
         disk = folder/"inside.img"
-        disk.write_bytes(placed.unwrap(folder/"volume-0.img"))
+        write_image(disk, placed.unwrap(folder/"volume-0.img"))
     check_saved(before, stored(disk))
 
 
@@ -76,7 +75,7 @@ def remove_application(base, before):
         g.submit("later", f"write @{NOTE} newer", "saved revision 2 (durable)")
         g.type("shutdown\n")
         assert vm.wait(timeout=20) == 0
-    shutil.copyfile(folder/"volume-0.img", base/"newer.img")
+    restore_image(folder/"volume-0.img", base/"newer.img")
     newer = stored(base/"newer.img")
     assert newer["volume"] == before["volume"] and newer["generation"] > before["generation"]
     assert len(newer["registrations"]) < len(before["registrations"])
@@ -97,7 +96,7 @@ def later_format(folder):
         assert raw[at:at+8] == struct.pack("<Q", MAGIC)
         struct.pack_into("<Q", raw, at, MAGIC+(1 << 56))
         struct.pack_into("<Q", raw, at+PAGE-8, volume_digest(raw[at:at+PAGE-8]))
-    disk.write_bytes(raw)
+    write_image(disk, raw)
 
 
 def case(base, before, name, outcome, change, others, placed=None, *, alter=None, then=None):
@@ -194,7 +193,7 @@ def main():
         with zipfile.ZipFile(ARCHIVE) as kit:
             # As it was right after this installation was set up.
             place, own = json.loads(kit.read("mounts.json"))["kit"], json.loads((base/"mounts.json").read_text())["disks"][0]
-            (base/"older.img").write_bytes(filled(kit.read("volume-0.img"), place["disk"], (place["id"], place["serial"]), (own["id"], own["serial"])))
+            write_image(base/"older.img", filled(kit.read("volume-0.img"), place["disk"], (place["id"], place["serial"]), (own["id"], own["serial"])))
         assert Volume(base/"older.img").identity == before["volume"]
         assert Volume(base/"older.img").generation < before["generation"]
         create(base/"unrelated.img")

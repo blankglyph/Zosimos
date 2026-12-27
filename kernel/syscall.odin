@@ -162,6 +162,11 @@ create :: proc "contextless" (task: ^Task, cap: Cap, key: u64 = 0, pages: u64 = 
 
 grant :: proc "contextless" (child: ^Task, slot: u64, source: Cap, op: u64, reply_cap: bool) -> int {
 	if !grant_slot_available(child, slot) { return abi.INVALID }
+	when abi.OFFLINE_KIT {
+		if !reply_cap && source.kind == .Factory && (op == abi.HOST_READER || op == abi.HOST_RETRY) {
+			return grant_notice(&notices,child,slot,op)
+		}
+	}
 	if !reply_cap && source.kind == .Delegate_Port && op == 4 {
 		child.caps[slot].kind = .Interrupt
 		return 0
@@ -191,7 +196,7 @@ make_wait :: proc "contextless" (task: ^Task, handle: u64) -> int {
 	slot := abi.slot_of(handle)
 	if task.generations[slot] == MAX_GENERATION { return abi.NO_SPACE }
 	clear_handle(task, slot)
-	task.caps[slot] = Cap{kind=.Wait, target=cap.target}
+	task.caps[slot] = Cap{kind=.Wait, target=cap.target, shell_stop=cap.shell_stop}
 	return handle_at(task, slot)
 }
 
@@ -236,6 +241,12 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 		return attach(task, cap.target, b, c, abi.PCI_Lifetime(d))
 	case abi.PCI_ACTIVATE:
 		return activate_device(task, a, b, c, d)
+	case abi.PCI_HOLD_KEYBOARD:
+		when abi.OFFLINE_KIT { return hold_keyboard(task,cap,b,c,d) }
+		else { return abi.DENIED }
+	case abi.HOST_ROUTE:
+		when abi.OFFLINE_KIT { return retry_route(task,cap,b,c,d) }
+		else { return abi.DENIED }
 	case abi.PCI_GRANT_STATE:
 		if d != 0 { return abi.INVALID }
 		driver: ^Task
@@ -293,7 +304,9 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 		if b == 0 { return abi.INVALID }
 		return create(task, cap, b, c)
 	case abi.SYS_RETIRE_RESERVATION: return retire_reservation(cap, b)
-	case abi.SYS_TASK_ACCESS: return task_access(task, cap, b)
+	case abi.SYS_TASK_ACCESS:
+		if b == abi.RETAIN_SHELL_STOP { return retain_shell_stop(task,&tasks[0],a) }
+		return task_access(task, cap, b)
 	case abi.SYS_INSPECT: return inspect_task(cap)
 	case abi.SYS_TERMINATE:
 		if rc := can_terminate(task, cap); rc != 0 { return rc }
@@ -331,6 +344,13 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 			return close_handle(task, a)
 		}
 	case abi.SYS_IN, abi.SYS_OUT:
+		when abi.OFFLINE_KIT {
+			if cap.kind == .Host_Notice {
+				if b != 0 || d != 0 || !owns_notice(&notices,task,cap.op) { return abi.DENIED }
+				if f.rax == abi.SYS_IN { return read_notice() if c == 0 else abi.INVALID }
+				return answer_notice(c)
+			}
+		}
 		if cap.kind != .Port || b >= 8 { return abi.DENIED }
 		if f.rax == abi.SYS_IN { return int(port_in(0x3f8+u16(b))) }
 		port_out(0x3f8+u16(b), u8(c))

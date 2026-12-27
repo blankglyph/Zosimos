@@ -130,6 +130,7 @@ refresh :: proc "contextless" (w: ^Window, snapshot: int, focus: u64 = 0) -> int
 	ok: bool
 	w.display.column, w.display.row, ok = term.line_position(w.text.lines[:], w.text.column, w.text.row, w.text.cursor_back)
 	if !ok { return abi.INVALID }
+	when abi.OFFLINE_KIT { view_track = w.text.track }
 	return repaint(&w.display, w.view, w.mode, w.method, &w.shown, focus)
 }
 

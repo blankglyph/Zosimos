@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 
+from fixture_io import restore_image
 from bundle import BUILD
 import pairing
 from test import Serial
@@ -56,7 +57,7 @@ def opens(s):
 
 def paired(suite):
     folder = suite.new("paired")
-    launcher = [sys.executable, "tools/mvp.py", "run", folder, "--accel", "tcg"]
+    launcher = [sys.executable, "tools/mvp.py", "run", folder, "--accel", "tcg", "--frontend", "qemu-gtk"]
     suite.put(folder, "projects/note", "from v0.1.0")
     # Install an app on a separate copy and give the old workspace those bytes, so that it owns an app before it is recorded.
     twin = suite.copy(folder)
@@ -64,7 +65,7 @@ def paired(suite):
     with start(twin, "installed", suite="older", launcher=[*launcher[:3], twin, *launcher[4:]]) as s:
         s.g.submit("install", "install @downloads/greet.pkg", "Checking package... Ctrl+C to stop.", "Installed. Use apps to check the build.")
         s.finish()
-    disk(folder).write_bytes(disk(twin).read_bytes())
+    restore_image(disk(twin), disk(folder))
     suite.before("export", "@projects/note", suite.base/"note", folder=folder)
     held = disk(folder).read_bytes()
 

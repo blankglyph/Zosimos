@@ -265,7 +265,7 @@ paired_role_excludes_boot_and_offers_every_disk :: proc(t: ^testing.T) {
 	inv: PCI_Inventory
 	claim: PCI_Claim
 	testing.expect(t, fixture_scan(t, &inv) == .Ready)
-	paired_claim(&inv, &claim)
+	paired_claim(&inv, &claim, fixture_read)
 	testing.expect(t, paired_unique(&inv, 0) == &inv.functions[1])
 	testing.expect(t, claim.slots[5].function == &inv.functions[2] && claim.slots[8].function == &inv.functions[3])
 	twin := pci_append(&inv, ROOT+11*2048, inv.functions[2].header, nil)
@@ -360,4 +360,90 @@ paired_unclaimed_region_change_invalidates_exclusion :: proc(t: ^testing.T) {
 	for p in inv.functions[:inv.count] { testing.expect(t,p.retired) }
 	fixture.rows[1].header.bars[0] -= abi.PAGE
 	testing.expect(t,!paired_regions_current(&inv,fixture_read))
+}
+
+// A sealed paired port is observed only after discovery. The capability
+// contains separate link and physical slot fields, independent of the BDF.
+@(thread_local)
+test_port: struct { number, slot, next: u32 }
+
+input_fixture_read :: proc "c" (address: u32) -> u32 {
+	if address&~u32(255) == PORT {
+		switch address&255 {
+		case 4: return 2
+		case 52: return 0x40
+		case 0x40: return 0x01420010 | test_port.next<<8
+		case 0x4c: return test_port.number<<24
+		case 0x54: return test_port.slot<<19
+		}
+	}
+	return fixture_read(address)
+}
+
+@(test)
+paired_input_designation :: proc(t: ^testing.T) {
+	fixture_root()
+	fixture_bridge(PORT, 0x010100)
+	keys := PCI_Header{id=abi.VIRTIO_INPUT, class_revision=0x09000000}
+	fixture_add(ROOT+12*2048, keys)
+	fixture_add(TABLET, keys)
+	inv: PCI_Inventory
+	for pci_step(&inv, input_fixture_read) == .Pending {}
+	testing.expect(t, inv.state == .Ready && inv.count == 4)
+	for mark in ([?][3]u32{{71,71,0}, {0,3,0}, {70,70,0}, {71,3,0}, {0,71,0}, {71,71,64}}) {
+		test_port = {mark[0],mark[1],mark[2]}
+		claim: PCI_Claim
+		paired_claim(&inv, &claim, input_fixture_read)
+		k, s := claim.slots[abi.KEYBOARD_SLOT], claim.slots[abi.SPARE_KEYBOARD]
+		if mark == ([3]u32{71,71,0}) {
+			testing.expect(t, k.function == &inv.functions[2] && s.function == &inv.functions[3])
+			testing.expect(t, k.driver == nil && s.driver == nil)
+			testing.expect(t, paired_regions_current(&inv, input_fixture_read))
+		} else {
+			testing.expect(t, k.function == nil && s.function == nil)
+		}
+	}
+	test_port = {71,71,0}
+	claim: PCI_Claim
+	paired_claim(&inv, &claim, input_fixture_read)
+	test_port.slot = 3
+	testing.expect(t, !pci_current(&inv, &inv.functions[3], inv.functions[3].lifetime, input_fixture_read))
+	testing.expect(t, inv.functions[1].retired && inv.functions[3].retired)
+	testing.expect(t, !paired_regions_current(&inv, input_fixture_read))
+}
+
+@(test)
+paired_input_complete_set :: proc(t: ^testing.T) {
+	inv: PCI_Inventory
+	bridge := PCI_Header{id=0xc1b36, kind=1, forwarding=2}
+	point := PCI_Header{id=abi.VIRTIO_INPUT, class_revision=0x09800000}
+	p := pci_append(&inv, PORT, bridge, nil)
+	p.input_port = {.Pointer,70,70}
+	s := pci_append(&inv, TABLET, point, p)
+	// Never promote a spare when the primary is gone.
+	check := proc(t: ^testing.T, inv: ^PCI_Inventory, active, spare: ^PCI_Function) {
+		a, b := paired_inputs(inv, abi.POINTER_SLOT)
+		testing.expect(t, a == active && b == spare)
+	}
+	check(t, &inv, nil, nil)
+	a := pci_append(&inv, ROOT+18*2048, point, nil)
+	check(t, &inv, a, s)
+	s.header.class_revision = 0x09020000
+	check(t, &inv, nil, nil)
+	s.header = point
+	s.retired = true
+	check(t, &inv, nil, nil)
+	s.retired = false
+	unexpected := pci_append(&inv, TABLET+2048, {id=0x00101b36}, p)
+	check(t, &inv, nil, nil)
+	unexpected.parent = nil
+	check(t, &inv, a, s)
+	port := pci_append(&inv, ROOT+14*2048, bridge, nil)
+	port.input_port = p.input_port
+	check(t, &inv, nil, nil)
+	port.input_port = {.Ordinary,0,3}
+	a.parent = port
+	check(t, &inv, a, s)
+	pci_append(&inv, ROOT+19*2048, point, nil)
+	check(t, &inv, nil, nil)
 }

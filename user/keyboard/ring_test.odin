@@ -35,7 +35,7 @@ full_ring_after_prefetch_wraps_once :: proc(t: ^testing.T) {
 	put(r.used+2, r.seen+COUNT)
 	testing.expect_value(t, read_keys(&r, batch.keys[:1]), 1)
 	// The prefetched descriptor is posted again. A release fills its
-	// place while the other 63 completions remain unread.
+	// place while the other COUNT-1 completions remain unread.
 	f.events[COUNT-1] = {1, 14, 0}
 	put(r.used+2, r.seen+COUNT)
 	testing.expect_value(t, read_keys(&r, batch.keys[1:]), COUNT)
@@ -43,7 +43,14 @@ full_ring_after_prefetch_wraps_once :: proc(t: ^testing.T) {
 		testing.expect(t, key.code == u16(i) && key.value == 1)
 	}
 	testing.expect(t, batch.keys[COUNT] == protocol.Key{14, 0})
-	testing.expect(t, r.seen == 62 && f.available[1] == r.seen+COUNT)
+	// Start at 65533 and consume one prefetched key plus one full ring.
+	when #config(SHORT_INPUT_RING, false) {
+		#assert(COUNT == 32)
+		testing.expect(t, r.seen == 30 && f.available[1] == r.seen+COUNT)
+	} else {
+		#assert(COUNT == 64)
+		testing.expect(t, r.seen == 62 && f.available[1] == r.seen+COUNT)
+	}
 	testing.expect_value(t, read_keys(&r, batch.keys[:]), 0)
 }
 
@@ -80,4 +87,29 @@ retry_requires_a_new_f12_press_and_release :: proc(t: ^testing.T) {
 	testing.expect(t, !retry_edge(&pressed, {30,0}))
 	testing.expect(t, retry_edge(&pressed, {88,0}))
 	testing.expect(t, !retry_edge(&pressed, {88,0}) && !pressed)
+}
+
+@(test)
+local_retry_needs_distinct_fresh_edges_at_both_prompts :: proc(t: ^testing.T) {
+	f: Fixture
+	r := fixture(&f,0)
+	state: Local_Retry
+	// A press in a discarded snapshot is still down at the first prompt.
+	f.used[1], f.used[2] = 0, size_of(Event)
+	f.events[0] = {1,88,1}
+	put(r.used+2,u16(1))
+	testing.expect(t,read_keys(&r,nil,&state) == 0 && state.f12)
+	for key in ([?]protocol.Key{{88,1},{88,2},{88,0},{87,1},{88,1},{88,2}}) {
+		testing.expect(t,!local_edge(&state,key,.Ask))
+	}
+	testing.expect(t,local_edge(&state,{88,0},.Ask))
+	state.requested = true
+	// No release, repeat, held confirmation, or second F12 can restore.
+	for key in ([?]protocol.Key{{87,1},{87,2},{87,0},{88,1},{87,1},{88,0},{87,0},{28,1}}) {
+		testing.expect(t,!local_edge(&state,key,.Accept))
+	}
+	testing.expect(t,local_edge(&state,{87,1},.Accept))
+	testing.expect(t,!local_edge(&state,{87,1},.Accept))
+	state = {}
+	testing.expect(t,!local_edge(&state,{87,1},.Accept))
 }

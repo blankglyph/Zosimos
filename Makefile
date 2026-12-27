@@ -31,6 +31,10 @@ ELF += -define:GPU_GRID=true
 ifeq ($(MVP_BUILD),paired)
 COMMON += -define:OFFLINE_KIT=true
 ELF += -define:OFFLINE_KIT=true
+# Init and both shells stay resident. Leave room for the installed-app
+# loader beside the desktop recovery holds at 88 MiB. Keep input and
+# rendering on the normal speed setting.
+$(GUEST)/init.elf $(GUEST)/shell.elf: private ELF := $(subst -o:speed,-o:size,$(ELF))
 endif
 ifneq ($(filter timing scheduled,$(MVP_BUILD)),)
 GUEST := build/mvp-$(MVP_BUILD)
@@ -115,10 +119,10 @@ build build/mvp build/mvp-paired build/mvp-timing build/mvp-scheduled:
 $(GUEST)/loader.obj: $(wildcard loader/*.odin shared/sha256/*.odin) $(CORE) Makefile | $(GUEST)
 	$(ODIN) build loader $(COMMON) -target:freestanding_amd64_win64 -out:$@
 
-build/entry.obj: loader/entry.asm | build
-	nasm -f win64 $< -o $@
+$(GUEST)/entry.obj: loader/entry.asm Makefile | $(GUEST)
+	nasm -f win64 $(if $(filter paired,$(MVP_BUILD)),-DPAIRED_HANDOFF) $< -o $@
 
-$(GUEST)/BOOTX64.EFI: $(GUEST)/loader.obj build/entry.obj
+$(GUEST)/BOOTX64.EFI: $(GUEST)/loader.obj $(GUEST)/entry.obj
 	lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib /timestamp:0 /out:$@ $^
 
 build/%.o: arch/x86_64/%.asm | build

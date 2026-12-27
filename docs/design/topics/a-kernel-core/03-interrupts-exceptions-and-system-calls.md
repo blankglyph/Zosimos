@@ -114,6 +114,9 @@ sequenceDiagram
 
 **Partial**
 
+- [162 · Retire a persistently unresponsive primary keyboard driver](../../decisions.md#162--retire-a-persistently-unresponsive-primary-keyboard-driver)
+- [164 · Acknowledge host input interruptions independently](../../decisions.md#164--acknowledge-host-input-interruptions-independently)
+- [165 · Warn outside a failed guest display](../../decisions.md#165--warn-outside-a-failed-guest-display)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
 
 **Design**

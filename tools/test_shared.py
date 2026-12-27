@@ -7,7 +7,6 @@ missing, repeated or failing drive must leave the others usable and unchanged.
 from hashlib import sha256
 import json
 from pathlib import Path
-import shutil
 import signal
 import struct
 import subprocess
@@ -15,7 +14,7 @@ import sys
 import tempfile
 from uuid import UUID
 
-from fixture_io import copy_image
+from fixture_io import copy_image, restore_image, write_image
 from bundle import BUILD, make_image
 from desk import Desk
 from mvp import PAIRED_BUILD
@@ -34,6 +33,7 @@ from test_layout import ADDRESS
 from test_migrate import STEPS
 from test_offline import machine
 from test_recovery import Schedule, journey as fault_journey, offline, symbols
+from test_system import point_at
 from volume import PAGE, Volume, append, create
 
 FAILED = ("storage I/O error", "Check the volume before retrying.")
@@ -74,7 +74,7 @@ class Kit:
         if of is None:
             create(path)
         else:
-            shutil.copyfile(self.files[of], path)
+            copy_image(self.files[of], path)
             append(Volume(path), "home/copy", b"newer work in the copy")
         return path
 
@@ -109,6 +109,11 @@ class Kit:
 
     def edit(self, g, name, places=("documents",)):
         left, running, done = open_pair(g)
+        if name == "three":
+            # The busiest layout must keep pointing while both command
+            # slots are in use. Hover must leave the worker focused.
+            point_at(g, "three-point", 300, 505)
+            settle(g, "three-hover", 1, left, running, done)
         g.key("ctrl", "bracket_right")
         settle(g, "return", 0, left, running, done)
         left = save_beside_worker(g, left, running, done)
@@ -133,11 +138,10 @@ def namespaces(base, before, kernel):
     other, copy = kit.neighbor("other.img"), kit.neighbor("copy.img", of=1)
     kit.run("namespaces", nvme("CONTROLLER", {1: (other, 1), 2: first, 4: second}), beside=(other,), before=before,
             look=lambda g, folder: check_transfers(transfers(g, folder, kernel)))
-    shutil.copyfile(kit.source, kit.files[0])
+    restore_image(kit.source, kit.files[0])
     kit.run("missing", nvme("CONTROLLER", {1: second, 2: first, 3: (copy, 3)}), usable=(True, False), beside=(copy,))
     # The copy answers with the same identity behind another controller.
-    twin = [a.replace("id=n,", "id=m,").replace("bus=n,", "bus=m,").replace("d4", "e4").replace("05.0", "0b.0")
-            for a in nvme("CONTROLLER", {4: (copy, unique[1])})]
+    twin = nvme("CONTROLLER", {4: (copy, unique[1])}, address="0b.0", controller="m", prefix="e")
     kit.run("repeated", nvme("CONTROLLER", {2: first, 4: second})+twin, usable=(True, False), beside=(copy,))
 
     def sibling_continues(g):
@@ -181,16 +185,16 @@ def check_transfers(found):
 
 def beside(third):
     """The third volume behind its own controller."""
-    return [a.replace("=d", "=c").replace("05.0", "06.0") for a in virtio(third, "DRIVE-C")]
+    return virtio(third, "DRIVE-C", address="06.0", drive_id="c")
 
 
 def controllers(base, before):
     kit = Kit(base, "controllers")
     kit.record([encode_drive(kit.serial), encode_drive("DRIVE-B")])
-    far = [a.replace("05.0", "0b.0") for a in nvme(kit.serial, {1: (kit.files[0], 0)})]
+    far = nvme(kit.serial, {1: (kit.files[0], 0)}, address="0b.0")
     kit.run("controllers", virtio(kit.files[1], "DRIVE-B")+far, before=before)
     # Every volume and controller the installation can record, beside an editor and an application.
-    shutil.copyfile(kit.source, kit.files[0])
+    restore_image(kit.source, kit.files[0])
     third = kit.folder/"volume-2.img"
     create(third)
     kit.record([encode_drive(kit.serial), encode_drive("DRIVE-B")], extra=Volume(third))
@@ -220,8 +224,8 @@ def moved(base):
         with pairing.workspace(folder, now) as held:
             held.require()
             held.begin()
-            kit.run(name, virtio(kit.files[1], "DRIVE-B")+[a.replace("05.0", "0b.0") for a in nvme(kit.serial, {1: (kit.files[0], 0)})],
-                    projects=projects, **kw)
+            far = nvme(kit.serial, {1: (kit.files[0], 0)}, address="0b.0")
+            kit.run(name, virtio(kit.files[1], "DRIVE-B")+far, projects=projects, **kw)
             held.finish()
 
     def binding():
@@ -259,8 +263,7 @@ def partitions(base, before):
     assert kit.volumes[1].blocks == size
     starts, total = (32, 32+size+8), 32+2*size+8+48
     disk = kit.folder/"disk.img"
-    with disk.open("wb") as f:
-        f.write(b"\x53"*(32*PAGE)+kit.files[0].read_bytes()+b"\x97"*(8*PAGE)+kit.files[1].read_bytes()+b"\x35"*(48*PAGE))
+    write_image(disk, b"\x53"*(32*PAGE)+kit.files[0].read_bytes()+b"\x97"*(8*PAGE)+kit.files[1].read_bytes()+b"\x35"*(48*PAGE))
     script = [f"label: gpt\nlabel-id: {DISK}\nfirst-lba: 48"]
     script += [f"start={at*8}, size={n*8}, type={LINUX}" + (f", uuid={part}" if part else "")
                for at, n, part in ((starts[0], size, PARTS[0]), (starts[0]+size, 8, None), (starts[1], size, PARTS[1]))]
@@ -270,7 +273,7 @@ def partitions(base, before):
     def split():
         raw, spans = disk.read_bytes(), [(at*PAGE, (at+size)*PAGE) for at in starts]
         for file, (at, end) in zip(kit.files, spans):
-            file.write_bytes(raw[at:end])
+            write_image(file, raw[at:end])
         return sha256(raw[:spans[0][0]]+raw[spans[0][1]:spans[1][0]]+raw[spans[1][1]:]).hexdigest()
 
     outside = split()
@@ -392,7 +395,9 @@ def loss(base, before, images):
 
 def main():
     select_profile(FUNCTIONAL)
-    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+    # Include a namespace drive ID in the path. Renaming a controller's
+    # drives must leave every disk filename intact.
+    with tempfile.TemporaryDirectory(dir=BUILD, prefix="d4-") as tmp:
         base = Path(tmp).resolve()/"base"
         base.mkdir()
         before, _, _ = prepare(base)

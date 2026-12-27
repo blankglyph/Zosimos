@@ -29,7 +29,7 @@ def withdraw(folder, images, remaining):
     plan.stop("init", "$rdi == 28 && $rdx == 8")
     selection = images["init"]["init::selection"]
     mask = images["init"]["init::keyboard_modes"]
-    plan.commands += [f"if *(int*){selection+20} != 2 || *(int*){selection+36} != 3 || *(int*){mask} != 3",
+    plan.commands += [f"if *(int*){selection+20} != 2 || *(int*){selection+48} != 3 || *(int*){mask} != 3",
                       "quit 45", "end", f"set {{unsigned int}}{mask} = {remaining}"]
     debug(folder, plan.commands)
 

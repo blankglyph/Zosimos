@@ -184,6 +184,11 @@ observe :: proc "contextless" (task: ^Task, mask, releases: u64) -> (abi.Wait_Re
 			if devices[cap.op].pending { result.ready |= bit }
 		case .Interrupt:
 			if serial_pending { result.ready |= bit }
+		case .Host_Notice:
+			when abi.OFFLINE_KIT {
+				if !owns_notice(&notices, task, cap.op) { return {}, abi.DENIED }
+				if notices.pending { result.ready |= bit }
+			} else { return {},abi.DENIED }
 		case .Receive:
 			if task.caller != nil || task.abandoned { return {}, abi.BUSY }
 			if pending_client(task, tasks[:]) != nil { result.ready |= bit }

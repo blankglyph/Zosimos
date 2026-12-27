@@ -14,7 +14,7 @@ A graphics stack has these layers:
 - **A compositor.** Combines each application's window *surface* into the final screen and decides which window is on top and focused.
 - **Toolkits** on top, which draw buttons and text.
 
-The compositor sees every pixel and routes every key, so its security and its recovery when it crashes matter a great deal.
+The compositor controls the visible scene and selects the keyboard target. The [input service](28-input.md) reads the keys and checks delivery authority.
 
 ## How it works
 
@@ -69,7 +69,7 @@ The normal desktop shows two terminals in fixed positions. The rules for a gener
 
 | Area | What runs today |
 |---|---|
-| Selecting a window | The two-window grid [selects by name](../../../../user/compositor/selection.odin). Pointer targeting runs only in the [routing diagnostic](../../../../user/compositor/routing_probe.odin). |
+| Selecting a window | The two-window grid [selects by name](../../../../user/compositor/selection.odin). The [paired scene](../../../../user/compositor/live_point.odin) also tests pointer hits against confirmed content. The [routing diagnostic](../../../../user/compositor/routing_probe.odin) uses synthetic input. |
 | Final image | A [headless probe](../../../../user/init/render_probe.odin) combines separate images in an isolated renderer. The paired grid keeps its specialized display protocol. |
 | Buffer budgets | A [Q35 diagnostic](../../../../user/init/budget_probe.odin) reserves kernel objects and memory before use. The paired desktop still has one image object per sender. |
 | Moving and resizing | A [controller diagnostic](../../../../user/compositor/geometry.odin) tracks proposals, previews and confirmation. |
@@ -151,7 +151,6 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 - [095 · Qualify paired output on a separate persistent candidate](../../decisions.md#095--qualify-paired-output-on-a-separate-persistent-candidate)
 - [102 · Bound latest-ready presentation on the host](../../decisions.md#102--bound-latest-ready-presentation-on-the-host)
 - [103 · Integrate the host window with the guest keyboard](../../decisions.md#103--integrate-the-host-window-with-the-guest-keyboard)
-- [104 · Ship one paired kit with two host windows](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows)
 
 **Partial**
 
@@ -163,6 +162,7 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 - [084 · Use protected memory objects and bounded copies](../../decisions.md#084--use-protected-memory-objects-and-bounded-copies)
 - [085 · Release each buffer after its last use](../../decisions.md#085--release-each-buffer-after-its-last-use)
 - [089 · Verify presentation by displayed content](../../decisions.md#089--verify-presentation-by-displayed-content)
+- [104 · Ship one paired kit with two host windows](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows)
 - [105 · Select windows by lifetime](../../decisions.md#105--select-windows-by-lifetime)
 - [109 · Bound protected allocation and recovery work](../../decisions.md#109--bound-protected-allocation-and-recovery-work)
 - [111 · Close a window independently of its process](../../decisions.md#111--close-a-window-independently-of-its-process)
@@ -173,6 +173,14 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 - [153 · Map managed RAM through a sparse supervisor region](../../decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region)
 - [154 · Limit device addresses to verified paths](../../decisions.md#154--limit-device-addresses-to-verified-paths)
 - [155 · Preserve independent evidence for each regression case](../../decisions.md#155--preserve-independent-evidence-for-each-regression-case)
+- [157 · Recover a stalled pointer without replaying input](../../decisions.md#157--recover-a-stalled-pointer-without-replaying-input)
+- [158 · Keep a spare pointer available on paired Q35](../../decisions.md#158--keep-a-spare-pointer-available-on-paired-q35)
+- [159 · Recover the desktop with a standby keyboard](../../decisions.md#159--recover-the-desktop-with-a-standby-keyboard)
+- [161 · Let the scene controller collect pending targeting questions](../../decisions.md#161--let-the-scene-controller-collect-pending-targeting-questions)
+- [163 · Keep the live command visible during scrollback](../../decisions.md#163--keep-the-live-command-visible-during-scrollback)
+- [164 · Acknowledge host input interruptions independently](../../decisions.md#164--acknowledge-host-input-interruptions-independently)
+- [165 · Warn outside a failed guest display](../../decisions.md#165--warn-outside-a-failed-guest-display)
+- [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [HW-08 · Minimum memory](../../hardware-profiles.md#accepted-choices)
 - [HW-10 · Graphics, resolution, memory](../../hardware-profiles.md#accepted-choices)
 - [HW-11 · Graphics API, Vulkan version, surface transport](../../hardware-profiles.md#accepted-choices)

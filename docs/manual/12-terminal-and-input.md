@@ -11,6 +11,7 @@ Source: [`shared/terminal/`](../../shared/terminal/) (text model, session logic,
 ```mermaid
 flowchart LR
     INPUT["input service<br/>US keymap, repeat"] -- "KEY_EVENT, KEY_RESET" --> KBD["keyboard driver"]
+    INPUT -- "POINTER_READ when available" --> PTR["paired pointer driver"]
     DESK["desktop supervisor"] -- "INPUT_ACTION" --> INPUT
     DESK -- "SOURCE (window selection)" --> COMP["compositor"]
     COMP -- "INPUT_FOCUS" --> INPUT
@@ -56,7 +57,7 @@ Init starts the input service (`grid` as `input`) and two terminal sessions (`gr
 | View | Session | SCREEN_READ (18) | Pull snapshots |
 | View | Compositor | PAINT (12 or 13) | Publish frames |
 | Session | Input service | Read, status and target methods (25, 26, 30 or 32, 33, 34) | Pull input with a generation, observe status and change the reader within the selected window |
-| Compositor | Input service | INPUT_FOCUS (23) | Activate the selected target or suspend delivery |
+| Compositor | Input service | INPUT_FOCUS (23) | Activate the selected target or suspend delivery. On paired Q35 the scene also collects pending pointer reports and returns targeting decisions through this grant. |
 | Input service | Compositor | SCENE_LIFETIME (44) | Observe closure independently of desktop recovery |
 | Compositor | Init | SCENE_FOCUS (43) | Fetch a fresh focus endpoint |
 | Replacement input service | Session | SESSION_INPUT (31) | Supply three checked endpoints for that session |
@@ -64,6 +65,7 @@ Init starts the input service (`grid` as `input`) and two terminal sessions (`gr
 | Desktop | Compositor | CONTROL (11), SOURCE (14) | Surfaces and focus |
 | Desktop | Input service | INPUT_ACTION (24) | Read named actions and arm numbered session recovery shortcuts |
 | Input service | Keyboard driver | KEY_EVENT (20), KEY_RESET (22) | Read raw events and reset the stream |
+| Input service | Optional paired pointer driver | POINTER_READ (1) | Read ordered reports and establish a fresh state after interruption |
 | `echo` | Session | WRITE only | Output, nothing else |
 | `edit` | Session | Fresh READ and LINE_EDIT as `keyboard` and `line` | Interactive input for this launch only |
 | `workspace` | Session | Child controller as `foreground` | Obtain its own pair and authorize nested launches |
@@ -88,7 +90,9 @@ Rules:
 - **Controls are inert.** C0 and C1 control characters are isolated as single-cell clusters so they cannot change the segmentation of neighbouring text. Escape sequences are stored as text and never interpreted.
 - **Line endings.** `\r` is ignored and `\n` starts a new row (a hard break). CR LF and LF behave the same.
 - **Soft wraps.** A grid row that would overflow continues on the next row, marked `continued`. A cluster wider than the grid is rejected.
-- **Scrolling.** When the last row is full, the top row is dropped. There is no scrollback yet.
+- **Scrollback.** Each paired grid session keeps up to 56 earlier rows until clear or session loss. New output leaves the rows you’re reading in place until the oldest visible row is evicted. The separator then says `-- oldest kept / live below --`. The full prompt, draft and caret stay visible. Scrolling needs space for the separator and at least one earlier row. If Backspace frees that space, the scroll control returns. The prompt stays put until you scroll. While you look back, the prompt and caret may move down into the freed space. They return to their live positions when you leave scrollback. Other grids discard the top row when full.
+- **Keyboard.** In the focused terminal, Shift+Page Up and Shift+Page Down move by the number of earlier rows that fit, stopping at either end. Repeat Shift+Page Down until the separator disappears to return without submitting the draft. Enter also returns to the live view and reaches the program. At the shell prompt it runs the command.
+- **Pointer.** Turn the wheel over either terminal without changing focus. In the focused terminal click a right-margin arrow to step, double-click it to go to that end, or drag the thumb. Moving off the arrow between clicks starts a new pair. If you use Shift+Page Up, Shift+Page Down or Enter while holding the scroll control, release and press again to start a new drag. Typing on the same line can continue during a drag. Escape ends a drag without undoing navigation already applied.
 - **Editing boundary.** The session tracks how many bytes at the end of the output belong to the current editable line (`edit_length`) and where the caret is within them (`cursor_back`). Only that suffix can be replaced.
 
 ## 12.4 The terminal protocol
@@ -105,8 +109,8 @@ Ordinary programs write plain UTF-8 through WRITE. Interactive operations need s
 | TERMINAL_EDIT (7) | Version 1, action 1 | Diagnostic: erase the previous grapheme, following soft wraps, stopping at a hard break | 0 or INVALID |
 | TERMINAL_INFO (8) | Version 1 | Read-only layout query | 0 with version and layout (0 grid, 1 flow) |
 | SESSION_CONTROL (11) | See below | Supervisor only | 0 or an error |
-| SESSION_INPUT (31) | Version 1 with INPUT_READ, INPUT_STATUS and INPUT_TARGET offers in that order | Authorized issuer only. Replace a disconnected input binding. | 0 on success, BUSY if already bound |
-| SCREEN_READ (18) | A 26-byte snapshot header | View only, see [12.5](#125-snapshots) | Snapshot bytes with 0, or the active shell input generation on the first paired packet |
+| [SESSION_INPUT (31)](../code/abi.md#graphical-terminal-io) | Binding version 2 from a fresh provider, version 1 only in the status diagnostic. Offer INPUT_READ, INPUT_STATUS and INPUT_TARGET in that order. | Authorized issuer only. Replace a disconnected input binding. | Version 2 returns 1 if reading or 0 if paused. Version 1 returns 0. BUSY if already bound. |
+| SCREEN_READ (18) | A 28-byte snapshot header | View only, see [12.5](#125-snapshots) | Snapshot bytes with 0, or the active shell input generation on the first paired packet |
 
 `SESSION_CONTROL` requests:
 
@@ -129,32 +133,35 @@ The session publishes readiness for WRITE (always), READ (while input is queued)
 
 ## 12.5 Snapshots
 
-A view never sees application traffic. It pulls a **snapshot** of the session's text through a private protocol ([`snapshot.odin`](../../shared/terminal/snapshot.odin), version 5).
+A view never sees application traffic. It pulls a **snapshot** of the session's text through a private protocol ([`snapshot.odin`](../../shared/terminal/snapshot.odin), version 6).
 
-The packed header uses 26 bytes in little-endian order.
+The packed header uses 28 bytes in little-endian order.
 
 | Field | Size | Meaning |
 |---|---|---|
 | `id` | 8 | Transfer ID. Zero in a request starts a new transfer. |
-| `version` | 1 | 5 |
+| `version` | 1 | 6 |
 | `layout` | 1 | 0 grid, 1 flow |
 | `first` | 2 | Index of the first row in this packet |
-| `columns`, `rows`, `column`, `row` | 1 each | Geometry and output position (zero in requests) |
+| `columns`, `rows`, `column`, `row` | 1 each | Geometry and output position in this frozen view, including any rows borrowed for scrollback (zero in requests) |
 | `cursor_back` | 2 | Caret offset from the end of the editable line (grid only) |
 | `revision` | 8 | Session content revision. Zero only when requesting a new transfer. |
+| `count`, `back` | 1 each | Available earlier rows and current scroll distance. Both zero without an available control and in requests. |
 
-The session starts at **revision 1**. A committed change to the text, wraps, output position or caret advances it once. Repeated reads, focus changes and identical edits leave it alone. The session keeps counting while closed. Revisions from different sessions are independent. The granted endpoint identifies the session.
+The session starts at **revision 1**. A committed change to the text, wraps, output position, scroll position or caret advances it once. Repeated reads, focus changes and identical edits leave it alone. The session keeps counting while closed. Revisions from different sessions are independent. The granted endpoint identifies the session.
 
 1. Start with `id`, `revision` and `first` all zero. Include the version and layout. Geometry and caret fields stay zero in requests. The session freezes its revision, rows, output position and caret under a new transfer ID.
 2. Each reply packs complete rows or paragraphs. A 16-bit byte count carries the soft continuation flag in its high bit. The original UTF-8 bytes follow. For each continuation, echo the frozen ID and revision and request the next `first`. Output can advance the live revision meanwhile. Only starting a new transfer clears the change notification.
 3. The view validates version, layout, dimensions, ID, revision, packet order, text, widths, wraps and caret. A complete snapshot can skip revisions. An older revision or a repeated transfer is invalid. A fresh transfer at the same revision must describe identical content. The view publishes the rows and revision together after the last packet passes validation.
 4. An invalid transfer leaves the previous screen intact. The view abandons partial rows and tries one fresh full read. A second failure follows the view failure path. A new view or compositor always gets a full first frame, even when the content revision stayed the same. Neither counter wraps.
 
-[ADR 036](../design/decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions) keeps full snapshots for M3. The [version 5 checks](../../shared/terminal/revision_test.odin) cover the fixed 44 × 8 grid and the flow diagnostic. The bitmap grid redraws changed regions. Optional incremental transfers are post-MVP.
+[ADR 036](../design/decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions) keeps full snapshots for M3. The [version 6 checks](../../shared/terminal/revision_test.odin) cover the fixed 44 × 8 grid and the flow diagnostic. The bitmap grid redraws changed regions. Optional incremental transfers are post-MVP.
 
 ## 12.6 The keyboard path
 
-In the [default Vulkan window](../design/decisions.md#103--integrate-the-host-window-with-the-guest-keyboard), the host forwards key transitions to QEMU only while the window is focused and armed. Losing focus releases forwarded keys. Keys held when focus returns must be released before the next press. The guest still selects the terminal and foreground reader.
+The [Vulkan presenter](../design/decisions.md#103--integrate-the-host-window-with-the-guest-keyboard) and [Zosimos GTK](../design/decisions.md#104--ship-one-paired-kit-with-two-host-windows) forward key transitions while focused and armed. Losing focus releases forwarded keys. Keys held on return stay suppressed until release. The guest selects the terminal and foreground reader. The explicit `qemu-gtk` option uses QEMU’s own keyboard-only window.
+
+In the separate relative-mouse VM, press and release **F10** to capture the mouse or let it go. **F9** always releases it locally. A pause or input failure can also release it, even if the mouse is still. Wait for the desktop and pointer to recover, release held controls and use a fresh **F10**. Recovery with F11 or F12 never recaptures the mouse. The ordinary desktop uses absolute pointing.
 
 For a compact list of shortcuts and recovery instructions see the [keyboard reference](../guides/getting-started.md#keyboard-reference).
 
@@ -170,17 +177,22 @@ sequenceDiagram
     I->>K: fetch report with generation
     I->>I: validate generation, translate, arm repeat
     I-->>T: INPUT_READ ready
-    T->>I: request byte with current generation
-    T->>T: queue byte while active
+    T->>I: paired INPUT_READ with generations, layout and limit
+    I-->>T: available events in order
+    T->>T: check status before each event and queue active text
     T-->>P: READ readiness
-    P->>T: READ → bytes
+    P->>T: READ
+    T-->>P: bytes after a fresh status check
+    opt Successful reply drains the queue with deliberate typing to confirm
+        T->>I: typing receipt on INPUT_READ
+    end
 ```
 
 ### Keymap and shortcuts
 
 The [input service](../../user/compositor/boot_input.odin) translates Linux key codes with a single [US layout](../../user/compositor/keymap.odin).
 
-| Input | Byte |
+| Input | Byte or action |
 |---|---|
 | Letters, digits and punctuation on the main block | Printable ASCII. Shift selects the upper symbol. Caps Lock affects letters only. |
 | Space | 32 |
@@ -191,7 +203,8 @@ The [input service](../../user/compositor/boot_input.odin) translates Linux key 
 | Up, Down | 30, 31. The [shell](13-shell-and-commands.md#132-typing-a-command) uses these for command history. The editor moves between lines. |
 | **Ctrl+Q**, **Ctrl+R**, **Ctrl+S** | 17, 18, 19. The [editor](13-shell-and-commands.md#138-the-editor) handles quit, reload and save. The shell ignores these bytes. In a stopped window the header can assign **Ctrl+R** to one shell retry. |
 | **Ctrl+K** or **Ctrl+Shift+S** | 11. Open Save As in the editor. |
-| **Esc** | 27. Cancel destination selection and resume editing. |
+| **Esc** | Cancel a pending or held paired scroll gesture. Otherwise send 27, which can cancel destination selection and resume editing. |
+| **Shift+Page Up**, **Shift+Page Down** | Scroll the focused paired terminal’s [earlier output](#123-the-sessions-text-model). The program receives no byte. |
 | **Ctrl+Enter** | Open a second terminal or reopen a closed one. Reopening requires Ctrl+] before typing |
 | **Ctrl+C** | Interrupt preparation or stop the focused terminal’s command, including an editor while text delivery is paused. Use `edit` in that shell to recover a retained draft. |
 | **Ctrl+]** | Switch between two windows, toggle focus with one window, or resume after interruption. Hold Ctrl and tap ] once per switch. |
@@ -200,23 +213,29 @@ The [input service](../../user/compositor/boot_input.odin) translates Linux key 
 | **Ctrl+1**, **Ctrl+2** | Start fresh in the numbered slot only while its session loss warning is visible. Press Ctrl+] to give the new prompt focus. |
 | Any key with Alt held, other Ctrl combinations, unmapped keys | Ignored |
 
-The [service](../../user/compositor/input_service.odin) ignores device repeat reports. It repeats the latest repeatable key after 450 ms, then every 40 ms, skipping missed periods. It cancels on release and focus change. Tab, Enter and shortcuts never repeat. Shift+Tab and function keys remain unmapped during ordinary input. Only the keyboard driver handles **F12**, and only while the [emergency retry prompt](#128-recovery) is active. Only the US layout is implemented.
+The [service](../../user/compositor/input_service.odin) ignores device repeat reports. It repeats the latest repeatable key after 450 ms, then every 40 ms, skipping missed periods. It cancels on release and focus change. Tab, Enter and shortcuts never repeat. Shift+Tab and function keys produce no ordinary text. A displayed [pointer invitation](#input-recovery-and-its-limits) uses a fresh **F11** press and release. The keyboard driver handles **F12** and any requested **F11** confirmation at the [emergency retry prompt](#128-recovery). Only the US layout is implemented.
 
 At expiry, the service asks for [one snapshot](../design/decisions.md#059--sample-queued-key-releases-before-repeating) even if the driver has yet to signal readiness. It validates the whole reply, applies current-generation keys in order and handles a pending client request before repeating. The driver samples the producer once, so a release behind another report is included and newer arrivals wait for the next turn. It then checks whether the key is still held, authorized and due. A release stops repeat. An ignored device report leaves the deadline intact. Applications read the resulting bytes through their existing READ grant. See [the repeat timing test](../../tools/test_grid.py#L441) for the difference between scheduled time and delivery to a reader.
 
 ### Focus in the compositor
 
-The desktop clears focus through SOURCE. The compositor suspends delivery and removes the old focus cue itself, even when that renderer has stopped responding. The desktop names a [live window](../design/decisions.md#105--select-windows-by-lifetime) on the current SOURCE grant to request [one focused presentation](../design/decisions.md#060--activate-input-after-the-selected-frame). The compositor alone holds INPUT_FOCUS and calls it for the new target only after the display accepts the tagged frame. The service resets the driver stream, discards queued work, cancels the reader’s held keys and installs a new generation. During Ctrl+] navigation, it checks the [last batch of the old generation](../code/abi.md#graphical-terminal-io) for releases and additional bracket taps. Holding ] alone never repeats the shortcut. The desktop can read named actions such as toggle focus and replace view. The normal boot denies synthetic injection. Separate diagnostics retain the compositor’s synthetic KEYS protocol.
+The desktop clears focus through SOURCE. The compositor suspends delivery and removes the old focus cue itself, even when that renderer has stopped responding. The desktop names a [live window](../design/decisions.md#105--select-windows-by-lifetime) on the current SOURCE grant to request [one focused presentation](../design/decisions.md#060--activate-input-after-the-selected-frame). The compositor alone holds INPUT_FOCUS and calls it for the new target only after the display accepts that precise focus presentation. The service resets the driver stream, discards queued work, cancels the reader’s held keys and installs a new generation. During Ctrl+] navigation, it checks the [last batch of the old generation](../code/abi.md#graphical-terminal-io) for releases and additional bracket taps. Holding ] alone never repeats the shortcut. The desktop can read named actions such as toggle focus and replace view. The normal boot denies synthetic injection. Separate diagnostics retain the compositor’s synthetic KEYS protocol.
+
+A click in an inactive window only selects that window. Wait for **Focused** before typing. While the scene identifies the target, the [reader](../../user/compositor/reader.odin) holds dependent keys. For the current target it releases them in order. A change of target discards keys from the old interval, including Enter. An interrupted selection can leave the original terminal showing **Input lost - Ctrl+]** when you next select it. Press **Ctrl+]**, check the displayed command and press Enter again only if you still want to run it.
 
 ### Input in the session
 
-The [terminal](../../user/compositor/terminal_session.odin) reads status on binding, watches it even when the 512-byte input queue fills and checks it before serving a local read. A new generation, inactive target or loss clears buffered input. The terminal pulls one byte at a time through INPUT_READ when it has space. Applications retain their normal READ grant.
+The [terminal](../../user/compositor/terminal_session.odin) reads initial status on a separate endpoint and watches it even when its 512-byte queue fills. On paired Q35 the `rows-v1` status request opts into scrolling. The terminal clears buffered text when the keyboard generation changes, the target becomes inactive or input is lost. A change of pointer generation or layout cancels the old gesture. An inactive window can still scroll without taking keyboard focus.
+
+Each read through the [private version 3 reader](../code/abi.md#graphical-terminal-io) requests up to six events, limited by free space. The service returns available events in order without waiting to fill the packet. The terminal rechecks status before using each event. Diagnostic byte readers still request one byte. Applications keep their ordinary READ grant.
+
+For example, a packet can contain a letter while Enter is still waiting for a targeting decision. Once a successful READ reply hands the letter to the foreground job and empties the byte queue, the terminal sends a [typing receipt](../design/decisions.md#164--acknowledge-host-input-interruptions-independently) for that letter. Enter remains unconfirmed.
 
 A status read acknowledges the snapshot it returns. Another change can occur before the terminal sees the reply, even within the same generation. The terminal checks closures first. If it observes changed status while serving buffered text, it reads that status and returns `WOULD_BLOCK`. The runtime waits and retries. Only a fresh readiness check permits delivery.
 
 If either grant closes, the terminal drops the entire input binding. The current line, caret, view and application grants survive. After an authorized issuer offers a complete new set through [SESSION_INPUT](../code/abi.md#graphical-terminal-io), the terminal resets the stream for a surviving reader and checks current status. Ctrl+] restores delivery. The [status diagnostic](../../tools/test_grid.py#L483) supplies a new set from a live service. On normal boot the replacement service rebinds both live terminals. The application keeps its original READ and LINE_EDIT handles and waits for fresh input.
 
-The service limits repeats once 32 of its 64 queue positions are occupied. If deliberate input overflows the queue, it stops delivery and sends a warning action. The view shows `Input lost - Ctrl+]`. The user can refocus to resume with fresh input. See [Q35 checks](../../tools/test_grid.py#L317).
+The paired [reader queue](../../user/compositor/event_queue.odin) protects 32 positions per source and shares 32 more within a terminal. It limits repeats from 16 queued keyboard events. The separate byte service limits repeats from 32 of 64 positions. If deliberate input overflows the queue, it stops delivery and sends a warning action. The view shows `Input lost - Ctrl+]`. The user can refocus to resume with fresh input. See [Q35 checks](../../tools/test_grid.py#L317).
 
 ### Changing the reader
 
@@ -231,6 +250,8 @@ The first valid READ is the readiness signal. The input service resets the drive
 ### Input recovery and its limits
 
 The [nested job checks](../../tools/test_grid.py#L1135) cover synchronous return and failed handoffs. Input service recovery preserves live terminals. [Ctrl+C](13-shell-and-commands.md#1311-stopping-a-command) travels through input status, so a full byte queue cannot hide it. The [session copy](../design/decisions.md#079--keep-a-private-recovery-copy-in-each-terminal) survives editor termination. The editor rejects excess input without discarding the existing draft. A session exit or VM reset can still lose unsaved text.
+
+On paired Q35 the [input service](../../user/compositor/device_input.odin) can try once to [resynchronize a stalled pointer](../design/decisions.md#157--recover-a-stalled-pointer-without-replaying-input) while the keyboard continues. Only after confirmed driver exit and a fresh match can it offer a [separate spare](../design/decisions.md#158--keep-a-spare-pointer-available-on-paired-q35). With a recognized primary tablet, move the arrow over a terminal and click once to select it. Hover keeps the keyboard in its current window. The first inactive click has no other effect. Wait for the Focused header before typing. Ctrl+] remains available. If the pointer stops, release held buttons. When the title shows **F11 resume pointer** or **F11 spare pointer**, press and release F11 once. Wait for the ordinary title and move the pointer before trying a new click. The old gesture has ended. **Pointer offline** leaves keyboard use and saving available. The [targeting design](../design/decisions.md#161--let-the-scene-controller-collect-pending-targeting-questions) keeps both device reads available while the scene controller determines the target.
 
 ### The accepted input design
 
@@ -258,11 +279,11 @@ Each [grid view](../../user/compositor/grid_view.odin) runs as `reader` or `read
 | Work | Effect |
 |---|---|
 | Bind | Fetch a PAINT grant on VIEW_BIND, draw the first complete frame and acknowledge its binding on VIEW_ACTION. |
-| Select | Fetch the current selection on VIEW_ACTION. Present under that ID and acknowledge the result. A newer selection supersedes the old one. |
+| Select (older grid) | Fetch the current selection on VIEW_ACTION. Present under that ID and acknowledge the result. A newer selection supersedes the old one. |
 | Replace | Exit for clean replacement. |
 | Repaint | Force a full redraw in diagnostic images. |
 
-The view reads complete snapshots through SCREEN_READ and compares glyphs with the last accepted [bitmap grid](../../shared/terminal/grid.odin). Ordinary unchanged images need no frame. The [paired grid](11-graphics-and-display.md#bulk-composition) can reuse matching rows in its working image and lend that image to the scene for a bounded copy. On the Bochs path the view first clears the whole changed span, including old ink and any vacated caret. It can then omit blank margins when sending each ASCII glyph. Full frames still render complete cells. A focus change still needs a tagged presentation even if only the compositor’s decoration changes. The [compositor](../../user/compositor/grid_chrome.odin) clips client updates to the body, restores pixels beneath the previous caret and draws the current one from validated coordinates. It draws the header itself. An acknowledgement to the desktop cannot grant keyboard input.
+The view reads complete snapshots through SCREEN_READ and compares glyphs with the last accepted [bitmap grid](../../shared/terminal/grid.odin). Ordinary unchanged images need no frame. The [paired grid](11-graphics-and-display.md#bulk-composition) can reuse matching rows in its working image and lend that image to the scene for a bounded copy. On the Bochs path the view first clears the whole changed span, including old ink and any vacated caret. It can then omit blank margins when sending each ASCII glyph. Full frames still render complete cells. After the first complete frame, the paired scene can submit the trusted focus cue over retained content. The submitted cue names the selection and exact image. Only a matching display completion can start the new input interval. The older grid still asks the view for a tagged presentation. The [compositor](../../user/compositor/grid_chrome.odin) clips client updates to the body, restores pixels beneath the previous caret and draws the current one from validated coordinates. It draws the header itself. An acknowledgement to the desktop cannot grant keyboard input.
 
 The compositor can show `Waiting - Ctrl+]` during replacement or if an attached view takes over a second to acknowledge selection. Press Ctrl+] to switch to a healthy sibling. The delay triggers no restart. A late frame cannot take the keyboard back.
 
@@ -290,10 +311,24 @@ The first frame, a new paint grant or a snapshot retry requires a full repaint. 
 | Desktop supervisor exits | Attached views stop and input pauses. The [successor](11-graphics-and-display.md#115-layout-and-compositor-recovery) rebuilds open views and failed panels while keeping closed slots detached. Press Ctrl+] to restore focus. | Both sessions, shells and drafts |
 | Compositor faults | [The desktop restores the layout](11-graphics-and-display.md#115-layout-and-compositor-recovery) and reconnects the open views. Each window returns inactive. Press Ctrl+] to refocus. | Sessions, shells, input service and applications |
 | Input service faults | A new provider binds each route. The scene fetches its fresh focus grant. Press Ctrl+] to resume. | Both sessions, shells, applications, views, keyboard driver and compositor |
-| Host Vulkan window exits unexpectedly | The launcher pauses QEMU and tries one replacement. Follow the [reconnection prompt](../guides/getting-started.md#recovery) in the host terminal after further losses. | The same VM and its running sessions |
-| Paired display driver exits | Input stops. A stale focus cue can remain. F12 needs a working guest display driver. | Durable saves survive a restart. Uncommitted changes can be lost. |
-| Keyboard driver exits, including generation exhaustion | The boot display identifies driver loss. Input stays disabled for this boot. Resetting the VM can lose unsaved changes. | Existing work stays in memory until reset. |
-| Desktop, input or compositor restart limit reached | Wait for the full-screen prompt. Press and release **F12** for [one retry](../design/decisions.md#082--retry-a-stopped-desktop-through-the-boot-devices). After redraw, press **Ctrl+]** to focus a window. A failed attempt needs a new gesture. | Both surviving sessions, foreground work, private drafts and automatic retry limits |
+| Host Vulkan or Zosimos GTK window exits unexpectedly | The launcher normally pauses QEMU and tries one replacement. Follow the [reconnection prompt](../guides/getting-started.md#recovery) in the host terminal after further losses. | The same VM and its running sessions |
+| Paired display driver exits | Input stops. A stale focus cue can remain. F12 needs a working guest display driver. The launcher lifts its own reconnect pause so work can continue. | Durable saves survive a restart. Uncommitted changes can be lost. |
+| Keyboard driver exits, including generation exhaustion | `Keyboard driver stopped` can appear while the system checks the spare. Follow the instruction below the title. | Existing work stays in memory until reset. |
+| Desktop, input or compositor restart limit reached | The title reads `Keyboard service stopped`, `Compositor stopped` or `Desktop supervisor stopped`. The recovery prompt offers [one retry](../design/decisions.md#082--retry-a-stopped-desktop-through-the-boot-devices). A failed attempt needs a new gesture. | Both surviving sessions, foreground work, private drafts and automatic retry limits |
+
+### Full-screen recovery messages
+
+Read the middle line of the [recovery screen](../../user/display/stopped.odin). The title can stay the same while the instruction changes. If the host reports **Display stopped**, the picture is stale. Ignore any recovery prompt on it.
+
+- `Stopping desktop services...` and `Checking the standby keyboard...` mean wait. A slow keyboard can return without a switch.
+- Press and release **F12** once when the middle line reads `Press and release F12 to retry the desktop.` or `Press and release F12 to use the spare keyboard.`
+- If the instruction says `Press and release F12 for the next step.`, press and release **F12**. Wait for `Press F11 to confirm the spare keyboard.` or `Press F11 to confirm desktop recovery.` Release any held keys and press **F11** once to confirm. This second step applies to paired guests without a host focus link, including keyboard-only QEMU GTK. Switching away can advance the first prompt while F12 is still down.
+- When you see `Restoring the desktop...`, wait for the desktop to redraw. If the desktop is empty, reopen a terminal with **Ctrl+Enter**. Press **Ctrl+]** to select a terminal and wait for **Focused** before typing.
+- `Input is disabled for this boot.` means F12 cannot restore input. The paired kit shows `Keyboard unavailable`, for example if the spare also fails. Builds without standby support show `Keyboard driver stopped`. You can still exit through the host.
+
+The last line always reads `Resetting the VM can lose unsaved changes.`
+
+Paired init can [offer F12 on one verified standby keyboard](../design/decisions.md#159--recover-the-desktop-with-a-standby-keyboard) after driver exit. The paired kit starts the primary keyboard and can start the primary tablet after essential admission. Both spare devices start dormant. A fresh match and F11 confirmation can activate the spare tablet once. The [port design](../design/decisions.md#160--identify-standby-input-by-a-dedicated-q35-port) distinguishes a spare before driver access. Under the [persistent stall rule](../design/decisions.md#162--retire-a-persistently-unresponsive-primary-keyboard-driver), an unanswered read alone cannot authorize switching.
 
 ## 12.9 The terminal diagnostic
 

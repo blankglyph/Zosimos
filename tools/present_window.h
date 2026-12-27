@@ -6,7 +6,9 @@
 
 static xcb_connection_t *display;
 static xcb_window_t window;
+#ifndef HOST_GTK
 static int wake;
+#endif
 
 static xcb_atom_t atom(const char *name) {
     xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(display,
@@ -22,7 +24,7 @@ static void check_window(xcb_generic_event_t *ev);
 #include "present_input.h"
 #endif
 
-static void create_window(void) {
+static xcb_screen_t *open_screen(void) {
     int screen;
     display = xcb_connect(NULL, &screen);
     if (xcb_connection_has_error(display)) fail("cannot connect to X11");
@@ -31,12 +33,26 @@ static void create_window(void) {
     xcb_screen_t *s = screens.data;
     if (!s || s->root_depth != 24 || s->width_in_pixels < W || s->height_in_pixels < H)
         fail("need a 24-bit desktop with room for native 1080p");
-    window = xcb_generate_id(display);
+    return s;
+}
+
+static uint32_t window_events(void) {
     uint32_t mask = XCB_EVENT_MASK_STRUCTURE_NOTIFY;
 #ifdef HOST_INTERACTIVE
     mask |= XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_KEY_PRESS |
             XCB_EVENT_MASK_KEY_RELEASE | XCB_EVENT_MASK_KEYMAP_STATE | XCB_EVENT_MASK_EXPOSURE;
+    if (window_fd >= 0)
+        mask |= XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE |
+                XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_LEAVE_WINDOW;
 #endif
+    return mask;
+}
+
+#ifndef HOST_GTK
+static void create_window(void) {
+    xcb_screen_t *s = open_screen();
+    window = xcb_generate_id(display);
+    uint32_t mask = window_events();
     xcb_create_window(display, 24, window, s->root, 0,0,W,H,0, XCB_WINDOW_CLASS_INPUT_OUTPUT,
                       s->root_visual, XCB_CW_EVENT_MASK, &mask);
 #ifdef HOST_INTERACTIVE
@@ -61,6 +77,7 @@ static void create_window(void) {
     wake = eventfd(0, EFD_CLOEXEC);
     if (wake < 0) fail("eventfd");
 }
+#endif
 
 static void check_window(xcb_generic_event_t *ev) {
     if (!ev->response_type) {

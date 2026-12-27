@@ -7,6 +7,7 @@ import tempfile
 import time
 import zipfile
 
+from fixture_io import unpack_kit
 from bundle import BUILD
 from mvp import ARCHIVE, PAIRED_BUILD
 from mvp_vm import FUNCTIONAL, GPU, add_accel, select_profile
@@ -22,7 +23,7 @@ def fixture(display, *, scroll=False):
     # candidate's kernel, grants, mount identities and original boot image.
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp, zipfile.ZipFile(ARCHIVE) as kit:
         folder = Path(tmp)
-        kit.extractall(folder)
+        unpack_kit(kit, folder)
         state = json.loads((folder / "mounts.json").read_text())
         roles = dict(GRID_APPS, display=display)
         if scroll:

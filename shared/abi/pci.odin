@@ -11,7 +11,10 @@ PCI_Observation :: struct {
 // Independently versioned kernel-to-init payload. The paired image uses
 // role indices even when the physical address changes. Only slot zero
 // describes the excluded boot controller and conveys no grant.
-PCI_VIEW_VERSION :: 7
+PCI_VIEW_VERSION :: 8
+// Private role indices in the paired view only. Neither is a bus address.
+SPARE_KEYBOARD :: 2
+SPARE_POINTER :: 3
 KEYBOARD_64 :: u32(1)
 KEYBOARD_32 :: u32(2)
 KEYBOARD_MODES :: KEYBOARD_64 | KEYBOARD_32
@@ -60,12 +63,15 @@ PCI_LIFETIME_OFFSET :: PCI_OFFER_OFFSET-size_of(PCI_Lifetime)
 // Private owner query v1. A positive observation is never a grant or
 // evidence that a stopped device has drained DMA.
 PCI_GRANT_STATE :: 0x504303
+// Paired init only. Protect or release one dormant keyboard's hardware
+// minimum. The live driver control and standby lifetime name the pair.
+PCI_HOLD_KEYBOARD :: 0x504305
 PCI_Grant_State :: enum int { Unknown, Prepared, Active, Quarantined }
 
 // Private to sealed Q35 init. Pass the live control handle, including its
 // generation, in the same trap as the child and device lifetime. The
 // coordinator gets no authority to call this operation.
-PAIRED_POLICY :: 3
+PAIRED_POLICY :: 5
 COORDINATOR_KEY :: 17
 SELECT_AGAIN :: -0x504304 // A clean refusal before the first hardware effect.
 Paired_Attachment :: struct {

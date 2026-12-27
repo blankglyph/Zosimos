@@ -8,6 +8,9 @@ KEYBOARD :: "os.keyboard"
 KEY_EVENT :: 20
 KEY_READY :: 21
 KEY_RESET :: 22
+// Private completion from the current supervised input service. Only
+// an accepted request abandoned at its deadline produces this code.
+KEY_OVERDUE :: 0x4b4c4154
 Key :: struct { code: u16, value: u16 }
 Key_Report :: struct #packed { generation: u64, key: Key }
 
@@ -73,7 +76,7 @@ SESSION_INPUT_VERSION :: 1
 // reader state in the reply instead of calling back into the issuer.
 SESSION_INPUT_FRESH :: 2
 
-Shortcut :: enum int { None, Toggle_Focus, Replace_View, Input_Lost, Open_Terminal, Close_Window, Retry_First, Retry_Second, Fresh_First, Fresh_Second }
+Shortcut :: enum int { None, Toggle_Focus, Replace_View, Input_Lost, Open_Terminal, Close_Window, Retry_First, Retry_Second, Fresh_First, Fresh_Second, Point_Window }
 Input_Status :: struct {
 	generation: u64,
 	active, lost, cancel: u32,

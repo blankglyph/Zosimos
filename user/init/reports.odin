@@ -27,6 +27,7 @@ collect :: proc "contextless" (service: ^Monitor, events: int, op: u64) {
 	}
 	wait := service.wait
 	if op == protocol.INPUT_EXIT && grid.input > 0 {
+		when abi.OFFLINE_KIT { if rt.revoke(protocol.POINT_SPARE) != 0 { rt.exit(1) } }
 		wait = rt.invoke(abi.SYS_MAKE_WAIT, grid.input)
 		grid.input = 0
 	}
@@ -37,12 +38,29 @@ collect :: proc "contextless" (service: ^Monitor, events: int, op: u64) {
 	if rt.set_ready(op, true) != 0 { rt.exit(1) }
 	// Losing the input service can also mean the keyboard driver died.
 	// Recheck the exact grant without allocating another endpoint.
-	if grid.keyboard > 0 && op == protocol.INPUT_EXIT && !driver_active(grid.keyboard, abi.KEYBOARD_SLOT) {
-		rt.close(grid.keyboard)
-		grid.keyboard = 0
-		retire(INPUT_KEY)
-		stop_grid(.Keyboard)
-		return
+	when abi.OFFLINE_KIT {
+		if grid.keyboard > 0 && op == protocol.INPUT_EXIT && !driver_active(grid.keyboard,keyboard_slot()) {
+			events, status := rt.wait_events([]int{grid.keyboard},0)
+			if status == 0 && rt.is_ready(&events,grid.keyboard) { keyboard_exited() }
+			else { stop_grid(.Keyboard) }
+			return
+		}
+		if op == protocol.INPUT_EXIT && result.kind == .Exited && result.exit_code == protocol.KEY_OVERDUE &&
+		   stopped == .None && grid.keyboard > 0 && display_watch > 0 {
+			// This exact service's exit already revoked all its routes.
+			// Park is an independent operation with a separate deadline.
+			key_check = grid.keyboard
+			stop_grid(.Input)
+			return
+		}
+	} else {
+		if grid.keyboard > 0 && op == protocol.INPUT_EXIT && !driver_active(grid.keyboard, abi.KEYBOARD_SLOT) {
+			rt.close(grid.keyboard)
+			grid.keyboard = 0
+			retire(INPUT_KEY)
+			stop_grid(.Keyboard)
+			return
+		}
 	}
 	// Closing the other roles for a clean takeover neither spends nor
 	// replenishes their automatic retry budgets. Instance IDs still grow.

@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [F · User-facing](README.md) · Previous: [25 · Resource limits and accounting](../e-programs/25-resource-limits-and-accounting.md) · Next: [27 · Graphics stack](27-graphics-stack.md)
 
-**Status: Implemented** for the v0.1.0 scope: two supervised graphical terminals and a serial console. Scrollback, live resizing and background jobs are missing.
+**Status: Implemented** for the v0.1.0 scope: two supervised graphical terminals and a serial console. The current paired grid adds [scrollback](../../../manual/12-terminal-and-input.md#123-the-sessions-text-model). Live resizing and background jobs remain open.
 
 ## Overview
 
@@ -32,14 +32,15 @@ In this diagram arrows point from the caller to the service it calls:
 flowchart LR
     SHELL["Shell"] -->|"READ, WRITE, LINE_EDIT"| SESS["Terminal session<br/>text, caret, input queue"]
     ECHO["echo"] -->|"WRITE only"| SESS
-    SESS -->|"pulls keys and status"| INPUT["Input service"]
-    INPUT -->|"reads raw events"| KBD["Keyboard driver"]
+    SESS -->|"pulls input and status"| INPUT["Input service"]
+    INPUT -->|"reads keys"| KBD["Keyboard driver"]
+    INPUT -->|"paired pointer reports"| PTR["Tablet driver"]
     VIEW["Terminal view"] -->|"reads snapshots"| SESS
     VIEW -->|"PAINT"| COMP["Compositor"]
     COMP -->|"PRESENT"| DISP["Display"]
     COMP -->|"activates the focused target"| INPUT
     DESK["Desktop supervisor"] -->|"session control"| SESS
-    DESK -->|"layout and focus point"| COMP
+    DESK -->|"layout and window selection"| COMP
 ```
 
 **Running a command.** When you type `write note hello` and press Enter:
@@ -114,7 +115,7 @@ flowchart LR
 
 ## Missing and open
 
-- **Display.** Scrollback, live resizing and incremental snapshots. Each terminal is a fixed 44 × 8 grid.
+- **Display.** Live resizing and incremental snapshots. Each terminal is a fixed 44 × 8 grid.
 - **Editing.** General editing regions and rich text updates.
 - **Jobs.** Commands for background and suspended jobs.
 - **Compatibility.** A VT adapter for programs that expect escape sequences.
@@ -174,11 +175,20 @@ flowchart LR
 - [038 · Let the session control grid resizing](../../decisions.md#038--let-the-session-control-grid-resizing)
 - [040 · Bind input generations to authorized targets](../../decisions.md#040--bind-input-generations-to-authorized-targets)
 - [041 · Keep controls responsive when input queues fill](../../decisions.md#041--keep-controls-responsive-when-input-queues-fill)
+- [042 · Let recipients read input when ready](../../decisions.md#042--let-recipients-read-input-when-ready)
 - [043 · Publish input status separately from queued keys](../../decisions.md#043--publish-input-status-separately-from-queued-keys)
 - [067 · Bind declared actions to caller-selected resources](../../decisions.md#067--bind-declared-actions-to-caller-selected-resources)
 - [077 · Reconcile interrupted editor saves](../../decisions.md#077--reconcile-interrupted-editor-saves)
 - [111 · Close a window independently of its process](../../decisions.md#111--close-a-window-independently-of-its-process)
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
+- [157 · Recover a stalled pointer without replaying input](../../decisions.md#157--recover-a-stalled-pointer-without-replaying-input)
+- [158 · Keep a spare pointer available on paired Q35](../../decisions.md#158--keep-a-spare-pointer-available-on-paired-q35)
+- [159 · Recover the desktop with a standby keyboard](../../decisions.md#159--recover-the-desktop-with-a-standby-keyboard)
+- [161 · Let the scene controller collect pending targeting questions](../../decisions.md#161--let-the-scene-controller-collect-pending-targeting-questions)
+- [162 · Retire a persistently unresponsive primary keyboard driver](../../decisions.md#162--retire-a-persistently-unresponsive-primary-keyboard-driver)
+- [163 · Keep the live command visible during scrollback](../../decisions.md#163--keep-the-live-command-visible-during-scrollback)
+- [164 · Acknowledge host input interruptions independently](../../decisions.md#164--acknowledge-host-input-interruptions-independently)
+- [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 
 **Diagnostic**
 

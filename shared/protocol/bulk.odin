@@ -32,7 +32,15 @@ Bulk_Output :: struct {
 
 // Slot and image offsets are implicit. Local coordinates fit within a
 // window. Keep both windows in one IPC payload, including trusted cues.
-OUTPUT_VERSION :: 3
+OUTPUT_VERSION :: 4
+// The fixed grid has a single output. A zero update keeps its current
+// cursor. No client-supplied image or address crosses this boundary.
+Cursor_Update :: struct {
+	shape: u64,
+	pixel: [2]u32,
+}
+CURSOR_HIDE :: 1
+CURSOR_ARROW :: 2
 Output_Window :: struct {
 	area, caret: Rect,
 	count, header: u32,
@@ -41,6 +49,7 @@ Output_Window :: struct {
 Output_Batch :: struct {
 	version: u64,
 	windows: [GRID_WINDOWS]Output_Window,
+	cursor: Cursor_Update,
 }
 #assert(WINDOW_WIDTH <= max(u16) && WINDOW_HEIGHT <= max(u16))
 #assert(size_of(Output_Batch) <= len(abi.Payload) && size_of(Output_Batch) != size_of(Bulk_Output))

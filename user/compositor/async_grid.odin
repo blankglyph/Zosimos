@@ -11,10 +11,12 @@ when abi.BULK {
 	// same switch, never a queue of successive images.
 	output_queue: struct {
 		request: int,
+		cursor_after: int, // Absolute retry deadline for a refused paint.
 		committing, sampled: bool,
 		frames: [WINDOWS]Frame_Output,
 		previous: [WINDOWS]Grid_Caret,
 		cues: [WINDOWS]term.Input_Mode, // Serial means no pending grid cue.
+		submitted: [WINDOWS]Retained_Cue,
 		revoked, retry, confirm: [WINDOWS]bool,
 		failed_focus: [WINDOWS]u64,
 		prompt_route: [WINDOWS]u64,
@@ -47,11 +49,16 @@ when abi.BULK {
 		pace_batch: bool
 	}
 
-	pending_batch :: proc "contextless" () -> bool {
+	pending_view :: proc "contextless" () -> bool {
 		for f, i in output_queue.frames {
 			if f.frame != nil || output_queue.cues[i] != .Serial { return true }
 		}
 		return false
+	}
+
+	pending_batch :: proc "contextless" () -> bool {
+		when abi.OFFLINE_KIT { if scene_point.pending != {} { return true } }
+		return pending_view()
 	}
 
 	// Use only the already-bound input service. A replacement cannot
@@ -74,15 +81,30 @@ when abi.BULK {
 	complete_batch :: proc "contextless" (screen: int, k: ^Keyboard, surfaces: []Surface, frames: []Copy_Frame) {
 		q := &output_queue
 		q.request, q.committing, q.sampled = 0, false, false
+		when abi.OFFLINE_KIT {
+			if scene_point.flight != {} {
+				scene_point.shown, scene_point.flight = scene_point.flight, {}
+			}
+			if flight_cue.serial != 0 && flight_cue == scene_cue && scene_focus > 0 &&
+			   (flight_cue.state == .Resume || flight_cue.state == .Spare) {
+				ack := Point_Answer{version=POINT_VERSION,shown=flight_cue}
+				_ = point_call(&ack)
+			}
+			flight_cue = {}
+		}
 		when abi.GPU_TIMING { schedule.trace = {} }
 		for &entry, i in q.frames {
 			if entry.frame != nil {
 				f := &frames[i]
+				when abi.OFFLINE_KIT { first := f.published == 0 }
 				when abi.PRESENT_TRACE {
 					if i == 1 { rt.invoke(abi.TRACE_FRAME, -int(entry.sequence), q.received, q.retained, q.staged) }
 				}
 				selection, ok := acknowledge_display(&entry, f, entry.sequence)
 				require(ok)
+				when abi.OFFLINE_KIT {
+					if first && !q.revoked[i] { scene_point.confirmed_at[i] = u64(rt.monotonic_ns()) }
+				}
 				route := q.prompt_route[i]
 				q.prompt_route[i] = 0
 				if q.revoked[i] {
@@ -99,6 +121,22 @@ when abi.BULK {
 					}
 				}
 			}
+			when abi.OFFLINE_KIT {
+				cue := q.submitted[i]
+				q.submitted[i] = {}
+				f := &frames[i]
+				visible := surfaces[i].visible && (indicators[i] == .Focused || indicators[i] == .Retry_Shell)
+				if confirm_retained(cue,k,f,visible) {
+					require(change_focus(k,surfaces,i+1))
+					if apply_focus(i+1) != 0 {
+						require(change_focus(k,surfaces,0))
+						clear_indicators(screen,surfaces,frames)
+					}
+				}
+				// Wake a blocked view before the next cursor-only submission.
+				// Its older base is usable again only after this acknowledgement.
+				if q.retry[i] { q.cursor_after = rt.monotonic_ns()+2_000_000 }
+			}
 			if q.retry[i] || q.confirm[i] {
 				require(rt.set_ready(PAINT+u64(i), true) == 0)
 				q.retry[i], q.confirm[i] = false, false
@@ -114,6 +152,11 @@ when abi.BULK {
 			schedule.trace.selected = rt.monotonic_ns()
 		}
 		batch := protocol.Output_Batch{version=protocol.OUTPUT_VERSION}
+		when abi.OFFLINE_KIT {
+			q.cursor_after = 0
+			batch.cursor = scene_point.pending
+			scene_point.flight, scene_point.pending = batch.cursor, {}
+		}
 		for &w, i in batch.windows {
 			s, f := &surfaces[i], &frames[i]
 			participates := q.frames[i].frame != nil
@@ -135,7 +178,14 @@ when abi.BULK {
 				}
 			}
 			was_focused := indicators[i] == .Focused
-			if mode != .Serial && (first || mode != indicators[i] || f.activation != 0) {
+			when abi.OFFLINE_KIT {
+				if (mode == .Focused || mode == .Retry_Shell) && f.focus_request != 0 && f.published != 0 {
+					image := q.frames[i].sequence if participates else f.published
+					q.submitted[i] = {f.focus_request,image}
+				}
+			}
+			if mode != .Serial && (abi.OFFLINE_KIT || first || mode != indicators[i] || f.activation != 0 || q.submitted[i].selection != 0) {
+				when abi.OFFLINE_KIT { flight_cue = scene_cue }
 				header_target = s
 				draw_indicator(screen, i, s, f.caret, mode, true)
 				header_target = nil
@@ -157,7 +207,7 @@ when abi.BULK {
 			}
 		}
 		when OUTPUT_PACE_HZ > 0 { pace_batch = background_update(&batch) }
-		if batch.windows == {} {
+		if batch.windows == {} && batch.cursor == {} {
 			// Only metadata or an inactive caret changed.
 			when abi.PRESENT_TRACE { q.staged = rt.monotonic_ns() }
 			complete_batch(screen, k, surfaces, frames)
@@ -240,11 +290,31 @@ when abi.BULK {
 		rt.message()^ = saved
 	}
 
-	receive_scene :: proc "contextless" (screen: int, k: ^Keyboard, surfaces: []Surface, frames: []Copy_Frame) -> (^abi.Message, int) {
+	receive_scene :: proc "contextless" (screen: int, k: ^Keyboard, surfaces: []Surface, frames: []Copy_Frame,
+	                                    windows: ^Grid_Windows, extent: protocol.Extent) -> (^abi.Message, int) {
 		q := &output_queue
 		for {
 			if q.request == 0 {
-				if !pending_batch() { return rt.receive_offers() }
+				// One poll after wakeup can repeatedly beat the renderer to
+				// the CPU. Let it retry while still serving input and control.
+				// Motion cannot renew the deadline or delay a hide or cue.
+				due := 0
+				when abi.OFFLINE_KIT {
+					if q.cursor_after > 0 && scene_point.pending != {} &&
+					   scene_point.pending.shape != protocol.CURSOR_HIDE &&
+					   !pending_view() && rt.monotonic_ns() < q.cursor_after {
+						due = q.cursor_after
+					}
+				}
+				if !pending_batch() || due > 0 {
+					when abi.OFFLINE_KIT {
+						ev := wait_scene(screen,k,windows,extent,surfaces,frames,due)
+						if rt.is_ready(&ev,abi.SELF) {
+							if m, n := rt.receive_offers(poll=true); m != nil { return m,n }
+						}
+						continue
+					} else { return rt.receive_offers() }
+				}
 				when abi.GPU_TIMING {
 					due := plan_batch()
 					when SCHEDULE_OUTPUT {
@@ -266,8 +336,14 @@ when abi.BULK {
 				begin_batch(screen, k, surfaces, frames)
 				continue
 			}
-			events, rc := rt.wait_events([]int{abi.SELF, q.request, screen})
-			require(rc == 0 && !rt.is_closed(&events, screen))
+			events: rt.Events
+			when abi.OFFLINE_KIT {
+				events = wait_scene(screen,k,windows,extent,surfaces,frames)
+			} else {
+				rc: int
+				events, rc = rt.wait_events([]int{abi.SELF, q.request, screen})
+				require(rc == 0 && !rt.is_closed(&events, screen))
+			}
 			if rt.is_ready(&events, q.request) {
 				advance_batch(screen, k, surfaces, frames)
 			} else if m, n := rt.receive_offers(poll=true); m != nil {
@@ -279,6 +355,8 @@ when abi.BULK {
 
 	forget_paint :: proc "contextless" (i: int) {
 		q := &output_queue
+		q.submitted[i] = {}
+		q.cues[i] = .Serial
 		q.revoked[i] = q.frames[i].frame != nil
 		q.retry[i], q.confirm[i] = false, false
 		require(rt.set_ready(PAINT+u64(i), false) == 0)
