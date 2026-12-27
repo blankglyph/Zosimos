@@ -50,6 +50,16 @@ when abi.OFFLINE_KIT {
 		return result.value
 	}
 
+	published_scene :: proc "contextless" (windows: ^Grid_Windows, surfaces: []Surface, frames: []Copy_Frame) -> Pointer_Scene {
+		scene := Pointer_Scene{surfaces=surfaces, windows=windows^, header=64}
+		for &id, i in scene.windows.ids {
+			if frames[i].published == 0 || output_queue.revoked[i] || stopped_shells[i] {
+				id = 0
+			} else { scene.layouts[i] = u64(id) }
+		}
+		return scene
+	}
+
 	scene_points :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, extent: protocol.Extent,
 	                                   surfaces: []Surface, frames: []Copy_Frame) {
 		answer := Point_Answer{version=POINT_VERSION}
@@ -58,12 +68,7 @@ when abi.OFFLINE_KIT {
 		q: Point_Question
 		if m.length != size_of(q) { return }
 		copy((cast(^[size_of(q)]u8)&q)[:],m.bytes[:size_of(q)])
-		scene := Pointer_Scene{surfaces=surfaces, windows=windows^, header=64}
-		for &id, i in scene.windows.ids {
-			if frames[i].published == 0 || output_queue.revoked[i] || stopped_shells[i] {
-				id = 0
-			} else { scene.layouts[i] = u64(id) }
-		}
+		scene := published_scene(windows,surfaces,frames)
 		if !resolve_points(&scene_point,extent,&scene,k.revision,&q,&answer) { return }
 		if point_call(&answer) != 0 { return }
 		if q.cue != scene_cue {

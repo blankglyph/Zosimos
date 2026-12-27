@@ -295,6 +295,15 @@ when abi.BULK {
 		q := &output_queue
 		for {
 			if q.request == 0 {
+				// A terminal can move under a stationary pointer when its peer
+				// closes. Re-evaluate after publication, even without new motion.
+				when abi.OFFLINE_KIT {
+					if scene_point.last.shape > protocol.CURSOR_HIDE {
+						scene := published_scene(windows,surfaces,frames)
+						pixel := scene_point.last.pixel
+						hover_point(&scene_point,pixel,grid_hit(&scene,pixel))
+					}
+				}
 				// One poll after wakeup can repeatedly beat the renderer to
 				// the CPU. Let it retry while still serving input and control.
 				// Motion cannot renew the deadline or delay a hide or cue.

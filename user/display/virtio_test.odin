@@ -237,7 +237,10 @@ cursor_moves_over_a_repaint_then_hides_without_a_trail :: proc(t: ^testing.T) {
 	}
 	bodies: [protocol.GRID_WINDOWS]protocol.Bulk_Output
 	batch := protocol.Output_Batch{version=protocol.OUTPUT_VERSION}
-	for bad in ([]protocol.Cursor_Update{{3,{}}, {0,{1,2}}, {1,{0,1}}, {2,{8,2}}, {2,{7,8}}}) {
+	old := protocol.Output_Batch{version=4, cursor={protocol.CURSOR_ARROW,{1,1}}}
+	testing.expect(t, !decode_batch(&old, s.layout, &bodies))
+	for bad in ([]protocol.Cursor_Update{{8,{}}, {0,{1,2}}, {1,{0,1}}, {2,{8,2}}, {2,{7,8}},
+	                                     {protocol.CURSOR_TEXT,{8,0}}, {protocol.CURSOR_NE_SW,{0,8}}}) {
 		batch.cursor = bad
 		testing.expect(t, !decode_batch(&batch, s.layout, &bodies))
 	}

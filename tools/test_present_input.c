@@ -22,6 +22,9 @@ static int shift;
 static gint64 clock_us;
 static uint8_t request;
 static unsigned polls;
+static int pointing;        // only the click cases may use the mouse
+static unsigned unfinished; // movement calls still waiting for their reply
+static GQueue waiting = G_QUEUE_INIT; // X events ahead of a pointer room reply
 
 static _Noreturn void fail(const char *why) {
     fprintf(stderr, "FAIL %s: %s (trace [%s])\n", scenario, why, trace->str);
@@ -37,8 +40,10 @@ static void expect(const char *step, const char *wanted) {
 }
 
 // A request has one matching reply ready. Only arm DISPLAY_LOST on failure.
+// While X events are still due ahead of that reply, a poll finds nothing.
 static int ready(struct pollfd *fds, nfds_t count, int timeout) {
     if (++polls > 64) fail("input pump stalled");
+    if (request && waiting.length && !timeout) return 0;
     for (nfds_t i=0; i<count; ++i) {
         if (fds[i].fd == DISPLAY_LOST || (fds[i].fd == LINK && request)) {
             fds[i].revents = POLLIN;
@@ -63,9 +68,62 @@ static int answer(void *byte) {
     return 1;
 }
 
+static GVariant *mouse(const char *interface, const char *method, GVariant *args) {
+    if (!pointing) fail("unexpected pointer edge");
+    if (!strcmp(interface, "org.freedesktop.DBus.Properties")) {
+        const char *owner, *name;
+        g_variant_get(args, "(&s&s)", &owner, &name);
+        if (strcmp(method, "Get") || strcmp(owner, "org.qemu.Display1.Mouse") || strcmp(name, "IsAbsolute"))
+            fail("unexpected property");
+        g_variant_unref(args);
+        g_string_append(trace, " absolute");
+        return g_variant_ref_sink(g_variant_new("(v)", g_variant_new_boolean(TRUE)));
+    }
+    static const char *const names[] = {"left", "middle", "right"};
+    if (strcmp(interface, "org.qemu.Display1.Mouse")) fail(interface);
+    if (strcmp(method, "Press") && strcmp(method, "Release")) fail(method);
+    unsigned button;
+    g_variant_get(args, "(u)", &button);
+    g_variant_unref(args);
+    if (button >= G_N_ELEMENTS(names)) fail("unexpected button");
+    g_string_append_printf(trace, " %c%s", *method == 'P' ? '+' : '-', names[button]);
+    return g_variant_ref_sink(g_variant_new("()"));
+}
+
+// Reply from the caller's own main context, as GDBus does.
+static GAsyncReadyCallback movement_reply;
+static gboolean finish_move(void *unused) {
+    --unfinished;
+    g_string_append(trace, " done");
+    movement_reply(NULL, NULL, NULL);
+    return G_SOURCE_REMOVE;
+}
+
+static void move(const char *interface, const char *method, GVariant *args, GAsyncReadyCallback reply) {
+    if (!pointing || strcmp(interface, "org.qemu.Display1.Mouse") || strcmp(method, "SetAbsPosition"))
+        fail("unexpected movement");
+    if (request) fail("movement before acknowledgement");
+    unsigned x, y;
+    g_variant_get(args, "(uu)", &x, &y);
+    g_variant_unref(args);
+    g_string_append_printf(trace, " move%u,%u", x, y);
+    ++unfinished;
+    movement_reply = reply;
+    g_autoptr(GMainContext) context = g_main_context_ref_thread_default();
+    g_autoptr(GSource) source = g_idle_source_new();
+    g_source_set_callback(source, finish_move, NULL, NULL);
+    g_source_attach(source, context);
+}
+
+static gboolean iterate(GMainContext *context, gboolean wait) {
+    if (++polls > 64) fail("movement never finished");
+    return g_main_context_iteration(context, wait);
+}
+
 static GVariant *console(const char *interface, const char *method, GVariant *args) {
     if (request) fail("console edge before acknowledgement");
-    if (strcmp(interface, "org.qemu.Display1.Keyboard")) fail("unexpected pointer edge");
+    if (unfinished) fail("console edge before movement finished");
+    if (strcmp(interface, "org.qemu.Display1.Keyboard")) return mouse(interface, method, args);
     if (strcmp(method, "Press") && strcmp(method, "Release")) fail(method);
     unsigned xt;
     g_variant_get(args, "(u)", &xt);
@@ -89,7 +147,9 @@ static gboolean redraw(void *unused) { return G_SOURCE_REMOVE; }
 
 #define g_get_monotonic_time() clock_us
 #define g_dbus_connection_call_sync(c,b,p,i,m,a,...) console(i,m,a)
-#define g_dbus_connection_call(...) fail("unexpected movement")
+#define g_dbus_connection_call(c,b,p,i,m,a,t,f,ms,cancel,reply,data) move(i,m,a,reply)
+#define g_dbus_connection_call_finish(...) g_variant_ref_sink(g_variant_new("()"))
+#define g_main_context_iteration(context,wait) iterate(context,wait)
 #define send(fd,data,...) ask(data)
 #define recv(fd,data,...) answer(data)
 #define poll ready
@@ -101,6 +161,7 @@ static gboolean redraw(void *unused) { return G_SOURCE_REMOVE; }
 #define xcb_icccm_set_wm_name(d,w,t,f,n,s) ((void)(s))
 #define xcb_flush(...) ((void)0)
 #define xcb_change_property(...) ((void)0)
+#define xcb_change_window_attributes(d,w,mask,cursor) g_string_append(trace, *(cursor) ? " hide" : " show")
 #define xcb_ungrab_pointer(...) g_string_append(trace, " free")
 // Force a Cairo error surface. Input must stop even if the warning cannot draw.
 #define cairo_image_surface_create(...) cairo_image_surface_create(CAIRO_FORMAT_INVALID, 0, 0)
@@ -114,6 +175,9 @@ static xcb_generic_event_t *event;
 static xcb_generic_event_t *take_event(int wait) {
     xcb_generic_event_t *next = event;
     event = NULL;
+    if (!next && request == ROOM_POINT && (next = g_queue_pop_head(&waiting)))
+        g_string_append(trace, next->response_type == XCB_LEAVE_NOTIFY ? " leave" :
+                               next->response_type == XCB_FOCUS_OUT ? " blur" : " key");
     if (wait && !next) input_stopping = 1;
     return next;
 }
@@ -123,7 +187,7 @@ static void pump(void) {
     polls = 0;
     input_loop(NULL);
     input_stopping = 0;
-    if (event || delivery.count || request) fail("unfinished event or delivery");
+    if (event || waiting.length || delivery.count || request || moving) fail("unfinished event or delivery");
 }
 
 static void message(xcb_atom_t type, unsigned value) {
@@ -134,19 +198,24 @@ static void message(xcb_atom_t type, unsigned value) {
     pump();
 }
 
-static void edge(int key, int down) {
-    event = calloc(1, sizeof *event);
-    xcb_key_press_event_t *e = (void *)event;
+static xcb_generic_event_t *key_event(int key, int down) {
+    xcb_generic_event_t *ev = calloc(1, sizeof *ev);
+    xcb_key_press_event_t *e = (void *)ev;
     e->response_type = down ? XCB_KEY_PRESS : XCB_KEY_RELEASE;
     e->event = window;
     e->detail = key;
+    return ev;
+}
+
+static void edge(int key, int down) {
+    event = key_event(key, down);
     pump();
 }
 
 static void down(int key) { edge(key, 1); }
 static void up(int key) { edge(key, 0); }
 
-// Ack bytes 1 leave, 2 blur, 3 reset, 4 keyboard room, 66 blur with unsent typing.
+// Ack bytes 1 leave, 2 blur, 3 reset, 4 keyboard room, 5 pointer room, 66 blur with unsent typing.
 static void check_repress(int key, const char *expected) {
     down(key);
     expect("host repeat before physical release", "");
@@ -234,12 +303,17 @@ static void recovery(void) {
     check_repress(F12, " ack3 ack4 +88 ack4 -88");
 }
 
-static void focus(int in) {
-    event = calloc(1, sizeof *event);
-    xcb_focus_in_event_t *f = (void *)event;
+static xcb_generic_event_t *focus_event(int in) {
+    xcb_generic_event_t *ev = calloc(1, sizeof *ev);
+    xcb_focus_in_event_t *f = (void *)ev;
     f->response_type = in ? XCB_FOCUS_IN : XCB_FOCUS_OUT;
     f->event = window;
     f->detail = XCB_NOTIFY_DETAIL_NONLINEAR;
+    return ev;
+}
+
+static void focus(int in) {
+    event = focus_event(in);
     pump();
     if (accepting_input()) fail("accepted input outside focus or before keymap");
 }
@@ -334,6 +408,176 @@ static void pointer_leave(void) {
     expect("pointer exit preserves typing and held Shift", " ack4 +42 ack1 +30 -30 -42");
 }
 
+// The scroll arrow of the other terminal. The press carries a new position,
+// so one X event queues a movement and an edge behind it.
+enum { ARROW_X = 1626, ARROW_Y = 476 };
+
+static xcb_generic_event_t *leave_event(void) {
+    xcb_generic_event_t *ev = calloc(1, sizeof *ev);
+    xcb_leave_notify_event_t *e = (void *)ev;
+    e->response_type = XCB_LEAVE_NOTIFY;
+    e->event = window;
+    return ev;
+}
+
+// X reports the buttons from before the event together with held modifiers.
+static void mouse_event(int type, int x, int y, int held) {
+    event = calloc(1, sizeof *event);
+    *(xcb_button_press_event_t *)event = (xcb_button_press_event_t){.response_type=type,
+        .detail=type == XCB_MOTION_NOTIFY ? 0 : XCB_BUTTON_INDEX_1, .event=window,
+        .event_x=x, .event_y=y, .same_screen=1,
+        .state=(held ? XCB_BUTTON_MASK_1 : 0) | (keyboard.held[SHIFT] ? XCB_MOD_MASK_SHIFT : 0)};
+    pump();
+}
+
+static void hover(int x, int y) { mouse_event(XCB_MOTION_NOTIFY, x, y, 0); }
+static void press_arrow(void) { mouse_event(XCB_BUTTON_PRESS, ARROW_X, ARROW_Y, 0); }
+static void release_arrow(void) { mouse_event(XCB_BUTTON_RELEASE, ARROW_X, ARROW_Y, 1); }
+
+// Native viewport is [0,W) x [0,H). Check the actual console calls,
+// including the first motion at (0,0) and a release past the last pixel.
+static void native_edges(void) {
+    pointing = 1;
+    window_live = 0;
+    pointer = (typeof(pointer)){.blank=1};
+    hover(-1, 0);
+    hover(0, -1);
+    hover(W, H-1);
+    hover(W-1, H);
+    expect("outside never enters", "");
+    hover(0, 0);
+    expect("first pixel", " ack3 absolute -left -middle -right hide ack5 move0,0 done");
+    hover(W-1, 0);
+    hover(0, H-1);
+    hover(W-1, H-1);
+    expect("corners", " move1919,0 done move0,1079 done move1919,1079 done");
+    mouse_event(XCB_BUTTON_PRESS, W-1, H-1, 0);
+    expect("press at last pixel", " +left");
+    mouse_event(XCB_BUTTON_RELEASE, W, H-1, 1);
+    expect("release outside", " show ack1 -left");
+    if (pointer.active || pointer.hidden || pointer.buttons) fail("cursor still owned");
+}
+
+// Enter a new window with Shift down, then leave one report in the group.
+static void approach(void) {
+    pointing = 1;
+    window_live = 0;
+    pointer = (typeof(pointer)){.blank=1}; // cursor image already created
+    hover(1500, 300);
+    expect("neutral entry", " ack3 absolute -left -middle -right hide ack5 move1500,300 done");
+    down(SHIFT);
+    expect("held Shift", " ack4 +42");
+    for (int i=1; i<11; ++i) {
+        g_autofree char *moved = g_strdup_printf(" move%d,300 done", 1500+i);
+        hover(1500+i, 300);
+        expect("movement within one group", moved);
+    }
+}
+
+// The old button is still down on return. Neither it nor its release is ours.
+static void return_held(void) {
+    mouse_event(XCB_MOTION_NOTIFY, 1600, ARROW_Y, 1);
+    mouse_event(XCB_BUTTON_RELEASE, 1600, ARROW_Y, 1);
+    expect("inherited button and release", "");
+}
+
+static void click_once(const char *pressed) {
+    press_arrow();
+    expect("one deliberate press", pressed);
+    release_arrow();
+    expect("its release", " -left");
+}
+
+static void click(void) {
+    approach();
+    click_once(" move1626,476 done ack5 +left");
+    click_once(" ack5 +left");
+    hover(1600, ARROW_Y);
+    expect("release ended that group", " ack5 move1600,476 done");
+    click_once(" move1626,476 done +left"); // room in hand, same order
+    up(SHIFT);
+    expect("Shift held throughout", " -42");
+}
+
+// The movement spends the last report. The user types A and goes away
+// while the press is still waiting for the guest to confirm more room.
+static void click_waiting_leave(void) {
+    approach();
+    g_queue_push_tail(&waiting, key_event(A, 1));
+    g_queue_push_tail(&waiting, key_event(A, 0));
+    g_queue_push_tail(&waiting, leave_event());
+    press_arrow();
+    expect("drop the press, keep typing", " move1626,476 done key key leave show ack5 ack1 +30 -30");
+    expect_text("A");
+    return_held();
+    hover(1600, ARROW_Y);
+    expect("neutral return needs new room", " absolute hide ack5 move1600,476 done");
+    click_once(" move1626,476 done +left");
+    up(SHIFT);
+    expect("Shift held throughout", " -42");
+}
+
+static void waiting_blur(int held) {
+    approach();
+    g_queue_push_tail(&waiting, key_event(A, 1));
+    g_queue_push_tail(&waiting, key_event(A, 0));
+    g_queue_push_tail(&waiting, focus_event(0));
+    press_arrow();
+    expect("drop the press and typing", " move1626,476 done key key blur show ack5 ack66 -42");
+    expect_text("");
+    if (!held) release_arrow(); // X still reports it here during the implicit grab
+    return_with(0);
+    expect("focus return", "");
+    if (held) {
+        mouse_event(XCB_MOTION_NOTIFY, ARROW_X, ARROW_Y, 1);
+        release_arrow();
+        expect("held through focus return and released", "");
+    }
+    // The pointer never moved. The first event back is the next click.
+    click_once(" ack3 absolute hide ack5 move1626,476 done +left");
+    down(A); up(A);
+    expect("typing after return", " ack4 +30 -30");
+    expect_text("a");
+}
+
+static void click_waiting_blur(void) { waiting_blur(0); }
+static void click_held_blur(void) { waiting_blur(1); }
+
+// The console has the press. Its cleanup must follow the acknowledgement.
+static void click_sent_leave(void) {
+    approach();
+    press_arrow();
+    expect("press reached the console", " move1626,476 done ack5 +left");
+    event = leave_event();
+    pump();
+    expect("acknowledge before cleanup", " show ack1 -left");
+    down(A); up(A);
+    expect("typing while the pointer is away", " +30 -30");
+    expect_text("A");
+    return_held();
+    hover(1600, ARROW_Y);
+    expect("neutral return needs new room", " absolute hide ack5 move1600,476 done");
+    click_once(" move1626,476 done +left");
+    up(SHIFT);
+    expect("Shift held throughout", " -42");
+}
+
+static void click_sent_blur(void) {
+    approach();
+    press_arrow();
+    expect("press reached the console", " move1626,476 done ack5 +left");
+    focus(0);
+    expect("acknowledge before cleanup", " show ack2 -left -42");
+    return_with(0);
+    return_held();
+    hover(1600, ARROW_Y);
+    expect("neutral return needs a reset and new room", " ack3 absolute hide ack5 move1600,476 done");
+    click_once(" move1626,476 done +left");
+    down(A); up(A);
+    expect("typing after return", " ack4 +30 -30");
+    expect_text("a");
+}
+
 static void capture_expired(void) {
     // A renewal cannot extend the old grant if it arrives at expiry.
     // Release the host before draining even a pending keyboard probe.
@@ -413,6 +657,10 @@ int main(int argc, char **argv) {
         {"focus-twice", focus_twice}, {"focus-held-enter", focus_held_enter},
         {"focus-pending-enter", focus_pending_enter},
         {"pointer-leave", pointer_leave}, {"display-loss", display_loss},
+        {"native-edges", native_edges}, {"click", click}, {"click-waiting-leave", click_waiting_leave},
+        {"click-waiting-blur", click_waiting_blur}, {"click-held-blur", click_held_blur},
+        {"click-sent-leave", click_sent_leave},
+        {"click-sent-blur", click_sent_blur},
         {"capture-expired", capture_expired}, {"capture-cancelled", capture_cancelled},
         {"capture-f9", capture_f9},
     };
@@ -432,8 +680,10 @@ int main(int argc, char **argv) {
             .code={[ENTER]=28,[A]=30,[SHIFT]=42,[B]=48,[F11]=87,[F12]=88,[RCTRL]=0x9d}};
         delivery = (typeof(delivery)){0};
         memset(sent_keys, 0, sizeof sent_keys);
-        output_stopped = 0;
-        pointer.active = window_live = visible = enable_from = completed = 1;
+        output_stopped = pointing = 0;
+        sent_buttons = 0;
+        pointer = (typeof(pointer)){.active=1};
+        window_live = visible = enable_from = completed = 1;
         window_fd = LINK;
         window = 7; wm_protocols = 8; wm_delete = 9; input_notice = 10;
         clock_us = 100;

@@ -85,7 +85,8 @@ decode_batch :: proc "contextless" (batch: ^protocol.Output_Batch, d: abi.Displa
 	switch c.shape {
 	case 0, protocol.CURSOR_HIDE:
 		if c.pixel != {} { return false }
-	case protocol.CURSOR_ARROW:
+	case protocol.CURSOR_ARROW, protocol.CURSOR_TEXT, protocol.CURSOR_EW, protocol.CURSOR_NS,
+	     protocol.CURSOR_NW_SE, protocol.CURSOR_NE_SW:
 		if c.pixel[0] >= d.width || c.pixel[1] >= d.height { return false }
 	case: return false
 	}
@@ -113,9 +114,20 @@ decode_batch :: proc "contextless" (batch: ^protocol.Output_Batch, d: abi.Displa
 stage_cursor :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout, update: protocol.Cursor_Update) -> bool {
 	if update.shape == 0 { return true }
 	next: render.Cursor_Sprite
-	if update.shape == protocol.CURSOR_ARROW {
+	shape: render.Cursor_Shape
+	switch update.shape {
+	case protocol.CURSOR_HIDE: if update.pixel != {} { return false }
+	case protocol.CURSOR_ARROW: shape = render.system_arrow()
+	case protocol.CURSOR_TEXT: shape = render.system_ibeam()
+	case protocol.CURSOR_EW: shape = render.system_resize_horizontal()
+	case protocol.CURSOR_NS: shape = render.system_resize_vertical()
+	case protocol.CURSOR_NW_SE: shape = render.system_resize_nw_se()
+	case protocol.CURSOR_NE_SW: shape = render.system_resize_ne_sw()
+	case: return false
+	}
+	if update.shape != protocol.CURSOR_HIDE {
 		ok: bool
-		next, ok = render.place_cursor({s.layout.width,s.layout.height}, update.pixel, render.system_arrow())
+		next, ok = render.place_cursor({s.layout.width,s.layout.height}, update.pixel, shape)
 		if !ok || next.area.width > len(pair.under[0]) || next.area.height > len(pair.under) { return false }
 	}
 	// A hide following a replacement scene is idempotent. Still complete

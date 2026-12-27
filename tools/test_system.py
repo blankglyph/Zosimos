@@ -19,8 +19,9 @@ from mvp_vm import boot_channel
 from test import recorded_drive
 from test_mvp import extract_kit, report_kit
 from test_hardware_move import A, B, profile, verify_machine
-from test_display import configure_q35, monitor
-from test_grid import (Grid, BANNER, PROMPT, check_save_as, editor_rows, move_pointer, picker_rows,
+from test_display import configure_q35, monitor, terminal_grid
+from test_cursor import native_pixels, reopen_cursor
+from test_grid import (Grid, BANNER, PROMPT, check_save_as, editor_caret, editor_rows, move_pointer, picker_rows,
                        pointer_tip, slow_data_disk)
 from volume import Volume, append, create
 
@@ -43,7 +44,12 @@ def edit_with_blocked_sibling(g):
     right[-1] += "greet --wait"
     right.extend(["Waiting. Press Ctrl+C to stop.", ""])
     g.verify_pair("blocked", 1, left, right)
+    point_at(g, "busy-hover", 1100, 505, text=True)
     g.key("ctrl", "bracket_right")
+    # Keyboard focus and the editor caret move independently of hover.
+    active = terminal_grid(left, True, caret=editor_caret(left), area=(270, 368, 660, 344))
+    g.verify_pixels("busy-switch", active + pointer_tip(1100, 505, text=True))
+    point_at(g, "clear-sibling", 300, 270)
     g.verify_pair("return", 0, left, right)
     observed = {}
     for attempt in ("cancel", "collision", "save"):
@@ -178,9 +184,9 @@ def refuse_ambiguous_keyboard(folder):
     print("PASS standby ports and keyboard admission", flush=True)
 
 
-def point_at(g, step, x, y, *, console=False):
+def point_at(g, step, x, y, *, console=False, text=False):
     move_pointer(g, x, y, console=console)
-    return g.verify_pixels(step, pointer_tip(x, y))
+    return g.verify_pixels(step, pointer_tip(x, y, text=text))
 
 
 def button(g, down, name="left"):
@@ -357,6 +363,7 @@ def point_between_drafts(folder):
         history = scroll_history(g, left)
         right = history[-8:]
         clean = g.verify_pair("two-drafts", 1, left, right)
+        native_pixels(g, clean, lambda x, y: move_pointer(g, x, y))
         # Stay inside content, just outside the glyph rectangle.
         point_at(g, "over-left", 300, 505)
         g.verify_pair("hover", 1, left, right)
@@ -400,6 +407,10 @@ def point_between_drafts(folder):
         assert vm.wait(timeout=15) == 0
     with guest(folder, "pointing-cold", A) as (g, vm):
         g.submit("read", "read @projects/point.txt", "a new draft")
+        def click(x, y):
+            button(g, True)
+            button(g, False)
+        reopen_cursor(g, lambda x, y: move_pointer(g, x, y), click)
         g.type("shutdown\n")
         assert vm.wait(timeout=15) == 0
     print("PASS pointer focus, outside release, cursor repair and cold save", flush=True)

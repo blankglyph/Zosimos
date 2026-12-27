@@ -7,7 +7,7 @@ import time
 from regression_timeline import phase as report_phase
 from test_boot import memory, symbols
 from test_display import terminal_grid
-from test_grid import BANNER, PROMPT, editor_caret, editor_rows, move_pointer
+from test_grid import BANNER, PROMPT, editor_caret, editor_rows, move_pointer, pointer_tip
 from test_hardware_move import A, profile
 from test_offline import machine
 from test_recovery import Schedule
@@ -684,7 +684,11 @@ def remap_wheel(folder):
         g.type("x")
         left[-1] += "x"
         g.verify_pair("independent", 0, left, live)
+        # The side margin becomes text without any host movement.
+        point_at(g, "before-center", 1020, 505)
         g.key("ctrl", "w")
+        g.verify_pixels("center-hover", pointer_tip(1020, 505, text=True))
+        point_at(g, "clear-center", 300, 270)
         g.centered("center", live, True)
         g.type("z")
         live[-1] += "z"
@@ -700,8 +704,10 @@ def remap_wheel(folder):
         button(g, True, "wheel-up")
         button(g, False, "wheel-up")
         g.centered("fresh", earlier, True)
-        point_at(g, "outside", 300, 270)
+        point_at(g, "before-reopen", 1020, 505, text=True)
         g.key("ctrl", "ret")
+        g.verify_pixels("reopen-hover", pointer_tip(1020, 505))
+        point_at(g, "outside", 300, 270)
         g.verify_pair("reopen", None, left, earlier)
         g.key("ctrl", "bracket_right")
         save_after_remap(g, vm, left, earlier)
@@ -724,7 +730,7 @@ def pending_layout(folder):
         left[-1] += "x"
         g.verify_pair("left", 0, left, live)
         # The pixel belongs to the closing terminal until the switch.
-        point_at(g, "left-content", 700, 505)
+        point_at(g, "left-content", 700, 505, text=True)
         plan = Schedule(images)
         present = "$rdi == 2 && *(long long*)0x401fe000 == 5"
         plan.stop("grid", present+" && *(long long*)0x401fe008 == 19"
@@ -769,7 +775,7 @@ def pending_layout(folder):
         g.type("z")
         live[-1] += "z"
         g.centered("after", live, True)
-        point_at(g, "same-pixel", 700, 505)
+        point_at(g, "same-pixel", 700, 505, text=True)
         button(g, True, "wheel-up")
         button(g, False, "wheel-up")
         point_at(g, "outside", 300, 270)

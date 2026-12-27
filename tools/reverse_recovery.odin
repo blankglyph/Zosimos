@@ -269,7 +269,7 @@ finish_pair :: proc(t: ^testing.T, x: ^Journey, pointing: bool) {
 		f.stream = points
 		// A leftover up and motion alone cannot select B.
 		route_report(t,f,LEFT_RELEASE)
-		testing.expect(t,f.cursor.known == {} && f.cursor.shown.shape != protocol.CURSOR_ARROW)
+		testing.expect(t,f.cursor.known == {} && f.cursor.shown.shape <= protocol.CURSOR_HIDE)
 		route_aim(t,f,1020,505)
 		testing.expect(t,next_shortcut(&f.services[0]) == .None && f.stream.selection == 0)
 		route_report(t,f,LEFT_PRESS)

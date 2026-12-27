@@ -54,9 +54,18 @@ hint_line :: proc "contextless" (screen: int, area: protocol.Rect, offset: int,
 	require(t.submit != nil)
 }
 
-// Keep the shortcut discoverable even with both view processes gone.
-empty_desktop :: proc "contextless" (screen: int, extent: protocol.Extent) {
-	hint_line(screen, {0,0,extent[0],extent[1]}, 0, "Ctrl+Enter to reopen a terminal", BACKGROUND, {234,234,234})
+// The last view leaves only this hint. Erase just what we drew. A full
+// screen fill starts a replacement scene and discards its predecessor's cursor.
+reopen_hint :: proc "contextless" (screen: int, extent: protocol.Extent, visible: bool) {
+	text :: "Ctrl+Enter to reopen a terminal"
+	w, h :: len(text)*term.CELL_W, term.CELL_H
+	#assert(w <= protocol.WINDOW_WIDTH && h <= protocol.WINDOW_HEIGHT)
+	area := protocol.Rect{(extent[0]-w)/2,(extent[1]-h)/2,w,h}
+	if visible {
+		hint_line(screen, area, 0, text, BACKGROUND, {234,234,234})
+	} else {
+		require(submit(screen, protocol.PRESENT, area, BACKGROUND) == 0)
+	}
 }
 
 // SOURCE belongs to the desktop for this layout. Retire only this
@@ -131,7 +140,7 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 			require(retire_surface(&front, &frames[i]))
 		}
 	}
-	if empty && !takeover { require(submit(screen, protocol.PRESENT, {0,0,extent[0],extent[1]}, BACKGROUND) == 0) }
+	if empty && !takeover && areas != {} { reopen_hint(screen, extent, visible=false) }
 	for area, i in areas {
 		if area == {} || surfaces[i].area == area { continue }
 		if surfaces[i].area == {} {
@@ -151,6 +160,6 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 			}
 		}
 	}
-	if areas == {} { empty_desktop(screen, extent) }
+	if areas == {} { reopen_hint(screen, extent, visible=true) }
 	return source
 }

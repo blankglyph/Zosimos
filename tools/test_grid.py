@@ -63,10 +63,29 @@ def move_pointer(g, x, y, *, console=False):
     g.execute("input-send-event", events=axes)
 
 
-def pointer_tip(x, y):
-    # Check the tip, outline and white interior on the actual guest image.
+def pointer_tip(x, y, *, text=False):
+    """Sample only visible parts of a native cursor, one RGB run per scanline."""
+    if not (0 <= x < 1920 and 0 <= y < 1080):
+        raise ValueError("hotspot outside native display")
     tip = (1920*y+x)*3
-    return [(tip, bytes(3)), (tip+2*1920*3, bytes.fromhex("000000ffffff000000"))]
+    black, white = bytes(3), b"\xff"*3
+    if text:
+        if x < 1 or x >= 1919 or y < 6 or y >= 1074:
+            raise ValueError("text hotspot outside the fixed grid")
+        return [(tip-3, white+black+white), (tip-6*5760, white), (tip+6*5760, white)]
+    samples = [(tip, black)]
+    for dy, run in ((2, black+white+black), (1, black*2)):
+        if y+dy < 1080:
+            samples.append((tip+dy*5760, run[:(1920-x)*3]))
+    # At the right and bottom edges two adjacent tips can both leave
+    # black at the last pixel. This band is always bare desktop.
+    if x >= 1918 or y >= 1078:
+        background = bytes((27, 40, 57))
+        if x:
+            samples.append((tip-3, background))
+        if y:
+            samples.append((tip-5760, background))
+    return samples
 
 
 class Grid:

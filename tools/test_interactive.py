@@ -19,7 +19,8 @@ from mvp import ARCHIVE, GTK, PRESENTER
 from mvp_vm import (GRAPHICAL, OUTPUT_STOPPED, OUTPUT_WARNING, add_accel, boot_channel, flags,
                     output_watch, select_profile)
 from test import recorded_drive
-from test_display import monitor, verify_accel
+from test_display import monitor, terminal_grid, verify_accel
+from test_cursor import native_pixels, reopen_cursor
 from test_grid import Grid, BANNER, PROMPT, editor_rows, pointer_tip
 from test_mvp import extract_kit, workflow
 from volume import Volume
@@ -56,7 +57,7 @@ class Image(c.Structure):
 class Driver:
     names = dict(ctrl="Control_L", ctrl_r="Control_R", shift="Shift_L", bracket_right="bracketright",
                  spc="space", ret="Return", end="End", backspace="BackSpace", left="Left", dot="period",
-                 pgdn="Page_Down", pgup="Page_Up")
+                 pgdn="Page_Down", pgup="Page_Up", esc="Escape")
 
     def __init__(self, ui, *, measuring=False):
         self.ui = ui
@@ -94,13 +95,16 @@ class Driver:
             time.sleep(.025)
         raise AssertionError(f"focus transfer failed, target={target}, parent={self.xid}")
 
+    def require_focus(self):
+        current, revert = c.c_ulong(), c.c_int()
+        self.x.XGetInputFocus(self.conn, c.byref(current), c.byref(revert))
+        if current.value != self.xid or capture_error.failed:
+            raise AssertionError("benchmark window lost X11 focus")
+
     def edge(self, down, name):
         assert self.ui.poll() is None, "presenter exited"
         if self.active and down:
-            current, revert = c.c_ulong(), c.c_int()
-            self.x.XGetInputFocus(self.conn, c.byref(current), c.byref(revert))
-            if current.value != self.xid or capture_error.failed:
-                raise AssertionError("benchmark window lost X11 focus")
+            self.require_focus()
         symbol = self.x.XStringToKeysym(self.names.get(name, name).encode())
         assert symbol, name
         code = self.x.XKeysymToKeycode(self.conn, symbol)
@@ -161,6 +165,31 @@ class Driver:
         self.x.XSync(self.conn, 0)
         assert not capture_error.failed
 
+    def check_host_pointer(self, visible):
+        # XGetImage excludes the server cursor. On our private server
+        # independently check its alpha, including after an outside release.
+        assert os.environ["DISPLAY"] == self.private_display
+
+        class Cursor(c.Structure):
+            _fields_ = [("x", c.c_short), ("y", c.c_short),
+                        ("width", c.c_ushort), ("height", c.c_ushort),
+                        ("xhot", c.c_ushort), ("yhot", c.c_ushort),
+                        ("serial", c.c_ulong), ("pixels", c.POINTER(c.c_ulong))]
+
+        read = c.CDLL("libXfixes.so.3").XFixesGetCursorImage
+        read.restype = c.POINTER(Cursor)
+        for _ in range(40):
+            image = read(self.conn)
+            assert image and not capture_error.failed
+            try:
+                data = image.contents
+                if any(pixel >> 24 for pixel in data.pixels[:data.width*data.height]) == visible:
+                    return
+            finally:
+                self.x.XFree(image)
+            time.sleep(.05)
+        raise AssertionError(f"expected host cursor visible={visible}")
+
     def position(self):
         root, child = c.c_ulong(), c.c_ulong()
         rx, ry, x, y, state = (c.c_int() for _ in range(5))
@@ -177,6 +206,7 @@ class Interactive(Grid):
         self.check_tip(step, x, y)
 
     def check_tip(self, step, x, y):
+        self.driver.require_focus()
         frame = self.verify_pixels(step, pointer_tip(x, y), 4)
         self.driver.verify_window(frame)
 
@@ -325,8 +355,26 @@ def pointing(g, display, session, *, include_load):
     earlier = history[-9:-3]+[marker, right[-1]]
     oldest = history[:6]+[marker, right[-1]]
     g.verify_pair("draft", 1, left, right)
-    g.point_at("left", 300, 505)
-    g.driver.point(300, 505, 1, True)
+    # The previous presenter died holding the primary button. The new
+    # window's first neutral report can change both recovery titles.
+    g.point_at("neutral", 1919, 1079)
+    g.driver.point(1920, 1079)
+    restored = [((1920*1080-1)*3, bytes((27, 40, 57)))]
+    for x, lines in [(270, left), (990, right)]:
+        restored.extend(terminal_grid(lines, x == 990, area=(x, 368, 660, 344),
+                                      title="Zosimos  /  Terminal"))
+    clean = g.verify_pixels("off-screen", restored)
+    g.driver.verify_window(clean)
+    def hover(x, y):
+        g.driver.require_focus()
+        g.driver.point(x, y)
+    native_pixels(g, clean, hover, g.driver.verify_window)
+    # Enter the first text pixel. Selection follows the I-beam's center.
+    # Clear the glyphs again before checking both complete grids.
+    hover(314, 460)
+    g.driver.verify_window(g.verify_pixels("text-click", pointer_tip(314, 460, text=True)))
+    g.driver.point(314, 460, 1, True)
+    g.point_at("left", 300, 505, held=1)
     g.verify_pair("clicked", 0, left, right)
     g.point_at("right", 1020, 505, held=1)
     g.driver.point(1020, 505, 1)
@@ -350,7 +398,7 @@ def pointing(g, display, session, *, include_load):
     if display:
         g.driver.private_display = display
         g.driver.move_on_private_screen(300, 495)
-    for loss in (["leave", "blur"] if display else ["blur"]):
+    for loss in (["leave"] if display else []) + ["escape", "outside", "blur"]:
         g.point_at(loss+"-grip", 1626, 640)
         g.driver.point(1626, 640, 1, True)
         g.point_at(loss+"-held", 300, 495, held=1)
@@ -358,20 +406,31 @@ def pointing(g, display, session, *, include_load):
         if loss == "leave":
             g.driver.move_on_private_screen(2010, 1130)
             g.driver.move_on_private_screen(300, 495)
+        elif loss == "escape":
+            g.key("esc")
+        elif loss == "outside":
+            g.driver.point(1920, 495, 1, held=1)
         else:
             g.driver.focus(False)
             g.driver.focus(True)
-        g.driver.point(1626, 640, held=1)
-        g.driver.point(1626, 640, 1)
+        if loss != "outside":
+            g.driver.point(1626, 640, held=1)
+            g.driver.point(1626, 640, 1)
         g.point_at(loss+"-return", 1626, 640)
         g.verify_pair(loss+"-cancelled", 1, left, oldest)
+        # A fresh click steps once. Only the second may return to live.
+        g.point_at(loss+"-arrow", 1626, 668)
+        for label, rows in [("single", history[1:7]+oldest[-2:]), ("double", right)]:
+            g.driver.point(1626, 668, 1, True)
+            g.driver.point(1626, 668, 1)
+            g.verify_pair(loss+"-"+label, 1, left, rows)
         if loss == "leave":
-            g.key("shift", "pgdn")
-            g.verify_pair("reset", 1, left, right)
             g.key("shift", "pgup")
             g.verify_pair("keyboard-earlier", 1, left, oldest)
             g.key("shift", "pgdn")
             g.verify_pair("keyboard-reset", 1, left, right)
+    g.key("shift", "pgup")
+    g.verify_pair("before-submit", 1, left, oldest)
     g.key("ret")
     g.verify_pair("visible-command", 1, left, (right+["right", PROMPT])[-8:])
     print("PASS window pointer, inactive wheel, two drafts and interrupted drag", flush=True)
@@ -441,6 +500,16 @@ def recovery(session, g, binary, display, *, include_load):
         g.type("reboot\n")
         g.lines = [BANNER, PROMPT]
         g.verify("boot", timeout=25)
+        def move(x, y):
+            g.driver.require_focus()
+            g.driver.point(x, y)
+
+        def click(x, y):
+            for down in (True, False):
+                g.driver.require_focus()
+                g.driver.point(x, y, 1, down)
+
+        reopen_cursor(g, move, click, g.driver.verify_window)
         expected = workflow(g)
         assert ui.wait(timeout=10) == 0 and session.finished(ui)
         return expected
@@ -908,6 +977,10 @@ def timeout_window(display, *, pointer):
             g.key("b")
             earlier[-1] += "b"
             g.verify_pair("fresh", 1, left, earlier)
+            g.point_at("new-arrow", 1626, 668)
+            g.driver.point(1626, 668, 1, True)
+            g.driver.point(1626, 668, 1)
+            g.verify_pair("one-step", 1, left, right[1:7]+earlier[-2:])
             g.key("ret")
             g.verify_pair("once", 1, left, (right[:-1]+[earlier[-1], "Ab", PROMPT])[-8:])
             g.type("shutdown\n")
@@ -1038,16 +1111,19 @@ def native_window(accel, display):
                     g.verify_pair("typed", 1, left, right)
                     d.move_on_private_screen(300, 505)
                     g.check_tip("left", 300, 505)
+                    d.check_host_pointer(False)
                     send(xt.XTestFakeButtonEvent, 1, True)
                     g.verify_pair("click", 0, left, right)
                     d.move_on_private_screen(2010, 1130)
                     send(xt.XTestFakeButtonEvent, 1, False)
+                    d.check_host_pointer(True)
                     for down in (True, False):
                         send(xt.XTestFakeKeyEvent, code, down)
                     left[-1] += "a"
                     g.verify_pair("left-draft", 0, left, right)
                     d.move_on_private_screen(1020, 505)
                     g.check_tip("right", 1020, 505)
+                    d.check_host_pointer(False)
                     for down in (True, False):
                         send(xt.XTestFakeButtonEvent, 1, down)
                     g.verify_pair("back", 1, left, right)
@@ -1102,11 +1178,15 @@ if __name__ == "__main__":
     mode.add_argument("--gtk", action="store_true", help="exercise the GTK presenter on a private desktop")
     mode.add_argument("--gtk-functional", action="store_true",
                       help="private GTK on TCG without the motion burst and backlog trials")
+    mode.add_argument("--vulkan-functional", action="store_true",
+                      help="visible native absolute Vulkan on KVM without load trials")
     args = parser.parse_args()
     if not __debug__:
         parser.error("enable assertions")
     if args.gtk_functional and args.accel != "tcg":
         parser.error("--gtk-functional requires --accel tcg")
+    if args.vulkan_functional and args.accel != "kvm":
+        parser.error("--vulkan-functional requires --accel kvm")
     select_profile(args.accel)
     if args.gtk or args.gtk_functional:
         if args.gtk_functional:
@@ -1122,4 +1202,4 @@ if __name__ == "__main__":
                 display_exit(display, late=True)
             exercise(args.accel, GTK, display, include_load=not args.gtk_functional)
     else:
-        exercise(args.accel)
+        exercise(args.accel, include_load=not args.vulkan_functional)

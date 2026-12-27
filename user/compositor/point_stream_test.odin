@@ -94,7 +94,8 @@ native_console_restores_every_column_and_row_at_the_original_pixel :: proc(t: ^t
 	for size,axis in ([2]int{1920,1080}) {
 		for pixel in 0..<size {
 			value := u32(pixel*32767/size)
-			testing.expect(t,move_point(&c,m,POINT_CONSOLE,{3,u16(axis),value}))
+			_, valid := move_point(&c,m,POINT_CONSOLE,{3,u16(axis),value})
+			testing.expect(t,valid)
 			testing.expect(t,c.last.pixel[axis] == u32(pixel))
 		}
 	}

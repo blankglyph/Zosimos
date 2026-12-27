@@ -3,6 +3,7 @@ package compositor
 import "os:abi"
 import "os:protocol"
 import "os:render"
+import term "os:terminal"
 
 // Private to the service and the live scene. One outstanding collection.
 // Each reply refers to the same ordered prefix, never to a later position.
@@ -303,27 +304,41 @@ Scene_Point :: struct {
 	last, pending, flight, shown: protocol.Cursor_Update,
 }
 
-move_point :: proc "contextless" (c: ^Scene_Point, mapping: render.Cursor_Map, mode: u32, e: protocol.Pointer_Change) -> bool {
+// Hover describes the published region, never keyboard focus. A fixed
+// frame has no resize handles. The hotspot is also the hit-test point.
+hover_point :: proc "contextless" (c: ^Scene_Point, pixel: Point, hit: Pointer_Hit) {
+	next := protocol.Cursor_Update{protocol.CURSOR_ARROW,pixel}
+	if hit.window != 0 && !hit.frame && hit.mapping != 0 {
+		r := term.cell_area({protocol.WINDOW_WIDTH,protocol.WINDOW_HEIGHT})
+		x,y := hit.local[0],hit.local[1]
+		if x >= r.x && x < r.x+r.width && y >= r.y && y < r.y+r.height { next.shape = protocol.CURSOR_TEXT }
+	}
+	if next != c.last { c.last, c.pending = next, next }
+}
+
+move_point :: proc "contextless" (c: ^Scene_Point, mapping: render.Cursor_Map, mode: u32, e: protocol.Pointer_Change,
+                                  scene: ^Pointer_Scene = nil) -> (Pointer_Hit, bool) {
 	absolute := mode != 0
-	if !protocol.valid_change(absolute,e) { return false }
+	if !protocol.valid_change(absolute,e) { return {},false }
+	pixel := c.last.pixel
 	if (e.kind == 2 || e.kind == 3) && e.code < 2 {
 		axis := e.code
 		if absolute {
 			c.axes[axis], c.known[axis] = i64(e.value),true
-			if !c.known[0] || !c.known[1] { return true }
+			if !c.known[0] || !c.known[1] { return {},true }
 			if mode == POINT_CONSOLE {
 				// Display1 scales native pixel indices using the dimension.
 				// Undo that transform once, before drawing and targeting.
-				if mapping.percent != 100 { return false }
+				if mapping.percent != 100 { return {},false }
 				for value,i in c.axes {
 					size := mapping.last[i]/render.CURSOR_UNIT + 1
-					if size > 32767 { return false }
+					if size > 32767 { return {},false }
 					pixel := min((value*size+16383)/32767,size-1)
 					c.logical[i] = pixel*render.CURSOR_UNIT
 				}
 			} else {
 				point, ok := render.absolute_point(mapping,c.axes,32767)
-				if !ok { return false }
+				if !ok { return {},false }
 				c.logical = point
 			}
 		} else {
@@ -333,12 +348,15 @@ move_point :: proc "contextless" (c: ^Scene_Point, mapping: render.Cursor_Map, m
 			}
 			c.logical[axis] += i64(i32(e.value))*render.CURSOR_UNIT
 		}
-		pixel, ok := render.cursor_pixel(mapping,&c.logical)
-		if !ok { return false }
-		next := protocol.Cursor_Update{protocol.CURSOR_ARROW,pixel}
-		if next != c.last { c.last, c.pending = next, next }
+		ok: bool
+		pixel, ok = render.cursor_pixel(mapping,&c.logical)
+		if !ok { return {},false }
+	} else if c.last.shape <= protocol.CURSOR_HIDE {
+		return {},true
 	}
-	return true
+	hit := pointer_hit(scene,nil,pixel)
+	hover_point(c,pixel,hit)
+	return hit,true
 }
 
 resolve_points :: proc "contextless" (c: ^Scene_Point, extent: protocol.Extent, scene: ^Pointer_Scene, revision: u64,
@@ -350,7 +368,7 @@ resolve_points :: proc "contextless" (c: ^Scene_Point, extent: protocol.Extent, 
 	next := c^
 	if q.reset != 0 {
 		next = {confirmed_at=c.confirmed_at,flight=c.flight,shown=c.shown}
-		if c.last.shape == protocol.CURSOR_ARROW || c.shown.shape == protocol.CURSOR_ARROW || c.flight.shape == protocol.CURSOR_ARROW {
+		if c.last.shape > protocol.CURSOR_HIDE || c.shown.shape > protocol.CURSOR_HIDE || c.flight.shape > protocol.CURSOR_HIDE {
 			next.last, next.pending = {shape=protocol.CURSOR_HIDE}, {shape=protocol.CURSOR_HIDE}
 		}
 	}
@@ -361,8 +379,9 @@ resolve_points :: proc "contextless" (c: ^Scene_Point, extent: protocol.Extent, 
 		if layout != 0 { answer.origins[slot], answer.windows[slot] = origin,id }
 	}
 	for sample, i in q.samples[:q.count] {
-		if sample.time_ns == 0 || !move_point(&next,mapping,q.absolute,sample.change) { return false }
-		if next.last.shape != protocol.CURSOR_ARROW { continue }
+		hit, valid := move_point(&next,mapping,q.absolute,sample.change,scene)
+		if sample.time_ns == 0 || !valid { return false }
+		if next.last.shape <= protocol.CURSOR_HIDE { continue }
 		r := &answer.results[i]
 		r.pixel = next.last.pixel
 		// A press at a point not yet visible is ambiguous. Motion can
@@ -370,7 +389,7 @@ resolve_points :: proc "contextless" (c: ^Scene_Point, extent: protocol.Extent, 
 		action := sample.change.kind == 1 && sample.change.value == 1 ||
 		          sample.change.kind == 2 && sample.change.code == protocol.POINTER_WHEEL
 		if action && (next.last != next.shown || next.flight != {} && next.flight != next.last) { continue }
-		r.hit = pointer_hit(scene,nil,r.pixel)
+		r.hit = hit
 		if r.hit.window != 0 {
 			for id, slot in scene.windows.ids {
 				if id != r.hit.window { continue }

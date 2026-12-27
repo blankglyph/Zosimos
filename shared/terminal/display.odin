@@ -152,12 +152,21 @@ draw_status :: proc "contextless" (t: ^Terminal, w: int) {
 	for c, i in status { glyph(t, right+i*CELL_W, 19, u8(c)) }
 }
 
-prepare_display :: proc "contextless" (t: ^Terminal, extent: protocol.Extent, mode: Input_Mode) {
+// The fixed grid and the scene agree on the exact outer edges of the
+// cells, including blanks. The header and margins are outside this box.
+cell_area :: proc "contextless" (extent: protocol.Extent) -> protocol.Rect {
 	w, h := int(extent[0]), int(extent[1])
+	columns, rows := dimensions(extent)
+	if columns <= 0 || rows <= 0 { return {} }
+	x, y := columns*CELL_W, rows*CELL_H
+	return {u32((w-x)/2),u32(64+(h-64-y)/2),u32(x),u32(y)}
+}
+
+prepare_display :: proc "contextless" (t: ^Terminal, extent: protocol.Extent, mode: Input_Mode) {
 	t.extent = extent
 	t.columns, t.rows = dimensions(extent)
-	t.left = (w-t.columns*CELL_W)/2
-	t.top = 64+(h-64-t.rows*CELL_H)/2
+	area := cell_area(extent)
+	t.left, t.top = int(area.x), int(area.y)
 	for &color, i in t.ink {
 		a := u32(i)
 		color = {u8(14+210*a/255), u8(21+213*a/255), u8(32+213*a/255)}
