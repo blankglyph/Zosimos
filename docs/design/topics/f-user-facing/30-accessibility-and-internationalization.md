@@ -93,7 +93,9 @@ These questions are open. No decision has been recorded.
 - [034 · Run a dedicated input service per graphical session](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session)
 - [113 · Keep partially visible windows reachable](../../decisions.md#113--keep-partially-visible-windows-reachable)
 - [114 · Adapt resize feedback while waiting for content](../../decisions.md#114--adapt-resize-feedback-while-waiting-for-content)
+- [119 · Switch individual windows in activation order](../../decisions.md#119--switch-individual-windows-in-activation-order)
 - [124 · Adjust windows from the keyboard](../../decisions.md#124--adjust-windows-from-the-keyboard)
+- [128 · Keep window selection independent of layout progress](../../decisions.md#128--keep-window-selection-independent-of-layout-progress)
 - [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [HW-10 · Graphics, resolution, memory](../../hardware-profiles.md#accepted-choices)
 - [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
@@ -102,9 +104,7 @@ These questions are open. No decision has been recorded.
 
 - [032 · Keep text layout native and the shaper replaceable](../../decisions.md#032--keep-text-layout-native-and-the-shaper-replaceable)
 - [118 · Link floating windows only by request](../../decisions.md#118--link-floating-windows-only-by-request)
-- [119 · Switch individual windows in activation order](../../decisions.md#119--switch-individual-windows-in-activation-order)
 - [120 · Switch across displayed workspaces](../../decisions.md#120--switch-across-displayed-workspaces)
-- [128 · Keep window selection independent of layout progress](../../decisions.md#128--keep-window-selection-independent-of-layout-progress)
 
 **Tentative**
 

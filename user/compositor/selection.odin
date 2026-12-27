@@ -26,14 +26,14 @@ Point :: [2]u32
 SELECTION_VERSION :: 1
 Selection :: struct #packed {
 	version: u8,
-	kind: enum u8 { Clear, Window, Point },
+	kind: enum u8 { Clear, Window, Point, Transfer },
 	window: Window_Id,
 	point: Point,
 }
 
 // Validate before disturbing either a current route or a pending frame.
 // Only explicit Clear returns zero. A miss never cancels keyboard focus.
-selection_target :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, surfaces: []Surface) -> int {
+selection_target :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, surfaces: []Surface, deliberate: ^bool = nil) -> int {
 	request: Selection
 	if m.length != size_of(request) { return abi.INVALID }
 	copy((cast(^[size_of(request)]u8)&request)[:], m.bytes[:m.length])
@@ -45,7 +45,8 @@ selection_target :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows,
 		if request.window != 0 { return abi.INVALID }
 		target := hit_test(surfaces, request.point[0], request.point[1])
 		return target if target != 0 else abi.NOT_FOUND
-	case .Window:
+	case .Window, .Transfer:
+		if deliberate != nil { deliberate^ = request.kind == .Window }
 		if request.point != {} || request.window == 0 { return abi.INVALID }
 		for id, i in windows.ids {
 			if id == request.window && i < len(surfaces) && surfaces[i].visible { return i+1 }

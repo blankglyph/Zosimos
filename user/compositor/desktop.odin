@@ -74,11 +74,12 @@ Grid_Window :: struct {
 Grid_Desktop :: struct {
 	scene: Peer,
 	source, selected: int,
-	focused: bool,
+	focused, transfer: bool,
 	layout: Layout,
 	recovery: int,
 	offers, sessions: protocol.Stopped_Shells,
-	armed: u8,
+	armed, parked: u8,
+	record: Task_Layout,
 	windows: [protocol.GRID_WINDOWS]Grid_Window,
 }
 
@@ -225,7 +226,9 @@ clear_selection :: proc "contextless" (d: ^Grid_Desktop) {
 request_frame :: proc "contextless" (d: ^Grid_Desktop, i: int, pause := false) {
 	v := &d.windows[i].control
 	if !v.attached { return } // Resume after the matching first presentation.
-	selection := select_target(d.source, {version=SELECTION_VERSION, kind=.Window, window=d.windows[i].id})
+	request := Selection{version=SELECTION_VERSION,kind=.Window,window=d.windows[i].id}
+	if d.transfer { request.kind = .Transfer }
+	selection := select_target(d.source,request)
 	// The paired scene has a confirmed image from this binding. It can
 	// switch the trusted decoration without waking a stalled painter.
 	when abi.OFFLINE_KIT {
@@ -247,11 +250,12 @@ request_frame :: proc "contextless" (d: ^Grid_Desktop, i: int, pause := false) {
 
 // Selection is intent. It may be superseded even while the renderer is
 // busy. Only the compositor knows when the keyboard has been activated.
-select_window :: proc "contextless" (d: ^Grid_Desktop, i: int) {
+select_window :: proc "contextless" (d: ^Grid_Desktop, i: int, transfer := false) {
 	if d.windows[i].state != .Open { return }
 	pause := FOCUS_TEST && d.focused && d.selected == 1 && i == 0
 	if d.focused { clear_selection(d) }
-	d.selected, d.focused = i, true
+	d.selected,d.focused,d.transfer = i,true,transfer
+	d.parked &~= task_bit(i)
 	request_frame(d, i, pause)
 }
 
@@ -366,6 +370,7 @@ restore_scene :: proc "contextless" (d: ^Grid_Desktop, extent: protocol.Extent) 
 		if i == 0 && w.state == .New { w.state = .Open }
 	}
 	place_windows(d, extent, true)
+	when abi.OFFLINE_KIT { restore_tasks(d,extent) }
 	publish_shells(d)
 	ready := true
 	for w, i in d.windows {
@@ -412,17 +417,23 @@ open_window :: proc "contextless" (d: ^Grid_Desktop, extent: protocol.Extent, pe
 	else if reopening { d.selected = i }
 }
 
-close_window :: proc "contextless" (d: ^Grid_Desktop, extent: protocol.Extent) {
-	if !d.focused { return }
-	i := d.selected
+close_window :: proc "contextless" (d: ^Grid_Desktop, extent: protocol.Extent, named := -1) {
+	if !d.focused && named < 0 { return }
+	i := d.selected if named < 0 else named
 	w := &d.windows[i]
-	clear_selection(d)
+	background := d.focused && i != d.selected
+	transfer := d.focused && !background
+	if !background { clear_selection(d) }
 	// Commit the close to the surviving session before retiring the
 	// grants. A successor desktop must never resurrect that view.
 	rc := rt.request(w.session, CONTROL, "c")
 	if rc == abi.CLOSED { return }
 	require(rc == 0)
 	w.state = .Closed
+	d.parked &~= task_bit(i)
+	d.record.frames[i] = {}
+	d.record.parked &~= task_bit(i)
+	forget_task(&d.record.history,i)
 	when #config(DESKTOP_TEST, false) {
 		// Lose the desktop between committing the association and
 		// collecting the view. The next takeover must honor the close.
@@ -459,7 +470,9 @@ close_window :: proc "contextless" (d: ^Grid_Desktop, extent: protocol.Extent) {
 		d.selected = 1-i
 		// Only a live survivor can take focus. Use the normal selection
 		// path so input waits for its centered frame to be presented.
-		if !d.windows[d.selected].control.replace { select_window(d, d.selected) }
+		if transfer && d.parked & task_bit(d.selected) == 0 && !d.windows[d.selected].control.replace {
+			select_window(d,d.selected,transfer=true)
+		}
 	}
 }
 
@@ -513,8 +526,9 @@ boot_desktop :: proc "contextless" () -> ! {
 		}
 		if d.sessions != {} { session_losses(&d, extent) }
 		if confirm <= 0 { arm_sessions(&d, actions) }
-		watches := [5+protocol.GRID_WINDOWS]int{d.scene.completion, input_exit, actions, abi.SELF, d.recovery, 0, 0}
+		watches := [6+protocol.GRID_WINDOWS]int{d.scene.completion, input_exit, actions, abi.SELF, d.recovery, 0, 0, 0}
 		n := 5
+		when abi.OFFLINE_KIT { watches[n] = d.source; n += 1 }
 		for w in d.windows {
 			if w.completion > 0 { watches[n] = w.completion; n += 1 }
 		}
@@ -563,6 +577,9 @@ boot_desktop :: proc "contextless" () -> ! {
 			}
 			continue
 		}
+		when abi.OFFLINE_KIT {
+			if rt.is_ready(&events,d.source) { read_tasks(&d,extent) }
+		}
 		for &w, i in d.windows {
 			if !rt.is_ready(&events, w.completion) { continue }
 			if w.state == .Lost || w.state == .Closed || w.state == .Failed && w.control.binding == 0 {
@@ -592,6 +609,8 @@ boot_desktop :: proc "contextless" () -> ! {
 		if d.layout.count == 0 && action != .Open_Terminal { continue }
 		w := &d.windows[d.selected]
 		switch action {
+		case .Minimize:
+			when abi.OFFLINE_KIT { minimize_task(&d) }
 		case .Point_Window:
 			// A named selection can expire before the desktop wakes.
 			// Never turn it into a relative switch or reuse a slot.
@@ -648,15 +667,20 @@ boot_desktop :: proc "contextless" () -> ! {
 				if d.layout.count == 2 { rt.exit(1) }
 			}
 			open_window(&d, extent)
-		case .Close_Window:
+		case .Close_Window, .Close_Task:
+			named := -1
 			when abi.OFFLINE_KIT {
 				// A menu press names the window that showed the command.
 				m := rt.message()
-				if m.length != 0 {
+				if m.length != 0 || action == .Close_Task {
 					id: Window_Id
 					if m.length != size_of(id) { continue }
 					copy((cast(^[size_of(id)]u8)&id)[:],m.bytes[:m.length])
-					if id == 0 || w.id != id || w.state != .Open || w.control.replace { continue }
+					for win,i in d.windows {
+						if id != 0 && win.id == id && win.state == .Open && !win.control.replace { named = i }
+					}
+					// Only a strip X can name a background lifetime.
+					if named < 0 || action == .Close_Window && (!d.focused || named != d.selected) { continue }
 				}
 			}
 			when VIEW_BUDGET_TEST {
@@ -667,7 +691,7 @@ boot_desktop :: proc "contextless" () -> ! {
 					continue
 				}
 			}
-			close_window(&d, extent)
+			close_window(&d, extent,named)
 		case .Replace_View:
 			when #config(LIMIT_TEST, false) || #config(SESSION_TEST, false) { intrinsics.trap() }
 			replace_view(&d)

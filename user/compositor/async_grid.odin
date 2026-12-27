@@ -252,6 +252,7 @@ when abi.BULK {
 				if advance_composition(screen,result) {
 					confirm_placements(surfaces)
 					complete_batch(screen,k,surfaces,frames)
+					confirm_tasks(k,surfaces)
 				}
 				return
 			}

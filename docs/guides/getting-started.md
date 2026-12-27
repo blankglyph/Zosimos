@@ -155,11 +155,17 @@ In Zosimos GTK and Vulkan, move the arrow over a terminal and click once to focu
 
 Drag a terminal by its title to bring it forward and move it, even when the other terminal has focus. Wait for **Focused** before typing. At an edge or corner the pointer shows which way you can resize. Drag there to change the size. Press **Escape** during the drag to return to the starting position and size. Edits stay with their terminal. Use **Ctrl+]** to reach a covered terminal.
 
+**Find a window.** On the floating desktop, the bottom strip keeps a place for each open terminal. Click its name to bring it forward. Hold **left Alt** and tap **Tab** to highlight a terminal in amber. Add **Shift** to go backward. Release Alt to choose it or press **Escape** to cancel. If your host switches applications instead, use **Ctrl+]** in Zosimos.
+
+**Hide or enlarge.** Click **Min** to put the focused terminal away. Its command keeps running. Even with both terminals minimized, click a name or use Alt+Tab to get one back. **Max** enlarges a terminal within its drawing limit. **Back** restores its earlier size and position. You can retrieve a minimized terminal at its larger size and then choose Back. **X** on the strip closes that view, even when it is covered.
+
+For the same controls by keyboard, press **Ctrl+Space**, release the keys and press **N** to minimize or **X** to maximize or restore. Use **Ctrl+Space** then **H** to show or hide a second row of hints. The windows move inward if they need room. Restore an enlarged window before dragging or resizing it.
+
 **Window menu.** Click the symbol at the left of the focused title or press **Ctrl+Space** or **F6**. Click a command or use the arrows and Enter. **Open** adds a second terminal or reopens a closed view. **Other** brings the second terminal forward even if it is completely covered. **Close** leaves the session running. On an empty desktop, click the message in the middle or press Ctrl+Enter. Click the reopened view or press Ctrl+] before typing.
 
 **Move and Size.** Choose either command or press **F7** to move and **F8** to resize. Use the arrows to adjust by eight pixels. Hold **Shift** for one pixel at a time. When resizing, **Tab** changes the moving corner. For example, **SE** moves the right and bottom edges while the top left stays put. Press **Enter** to finish or **Escape** to go back. The title shows which operation owns the keys. Switching terminals or leaving the host application cancels an unfinished keyboard adjustment.
 
-An amber outline shows a pending size. **Window too large** or **Text will not fit** leaves the last usable size in place. Try a smaller change. If there isn’t enough room for both drawing and recovery, the terminals keep their fixed positions and sizes. You can still switch, type and save.
+An amber outline shows a pending size. **Window too large** or **Text will not fit** leaves the last usable size in place. Try a smaller change. If there isn’t enough room for both drawing and recovery, the terminals keep their fixed positions and sizes. The strip and its shortcuts are unavailable. Use **Ctrl+]** to switch. You can still type and save.
 
 Moving outside the window or switching to another application ends a drag. Release any held buttons, move back into the window and begin a new gesture. If you see **F11 resume pointer** or **F11 spare pointer**, release the buttons and press and release **F11** once. Typing and saving remain available with **Pointer offline**.
 
@@ -169,8 +175,10 @@ The editor writes `^` for Ctrl. Use the US keyboard layout. **Ctrl+]** means hol
 
 | Context | Keys | Effect |
 |---|---|---|
-| Desktop | Ctrl+Enter, Ctrl+W | Open or reopen a terminal, close the focused view. Closing keeps its job alive and focuses the remaining window. |
+| Desktop | Ctrl+Enter, Ctrl+W | Open or reopen a terminal, close the focused view. Closing keeps its job alive and focuses the remaining visible terminal, if any. |
 | Desktop | Ctrl+] | Switch terminals, toggle focus with one window or resume after recovery. |
+| Floating desktop | Left Alt+Tab, Left Alt+Shift+Tab | Choose a window, including a minimized one. Escape cancels. |
+| Floating desktop | Ctrl+Space then N, X or H | Minimize, maximize or restore, show or hide the hints. |
 | Desktop (current builds) | Ctrl+Space or F6, F7, F8 | Open the window menu, move, resize. |
 | Moving or sizing | Arrows, Shift+arrows, Tab | Adjust, fine-tune, change the resize corner. Enter finishes and Escape cancels. |
 | Terminal (current builds) | Shift+Page Up, Shift+Page Down | Page through output in the focused terminal without changing the draft. |

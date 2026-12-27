@@ -150,9 +150,23 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 	areas, rc := decode_grid(m, extent)
 	if rc != 0 { return rc }
 	takeover := m.bytes[0] == 't'
-	if !takeover && keyboard.target != 0 { return abi.BUSY }
-	cancel_selection(frames)
-	require(change_focus(keyboard, surfaces, 0))
+	keep := false
+	when abi.OFFLINE_KIT {
+		// Only withdrawing a background window may retain live focus.
+		if !takeover && floating.factory > 0 && keyboard.target != 0 {
+			i := keyboard.target-1
+			keep = areas[i] != {} && areas[1-i] == {} && surfaces[1-i].area != {}
+		}
+		if takeover && floating.factory > 0 {
+			strip.recovery = strip.shown
+			strip.shown,strip.highlight = {},0
+		}
+	}
+	if !takeover && keyboard.target != 0 && !keep { return abi.BUSY }
+	if !keep {
+		cancel_selection(frames)
+		require(change_focus(keyboard, surfaces, 0))
+	}
 	require(rt.revoke(SOURCE) == 0)
 	source := rt.mint_endpoint(SOURCE)
 	require(source > 0)
@@ -166,7 +180,7 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 		empty = false
 		when abi.OFFLINE_KIT {
 			if floating.factory > 0 && !takeover && areas[i] != {} && front.visible {
-				if front.area != floating.windows[i].home || front.area.width != WIDTH || front.area.height != HEIGHT {
+				if keep || floating.windows[i].parked || floating.windows[i].normal != {} || front.area != floating.windows[i].home || front.area.width != WIDTH || front.area.height != HEIGHT {
 					areas[i] = front.area
 				}
 			}
@@ -184,6 +198,13 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 		}
 		if clear { require(submit(screen, protocol.PRESENT, front.area, BACKGROUND) == 0) }
 		if takeover || areas[i] == {} {
+			when abi.OFFLINE_KIT {
+				if !takeover {
+					if strip.highlight == windows.ids[i] { strip.highlight = 0 }
+					forget_task(&strip.history,i)
+					strip.recovery.frames[i] = {}
+				}
+			}
 			windows.ids[i] = 0
 			require(rt.revoke(PAINT+u64(i)) == 0)
 			when abi.BULK { forget_paint(i) }
@@ -217,6 +238,15 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 				submit_body(screen, i, &surfaces[i], &full)
 				draw_indicator(screen, i, &surfaces[i], frames[i].caret, indicators[i], true)
 			}
+		}
+	}
+	when abi.OFFLINE_KIT {
+		if floating.factory > 0 && (areas == {} || takeover) {
+			r := protocol.Rect{0,extent[1]-56,extent[0],56}
+			require(submit(screen,protocol.PRESENT,r,BACKGROUND) == 0)
+			strip.shown = {}
+			send_tasks()
+			if areas == {} { strip = {} }
 		}
 	}
 	if areas == {} { reopen_hint(screen, extent, visible=true) }

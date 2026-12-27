@@ -63,7 +63,7 @@ when abi.OFFLINE_KIT {
 				slot := int(hit.slot)-1
 				if slot < 0 || slot >= len(floating.windows) { continue }
 				g := &floating.windows[slot].geometry
-				if g.window != hit.hit.window || g.active != {} || g.desired != g.confirmed { continue }
+				if floating.windows[slot].normal != {} || floating.windows[slot].toggle || g.window != hit.hit.window || g.active != {} || g.desired != g.confirmed { continue }
 				prime_frame(slot,g)
 				if floating.front != slot {
 					floating.front,floating.dirty = slot,true
@@ -108,6 +108,7 @@ when abi.OFFLINE_KIT {
 			}
 			req := protocol.Grid_Size{op=.Offer,serial=w.size.serial,extent={a.width,a.height}}
 			if grid_size_call(&w,req) != 0 {
+				w.toggle = false
 				_ = reject_geometry(g,change)
 				resize_notice(i,.Capacity)
 				continue

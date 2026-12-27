@@ -7,7 +7,7 @@ import term "os:terminal"
 
 // Private to the service and the live scene. One outstanding collection.
 // Each reply refers to the same ordered prefix, never to a later position.
-POINT_VERSION :: 7
+POINT_VERSION :: 8
 // 0 relative, 1 tablet range, 2 display-pixel scale on the same tablet.
 POINT_CONSOLE :: 2
 POINT_TURN :: 6

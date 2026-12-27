@@ -74,7 +74,7 @@ The paired desktop supports two floating terminals. The smaller fixed grid remai
 | Buffer budgets | A [Q35 diagnostic](../../../../user/init/budget_probe.odin) reserves kernel objects and memory before use. The paired desktop still has one image object per sender. |
 | Moving and resizing | [Keyboard adjustment](../../../../user/compositor/window_controls.odin) and [pointer gestures](../../../../user/compositor/live_frame.odin) share geometry, size negotiation and display confirmation. |
 | Closing | Ctrl+W or **Close** in the title menu [detaches a terminal](../../../../user/compositor/desktop.odin). Asking an application to close runs only in a [diagnostic](../../../../user/compositor/lifetime_probe.odin). |
-| Placement | A [new terminal](../../../../user/compositor/window_placement.odin) fits inside the display and avoids an arranged peer where possible. **Other** in the title menu and Ctrl+] can raise a fully covered peer. |
+| Placement | A [new terminal](../../../../user/compositor/window_placement.odin) fits inside the display and avoids an arranged peer where possible. **Other** in the title menu and Ctrl+] can raise a fully covered peer. The [task strip](../../../../user/compositor/task_strip.odin) or Alt+Tab retrieves even a minimized peer. [Recovery](../../../../user/compositor/task_recovery.odin) uses confirmed positions and current terminal sizes. |
 
 ### Text
 
@@ -173,8 +173,12 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 - [112 · Share desktop capacity and protect essential operations](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations)
 - [113 · Keep partially visible windows reachable](../../decisions.md#113--keep-partially-visible-windows-reachable)
 - [114 · Adapt resize feedback while waiting for content](../../decisions.md#114--adapt-resize-feedback-while-waiting-for-content)
+- [119 · Switch individual windows in activation order](../../decisions.md#119--switch-individual-windows-in-activation-order)
 - [124 · Adjust windows from the keyboard](../../decisions.md#124--adjust-windows-from-the-keyboard)
 - [125 · Recover the desktop independently of its layout policy](../../decisions.md#125--recover-the-desktop-independently-of-its-layout-policy)
+- [127 · Reconcile presentation after window closure](../../decisions.md#127--reconcile-presentation-after-window-closure)
+- [128 · Keep window selection independent of layout progress](../../decisions.md#128--keep-window-selection-independent-of-layout-progress)
+- [129 · Checkpoint the layout that reached the display](../../decisions.md#129--checkpoint-the-layout-that-reached-the-display)
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
 - [151 · Check physical ranges and live claims together](../../decisions.md#151--check-physical-ranges-and-live-claims-together)
 - [152 · Size frame stacks by admitted memory](../../decisions.md#152--size-frame-stacks-by-admitted-memory)
@@ -212,13 +216,9 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 - [116 · Make tiling policy replaceable](../../decisions.md#116--make-tiling-policy-replaceable)
 - [117 · Split a selected pane explicitly](../../decisions.md#117--split-a-selected-pane-explicitly)
 - [118 · Link floating windows only by request](../../decisions.md#118--link-floating-windows-only-by-request)
-- [119 · Switch individual windows in activation order](../../decisions.md#119--switch-individual-windows-in-activation-order)
 - [120 · Switch across displayed workspaces](../../decisions.md#120--switch-across-displayed-workspaces)
 - [121 · Maximize one tile and offer monocle separately](../../decisions.md#121--maximize-one-tile-and-offer-monocle-separately)
 - [123 · Preserve the place of a minimized tile](../../decisions.md#123--preserve-the-place-of-a-minimized-tile)
-- [127 · Reconcile presentation after window closure](../../decisions.md#127--reconcile-presentation-after-window-closure)
-- [128 · Keep window selection independent of layout progress](../../decisions.md#128--keep-window-selection-independent-of-layout-progress)
-- [129 · Checkpoint the layout that reached the display](../../decisions.md#129--checkpoint-the-layout-that-reached-the-display)
 
 **Design**
 

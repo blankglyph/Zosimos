@@ -10,6 +10,7 @@ from mvp import ARCHIVE
 from mvp_vm import FUNCTIONAL, select_profile
 from test_cursor import DESKTOP, EW, NS, NW_SE, NE_SW, overlay
 from test_display import terminal_grid
+from desktop_pixels import strip
 from test_grid import BANNER, PROMPT, editor_caret, editor_rows, move_pointer
 from test_hardware_move import A, profile
 from test_boot import symbols
@@ -36,7 +37,7 @@ MARK = (".##.           .##.", " ##.           .## ", " ###           ### ",
         *("        ###        ",)*2, *("   #############   ",)*3, *("        ###        ",)*4)
 
 
-def redraw(panes, title="Zosimos  /  Terminal"):
+def redraw(panes, title="Zosimos  /  Terminal", *, slots=None):
     """Full reference independent of the damage list, renderer job and viewport."""
     frame = bytearray(DESKTOP*(1920*1080))
 
@@ -64,11 +65,20 @@ def redraw(panes, title="Zosimos  /  Terminal"):
         label = title[index] if isinstance(title, tuple) else title
         for at, run in terminal_grid(lines, active, caret=caret, area=area, title=label):
             frame[at:at+len(run)] = run
+    # Older journeys leave the first slot on the left. Tests that
+    # cross, coincide or start with only slot two supply explicit IDs.
+    if slots is None:
+        slots = sorted(range(len(panes)), key=lambda i: panes[i][0][0])
+    if slots:
+        assert len(slots) == len(panes)
+        active = next((i for i, pane in zip(slots, panes) if pane[2]), None)
+        warning = title if title in ("Release buttons", "F11 resume pointer", "F11 spare pointer") else None
+        strip(frame, slots, active, warning=warning)
     return frame
 
 
-def check(g, step, panes, pos=None, *, resize=None, text=False, title="Zosimos  /  Terminal"):
-    expected = redraw(panes, title)
+def check(g, step, panes, pos=None, *, resize=None, text=False, slots=None, title="Zosimos  /  Terminal"):
+    expected = redraw(panes, title, slots=slots)
     if pos is not None:
         expected = overlay(expected, *pos, text=text, resize=resize)
     frame = g.verify_pixels(step, [(0, expected)], timeout=6)
@@ -452,17 +462,17 @@ def small_guest(folder):
         g.verify_pair("pair", 1, left, right)
         move_pointer(g, 1647, 531)
         panes = [(LEFT, left, False, None), (RIGHT, right, True, None)]
-        check(g, "no-grip", panes, (1647, 531))
+        check(g, "no-grip", panes, (1647, 531), slots=())
         button(g, True)
         move_pointer(g, 1777, 531)
         button(g, False)
-        check(g, "unchanged", panes, (1777, 531))
+        check(g, "unchanged", panes, (1777, 531), slots=())
         g.key("f8")
         g.key("right")
-        check(g, "fixed", panes, (1777, 531),
+        check(g, "fixed", panes, (1777, 531), slots=(),
               title=("Zosimos  /  Terminal", "Cannot adjust  Esc to leave"))
         g.key("esc")
-        check(g, "dismissed", panes, (1777, 531))
+        check(g, "dismissed", panes, (1777, 531), slots=())
         g.type("echo ok\n")
         right = [BANNER, PROMPT+"echo ok", "ok", PROMPT]
         g.verify_pair("usable", 1, left, right)
@@ -478,13 +488,18 @@ def small_guest(folder):
     print("PASS optional backing reservation refused at 88 MiB, two prompts, save and cold read", flush=True)
 
 
-def abandoned(folder):
+def before_switch(folder):
     # Exit the owning controller after the worker replied but before
     # the switch. A fresh controller must not publish the hidden image.
     plan = Schedule({"grid": symbols(folder, "grid")})
     plan.stop("grid", f"$rdi == 38 && *(long long*){MESSAGE:#x} == 5 && "
               f"*(long long*){PAYLOAD:#x} == 0x46524102", "scene")
     plan.commands.append("set $rdi = 1")  # Cooperative exit at the same boundary as owner_loss.
+    return plan
+
+
+def abandoned(folder):
+    plan = before_switch(folder)
     with machine(folder, "staged-scene", profile(A), debug=True) as (g, vm):
         left, right = [BANNER, PROMPT+"echo here"], [BANNER, PROMPT+"echo there"]
         g.type("echo here")
@@ -512,9 +527,10 @@ def covered_press(g, folder, position, *, closing=False):
     """Press at an old title before the scene confirms its disappearance."""
     plan = Schedule({name: symbols(folder, name) for name in ("kernel", "grid")})
     if closing:
-        # Ctrl+W leaves a single wide survivor, still at x=860.
+        # Ctrl+W leaves one wide survivor at x=860 followed by its strip slot.
         plan.stop("grid", "$rdi == 0x425506 && *(unsigned int*)0x401fe088 == 860"
-                  " && *(unsigned int*)0x401fe090 == 790 && *(unsigned int*)0x401fe0a8 == 0", "scene")
+                  " && *(unsigned int*)0x401fe090 == 790 && *(unsigned int*)0x401fe0a0 == 966"
+                  " && *(unsigned int*)0x401fe0a8 == 364", "scene")
     else:
         # Escape returns the front terminal to x=990.
         plan.stop("grid", "$rdi == 0x425506 && *(unsigned int*)0x401fe0a0 == 990", "scene")
@@ -551,7 +567,7 @@ def covered_press(g, folder, position, *, closing=False):
         (folder/marker).unlink()
     question, answer = (folder/"question").read_bytes(), (folder/"answer").read_bytes()
     version, count, _, reset, ticket = struct.unpack_from("<4IQ", question)
-    assert version == 7 and count in (1, 2) and reset == 0 and ticket
+    assert version == 8 and count in (1, 2) and reset == 0 and ticket
     assert struct.unpack_from("<IIQ", answer) == (version, count, ticket)
     assert struct.unpack_from("<HHi", question, 40+16*(count-1)) == (1, 0x110, 1)
     at = 72+48*(count-1)
@@ -618,18 +634,18 @@ def close_over_sibling(folder):
         check(g, "covered", [(box, right, False, None), (LEFT, left, True, None)], (890, 400))
         covered_press(g, folder, (890, 400), closing=True)
         move_pointer(g, 910, 430)
-        check(g, "still", [(box, right, True, None)], (910, 430))
+        check(g, "still", [(box, right, True, None)], (910, 430), slots=(1,))
         button(g, False)
         move_pointer(g, 890, 400)
-        check(g, "reaim", [(box, right, True, None)], (890, 400))
+        check(g, "reaim", [(box, right, True, None)], (890, 400), slots=(1,))
         button(g, True)
         move_pointer(g, 910, 430)
         box = (880, 398, 790, 344)
-        check(g, "fresh", [(box, right, True, None)], (910, 430))
+        check(g, "fresh", [(box, right, True, None)], (910, 430), slots=(1,))
         button(g, False)
         g.type("y")
         right[-1] += "y"
-        check(g, "edit", [(box, right, True, None)], (910, 430))
+        check(g, "edit", [(box, right, True, None)], (910, 430), slots=(1,))
     print("PASS close above enlarged sibling, covered press refused, fresh drag and live draft", flush=True)
 
 

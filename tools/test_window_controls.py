@@ -24,15 +24,15 @@ MENU = "Move  Size  Open  Other Close"
 SINGLE = (630, 368, 660, 344)
 
 
-def expect(g, step, panes, pos=None, *, item=None, text=False):
+def expect(g, step, panes, pos=None, *, item=None, text=False, slots=None):
     """Include every pixel of the selected menu item and the stationary pointer."""
     if not panes:
         frame = empty_desktop()
     elif item is None:
-        check(g, step, panes, pos, text=text)
+        check(g, step, panes, pos, text=text, slots=slots)
         return
     else:
-        frame = redraw(panes, (TITLE,)*(len(panes)-1)+(MENU,))
+        frame = redraw(panes, (TITLE,)*(len(panes)-1)+(MENU,), slots=slots)
         (x, y, w, _), _, active, _ = panes[-1]
         assert active
         x += (w-(w-80)//13*13)//2+40+78*item
@@ -45,9 +45,9 @@ def expect(g, step, panes, pos=None, *, item=None, text=False):
     print("Frame", step, sha256(pixels).hexdigest())
 
 
-def click(g, label, panes, pos, *, menu=False):
+def click(g, label, panes, pos, *, menu=False, slots=None):
     move_pointer(g, *pos)
-    expect(g, label, panes, pos, item=0 if menu else None)
+    expect(g, label, panes, pos, item=0 if menu else None, slots=slots)
     button(g, True)
     button(g, False)
 
@@ -68,17 +68,17 @@ def controls(g):
     click(g, "first", back, (325, 400))
     click(g, "close", back, (685, 400), menu=True)
     second = [(SINGLE, b, True, None)]
-    click(g, "alone", second, (685, 400))
-    click(g, "close-b", second, (1048, 400), menu=True)
+    click(g, "alone", second, (685, 400), slots=(1,))
+    click(g, "close-b", second, (1048, 400), menu=True, slots=(1,))
     click(g, "empty", [], (960, 540))
-    expect(g, "reopened", [(SINGLE, b, False, None)], (960, 540), text=True)
+    expect(g, "reopened", [(SINGLE, b, False, None)], (960, 540), text=True, slots=(1,))
     # Reopening a detached view never grants input by itself.
     g.type("no")
-    click(g, "select", [(SINGLE, b, False, None)], (685, 400))
-    expect(g, "selected", second, (685, 400))
+    click(g, "select", [(SINGLE, b, False, None)], (685, 400), slots=(1,))
+    expect(g, "selected", second, (685, 400), slots=(1,))
     g.type("y")
     b[-1] += "y"
-    expect(g, "typed", second, (685, 400))
+    expect(g, "typed", second, (685, 400), slots=(1,))
     print("PASS trusted pointer menu, named peer and close, empty desktop and deliberate return")
 
 
@@ -108,6 +108,15 @@ def resize_refusal(g, *, text):
     se = "Size SE   Tab edge  Enter Esc"
     origin = LEFT
     seen("selected", origin)
+    if not text:
+        # Keep the original 1124 x 696 admission and 1132 x 696 refusal
+        # above the strip. The other draft remains at its initial origin.
+        g.key("f7")
+        g.key("up")
+        g.key("up")
+        g.key("ret")
+        origin = (270, 352, 660, 344)
+        seen("room", origin)
     if text:
         # 45 columns. Banner, 31 commands with one output row each and
         # the live prompt fill all 64 retained rows. Narrowing to 44 would
@@ -370,12 +379,12 @@ def reuse(g, folder):
         click(g, f"{n}-menu", full, (690, 400))
         click(g, f"{n}-raise", full, (975, 400), menu=True)
         move_pointer(g, *away)
-        frame("raised", [(one, b, False, None), (one, a, True, None)])
+        frame("raised", [(one, b, False, None), (one, a, True, None)], slots=(1, 0))
         # Raise a partly exposed peer while its cover is still adjusting.
         # Closing the peer below must expose the exact pre-gesture bounds.
         g.key("f7")
         g.key("right")
-        frame("adjust", [(one, b, False, None), ((645, 368, 660, 344), a, True, None)], title=(TITLE, MOVE))
+        frame("adjust", [(one, b, False, None), ((645, 368, 660, 344), a, True, None)], title=(TITLE, MOVE), slots=(1, 0))
         g.key("ctrl", "bracket_right")
         frame("return", full)
         move_pointer(g, 1294, 709)

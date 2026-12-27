@@ -9,9 +9,11 @@ Window_Command :: enum u8 {
 	None, Menu, Move, Resize, Open, Other, Close, Reopen,
 	Left, Right, Up, Down, Fine_Left, Fine_Right, Fine_Up, Fine_Down,
 	Edge, Commit, Cancel, Block,
+	Highlight, Guide, First, Second, Shut_First, Shut_Second, Minimize, Maximize,
 }
 Window_Turn :: struct {
 	ticket, generation: u64,
+	highlight: Window_Id,
 	slot, count: u8,
 	commands: [32]Window_Command,
 }
@@ -50,6 +52,13 @@ window_command :: proc "contextless" (s: ^Input_Service, cmd: Window_Command) {
 	#partial switch cmd {
 	case .Menu, .Move, .Resize:
 		w.mode,w.menu = cmd,0
+	case .Minimize:
+		if s.tasks.ids[s.slot] == 0 { return }
+		cancel_input(s)
+		s.action,s.close_id = .Minimize,s.tasks.ids[s.slot]
+		return
+	case .Maximize, .Guide:
+		w.mode = .None
 	case .Commit:
 		w.mode = .None
 	case .Open, .Other, .Close, .Reopen:
@@ -120,6 +129,9 @@ window_key :: proc "contextless" (s: ^Input_Service, event: protocol.Key, fresh:
 		case 105,103: w.menu = (w.menu+4)%5; cmd = .Left
 		case 106,108,15: w.menu = (w.menu+1)%5; cmd = .Right
 		case 28,96: cmd = Window_Command(u8(Window_Command.Move)+w.menu)
+		case 49: if s.tasks.ids != {} { cmd = .Minimize }
+		case 45: if s.tasks.ids != {} { cmd = .Maximize }
+		case 35: if s.tasks.ids != {} { cmd = .Guide }
 		case 50,MOVE_KEY: cmd = .Move
 		case 19,RESIZE_KEY: cmd = .Resize
 		}
@@ -158,7 +170,9 @@ Window_Menu :: struct {
 	focus: int, // one-based confirmed target
 	shown: Window_Command,
 	changed_at: u64,
-	unsettled, empty: bool,
+	unsettled, empty, changing: bool,
+	tasks: Task_List,
+	tasks_at: u64,
 }
 
 REOPEN_LABEL :: "Ctrl+Enter to reopen a terminal"
@@ -173,6 +187,7 @@ reopen_area :: proc "contextless" (extent: protocol.Extent) -> protocol.Rect {
 // actions are considered only after cursor, stacking and hit validation.
 window_hit :: proc "contextless" (menu: Window_Menu, extent: protocol.Extent, a: ^Point_Answer,
                                  r: Point_Result, time: u64) -> Window_Command {
+	if cmd := task_hit(menu,extent,r.pixel,time); cmd != .None { return cmd }
 	if menu.empty && menu.focus == 0 && r.slot == 0 && time > menu.changed_at &&
 	   point_in(r.pixel,reopen_area(extent)) { return .Reopen }
 	if menu.focus == 0 || int(r.slot) != menu.focus || !r.hit.frame { return .None }
@@ -195,11 +210,21 @@ press_control :: proc "contextless" (s: ^Input_Service, p: ^Point_Stream, slot: 
 		// A click outside the menu dismisses it. Selecting a sibling
 		// still follows the normal one-press focus and drag path.
 		if s.adjust.mode == .None { return false }
+		if s.switch_keys.held {
+			s.switch_keys.cancelled = true
+			s.gesture = {}
+		}
 		window_command(s,.Cancel)
 		return r.slot == 0 || int(r.slot) == slot+1
 	}
 	if s.lost || s.retry != .None || s.action != .None || s.cycle.pending != 0 ||
 	   !point_grant_current(p,at,s,slot) { return true }
+	if cmd >= .First && cmd <= .Maximize {
+		if s.reader != nil && s.reader.wait.guarded != 0 { lose_reader_keys(s); return true }
+		if r.slot == 0 { task_press(s,p,cmd) }
+		return true
+	}
+	if s.switch_keys.held { return true }
 	if cmd == .Reopen {
 		if !s.focused && r.slot == 0 && a.windows == {} { window_command(s,cmd) }
 		return true

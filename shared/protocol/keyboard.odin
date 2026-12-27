@@ -76,7 +76,7 @@ SESSION_INPUT_VERSION :: 1
 // reader state in the reply instead of calling back into the issuer.
 SESSION_INPUT_FRESH :: 2
 
-Shortcut :: enum int { None, Toggle_Focus, Replace_View, Input_Lost, Open_Terminal, Close_Window, Retry_First, Retry_Second, Fresh_First, Fresh_Second, Point_Window }
+Shortcut :: enum int { None, Toggle_Focus, Replace_View, Input_Lost, Open_Terminal, Close_Window, Retry_First, Retry_Second, Fresh_First, Fresh_Second, Point_Window, Minimize, Close_Task }
 Input_Status :: struct {
 	generation: u64,
 	active, lost, cancel: u32,

@@ -25,7 +25,7 @@ import c "../../user/compositor"
 #assert(offset_of(protocol.Key, value) == 2 && protocol.POINTER_LEFT == 0x110)
 #assert(size_of(protocol.Pointer_Change) == 8 && offset_of(protocol.Pointer_Change, code) == 2)
 #assert(offset_of(protocol.Pointer_Change, value) == 4)
-#assert(c.POINT_VERSION == 7 && c.POINT_LIMIT_NS == 100_000_000)
+#assert(c.POINT_VERSION == 8 && c.POINT_LIMIT_NS == 100_000_000)
 #assert(size_of(c.Point_Question) == 144 && offset_of(c.Point_Question, count) == 4)
 #assert(offset_of(c.Point_Question, reset) == 12 && size_of(c.Point) == 8)
 #assert(offset_of(c.Point_Question, ticket) == 16 && offset_of(c.Point_Question, samples) == 40)

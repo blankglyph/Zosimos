@@ -10,6 +10,7 @@ Pointer_Scene :: struct {
 	header: u32,
 	floating, reordering: bool,
 	front: int,
+	parked: u8,
 	disputed: [4*protocol.GRID_WINDOWS]protocol.Rect,
 	layouts: [protocol.GRID_WINDOWS]u64, // Content interpretation, independent of repaint.
 }
@@ -27,8 +28,11 @@ grid_hit :: proc "contextless" (scene: ^Pointer_Scene, pixel: Point) -> Pointer_
 	if scene == nil { return {} }
 	slot := hit_test(scene.surfaces, pixel[0], pixel[1])-1
 	if scene.floating && scene.front >= 0 && scene.front < len(scene.surfaces) {
-		top := scene.surfaces[scene.front]
-		if top.visible && point_in(pixel,top.area) { slot = scene.front }
+		slot = -1
+		for i in ([2]int{scene.front,1-scene.front}) {
+			s := scene.surfaces[i]
+			if scene.parked & task_bit(i) == 0 && s.visible && point_in(pixel,s.area) { slot = i; break }
+		}
 	}
 	if slot < 0 || slot >= len(scene.windows.ids) { return {} }
 	id := scene.windows.ids[slot]

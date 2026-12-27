@@ -421,6 +421,15 @@ composite :: proc "contextless" () -> ! {
 				continue
 			}
 		}
+		when abi.OFFLINE_KIT {
+			if m.op == SOURCE && (m.length == 1 && m.bytes[0] == 'L' || m.length == 9 && m.bytes[0] == 'm' ||
+			                     m.length == size_of(Task_Layout)) {
+				rc := task_request(m,&windows,&keyboard,surfaces[:],frames[:])
+				if rc != 0 || m.length != size_of(Task_Layout) { m^ = {} }
+				rt.reply(rc)
+				continue
+			}
+		}
 		if m.op == SOURCE || (m.op >= KEYS && m.op < KEYS+u64(count)) {
 			serve_input(&keyboard, &windows, surfaces[:count], frames[:count], m, screen)
 			continue

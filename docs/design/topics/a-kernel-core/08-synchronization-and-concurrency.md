@@ -104,9 +104,6 @@ These questions are open.
 - [042 · Let recipients read input when ready](../../decisions.md#042--let-recipients-read-input-when-ready)
 - [052 · Combine synchronous calls with waitable operations](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations)
 - [085 · Release each buffer after its last use](../../decisions.md#085--release-each-buffer-after-its-last-use)
-
-**Diagnostic**
-
 - [127 · Reconcile presentation after window closure](../../decisions.md#127--reconcile-presentation-after-window-closure)
 - [129 · Checkpoint the layout that reached the display](../../decisions.md#129--checkpoint-the-layout-that-reached-the-display)
 

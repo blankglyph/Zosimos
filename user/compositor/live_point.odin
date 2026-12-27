@@ -76,6 +76,11 @@ when abi.OFFLINE_KIT {
 				id = 0
 			} else if scene.floating {
 				w := &floating.windows[i]
+				parked := strip.shown.parked & task_bit(i) != 0
+				if parked { scene.parked |= task_bit(i) }
+				if w.parked || parked { id = 0 }
+				// A reveal also disputes the previously exposed peer.
+				if w.parked != parked { scene.disputed[4*i] = surfaces[i].area }
 				scene.layouts[i] = w.mapping
 				g := &w.geometry
 				if g.active != {} {
@@ -111,6 +116,13 @@ when abi.OFFLINE_KIT {
 		c := &window_controls
 		menu := Window_Menu{focus=int(k.target),shown=c.shown.mode,changed_at=c.changed_at,
 		                    unsettled=c.shown != c.cue || c.flight != c.shown}
+		if scene.floating {
+			menu.tasks,menu.tasks_at = active_tasks(),strip.changed_at
+			menu.changing = requested_parking() != strip.shown.parked || menu.tasks != strip.sent || menu.focus != strip.shown_focus ||
+			                floating.step != .Idle && (strip.flight_focus != strip.shown_focus ||
+			                strip.flight.frames != strip.shown.frames ||
+			                strip.flight.parked != strip.shown.parked)
+		}
 		if surfaces[0].area == {} && surfaces[1].area == {} {
 			menu.empty = true
 			menu.changed_at = max(menu.changed_at,scene_point.confirmed_at[0],scene_point.confirmed_at[1])
@@ -153,6 +165,7 @@ when abi.OFFLINE_KIT {
 			if floating.factory > 0 { withdraw_grab() }
 			rt.close(scene_focus)
 			scene_focus = 0
+			strip.sent,strip.highlight = {},0
 			flight_cue = {}
 			scene_cue = {state=.Unavailable}
 			for s, i in surfaces {

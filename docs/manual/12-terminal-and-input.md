@@ -212,13 +212,17 @@ The [input service](../../user/compositor/boot_input.odin) translates Linux key 
 | **Shift+Page Up**, **Shift+Page Down** | Scroll the focused paired terminal’s [earlier output](#123-the-sessions-text-model). The program receives no byte. |
 | **Ctrl+Enter** | Open a second terminal or reopen a closed one. Reopening requires a fresh selection before typing. |
 | **Ctrl+Space** or **F6** | Open the current paired terminal’s window menu. Use arrows or Tab and Enter, or click a command. Escape dismisses it. |
+| **Left Alt+Tab**, **Left Alt+Shift+Tab** | On the floating desktop, hold to highlight, release Alt to select, Escape to cancel. Shift reverses the order. |
+| **Ctrl+Space**, then **N**, **X** or **H** | Minimize, toggle the maximum size or toggle the key guide on the floating desktop. |
 | **F7**, **F8** | Move or size the focused paired frame. Arrows step by eight pixels, Shift+arrows by one. Tab cycles resize corners. Enter commits and Escape cancels. |
 | **Ctrl+C** | Interrupt preparation or stop the focused terminal’s command, including an editor while text delivery is paused. Use `edit` in that shell to recover a retained draft. |
 | **Ctrl+]** | Switch between two windows, toggle focus with one window, or resume after interruption. Hold Ctrl and tap ] once per switch. |
-| **Ctrl+W** | Close the focused grid window. The shell and foreground job keep running. The remaining window takes focus automatically. |
+| **Ctrl+W** | Close the focused grid window. The shell and foreground job keep running. A visible survivor takes focus after presentation. A minimized one stays minimized. |
 | **Ctrl+T** | Retry one failed view. If none has failed, replace the selected view. A new view starts inactive. |
 | **Ctrl+1**, **Ctrl+2** | Start fresh in the numbered slot only while its session loss warning is visible. Press Ctrl+] to give the new prompt focus. |
-| Any key with Alt held, other Ctrl combinations, unmapped keys | Ignored |
+| Other keys with Alt held, other Ctrl combinations, unmapped keys | Ignored |
+
+The [switcher](../../user/compositor/tasks.odin) starts from the focused window, then follows confirmed deliberate activation history. An automatic transfer to a surviving terminal does not reorder the list. Unselected windows follow in slot order. The amber highlight can move without changing the keyboard destination. A window that closes leaves a hole until the next gesture. Releasing Alt there cancels. A fresh Tab can select a survivor. A newly opened terminal joins the next gesture. The two strip positions stay fixed as windows move or overlap.
 
 On the paired desktop the [input owner](../../user/compositor/window_keys.odin) intercepts window commands before ordinary translation results reach the reader. The menu remains available through Ctrl+Space if the host reserves the function keys. In a custom grid build the Odin defines `WINDOW_MENU_KEY`, `WINDOW_MOVE_KEY` and `WINDOW_RESIZE_KEY` select distinct physical F1–F8 codes (59–66). They default to 64, 65 and 66. F9–F12 remain reserved. The [scene](../../user/compositor/window_controls.odin) accepts only the ordered commands for the current focus interval. A lost interval or full command queue stops repeat and withdraws the adjustment. After an input warning use Ctrl+] to resume.
 
@@ -311,7 +315,7 @@ The first frame, a new paint grant or a snapshot retry requires a full repaint. 
 
 | Event | What happens on the normal grid | Preserved |
 |---|---|---|
-| Ctrl+W | The desktop clears focus, commits the close to the session and retires the grants and surface. It selects the surviving window through the usual presentation check. Ctrl+Enter restores an inactive view once the desktop collects the old reader on exit. From an empty desktop, it reopens the last selected window, defaulting to the first after supervisor loss. | Session text, foreground job and draft |
+| Ctrl+W | The desktop clears focus, commits the close to the session and retires the grants and surface. It selects a visible survivor through the usual presentation check. A minimized survivor stays on the strip. Ctrl+Enter restores an inactive view once the desktop collects the old reader on exit. From an empty desktop, it reopens the last selected window, defaulting to the first after supervisor loss. | Session text, foreground job and draft |
 | View exits or faults | The desktop collects it, withdraws snapshot and paint access and abandons the frozen transfer. A clean replacement costs no retry. Each session allows three automatic replacements. A replacement starts inactive. | Session, draft, caret and healthy sibling input |
 | View retries exhausted | The compositor shows `Terminal view unavailable` in the same slot. Ctrl+] skips panels. Ctrl+T retries one view. With both down, repeated attempts alternate after failure. Press Ctrl+] to select the recovered view. | Both sessions, placement and independent retry counts |
 | Session process exits | The panel says `Terminal session ended`. Unsaved changes in that session may be lost. Press the displayed Ctrl+1 or Ctrl+2 for [one fresh session](../design/decisions.md#083--contain-session-loss-to-one-terminal), then Ctrl+] to focus. Check saved files before repeating a write. | The other terminal, its own jobs and private draft. A new session starts empty. |

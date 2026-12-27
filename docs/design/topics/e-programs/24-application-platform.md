@@ -160,6 +160,7 @@ These questions guide reviews across subsystems. The [v0.2.0 application exercis
 - [108 · Move retained images and adapt resize work](../../decisions.md#108--move-retained-images-and-adapt-resize-work)
 - [111 · Close a window independently of its process](../../decisions.md#111--close-a-window-independently-of-its-process)
 - [114 · Adapt resize feedback while waiting for content](../../decisions.md#114--adapt-resize-feedback-while-waiting-for-content)
+- [119 · Switch individual windows in activation order](../../decisions.md#119--switch-individual-windows-in-activation-order)
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
 - [163 · Keep the live command visible during scrollback](../../decisions.md#163--keep-the-live-command-visible-during-scrollback)
 - [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
@@ -171,7 +172,6 @@ These questions guide reviews across subsystems. The [v0.2.0 application exercis
 - [096 · Measure the persistent candidate with an ordinary application](../../decisions.md#096--measure-the-persistent-candidate-with-an-ordinary-application)
 - [116 · Make tiling policy replaceable](../../decisions.md#116--make-tiling-policy-replaceable)
 - [117 · Split a selected pane explicitly](../../decisions.md#117--split-a-selected-pane-explicitly)
-- [119 · Switch individual windows in activation order](../../decisions.md#119--switch-individual-windows-in-activation-order)
 
 **Design**
 

@@ -92,6 +92,9 @@ Input_Service :: struct {
 	peer_only: bool,
 	switch_keys: Switch_Keys,
 	switch_other: bool,
+	slot: int,
+	tasks: Task_List,
+	gesture: Window_Switch,
 	generation: u64,
 	focused, paused, active, lost, changed, reactivate, cancel: bool,
 	action, retry: protocol.Shortcut,
@@ -153,7 +156,7 @@ drop_text :: proc "contextless" (s: ^Input_Service) {
 	reset_window_keys(s)
 	s.keys.held = {}
 	s.cycle = {}
-	s.switch_keys, s.switch_other = {},false
+	s.switch_keys, s.switch_other, s.gesture = {},false,{}
 	s.head, s.count, s.repeating, s.due = 0, 0, 0, 0
 }
 
@@ -300,6 +303,9 @@ input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report,
 	if s.cycle.pending > 0 { return }
 	when #config(INPUT_ROUTING_TEST, false) {
 		if routing_switch_key(s,event) { return }
+	}
+	when abi.OFFLINE_KIT {
+		if stream != nil && (s.tasks.ids != {} || s.switch_keys.held) && task_chord(s,stream,event) { return }
 	}
 	page := s.reader != nil && (event.code == 104 || event.code == 109) &&
 	        event.value == 1 && !s.keys.held[event.code] && (s.keys.held[42] || s.keys.held[54]) &&

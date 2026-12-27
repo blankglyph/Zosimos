@@ -18,6 +18,8 @@ when abi.OFFLINE_KIT {
 		painting: protocol.Grid_Size,
 		outline, shown_outline: protocol.Rect,
 		notice: Resize_Notice,
+		normal, before: protocol.Rect,
+		parked, toggle: bool,
 	}
 	floating: struct {
 		factory, worker: int,
@@ -64,10 +66,23 @@ when abi.OFFLINE_KIT {
 		w.session = rt.request(floating.factory,protocol.RENDER_ROLE,string(slot[:]))
 		if w.session <= 0 || grid_size_call(w,{op=.Bind}) != 0 { return false }
 		peer := protocol.Rect{} if same else surfaces[1-i].area
-		a,placed := place_paired_frame(floating.extent,w.size.extent,i64(s.area.x),i64(s.area.y),peer)
+		work := task_extent(floating.extent,strip.guide)
+		saved := strip.recovery.frames[i]
+		if same { saved = strip.shown.frames[i] }
+		a,placed := place_paired_frame(work,w.size.extent,i64(s.area.x),i64(s.area.y),peer)
+		if saved.id != 0 {
+			// A session can change grid before a replacement attaches.
+			// Keep the admitted size. A checkpoint cannot authorize a resize.
+			a = task_fit({saved.area.x,saved.area.y,w.size.extent[0],w.size.extent[1]},work)
+			placed = a != {}
+			if saved.normal != {} && task_maximum(saved.normal,work) == a { w.normal = saved.normal }
+			parked := strip.shown.parked if same else strip.recovery.parked
+			w.parked = parked & task_bit(i) != 0
+		}
+		strip.recovery.frames[i] = {}
 		if !placed { return false }
 		w.home = home if same && home != {} else a
-		g,ok := start_geometry(id,u64(id),floating.extent,inner_grid(a))
+		g,ok := start_geometry(id,u64(id),work,inner_grid(a))
 		if !ok { return false }
 		s.area,w.geometry,w.mapping = a,g,u64(id)
 		return true
@@ -125,7 +140,7 @@ when abi.OFFLINE_KIT {
 		for &p in floating.storage[solid:][:36] { p = {91,228,197} }
 		for i in ([2]int{1-floating.front,floating.front}) {
 			s := &surfaces[i]
-			if !s.visible { continue }
+			if !s.visible || floating.windows[i].parked { continue }
 			job.layers[job.count] = {area=s.area,offset=u32(i*protocol.GRID_CAPACITY)}
 			job.count += 1
 			if indicators[i] == .Focused && frames[i].caret.version != 0 {
@@ -136,6 +151,7 @@ when abi.OFFLINE_KIT {
 		// The draft and caret remain at their real size while the client
 		// reflows. Four amber strips are proposals, never a client frame.
 		for w in floating.windows {
+			if w.parked { continue }
 			r := w.outline
 			if r == {} { continue }
 			for &p in floating.storage[solid+36:][:max(r.width,r.height)] { p = {255,180,72} }
@@ -147,6 +163,7 @@ when abi.OFFLINE_KIT {
 				job.count += 1
 			}
 		}
+		stage_tasks(surfaces)
 		arm_worker(screen)
 	}
 
@@ -241,6 +258,7 @@ when abi.OFFLINE_KIT {
 		if g.active.resize {
 			_ = grid_size_call(w,{op=.Cancel,serial=w.size.serial})
 		}
+		w.toggle = false
 		_ = reject_geometry(g,g.active)
 		w.painting = {}
 	}

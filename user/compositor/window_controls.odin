@@ -45,6 +45,16 @@ when abi.OFFLINE_KIT {
 	}
 
 	apply_window_turn :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, turn: ^Window_Turn) {
+		if turn.count > 0 && turn.generation != 0 {
+			cmd := turn.commands[0]
+			if cmd == .Highlight || cmd == .Cancel {
+				if strip.highlight != turn.highlight {
+					strip.highlight = turn.highlight
+					if floating.factory > 0 { floating.dirty = true }
+				}
+				if cmd == .Highlight { stop_adjustment(); return }
+			}
+		}
 		i := int(turn.slot)-1
 		if i < 0 || i >= len(windows.ids) || k.target != i+1 || windows.ids[i] == 0 ||
 		   turn.generation == 0 || int(turn.count) > len(turn.commands) { return }
@@ -55,12 +65,20 @@ when abi.OFFLINE_KIT {
 		if c.cue.window != id || c.held.target != {} && c.held.target != target { stop_adjustment() }
 		for cmd in turn.commands[:turn.count] {
 			if cmd == .Cancel { stop_adjustment(); continue }
+			if cmd == .Maximize || cmd == .Guide {
+				stop_adjustment()
+				if floating.factory > 0 {
+					if cmd == .Guide { change_guide() }
+					else { change_maximum(i) }
+				}
+				continue
+			}
 			if cmd == .Menu || cmd == .Move || cmd == .Resize {
 				stop_adjustment()
 				c.slot = i
 				c.cue = {window=id,mode=cmd}
 				if cmd != .Menu {
-					if floating.factory > 0 && g.window == id && live_drag.stream.input.drag.target == {} {
+					if floating.factory > 0 && g.window == id && floating.windows[i].normal == {} && !floating.windows[i].toggle && live_drag.stream.input.drag.target == {} {
 						prime_frame(i,g)
 						action := Adjust_Action.Move if cmd == .Move else Adjust_Action.Resize
 						c.cue.refused = !begin_frame_adjust(&c.held,target,action,&live_drag.workspace,&live_drag.scene,g)

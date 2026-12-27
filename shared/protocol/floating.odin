@@ -33,8 +33,9 @@ Grid_Frame :: struct {
 #assert(size_of(Grid_Frame) <= len(abi.Payload))
 
 // An input job lends only complete retained snapshots. Reserve a small
-// strip at the end for the controller's solid caret and outline layers.
-SCENE_PIXELS :: GRID_WINDOWS*GRID_CAPACITY+4096
+// strip at the end for solid caret and outline layers, task buttons and
+// the optional keyboard guide. Charged only on large-grid admission.
+SCENE_PIXELS :: GRID_WINDOWS*GRID_CAPACITY+4096+49152
 RENDER_ROLE :: 0x534722
 RENDER_LIFETIME :: 0x534723
 STAGE_PIXELS :: 0x534724

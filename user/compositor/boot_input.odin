@@ -48,6 +48,15 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 	if m.op == protocol.INPUT_FOCUS {
 		if g.desktop == 0 { return abi.CLOSED }
 		when abi.OFFLINE_KIT {
+			if offers == 0 && m.length == size_of(Task_List) && g.scene > 0 {
+				list: Task_List
+				copy((cast(^[size_of(list)]u8)&list)[:],m.bytes[:m.length])
+				m^ = {}
+				if list.ids[0] != 0 && list.ids[0] == list.ids[1] ||
+				   list.recent != 0 && list.recent != list.ids[0] && list.recent != list.ids[1] { return abi.INVALID }
+				for &s,i in g.targets { s.tasks,s.slot = list,i }
+				return 0
+			}
 			if offers == 0 && m.length == size_of(Point_Answer) { return point_exchange(g,m) }
 		}
 		when abi.BULK {
@@ -68,7 +77,10 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 			h := rt.accept_endpoint(protocol.SCENE_LIFETIME, abi.REPLY_VALUE)
 			if h <= 0 { return h }
 			g.scene = h
-			when abi.OFFLINE_KIT { revoke_points(g) }
+			when abi.OFFLINE_KIT {
+				for &s in g.targets { s.tasks = {} }
+				revoke_points(g)
+			}
 			return reset_focus(g, reset, 0)
 		}
 		if offers != 0 { return abi.INVALID }
@@ -112,7 +124,7 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 				current.peer_only = false
 				m.length,m.bytes[0] = 1,1
 			}
-			if action == .Close_Window && current.close_id != 0 {
+			if (action == .Close_Window || action == .Close_Task || action == .Minimize) && current.close_id != 0 {
 				bytes := transmute([8]u8)current.close_id
 				current.close_id = 0
 				m.length = u64(copy(m.bytes[:],bytes[:]))

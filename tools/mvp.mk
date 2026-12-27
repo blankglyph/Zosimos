@@ -131,6 +131,11 @@ test-system: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
 	python3 tools/test_system.py
 
+.PHONY: test-tasks
+test-tasks: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	python3 -u tools/test_tasks.py
+
 .PHONY: test-window-controls
 test-window-controls: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true

@@ -81,7 +81,12 @@ apply_focus :: proc "contextless" (target: int) -> int {
 	watch := rt.mint_endpoint(protocol.SCENE_LIFETIME)
 	require(watch > 0)
 	defer rt.close(watch)
-	return rt.request(scene_focus, protocol.INPUT_FOCUS, string(arg[:]), watch)
+	rc := rt.request(scene_focus, protocol.INPUT_FOCUS, string(arg[:]), watch)
+	when abi.OFFLINE_KIT {
+		strip.sent = {}
+		if rc == 0 { send_tasks() }
+	}
+	return rc
 }
 
 serve_input :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, surfaces: []Surface, frames: []Copy_Frame, m: ^abi.Message, screen: int) {
@@ -89,7 +94,8 @@ serve_input :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, surface
 	if m.op == SOURCE {
 		switch m.length {
 		case size_of(Selection):
-			target := selection_target(m, windows, surfaces)
+			deliberate := false
+			target := selection_target(m, windows, surfaces,&deliberate)
 			if target < 0 { m^ = {}; rt.reply(target); return }
 			when BOOT_GRID {
 				if target == 0 {
@@ -97,6 +103,8 @@ serve_input :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, surface
 						// The initial selection of an inactive title clears
 						// the old focus. Do not revoke the new title's grab.
 						stop_adjustment()
+						strip.remember = 0
+						if strip.highlight != 0 { strip.highlight,floating.dirty = 0,true }
 						if k.target == live_drag.slot+1 { withdraw_grab() }
 					}
 					when abi.PRESENT_TRACE {
@@ -129,6 +137,11 @@ serve_input :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, surface
 						when abi.OFFLINE_KIT {
 							if rc > 0 {
 								i := target-1
+								strip.remember = windows.ids[i] if deliberate else 0
+								if floating.windows[i].parked {
+									floating.windows[i].parked = false
+									floating.dirty = true
+								}
 								draw_indicator(screen,i,&surfaces[i],frames[i].caret,.Focused)
 							}
 						}

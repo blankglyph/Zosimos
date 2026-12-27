@@ -31,10 +31,10 @@ ELF += -define:GPU_GRID=true
 ifeq ($(MVP_BUILD),paired)
 COMMON += -define:OFFLINE_KIT=true
 ELF += -define:OFFLINE_KIT=true
-# Init and both shells stay resident. Leave room for the installed-app
-# loader beside the desktop recovery holds at 88 MiB. Keep input and
-# rendering on the normal speed setting.
-$(GUEST)/init.elf $(GUEST)/shell.elf: private ELF := $(subst -o:speed,-o:size,$(ELF))
+# Grid code is resident in several roles alongside the controller. Keep
+# code, both terminals and standby keyboard admission within 88 MiB.
+# The isolated timing and scheduled builds retain their own settings.
+$(GUEST)/init.elf $(GUEST)/shell.elf $(GUEST)/grid.elf: private ELF := $(subst -o:speed,-o:size,$(ELF))
 endif
 ifneq ($(filter timing scheduled,$(MVP_BUILD)),)
 GUEST := build/mvp-$(MVP_BUILD)
