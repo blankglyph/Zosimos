@@ -318,6 +318,18 @@ def save(folder):
         peer = (860, 398, 686, 372)
         check(g, "resize-over", raised(), (1543, 767), resize=NW_SE)
         button(g, False)
+        # The sibling has keyboard focus. Move it, then undo the preview
+        # without ending or retargeting the editor's publication.
+        move_pointer(g, 40, 40)
+        check(g, "keys-ready", raised(), (40, 40))
+        g.key("f7")
+        g.key("left")
+        peer = (852, 398, 686, 372)
+        check(g, "keys-during-save", raised(), (40, 40),
+              title=("Zosimos  /  Terminal", "Move   Arrows  Enter OK  Esc"))
+        g.key("esc")
+        peer = (860, 398, 686, 372)
+        check(g, "cancel-during-save", raised(), (40, 40))
         middle = writes()
         throttle(0)
         left[-6:] = ["saved revision 2 (durable)", PROMPT]
@@ -445,6 +457,12 @@ def small_guest(folder):
         move_pointer(g, 1777, 531)
         button(g, False)
         check(g, "unchanged", panes, (1777, 531))
+        g.key("f8")
+        g.key("right")
+        check(g, "fixed", panes, (1777, 531),
+              title=("Zosimos  /  Terminal", "Cannot adjust  Esc to leave"))
+        g.key("esc")
+        check(g, "dismissed", panes, (1777, 531))
         g.type("echo ok\n")
         right = [BANNER, PROMPT+"echo ok", "ok", PROMPT]
         g.verify_pair("usable", 1, left, right)
@@ -533,7 +551,7 @@ def covered_press(g, folder, position, *, closing=False):
         (folder/marker).unlink()
     question, answer = (folder/"question").read_bytes(), (folder/"answer").read_bytes()
     version, count, _, reset, ticket = struct.unpack_from("<4IQ", question)
-    assert version == 6 and count in (1, 2) and reset == 0 and ticket
+    assert version == 7 and count in (1, 2) and reset == 0 and ticket
     assert struct.unpack_from("<IIQ", answer) == (version, count, ticket)
     assert struct.unpack_from("<HHi", question, 40+16*(count-1)) == (1, 0x110, 1)
     at = 72+48*(count-1)

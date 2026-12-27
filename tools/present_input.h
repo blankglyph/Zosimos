@@ -30,7 +30,7 @@ static const char *const physical[256] = {
     "BKSP","TAB","AD01","AD02","AD03","AD04","AD05","AD06","AD07","AD08","AD09","AD10","AD11","AD12",
     "RTRN","LCTL","AC01","AC02","AC03","AC04","AC05","AC06","AC07","AC08","AC09","AC10","AC11",
     "TLDE","LFSH","BKSL","AB01","AB02","AB03","AB04","AB05","AB06","AB07","AB08","AB09","AB10","RTSH",
-    [56]="LALT","SPCE","CAPS", [67]="FK09","FK10", [87]="FK11","FK12",
+    [56]="LALT","SPCE","CAPS", [59]="FK01","FK02","FK03","FK04","FK05","FK06","FK07","FK08","FK09","FK10", [87]="FK11","FK12",
     [0x9c]="KPEN", [0x9d]="RCTL", [0xb8]="RALT", [0xc7]="HOME", [0xc8]="UP", [0xc9]="PGUP",
     [0xcb]="LEFT", [0xcd]="RGHT", [0xcf]="END", [0xd0]="DOWN", [0xd1]="PGDN", [0xd3]="DELE"
 };
@@ -51,7 +51,7 @@ static void load_keys(void) {
     for (unsigned i = 1; i < G_N_ELEMENTS(physical); ++i) {
         if (!physical[i]) continue;
         xkb_keycode_t key = xkb_keymap_key_by_name(map, physical[i]);
-        if (key == XKB_KEYCODE_INVALID && i >= 0x80) continue;
+        if (key == XKB_KEYCODE_INVALID && (i >= 0x80 || (i >= 59 && i <= 66))) continue;
         if (key < 8 || key > 255 || keyboard.code[key]) fail("unsupported XKB physical map");
         keyboard.code[key] = i;
     }

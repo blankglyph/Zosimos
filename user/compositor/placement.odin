@@ -47,6 +47,13 @@ frame_dimensions :: proc "contextless" (metrics: Frame_Metrics) -> (i64,i64,i64,
 	return edge,title,menu,grip
 }
 
+// Bring back a fitting frame with both grips and its complete header.
+// Use signed arithmetic until the origin is inside the work area.
+contained_origin :: proc "contextless" (work: protocol.Rect, x,y,w,h: i64) -> (i64,i64) {
+	left,top := i64(work.x),i64(work.y)
+	return clamp(x,left,left+i64(work.width)-w),clamp(y,top,top+i64(work.height)-h)
+}
+
 // A controller can also use this path without the shell for bring-back.
 // Fit the decorated frame first. On intentional parking keep a complete
 // menu and grip together, with resize targets inset on the visible edges.
@@ -66,7 +73,7 @@ project_frame :: proc "contextless" (work: protocol.Rect, metrics: Frame_Metrics
 	fw, fh := min(full_w,ww), min(full_h,wh)
 	left, top := i64(work.x), i64(work.y)
 	right, bottom := left+ww, top+wh
-	x, y := clamp(i64(origin[0]),left,right-fw), clamp(i64(origin[1]),top,bottom-fh)
+	x, y := contained_origin(work,i64(origin[0]),i64(origin[1]),fw,fh)
 	if b.park && fw == full_w && fh == full_h {
 		x = clamp(i64(origin[0]),left+min_w-fw,right-min_w)
 		y = clamp(i64(origin[1]),top,bottom-min_h)

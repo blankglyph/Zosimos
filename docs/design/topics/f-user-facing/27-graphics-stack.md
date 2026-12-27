@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [F · User-facing](README.md) · Previous: [26 · Console, terminal and shell](26-console-terminal-and-shell.md) · Next: [28 · Input](28-input.md)
 
-**Status: Partial.** A software compositor runs two terminal windows over the boot framebuffer or Virtio-GPU 2D. The [release](../../../guides/getting-started.md) uses paired Virtio-GPU 2D with Vulkan or GTK on the host. Moving, resizing and tiling windows run only in diagnostics. Guest acceleration and multiple displays remain design only.
+**Status: Partial.** A software compositor runs two terminal windows over the boot framebuffer or Virtio-GPU 2D. The [release](../../../guides/getting-started.md) uses paired Virtio-GPU 2D with Vulkan or GTK on the host. Current paired builds support moving and resizing by pointer and keyboard. Tiling remains diagnostic. Guest acceleration and multiple displays remain design only.
 
 ## Overview
 
@@ -65,16 +65,16 @@ sequenceDiagram
 
 ### Window management
 
-The normal desktop shows two terminals in fixed positions. The rules for a general desktop are accepted, and separate diagnostics exercise them, mostly with synthetic windows, input and display results:
+The paired desktop supports two floating terminals. The smaller fixed grid remains usable when the larger buffers cannot be reserved. General application and multi-window policies still need separate verification.
 
 | Area | What runs today |
 |---|---|
 | Selecting a window | The two-window grid [selects by name](../../../../user/compositor/selection.odin). The [paired scene](../../../../user/compositor/live_point.odin) also tests pointer hits against confirmed content. The [routing diagnostic](../../../../user/compositor/routing_probe.odin) uses synthetic input. |
-| Final image | A [headless probe](../../../../user/init/render_probe.odin) combines separate images in an isolated renderer. The paired grid keeps its specialized display protocol. |
+| Final image | On the floating path the [scene](../../../../user/compositor/composition.odin) submits both retained layers to one isolated renderer and confirms the final display switch. |
 | Buffer budgets | A [Q35 diagnostic](../../../../user/init/budget_probe.odin) reserves kernel objects and memory before use. The paired desktop still has one image object per sender. |
-| Moving and resizing | A [controller diagnostic](../../../../user/compositor/geometry.odin) tracks proposals, previews and confirmation. |
-| Closing | Ctrl+W [detaches a terminal](../../../../user/compositor/desktop.odin). Asking an application to close runs only in a [diagnostic](../../../../user/compositor/lifetime_probe.odin). |
-| Placement | A [controller model](../../../../user/compositor/placement.odin) keeps windows reachable on one screen area. Floating and tiling run as a round trip on a separate test scene. |
+| Moving and resizing | [Keyboard adjustment](../../../../user/compositor/window_controls.odin) and [pointer gestures](../../../../user/compositor/live_frame.odin) share geometry, size negotiation and display confirmation. |
+| Closing | Ctrl+W or **Close** in the title menu [detaches a terminal](../../../../user/compositor/desktop.odin). Asking an application to close runs only in a [diagnostic](../../../../user/compositor/lifetime_probe.odin). |
+| Placement | A [new terminal](../../../../user/compositor/window_placement.odin) fits inside the display and avoids an arranged peer where possible. **Other** in the title menu and Ctrl+] can raise a fully covered peer. |
 
 ### Text
 
@@ -114,7 +114,7 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 - **Displays.** No multiple monitors or scaling.
 - **Text.** No production fonts or fallback. Shaped and flowing text still redraws fully.
 - **Desktop.** No desktop shells or screen capture.
-- **Memory.** The [two-window budget](../../../manual/11-graphics-and-display.md#116-memory-budget) is fixed. With both views running the paired grid uses 670 pages for images and their tables. Bochs allocates 668 pages in the scene alone.
+- **Memory.** The [two-window budget](../../../manual/11-graphics-and-display.md#116-memory-budget) protects essential input and recovery first. The fixed paired grid uses 670 pages for images and their tables with both views running. The floating renderer needs a separate reservation.
 
 ## Related topics
 
@@ -173,6 +173,7 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 - [112 · Share desktop capacity and protect essential operations](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations)
 - [113 · Keep partially visible windows reachable](../../decisions.md#113--keep-partially-visible-windows-reachable)
 - [114 · Adapt resize feedback while waiting for content](../../decisions.md#114--adapt-resize-feedback-while-waiting-for-content)
+- [124 · Adjust windows from the keyboard](../../decisions.md#124--adjust-windows-from-the-keyboard)
 - [125 · Recover the desktop independently of its layout policy](../../decisions.md#125--recover-the-desktop-independently-of-its-layout-policy)
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
 - [151 · Check physical ranges and live claims together](../../decisions.md#151--check-physical-ranges-and-live-claims-together)
@@ -215,7 +216,6 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 - [120 · Switch across displayed workspaces](../../decisions.md#120--switch-across-displayed-workspaces)
 - [121 · Maximize one tile and offer monocle separately](../../decisions.md#121--maximize-one-tile-and-offer-monocle-separately)
 - [123 · Preserve the place of a minimized tile](../../decisions.md#123--preserve-the-place-of-a-minimized-tile)
-- [124 · Adjust windows from the keyboard](../../decisions.md#124--adjust-windows-from-the-keyboard)
 - [127 · Reconcile presentation after window closure](../../decisions.md#127--reconcile-presentation-after-window-closure)
 - [128 · Keep window selection independent of layout progress](../../decisions.md#128--keep-window-selection-independent-of-layout-progress)
 - [129 · Checkpoint the layout that reached the display](../../decisions.md#129--checkpoint-the-layout-that-reached-the-display)

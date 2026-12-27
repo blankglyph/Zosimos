@@ -83,6 +83,7 @@ No settings-service decision exists. These records already set boundaries:
 - [025 · Publish complete saves and preserve volume bindings](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings)
 - [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
 - [037 · Keep init minimal and responsive](../../decisions.md#037--keep-init-minimal-and-responsive)
+- [124 · Adjust windows from the keyboard](../../decisions.md#124--adjust-windows-from-the-keyboard)
 - [125 · Recover the desktop independently of its layout policy](../../decisions.md#125--recover-the-desktop-independently-of-its-layout-policy)
 
 **Diagnostic**
@@ -92,7 +93,6 @@ No settings-service decision exists. These records already set boundaries:
 - [117 · Split a selected pane explicitly](../../decisions.md#117--split-a-selected-pane-explicitly)
 - [120 · Switch across displayed workspaces](../../decisions.md#120--switch-across-displayed-workspaces)
 - [121 · Maximize one tile and offer monocle separately](../../decisions.md#121--maximize-one-tile-and-offer-monocle-separately)
-- [124 · Adjust windows from the keyboard](../../decisions.md#124--adjust-windows-from-the-keyboard)
 
 **Design**
 

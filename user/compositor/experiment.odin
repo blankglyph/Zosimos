@@ -467,7 +467,8 @@ composite :: proc "contextless" () -> ! {
 							// confirmation even after its frame was retired.
 							vacated := floating.factory > 0 && before[i] != {}
 							if vacated { scene_point.vacated[i] = before[i] }
-							if vacated || frames[i].published != 0 {
+							// The empty hint is actionable on the fixed grid too.
+							if vacated || s.area == {} || frames[i].published != 0 {
 								scene_point.confirmed_at[i] = u64(rt.monotonic_ns())
 							}
 						}

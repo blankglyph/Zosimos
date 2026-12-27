@@ -39,3 +39,31 @@ size_receipt_preserves_newer_edits :: proc(t: ^testing.T) {
 	rc,_ = grid_command(&g,&doc,request)
 	testing.expect(t,rc == abi.CANCELLED)
 }
+
+@(test)
+paired_snapshot_retains_every_visible_row :: proc(t: ^testing.T) {
+	columns, rows := term.dimensions({1024,protocol.GRID_MAX[1]})
+	doc := term.Text_Buffer{columns=columns,rows=rows,revision=1,row=rows-1,column=columns}
+	testing.expect(t,rows == PAIRED_ROWS)
+	for &line,i in doc.lines[:rows] {
+		line.size = columns
+		for &b in line.bytes[:columns] { b = u8('a'+i) }
+	}
+	pending: term.Screen_Transfer
+	frozen: term.Screen_Rows(PAIRED_ROWS)
+	view := term.Text_Buffer{columns=columns,rows=rows}
+	m: abi.Message
+	for i in 0..<rows {
+		term.screen_request(&m,18,&pending)
+		ok,began := term.screen_reply(&frozen,&doc,&m)
+		valid,done := term.accept_screen(&pending,&view,&m)
+		testing.expect(t,ok && began == (i == 0) && valid)
+		if i == 0 { doc.lines[rows-1].bytes[0] = 'X' }
+		if done { break }
+	}
+	testing.expect(t,pending.last_id == 1 && view.lines[rows-1].bytes[0] == u8('a'+rows-1))
+	doc.rows += 1
+	term.screen_request(&m,18,&pending)
+	ok,_ := term.screen_reply(&frozen,&doc,&m)
+	testing.expect(t,!ok && frozen.header.id == 1)
+}

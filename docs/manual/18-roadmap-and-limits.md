@@ -30,7 +30,7 @@ Typing `echo hello` in the [normal QEMU window](../../tools/test_grid.py#L317) p
 
 On [normal Q35](../../tools/test_grid.py#L520), Ctrl+Enter displays both 44 × 8 terminals and Ctrl+] switches focus. Each shell and [each view](../../tools/test_grid.py#L1245) has its own restart budget. The [desktop can restart](../../tools/test_grid.py#L656) and rebuild both views from the surviving session records.
 
-[Both terminals survive service faults](../../tools/test_grid.py#L1471) with their running applications and wrapped commands intact. Ctrl+] restores delivery after recovery. [Ctrl+W releases a view](../../tools/test_grid.py#L2778) and Ctrl+Enter reopens it without restarting the program. [Version 5 snapshots](../../shared/terminal/revision_test.odin) keep content revisions across reads and window changes. [Selective redraw](../../user/compositor/damage_test.odin) updates changed cells and focus indicators through composition and display.
+[Both terminals survive service faults](../../tools/test_grid.py#L1471) with their running applications and wrapped commands intact. Ctrl+] restores delivery after recovery. [Ctrl+W releases a view](../../tools/test_grid.py#L2778) and Ctrl+Enter reopens it without restarting the program. [Version 6 snapshots](../../shared/terminal/revision_test.odin) keep content revisions across reads and window changes. [Selective redraw](../../user/compositor/damage_test.odin) updates changed cells and focus indicators through composition and display.
 
 ### M4 · Shell and process control
 

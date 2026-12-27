@@ -58,6 +58,8 @@ The arrows show **information flow**. Each driver checks its device and owns a s
 
 **Selection.** Hover leaves focus alone. An inactive window consumes the entire first primary click, even over a scroll arrow. The desktop requests the live window by identity. Closing a window retires its identity even if the session survives. Once the window has a complete image, the scene can update its header and caret from retained content. Only display acceptance of the current selection can activate typing. A cursor update alone cannot do that. While the target is uncertain, dependent keys wait. Confirming the same active reader releases them in order. A switch discards the old interval's Enter.
 
+**Window control.** The [focused title menu](../../../../user/compositor/window_keys.odin) accepts the pointer only after display confirmation. Open it with Ctrl+Space or F6. F7 and F8 start keyboard movement and resize. The input service handles repeat, fine steps and cancellation even when no tablet is attached. The [scene](../../../../user/compositor/window_controls.odin) owns the rectangle and trusted cue. The application receives none of the intercepted keys.
+
 **Scroll without switching.** With no buttons held, a wheel step over eligible terminal content moves only that terminal's history. The scroll grant exposes no keys or modifiers. A refused step never falls back to the keyboard target. Shift+Page Up and Shift+Page Down scroll the focused terminal. [Earlier rows](../../../manual/12-terminal-and-input.md#123-the-sessions-text-model) appear above a separator when there is room. The live command and caret have priority. Scrolling leaves shell command recall alone.
 
 **A held gesture.** In the focused terminal, click a [right-margin arrow](../../../../user/compositor/scroll_control.odin) to step, double-click it to reach that end, or drag the thumb. Moving off the arrow and returning starts a new click sequence. Crossing the other terminal keeps the original owner. Escape ends a drag and leaves the rows already reached in place. Losing tracking, leaving the guest window or losing the target cancels the gesture. A late release cannot click a replacement control. Independent typing survives pointer cancellation. After an ordinary cancellation, release held buttons, move back and begin a fresh gesture. Uncertain typing during a selection can still trigger the loss warning.
@@ -154,6 +156,7 @@ Init watches the drivers. The normal kit provides a dormant spare for each confi
 - [112 · Share desktop capacity and protect essential operations](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations)
 - [113 · Keep partially visible windows reachable](../../decisions.md#113--keep-partially-visible-windows-reachable)
 - [114 · Adapt resize feedback while waiting for content](../../decisions.md#114--adapt-resize-feedback-while-waiting-for-content)
+- [124 · Adjust windows from the keyboard](../../decisions.md#124--adjust-windows-from-the-keyboard)
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
 - [157 · Recover a stalled pointer without replaying input](../../decisions.md#157--recover-a-stalled-pointer-without-replaying-input)
 - [158 · Keep a spare pointer available on paired Q35](../../decisions.md#158--keep-a-spare-pointer-available-on-paired-q35)
@@ -177,7 +180,6 @@ Init watches the drivers. The normal kit provides a dormant spare for each confi
 - [120 · Switch across displayed workspaces](../../decisions.md#120--switch-across-displayed-workspaces)
 - [121 · Maximize one tile and offer monocle separately](../../decisions.md#121--maximize-one-tile-and-offer-monocle-separately)
 - [123 · Preserve the place of a minimized tile](../../decisions.md#123--preserve-the-place-of-a-minimized-tile)
-- [124 · Adjust windows from the keyboard](../../decisions.md#124--adjust-windows-from-the-keyboard)
 - [127 · Reconcile presentation after window closure](../../decisions.md#127--reconcile-presentation-after-window-closure)
 - [128 · Keep window selection independent of layout progress](../../decisions.md#128--keep-window-selection-independent-of-layout-progress)
 

@@ -155,7 +155,7 @@ flowchart TB
 | 25 | [Resource limits and accounting](e-programs/25-resource-limits-and-accounting.md) | Partial | Recovery and foreground reservations. No general quotas. |
 | | **[F · User-facing](f-user-facing/README.md)** | | |
 | 26 | [Console, terminal and shell](f-user-facing/26-console-terminal-and-shell.md) | Implemented | Two supervised graphical terminals. The paired grid has scrollback and fixed window sizes. |
-| 27 | [Graphics stack](f-user-facing/27-graphics-stack.md) | Partial | Two fixed windows with focus cues and a software pointer on paired Q35. Moving and resizing remain diagnostic. No guest GPU acceleration. |
+| 27 | [Graphics stack](f-user-facing/27-graphics-stack.md) | Partial | Two floating terminals with confirmed focus, pointer and keyboard adjustment on paired Q35. Fixed fallback. No guest GPU acceleration. |
 | 28 | [Input](f-user-facing/28-input.md) | Partial | Paired Q35 terminals support US typing, click to focus, wheel scrolling and a draggable scroll bar. |
 | 29 | [Audio](f-user-facing/29-audio.md) | Tentative | [Topic guide](f-user-facing/29-audio.md#topic-guide) covers playback, capture, hardware, MIDI, production and latency. Nothing runs yet. |
 | 30 | [Accessibility and internationalization](f-user-facing/30-accessibility-and-internationalization.md) | Not started · Partial | No accessibility. Unicode text designed, ASCII in use. |

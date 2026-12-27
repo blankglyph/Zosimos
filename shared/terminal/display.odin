@@ -123,8 +123,10 @@ draw_mercury :: proc "contextless" (t: ^Terminal) {
 
 Input_Mode :: enum { Serial, Focused, Inactive, Interrupted, Waiting, Stopped, Retry_Shell }
 
+GRID_CHROME_HEIGHT :: 120
+
 dimensions :: proc "contextless" (extent: protocol.Extent) -> (int, int) {
-	return min(len(Line), (int(extent[0])-80)/CELL_W), min(len(Terminal{}.lines), (int(extent[1])-120)/CELL_H)
+	return min(len(Line), (int(extent[0])-80)/CELL_W), min(len(Terminal{}.lines), (int(extent[1])-GRID_CHROME_HEIGHT)/CELL_H)
 }
 
 set_accent :: proc "contextless" (t: ^Terminal, mode: Input_Mode) {

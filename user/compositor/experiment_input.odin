@@ -96,6 +96,7 @@ serve_input :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, surface
 					when abi.OFFLINE_KIT {
 						// The initial selection of an inactive title clears
 						// the old focus. Do not revoke the new title's grab.
+						stop_adjustment()
 						if k.target == live_drag.slot+1 { withdraw_grab() }
 					}
 					when abi.PRESENT_TRACE {

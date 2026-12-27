@@ -43,7 +43,7 @@ Session :: struct {
 	sizes: Grid_Sizes,
 	doc: term.Text_Buffer,
 	input: term.Queue,
-	frozen: term.Screen_Transfer,
+	frozen: Session_Transfer,
 	keys, status, log: int,
 	log_method: u64,
 	route: protocol.Input_Route,

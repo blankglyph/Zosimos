@@ -7,7 +7,7 @@ import term "os:terminal"
 
 // Private to the service and the live scene. One outstanding collection.
 // Each reply refers to the same ordered prefix, never to a later position.
-POINT_VERSION :: 6
+POINT_VERSION :: 7
 // 0 relative, 1 tablet range, 2 display-pixel scale on the same tablet.
 POINT_CONSOLE :: 2
 POINT_TURN :: 6
@@ -34,6 +34,7 @@ Point_Result :: struct {
 	pixel: Point,
 	hit: Pointer_Hit,
 	slot: u32, // one based
+	command: Window_Command,
 }
 Point_Answer :: struct {
 	version, count: u32,
@@ -278,6 +279,7 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 			p.buttons[button] = e.value == 1
 			if button != 0 { continue }
 			p.frame_down = false
+			if e.value == 1 && press_control(s,p,g.selected,at,result,reply) { continue }
 			// The scene owns the front frame. A new reader in its terminal, or
 			// an Escape after this press, does not make the press invalid.
 			if e.value == 1 && s.focused && !s.lost && s.action == .None && s.cycle.pending == 0 &&
@@ -452,7 +454,7 @@ move_point :: proc "contextless" (c: ^Scene_Point, mapping: render.Cursor_Map, m
 }
 
 resolve_points :: proc "contextless" (c: ^Scene_Point, extent: protocol.Extent, scene: ^Pointer_Scene, revision: u64,
-                                     q: ^Point_Question, answer: ^Point_Answer) -> bool {
+                                     q: ^Point_Question, answer: ^Point_Answer, menu: Window_Menu = {}) -> bool {
 	if q.version != POINT_VERSION || q.ticket == 0 || q.count > POINT_TURN || q.absolute > POINT_CONSOLE ||
 	   q.reset > 1 || q.reset == 0 && q.count == 0 && q.escapes == 0 ||
 	   q.escapes >> (q.count+1) != 0 || revision == 0 { return false }
@@ -507,6 +509,9 @@ resolve_points :: proc "contextless" (c: ^Scene_Point, extent: protocol.Extent, 
 				else { r.slot = u32(slot+1) }
 				break
 			}
+		}
+		if sample.change.kind == 1 && sample.change.code == protocol.POINTER_LEFT && sample.change.value == 1 {
+			r.command = window_hit(menu,extent,answer,r^,sample.time_ns)
 		}
 	}
 	c^ = next

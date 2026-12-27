@@ -87,6 +87,9 @@ Input_Service :: struct {
 	reader: ^Reader,
 	keys: Keymap,
 	cycle: Focus_Cycle,
+	adjust: Window_Keys,
+	close_id: Window_Id,
+	peer_only: bool,
 	switch_keys: Switch_Keys,
 	switch_other: bool,
 	generation: u64,
@@ -147,6 +150,7 @@ drop_text :: proc "contextless" (s: ^Input_Service) {
 		cancel_events(&s.reader.box,.Keys)
 		clear_reader_pointer(s)
 	}
+	reset_window_keys(s)
 	s.keys.held = {}
 	s.cycle = {}
 	s.switch_keys, s.switch_other = {},false
@@ -300,13 +304,15 @@ input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report,
 	page := s.reader != nil && (event.code == 104 || event.code == 109) &&
 	        event.value == 1 && !s.keys.held[event.code] && (s.keys.held[42] || s.keys.held[54]) &&
 	        !s.keys.held[29] && !s.keys.held[97] && !s.keys.held[56] && !s.keys.held[100]
+	fresh := event.value == 1 && event.code < len(s.keys.held) && !s.keys.held[event.code]
 	key := translate(&s.keys, event)
+	if event.value == 0 && s.repeating == event.code { s.due, s.repeating = 0, 0 }
+	if stream != nil && window_key(s,event,fresh,now,stream) { return }
 	if page && s.action == .None && s.active {
 		s.repeating, s.due = 0, 0
 		reader_key(s,SCROLL_BACK if event.code == 104 else SCROLL_FORWARD,false,now)
 		return
 	}
-	if event.value == 0 && s.repeating == event.code { s.due, s.repeating = 0, 0 }
 	if key == protocol.KEY_ESCAPE && stream != nil && stream.primary {
 		press := undecided_press(stream)
 		if press != 0 || stream.frame_down {
@@ -346,11 +352,11 @@ input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report,
 		s.reactivate = s.lost && key == 0x1d
 		switch key {
 		case 0x1d:
-			s.action = .Toggle_Focus
+			s.action,s.peer_only = .Toggle_Focus,false
 			s.cycle = {left=left, right=right, bracket=true}
 		case 0x14: s.action = .Replace_View
 		case 0x0e: s.action = .Open_Terminal
-		case 0x17: s.action = .Close_Window
+		case 0x17: s.action,s.close_id = .Close_Window,0
 		}
 		return
 	}
@@ -383,10 +389,15 @@ input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report,
 }
 
 repeat_input :: proc "contextless" (s: ^Input_Service, now: int) {
-	if !s.active || s.due == 0 || now < s.due { return }
+	if !s.active && s.adjust.mode == .None || s.due == 0 || now < s.due { return }
 	// Keep the original cadence, skipping missed intervals after a stall.
 	delta := REPEAT_PERIOD_NS - (now-s.due)%REPEAT_PERIOD_NS
 	s.due = now+delta if now <= max(int)-delta else 0
+	if s.adjust.mode != .None {
+		cmd := window_direction(s.repeating,s.keys.held[42] || s.keys.held[54])
+		if cmd != .None { queue_window(s,cmd) }
+		return
+	}
 	key := translate(&s.keys, {s.repeating, 2})
 	if key != 0 {
 		if s.reader != nil { reader_key(s,u16(key),true,now) }

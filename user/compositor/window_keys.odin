@@ -1,0 +1,225 @@
+package compositor
+
+import "os:protocol"
+import term "os:terminal"
+
+// One private, ordered set of named actions. The input owner never grants
+// geometry or forwards a key code. Only the controller can take a turn.
+Window_Command :: enum u8 {
+	None, Menu, Move, Resize, Open, Other, Close, Reopen,
+	Left, Right, Up, Down, Fine_Left, Fine_Right, Fine_Up, Fine_Down,
+	Edge, Commit, Cancel, Block,
+}
+Window_Turn :: struct {
+	ticket, generation: u64,
+	slot, count: u8,
+	commands: [32]Window_Command,
+}
+Window_Keys :: struct {
+	mode: Window_Command,
+	menu: u8,
+	issued: u8,
+	turn: Window_Turn,
+}
+
+// Revoking an interval also invalidates any unread answer. Releasing a
+// held arrow after this point cannot start a new repeat.
+reset_window_keys :: proc "contextless" (s: ^Input_Service) {
+	w := &s.adjust
+	if w.mode == .None && w.turn.count == 0 { return }
+	w^ = {}
+	w.turn.count,w.turn.commands[0] = 1,.Cancel
+	s.repeating,s.due = 0,0
+}
+
+queue_window :: proc "contextless" (s: ^Input_Service, command: Window_Command) {
+	w := &s.adjust
+	if command == .Cancel {
+		reset_window_keys(s)
+		return
+	}
+	// Never reinterpret the Enter following a dropped step as shell input.
+	if int(w.turn.count) == len(w.turn.commands) { lose_reader_keys(s); return }
+	w.turn.commands[w.turn.count] = command
+	w.turn.count += 1
+}
+
+window_command :: proc "contextless" (s: ^Input_Service, cmd: Window_Command) {
+	w := &s.adjust
+	s.repeating,s.due = 0,0
+	#partial switch cmd {
+	case .Menu, .Move, .Resize:
+		w.mode,w.menu = cmd,0
+	case .Commit:
+		w.mode = .None
+	case .Open, .Other, .Close, .Reopen:
+		cancel_input(s)
+		if cmd == .Other { s.action,s.peer_only = .Toggle_Focus,true }
+		else if cmd == .Close { s.action,s.close_id = .Close_Window,0 }
+		else { s.action = .Open_Terminal }
+		return
+	}
+	queue_window(s,cmd)
+}
+
+window_direction :: proc "contextless" (code: u16, fine: bool) -> Window_Command {
+	switch code {
+	case 105: return .Fine_Left if fine else .Left
+	case 106: return .Fine_Right if fine else .Right
+	case 103: return .Fine_Up if fine else .Up
+	case 108: return .Fine_Down if fine else .Down
+	}
+	return .None
+}
+
+// Remappable function row defaults. Ctrl+Space also opens the menu on
+// keyboards where the host owns the function keys.
+MENU_KEY :: #config(WINDOW_MENU_KEY, 64)
+MOVE_KEY :: #config(WINDOW_MOVE_KEY, 65)
+RESIZE_KEY :: #config(WINDOW_RESIZE_KEY, 66)
+#assert(MENU_KEY >= 59 && MENU_KEY <= 66 && MOVE_KEY >= 59 && MOVE_KEY <= 66 && RESIZE_KEY >= 59 && RESIZE_KEY <= 66)
+#assert(MENU_KEY != MOVE_KEY && MOVE_KEY != RESIZE_KEY && MENU_KEY != RESIZE_KEY)
+
+// Called after translation has recorded the physical edge, but before
+// any text, page action or repeat can enter the terminal queue.
+window_key :: proc "contextless" (s: ^Input_Service, event: protocol.Key, fresh: bool, now: int,
+                                 stream: ^Point_Stream) -> bool {
+	k := &s.keys.held
+	ctrl,shift := k[29] || k[97],k[42] || k[54]
+	code := event.code
+	w := &s.adjust
+	if !fresh { return w.mode != .None }
+	if w.mode == .None {
+		if !s.focused || s.lost || s.action != .None || k[56] || k[100] ||
+		   stream.primary || stream.frame_down || undecided_press(stream) != 0 { return false }
+		cmd := Window_Command.None
+		if ctrl && code == 57 { cmd = .Menu }
+		if !ctrl {
+			switch code {
+			case MENU_KEY: cmd = .Menu
+			case MOVE_KEY: cmd = .Move
+			case RESIZE_KEY: cmd = .Resize
+			}
+		}
+		if cmd == .None { return false }
+		window_command(s,cmd)
+		return true
+	}
+	// Escape, supervisor shortcuts and job cancellation remain independent.
+	if ctrl && (code == 27 || code == 28 || code == 96 || code == 17 || code == 20 || code == 46 || code == 2 || code == 3 || code == 19 && s.retry != .None) {
+		reset_window_keys(s)
+		return false
+	}
+	if code == 1 || code == MENU_KEY || ctrl && code == 57 {
+		window_command(s,.Cancel)
+		return true
+	}
+	if w.mode == .Menu {
+		cmd := Window_Command.None
+		switch code {
+		case 105,103: w.menu = (w.menu+4)%5; cmd = .Left
+		case 106,108,15: w.menu = (w.menu+1)%5; cmd = .Right
+		case 28,96: cmd = Window_Command(u8(Window_Command.Move)+w.menu)
+		case 50,MOVE_KEY: cmd = .Move
+		case 19,RESIZE_KEY: cmd = .Resize
+		}
+		if cmd != .None { window_command(s,cmd) }
+		return true
+	}
+	if code == 28 || code == 96 { window_command(s,.Commit); return true }
+	if code == 15 && w.mode == .Resize { window_command(s,.Edge); return true }
+	cmd := window_direction(code,shift)
+	if cmd != .None {
+		window_command(s,cmd)
+		if w.mode != .None && now <= max(int)-REPEAT_DELAY_NS { s.repeating,s.due = code,now+REPEAT_DELAY_NS }
+	}
+	return true
+}
+
+// A short second exchange validates the issued prefix against withdrawal.
+// New keys behind it remain queued. No action is replayed on a lost reply.
+offer_window_turn :: proc "contextless" (s: ^Input_Service, slot: int, ticket: u64) -> Window_Turn {
+	w := &s.adjust
+	w.issued = w.turn.count
+	w.turn.slot,w.turn.generation,w.turn.ticket = u8(slot+1),s.generation,ticket
+	return w.turn
+}
+
+take_window_turn :: proc "contextless" (s: ^Input_Service, ticket: u64) -> bool {
+	w := &s.adjust
+	if ticket == 0 || w.issued == 0 || w.turn.ticket != ticket || w.turn.generation != s.generation { return false }
+	n := int(w.turn.count-w.issued)
+	for i in 0..<n { w.turn.commands[i] = w.turn.commands[i+int(w.issued)] }
+	w.turn.count,w.issued,w.turn.ticket = u8(n),0,0
+	return true
+}
+
+Window_Menu :: struct {
+	focus: int, // one-based confirmed target
+	shown: Window_Command,
+	changed_at: u64,
+	unsettled, empty: bool,
+}
+
+REOPEN_LABEL :: "Ctrl+Enter to reopen a terminal"
+reopen_area :: proc "contextless" (extent: protocol.Extent) -> protocol.Rect {
+	w, h :: len(REOPEN_LABEL)*term.CELL_W, term.CELL_H
+	#assert(w <= protocol.WINDOW_WIDTH && h <= protocol.WINDOW_HEIGHT)
+	if extent[0] < w || extent[1] < h { return {} }
+	return {(extent[0]-w)/2,(extent[1]-h)/2,w,h}
+}
+
+// The mark and title share the exact same margin as the glyphs. These
+// actions are considered only after cursor, stacking and hit validation.
+window_hit :: proc "contextless" (menu: Window_Menu, extent: protocol.Extent, a: ^Point_Answer,
+                                 r: Point_Result, time: u64) -> Window_Command {
+	if menu.empty && menu.focus == 0 && r.slot == 0 && time > menu.changed_at &&
+	   point_in(r.pixel,reopen_area(extent)) { return .Reopen }
+	if menu.focus == 0 || int(r.slot) != menu.focus || !r.hit.frame { return .None }
+	x,y := int(r.hit.local[0]),int(r.hit.local[1])
+	if y < 8 || y >= 56 { return .None }
+	margin := int(term.cell_area(point_size(a,menu.focus-1)).x)
+	if x < margin-8 || x >= margin+40+30*term.CELL_W { return .None }
+	if menu.unsettled || time <= menu.changed_at { return .Block }
+	if x < margin+30 { return .Menu if menu.shown == .None else .Cancel }
+	if x >= margin+40 && menu.shown == .Menu {
+		return Window_Command(int(Window_Command.Move)+(x-margin-40)/(6*term.CELL_W))
+	}
+	return .None
+}
+
+press_control :: proc "contextless" (s: ^Input_Service, p: ^Point_Stream, slot: int, at: int,
+                                    r: Point_Result, a: ^Point_Answer) -> bool {
+	cmd := r.command
+	if cmd == .None {
+		// A click outside the menu dismisses it. Selecting a sibling
+		// still follows the normal one-press focus and drag path.
+		if s.adjust.mode == .None { return false }
+		window_command(s,.Cancel)
+		return r.slot == 0 || int(r.slot) == slot+1
+	}
+	if s.lost || s.retry != .None || s.action != .None || s.cycle.pending != 0 ||
+	   !point_grant_current(p,at,s,slot) { return true }
+	if cmd == .Reopen {
+		if !s.focused && r.slot == 0 && a.windows == {} { window_command(s,cmd) }
+		return true
+	}
+	if int(r.slot) != slot+1 || !r.hit.frame || !s.focused || !current_hit(r,a,slot) { return true }
+	// A press that changes what Enter means cannot release a guarded
+	// suffix to the shell. Ask the user to resume at the existing warning.
+	if s.reader != nil && s.reader.wait.guarded != 0 { lose_reader_keys(s); return true }
+	if cmd == .Menu && s.adjust.mode == .None || cmd == .Cancel && s.adjust.mode != .None {
+		window_command(s,cmd)
+	} else if s.adjust.mode == .Menu && cmd >= .Move && cmd <= .Close {
+		if cmd == .Other {
+			if id := a.windows[1-slot]; id != 0 {
+				cancel_input(s)
+				s.action,p.selection = .Point_Window,id
+			} else { window_command(s,.Cancel) }
+		} else {
+			window_command(s,cmd)
+			if cmd == .Close { s.close_id = r.hit.window }
+		}
+	}
+	return true
+}

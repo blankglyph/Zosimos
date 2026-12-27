@@ -69,12 +69,9 @@ hint_line :: proc "contextless" (screen: int, area: protocol.Rect, offset: int,
 // The last view leaves only this hint. Erase just what we drew. A full
 // screen fill starts a replacement scene and discards its predecessor's cursor.
 reopen_hint :: proc "contextless" (screen: int, extent: protocol.Extent, visible: bool) {
-	text :: "Ctrl+Enter to reopen a terminal"
-	w, h :: len(text)*term.CELL_W, term.CELL_H
-	#assert(w <= protocol.WINDOW_WIDTH && h <= protocol.WINDOW_HEIGHT)
-	area := protocol.Rect{(extent[0]-w)/2,(extent[1]-h)/2,w,h}
+	area := reopen_area(extent)
 	if visible {
-		hint_line(screen, area, 0, text, BACKGROUND, {234,234,234})
+		hint_line(screen, area, 0, REOPEN_LABEL, BACKGROUND, {234,234,234})
 	} else {
 		require(submit(screen, protocol.PRESENT, area, BACKGROUND) == 0)
 	}
@@ -129,6 +126,10 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 		i := paint_slot
 		if i >= len(surfaces) || surfaces[i].area == {} { return abi.INVALID }
 		if keyboard.target == i+1 { return abi.BUSY }
+		when abi.OFFLINE_KIT {
+			rebind := windows.ids[i] != 0
+			home := floating.windows[i].home
+		}
 		if bind_window(windows, i) == 0 { return abi.NO_SPACE }
 		cancel_selection(frames[i:i+1])
 		require(rt.revoke(PAINT+u64(i)) == 0)
@@ -142,7 +143,7 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 			frames[i].pending = Surface{surfaces[i].area, staging, false}
 		}
 		when abi.OFFLINE_KIT {
-			if floating.factory > 0 && !bind_grid_size(i,windows.ids[i],&surfaces[i]) { return abi.CLOSED }
+			if floating.factory > 0 && !bind_grid_size(i,windows.ids[i],surfaces,rebind,home) { return abi.CLOSED }
 		}
 		return rt.mint_endpoint(PAINT+u64(i))
 	}
@@ -165,7 +166,7 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 		empty = false
 		when abi.OFFLINE_KIT {
 			if floating.factory > 0 && !takeover && areas[i] != {} && front.visible {
-				if front.area.width != WIDTH || front.area.height != HEIGHT {
+				if front.area != floating.windows[i].home || front.area.width != WIDTH || front.area.height != HEIGHT {
 					areas[i] = front.area
 				}
 			}
@@ -201,6 +202,7 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 			surfaces[i].area, frames[i].pending.area = area, area
 			when abi.OFFLINE_KIT {
 				if floating.factory > 0 {
+					floating.windows[i].home = area
 					g := &floating.windows[i].geometry
 					g.confirmed,g.desired = inner_grid(area),inner_grid(area)
 					floating.dirty = floating.dirty || surfaces[i].visible

@@ -108,6 +108,15 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 		action := next_shortcut(current)
 		if action == .None { return abi.WOULD_BLOCK }
 		when abi.OFFLINE_KIT {
+			if action == .Toggle_Focus && current.peer_only {
+				current.peer_only = false
+				m.length,m.bytes[0] = 1,1
+			}
+			if action == .Close_Window && current.close_id != 0 {
+				bytes := transmute([8]u8)current.close_id
+				current.close_id = 0
+				m.length = u64(copy(m.bytes[:],bytes[:]))
+			}
 			if action == .Point_Window {
 				bytes := transmute([8]u8)points.selection
 				points.selection = 0
@@ -179,7 +188,8 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 // the observed change and a last data read clears data readiness immediately.
 publish_input :: proc "contextless" (g: ^Input_Group) {
 	when abi.OFFLINE_KIT {
-		require(rt.set_ready(protocol.INPUT_FOCUS,g.scene > 0 && g.desktop > 0 && point_ready(&points)) == 0)
+		ready := point_ready(&points) || g.targets[g.selected].adjust.turn.count != 0
+		require(rt.set_ready(protocol.INPUT_FOCUS,g.scene > 0 && g.desktop > 0 && ready) == 0)
 	}
 	for &s, i in g.targets {
 		route := protocol.input_route(i)

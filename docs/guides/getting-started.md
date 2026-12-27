@@ -2,7 +2,7 @@
 
 Zosimos runs in a 1920 × 1080 window on an x86-64 Linux desktop. Use a new directory for your first launch. A reset can lose unsaved work.
 
-The **published v0.1.0 kit** and a **current source build** have the same shell banner and keyboard controls. The source build adds startup reporting, a separate GTK window and checks of the host file behind each virtual disk. Keep each workspace with its own launcher.
+The **published v0.1.0 kit** and a **current source build** have the same shell banner. The window menu and keyboard movement below require a current source build. The source build adds startup reporting, a separate GTK window and checks of the host file behind each virtual disk. Keep each workspace with its own launcher.
 
 ## Choose an execution profile
 
@@ -155,6 +155,10 @@ In Zosimos GTK and Vulkan, move the arrow over a terminal and click once to focu
 
 Drag a terminal by its title to bring it forward and move it, even when the other terminal has focus. Wait for **Focused** before typing. At an edge or corner the pointer shows which way you can resize. Drag there to change the size. Press **Escape** during the drag to return to the starting position and size. Edits stay with their terminal. Use **Ctrl+]** to reach a covered terminal.
 
+**Window menu.** Click the symbol at the left of the focused title or press **Ctrl+Space** or **F6**. Click a command or use the arrows and Enter. **Open** adds a second terminal or reopens a closed view. **Other** brings the second terminal forward even if it is completely covered. **Close** leaves the session running. On an empty desktop, click the message in the middle or press Ctrl+Enter. Click the reopened view or press Ctrl+] before typing.
+
+**Move and Size.** Choose either command or press **F7** to move and **F8** to resize. Use the arrows to adjust by eight pixels. Hold **Shift** for one pixel at a time. When resizing, **Tab** changes the moving corner. For example, **SE** moves the right and bottom edges while the top left stays put. Press **Enter** to finish or **Escape** to go back. The title shows which operation owns the keys. Switching terminals or leaving the host application cancels an unfinished keyboard adjustment.
+
 An amber outline shows a pending size. **Window too large** or **Text will not fit** leaves the last usable size in place. Try a smaller change. If there isn’t enough room for both drawing and recovery, the terminals keep their fixed positions and sizes. You can still switch, type and save.
 
 Moving outside the window or switching to another application ends a drag. Release any held buttons, move back into the window and begin a new gesture. If you see **F11 resume pointer** or **F11 spare pointer**, release the buttons and press and release **F11** once. Typing and saving remain available with **Pointer offline**.
@@ -167,6 +171,8 @@ The editor writes `^` for Ctrl. Use the US keyboard layout. **Ctrl+]** means hol
 |---|---|---|
 | Desktop | Ctrl+Enter, Ctrl+W | Open or reopen a terminal, close the focused view. Closing keeps its job alive and focuses the remaining window. |
 | Desktop | Ctrl+] | Switch terminals, toggle focus with one window or resume after recovery. |
+| Desktop (current builds) | Ctrl+Space or F6, F7, F8 | Open the window menu, move, resize. |
+| Moving or sizing | Arrows, Shift+arrows, Tab | Adjust, fine-tune, change the resize corner. Enter finishes and Escape cancels. |
 | Terminal (current builds) | Shift+Page Up, Shift+Page Down | Page through output in the focused terminal without changing the draft. |
 | Foreground job | Ctrl+C | Stop the focused command, including an editor. Check for changes before retrying a write. |
 | Shell | Enter, Tab | Run the line, complete a command, help topic or path. |

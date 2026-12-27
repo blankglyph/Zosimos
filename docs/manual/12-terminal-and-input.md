@@ -158,6 +158,8 @@ The session starts at **revision 1**. A committed change to the text, wraps, out
 3. The view validates version, layout, dimensions, ID, revision, packet order, text, widths, wraps and caret. A complete snapshot can skip revisions. An older revision or a repeated transfer is invalid. A fresh transfer at the same revision must describe identical content. The view publishes the rows and revision together after the last packet passes validation.
 4. An invalid transfer leaves the previous screen intact. The view abandons partial rows and tries one fresh full read. A second failure follows the view failure path. A new view or compositor always gets a full first frame, even when the content revision stayed the same. Neither counter wraps.
 
+The [paired sender](../../user/compositor/session_size.odin) reserves enough rows for the tallest supported grid. A 768-pixel frame fits 23 rows after the header and margins. The live writer still owns 64 rows shared between visible text and private history. Only visible rows enter a frozen read. Another write may proceed while the view collects later packets.
+
 [ADR 036](../design/decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions) keeps full snapshots for M3. The [version 6 checks](../../shared/terminal/revision_test.odin) cover the fixed 44 × 8 grid and the flow diagnostic. The bitmap grid redraws changed regions. Optional incremental transfers are post-MVP.
 
 ## 12.6 The keyboard path
@@ -206,15 +208,19 @@ The [input service](../../user/compositor/boot_input.odin) translates Linux key 
 | Up, Down | 30, 31. The [shell](13-shell-and-commands.md#132-typing-a-command) uses these for command history. The editor moves between lines. |
 | **Ctrl+Q**, **Ctrl+R**, **Ctrl+S** | 17, 18, 19. The [editor](13-shell-and-commands.md#138-the-editor) handles quit, reload and save. The shell ignores these bytes. In a stopped window the header can assign **Ctrl+R** to one shell retry. |
 | **Ctrl+K** or **Ctrl+Shift+S** | 11. Open Save As in the editor. |
-| **Esc** | Cancel a pending or held paired scroll gesture. Otherwise send 27, which can cancel destination selection and resume editing. |
+| **Esc** | Cancel a window command or drag first. Cancel a pending or held paired scroll gesture. Otherwise send 27, which can cancel destination selection and resume editing. |
 | **Shift+Page Up**, **Shift+Page Down** | Scroll the focused paired terminal’s [earlier output](#123-the-sessions-text-model). The program receives no byte. |
-| **Ctrl+Enter** | Open a second terminal or reopen a closed one. Reopening requires Ctrl+] before typing |
+| **Ctrl+Enter** | Open a second terminal or reopen a closed one. Reopening requires a fresh selection before typing. |
+| **Ctrl+Space** or **F6** | Open the current paired terminal’s window menu. Use arrows or Tab and Enter, or click a command. Escape dismisses it. |
+| **F7**, **F8** | Move or size the focused paired frame. Arrows step by eight pixels, Shift+arrows by one. Tab cycles resize corners. Enter commits and Escape cancels. |
 | **Ctrl+C** | Interrupt preparation or stop the focused terminal’s command, including an editor while text delivery is paused. Use `edit` in that shell to recover a retained draft. |
 | **Ctrl+]** | Switch between two windows, toggle focus with one window, or resume after interruption. Hold Ctrl and tap ] once per switch. |
 | **Ctrl+W** | Close the focused grid window. The shell and foreground job keep running. The remaining window takes focus automatically. |
 | **Ctrl+T** | Retry one failed view. If none has failed, replace the selected view. A new view starts inactive. |
 | **Ctrl+1**, **Ctrl+2** | Start fresh in the numbered slot only while its session loss warning is visible. Press Ctrl+] to give the new prompt focus. |
 | Any key with Alt held, other Ctrl combinations, unmapped keys | Ignored |
+
+On the paired desktop the [input owner](../../user/compositor/window_keys.odin) intercepts window commands before ordinary translation results reach the reader. The menu remains available through Ctrl+Space if the host reserves the function keys. In a custom grid build the Odin defines `WINDOW_MENU_KEY`, `WINDOW_MOVE_KEY` and `WINDOW_RESIZE_KEY` select distinct physical F1–F8 codes (59–66). They default to 64, 65 and 66. F9–F12 remain reserved. The [scene](../../user/compositor/window_controls.odin) accepts only the ordered commands for the current focus interval. A lost interval or full command queue stops repeat and withdraws the adjustment. After an input warning use Ctrl+] to resume.
 
 The [service](../../user/compositor/input_service.odin) ignores device repeat reports. It repeats the latest repeatable key after 450 ms, then every 40 ms, skipping missed periods. It cancels on release and focus change. Tab, Enter and shortcuts never repeat. Shift+Tab and function keys produce no ordinary text. A displayed [pointer invitation](#input-recovery-and-its-limits) uses a fresh **F11** press and release. The keyboard driver handles **F12** and any requested **F11** confirmation at the [emergency retry prompt](#128-recovery). Only the US layout is implemented.
 

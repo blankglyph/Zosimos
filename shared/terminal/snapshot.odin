@@ -23,10 +23,11 @@ Screen_Header :: struct #packed {
 #assert(len(Line) <= max(u8) && len(Terminal{}.lines) <= max(u8))
 #assert(size_of(Screen_Header)+2+ROW_BYTES <= len(abi.Payload))
 
-Screen_Transfer :: struct {
+Screen_Transfer :: Screen_Rows(len(Text_Buffer{}.lines))
+Screen_Rows :: struct($N: int) {
 	header: Screen_Header,
 	last_id: u64, // Receiver only. Survives discarding an incomplete transfer.
-	lines: [len(Text_Buffer{}.lines)]Text_Row,
+	lines: [N]Text_Row,
 }
 
 valid_geometry :: proc "contextless" (layout: protocol.Terminal_Layout, columns, rows, column, row: int) -> bool {
@@ -52,14 +53,14 @@ screen_request :: proc "contextless" (m: ^abi.Message, op: u64, pending: ^Screen
 
 // One bounded frozen copy for the single attached view. Starting a new read
 // supersedes an abandoned transfer. The live text remains writable throughout.
-screen_reply :: proc "contextless" (state: ^Screen_Transfer, doc: ^Text_Buffer, m: ^abi.Message) -> (ok, began: bool) {
+screen_reply :: proc "contextless" (state: ^Screen_Rows($N), doc: ^Text_Buffer, m: ^abi.Message) -> (ok, began: bool) {
 	req: Screen_Header
 	if m.length != size_of(req) { return false, false }
 	copy((cast(^[size_of(req)]u8)&req)[:], m.bytes[:size_of(req)])
 	if req.version != SNAPSHOT_VERSION || req.layout != doc.layout || req.columns != 0 || req.rows != 0 ||
 	   req.column != 0 || req.row != 0 || req.cursor_back != 0 || req.track != {} { return false, false }
 	if req.id == 0 {
-		if req.first != 0 || req.revision != 0 || doc.revision == 0 || state.header.id == max(u64) ||
+		if doc.rows > N || req.first != 0 || req.revision != 0 || doc.revision == 0 || state.header.id == max(u64) ||
 		   !valid_geometry(doc.layout, doc.columns, doc.rows, doc.column, doc.row) {
 			return false, false
 		}
@@ -68,7 +69,7 @@ screen_reply :: proc "contextless" (state: ^Screen_Transfer, doc: ^Text_Buffer, 
 		row := visible_rows(doc,state.lines[:doc.rows])
 		state.header = {state.header.id+1, SNAPSHOT_VERSION, doc.layout, 0, u8(doc.columns), u8(doc.rows),
 		                u8(doc.column), u8(row), u16(doc.cursor_back), doc.revision,scroll_position(doc)}
-	} else if req.layout != state.header.layout || req.id != state.header.id ||
+	} else if int(state.header.rows) > N || req.layout != state.header.layout || req.id != state.header.id ||
 	          req.revision != state.header.revision || req.first != state.header.first || !valid_screen(state.header) {
 		return false, false
 	}

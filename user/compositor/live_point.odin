@@ -30,7 +30,20 @@ when abi.OFFLINE_KIT {
 			if a != (Point_Answer{version=POINT_VERSION,shown=a.shown}) { return abi.INVALID }
 			return 0 if acknowledge_invitation(&points.recovery,a.shown) else abi.CANCELLED
 		}
+		s := &g.targets[g.selected]
+		if a.revision != 0 {
+			if a != (Point_Answer{version=POINT_VERSION,revision=a.revision}) { return abi.INVALID }
+			return 0 if take_window_turn(s,a.revision) else abi.CANCELLED
+		}
 		if a != (Point_Answer{version=POINT_VERSION}) { return abi.INVALID }
+		if s.adjust.turn.count != 0 && !points.reset {
+			if points.ticket == max(u64) { return abi.NO_SPACE }
+			points.ticket += 1
+			turn := offer_window_turn(s,g.selected,points.ticket)
+			buf := transmute([size_of(turn)]u8)turn
+			m.length = u64(copy(m.bytes[:],buf[:]))
+			return 0
+		}
 		q: Point_Question
 		if !ask_scene(&points,g,now,&q) { return abi.WOULD_BLOCK }
 		m.length = size_of(q)
@@ -79,6 +92,14 @@ when abi.OFFLINE_KIT {
 		answer := Point_Answer{version=POINT_VERSION}
 		if point_call(&answer) != 0 { return }
 		m := rt.message()
+		if m.length == size_of(Window_Turn) {
+			turn: Window_Turn
+			copy((cast(^[size_of(turn)]u8)&turn)[:],m.bytes[:m.length])
+			answer.revision = turn.ticket
+			if point_call(&answer) == 0 { apply_window_turn(k,windows,&turn) }
+			else { stop_adjustment() }
+			return
+		}
 		q: Point_Question
 		if m.length != size_of(q) { return }
 		copy((cast(^[size_of(q)]u8)&q)[:],m.bytes[:size_of(q)])
@@ -87,7 +108,14 @@ when abi.OFFLINE_KIT {
 			frame_boundary(&live_drag.stream,&q,0,&floating.windows[live_drag.slot].geometry)
 			withdraw_grab()
 		}
-		if !resolve_points(&scene_point,extent,&scene,k.revision,&q,&answer) { return }
+		c := &window_controls
+		menu := Window_Menu{focus=int(k.target),shown=c.shown.mode,changed_at=c.changed_at,
+		                    unsettled=c.shown != c.cue || c.flight != c.shown}
+		if surfaces[0].area == {} && surfaces[1].area == {} {
+			menu.empty = true
+			menu.changed_at = max(menu.changed_at,scene_point.confirmed_at[0],scene_point.confirmed_at[1])
+		}
+		if !resolve_points(&scene_point,extent,&scene,k.revision,&q,&answer,menu) { return }
 		if point_call(&answer) != 0 {
 			if scene.floating { withdraw_grab(&q) }
 			return
@@ -121,6 +149,7 @@ when abi.OFFLINE_KIT {
 		else { ev, rc = rt.wait_events(watch[:n]) }
 		require(rc == 0 && !rt.is_closed(&ev,screen))
 		if rt.is_closed(&ev,scene_focus) {
+			stop_adjustment()
 			if floating.factory > 0 { withdraw_grab() }
 			rt.close(scene_focus)
 			scene_focus = 0

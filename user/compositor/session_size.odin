@@ -4,6 +4,13 @@ import "os:abi"
 import "os:protocol"
 import term "os:terminal"
 
+// Only visible rows go into a frozen transfer. Keep the full writer
+// and its history independent of the tallest permitted paired frame.
+PAIRED_ROWS :: (int(protocol.GRID_MAX[1])-term.GRID_CHROME_HEIGHT)/term.CELL_H
+#assert(PAIRED_ROWS >= 16 && PAIRED_ROWS <= len(term.Text_Buffer{}.lines))
+when abi.OFFLINE_KIT { Session_Transfer :: term.Screen_Rows(PAIRED_ROWS) }
+else { Session_Transfer :: term.Screen_Transfer }
+
 // The preparing turn never changes the writer. Each size (including a
 // return to the same size) gets a new serial within the live session.
 Grid_Sizes :: struct {
@@ -85,7 +92,7 @@ editor_grid :: proc "contextless" (doc: ^term.Text_Buffer) -> bool {
 	return term.append_text(doc,text[:n])
 }
 
-freeze_grid :: #force_no_inline proc "contextless" (g: ^Grid_Sizes, doc: ^term.Text_Buffer, frozen: ^term.Screen_Transfer,
+freeze_grid :: #force_no_inline proc "contextless" (g: ^Grid_Sizes, doc: ^term.Text_Buffer, frozen: ^term.Screen_Rows($N),
                                    editor: bool, m: ^abi.Message) -> bool {
 	if g.active == {} { g.active = protocol.GRID_DEFAULT }
 	size := g.active

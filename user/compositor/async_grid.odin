@@ -82,6 +82,7 @@ when abi.BULK {
 		q := &output_queue
 		q.request, q.committing, q.sampled = 0, false, false
 		when abi.OFFLINE_KIT {
+			controls_presented()
 			if scene_point.flight != {} {
 				scene_point.shown, scene_point.flight = scene_point.flight, {}
 			}
@@ -154,6 +155,7 @@ when abi.BULK {
 		batch := protocol.Output_Batch{version=protocol.OUTPUT_VERSION}
 		when abi.OFFLINE_KIT {
 			q.cursor_after = 0
+			window_controls.flight = window_controls.cue
 			batch.cursor = scene_point.pending
 			scene_point.flight, scene_point.pending = batch.cursor, {}
 		}
@@ -394,15 +396,7 @@ when abi.BULK {
 	forget_paint :: proc "contextless" (i: int) {
 		q := &output_queue
 		when abi.OFFLINE_KIT {
-			if floating.factory > 0 {
-				w := &floating.windows[i]
-				if live_drag.slot == i { withdraw_grab() }
-				if w.session > 0 {
-					if w.geometry.active.resize { refuse_resize(w) }
-					rt.close(w.session)
-				}
-				w^ = {}
-			}
+			if floating.factory > 0 { retire_grid_size(i) }
 		}
 		q.submitted[i] = {}
 		q.cues[i] = .Serial

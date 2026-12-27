@@ -606,6 +606,17 @@ boot_desktop :: proc "contextless" () -> ! {
 				}
 			}
 		case .Toggle_Focus:
+			when abi.OFFLINE_KIT {
+				if rt.message().length == 1 {
+					// Other never deactivates the last visible terminal.
+					if d.focused {
+						other := 1-d.selected
+						if d.windows[other].state != .Open { other = d.selected }
+						select_window(&d, other)
+					}
+					continue
+				}
+			}
 			when FOCUS_TEST {
 				if gated {
 					gated = false
@@ -638,6 +649,16 @@ boot_desktop :: proc "contextless" () -> ! {
 			}
 			open_window(&d, extent)
 		case .Close_Window:
+			when abi.OFFLINE_KIT {
+				// A menu press names the window that showed the command.
+				m := rt.message()
+				if m.length != 0 {
+					id: Window_Id
+					if m.length != size_of(id) { continue }
+					copy((cast(^[size_of(id)]u8)&id)[:],m.bytes[:m.length])
+					if id == 0 || w.id != id || w.state != .Open || w.control.replace { continue }
+				}
+			}
 			when VIEW_BUDGET_TEST {
 				// Exercise a second independent budget while the other
 				// panel is still visible and Ctrl+T is reserved for retry.

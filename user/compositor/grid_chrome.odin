@@ -88,6 +88,7 @@ draw_indicator :: proc "contextless" (screen, i: int, s: ^Surface, c: Grid_Caret
 				case .Text: title = "Text will not fit"
 				}
 			}
+			title = window_title(i,title,t)
 			for ch, x in title {
 				term.glyph(t,t.left+40+x*term.CELL_W,19,u8(ch))
 			}

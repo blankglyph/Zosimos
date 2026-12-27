@@ -14,6 +14,7 @@ when abi.OFFLINE_KIT {
 		mapping: u64,
 		size: protocol.Grid_Size,
 		geometry: Window_Geometry,
+		home: protocol.Rect, // untouched layout position in this lifetime
 		painting: protocol.Grid_Size,
 		outline, shown_outline: protocol.Rect,
 		notice: Resize_Notice,
@@ -43,17 +44,29 @@ when abi.OFFLINE_KIT {
 		return 0
 	}
 
-	bind_grid_size :: proc "contextless" (i: int, id: Window_Id, s: ^Surface) -> bool {
+	// The scene drains output before retirement. Release the size route
+	// even when this slot is never used again. No old preview may survive.
+	retire_grid_size :: proc "contextless" (i: int) {
 		w := &floating.windows[i]
-		if w.session > 0 { rt.close(w.session) }
+		if window_controls.slot == i { stop_adjustment() }
+		if live_drag.slot == i { withdraw_grab() }
+		require(w.geometry.pending == {})
+		if w.session > 0 {
+			if w.geometry.active.resize { refuse_resize(w) }
+			rt.close(w.session)
+		}
 		w^ = {}
+	}
+
+	bind_grid_size :: proc "contextless" (i: int, id: Window_Id, surfaces: []Surface, same: bool, home: protocol.Rect) -> bool {
+		w,s := &floating.windows[i],&surfaces[i]
 		slot := [1]u8{u8(i)}
 		w.session = rt.request(floating.factory,protocol.RENDER_ROLE,string(slot[:]))
 		if w.session <= 0 || grid_size_call(w,{op=.Bind}) != 0 { return false }
-		a, size := s.area,w.size.extent
-		a.width,a.height = size[0],size[1]
-		if a.width > floating.extent[0] || a.height > floating.extent[1] { return false }
-		a.x,a.y = min(a.x,floating.extent[0]-a.width),min(a.y,floating.extent[1]-a.height)
+		peer := protocol.Rect{} if same else surfaces[1-i].area
+		a,placed := place_paired_frame(floating.extent,w.size.extent,i64(s.area.x),i64(s.area.y),peer)
+		if !placed { return false }
+		w.home = home if same && home != {} else a
 		g,ok := start_geometry(id,u64(id),floating.extent,inner_grid(a))
 		if !ok { return false }
 		s.area,w.geometry,w.mapping = a,g,u64(id)

@@ -53,6 +53,8 @@ Wait for **Focused** and `zosimos>` before typing in the guest window. Each shel
 | Open or reopen a terminal | Ctrl+Enter |
 | Switch focus or resume input after recovery | Ctrl+] |
 | Close the focused view and keep its session running | Ctrl+W |
+| Open the window menu in a current source build | Ctrl+Space or F6 |
+| Move or resize in a current source build | F7 or F8, arrows, Enter to finish or Escape to cancel |
 | Stop the focused command | Ctrl+C inside the guest |
 | Restart or power off | `reboot` or `shutdown` in a main shell |
 
