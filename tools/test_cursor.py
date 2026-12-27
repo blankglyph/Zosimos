@@ -14,10 +14,22 @@ W, H = 1920, 1080
 DESKTOP = bytes.fromhex("1b2839")
 
 
-def overlay(clean, x, y, *, text=False):
+# Masks around the hotspot, encoded independently of guest glyph data.
+EW = ("   o   o   ", "  oXo oXo  ", " oXoooooXo ", "oXXXXXXXXXo")
+EW += EW[-2::-1]
+NS = tuple("".join(row) for row in zip(*EW))
+NW_SE = (" ooooo     ", "oXXXXXo    ", "oXXooo     ", "oXoXo      ", "oXooXo   o ",
+         "oXo oXo oXo")
+NW_SE += tuple(row[::-1] for row in NW_SE[-2::-1])
+NE_SW = tuple(row[::-1] for row in NW_SE)
+
+
+def overlay(clean, x, y, *, text=False, resize=None):
     assert len(clean) == W*H*3 and 0 <= x < W and 0 <= y < H
     wanted = bytearray(clean)
     shape, dx, dy = (BEAM, 4, 7) if text else (ARROW, 0, 0)
+    if resize:
+        shape, dx, dy = resize, len(resize[0])//2, len(resize)//2
     for j, row in enumerate(shape, y-dy):
         for i, cell in enumerate(row, x-dx):
             if cell != " " and 0 <= i < W and 0 <= j < H:
@@ -34,15 +46,18 @@ def native_pixels(g, clean, move, present=None):
             (270, 368), (929, 711), (930, 711), (989, 368), (990, 368), (1649, 711),
             (314, 459), (313, 460), (314, 460), (885, 683), (886, 683), (885, 684),
             (1034, 460), (1605, 683), (1282, 681), (1919, 1079)]
+    edges = {(270, 368): NW_SE, (929, 711): NW_SE, (990, 368): NW_SE, (1649, 711): NW_SE,
+             (270, 711): NE_SW, (929, 368): NE_SW, (270, 500): EW, (1600, 711): NS}
+    path[11:11] = list(edges)[4:]
     # The right draft is "zosimos> echo right". Its caret is on row 7.
     for step, (x, y) in enumerate(path):
         text = 460 <= y < 684 and (314 <= x < 886 or 1034 <= x < 1606)
         move(x, y)
-        expected = overlay(clean, x, y, text=text)
+        expected = overlay(clean, x, y, text=text, resize=edges.get((x, y)))
         frame = g.verify_pixels(f"native-{step}-{x}-{y}", [(0, expected)], timeout=5)
         if present:
             present(frame)
-    print("Native pixels verified across", len(path), "positions, two shapes and both terminals", flush=True)
+    print("Native pixels verified across", len(path), "positions, six shapes and both terminals", flush=True)
 
 
 def reopen_cursor(g, move, click, present=None):

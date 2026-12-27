@@ -37,6 +37,7 @@ Point_Wait :: struct {
 	press, scroll, text: u8,
 	typing: u8, // last point holding a deliberate byte, not yet sequenced
 	guarded: u8, // last unresolved press followed by intentional input
+	escape: u8, // undecided press that alone tells whose Escape is waiting
 }
 
 Reader_Status :: struct {
@@ -118,10 +119,14 @@ release_keys :: proc "contextless" (r: ^Reader, point: u8) -> bool {
 
 // Called after applying or refusing exactly one sample. A selecting
 // press will already have retired the entire old interval.
-resolve_reader_point :: proc "contextless" (s: ^Input_Service, point: u8) {
+resolve_reader_point :: proc "contextless" (s: ^Input_Service, point: u8, frame := false) {
 	r := s.reader
 	if r == nil { return }
 	w := &r.wait
+	if w.escape == point {
+		if frame { drop_waiting(&r.box,protocol.KEY_ESCAPE) }
+		w.escape = 0
+	}
 	if w.press == point { w.press = 0 }
 	if w.scroll == point { w.scroll = 0 }
 	if w.text == point { w.text = 0 }
@@ -130,12 +135,27 @@ resolve_reader_point :: proc "contextless" (s: ^Input_Service, point: u8) {
 	if !release_keys(r,point) { lose_reader_keys(s) }
 }
 
+// The reader changed, or an Escape already cancelled its click, while the
+// press at this point is still undecided. Only the answer tells if the
+// frame took it. Keep a new Escape and the keys behind it in order.
+wait_escape :: proc "contextless" (s: ^Input_Service, point: u8, now: int) {
+	w := &s.reader.wait
+	w.escape = point
+	// A new Enter must wait too. A later point already set still covers it.
+	if w.text == 0 { w.text = point }
+	if w.scroll == 0 { w.scroll = point }
+	reader_key(s,protocol.KEY_ESCAPE,false,now)
+}
+
 cancel_reader_pointer :: proc "contextless" (s: ^Input_Service) {
 	if s.reader == nil { return }
 	r := s.reader
 	// Never release Enter on a guess about an interrupted selection.
 	// Independent keyboard work survives a scroll or drag cancellation.
 	uncertain := r.wait.guarded != 0
+	// Without an answer the frame may have been pressed. Never let its
+	// Escape reach the terminal on a guess.
+	if r.wait.escape != 0 { drop_waiting(&r.box,protocol.KEY_ESCAPE) }
 	r.wait = {}
 	if uncertain || !release_keys(r,0) {
 		lose_reader_keys(s)

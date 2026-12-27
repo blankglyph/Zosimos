@@ -5,14 +5,14 @@ import "os:abi"
 import "os:protocol"
 import term "os:terminal"
 
-// Grid windows never overlap. Keep the authoritative header and caret
+// Keep the authoritative header and caret
 // outside both renderer-owned images, even during a full replacement.
 origin: protocol.Rect
 indicators: [protocol.GRID_WINDOWS]term.Input_Mode
 stopped_shells: [protocol.GRID_WINDOWS]bool
 
 chrome_tile :: proc "contextless" (screen: int, m: ^abi.Message) -> int {
-	r, colors, valid := protocol.decode_rect(m, {WIDTH,HEIGHT})
+	r, colors, valid := protocol.decode_rect(m, {origin.width,origin.height})
 	if !valid { return abi.INVALID }
 	when abi.BULK {
 		if header_target != nil {
@@ -27,8 +27,10 @@ chrome_tile :: proc "contextless" (screen: int, m: ^abi.Message) -> int {
 }
 
 caret_area :: proc "contextless" (area: protocol.Rect, c: Grid_Caret) -> protocol.Rect {
-	left :: (WIDTH-len(term.Grid_Image{}.cells[0])*term.CELL_W)/2
-	top :: 64+(HEIGHT-64-len(term.Grid_Image{}.cells)*term.CELL_H)/2
+	size := protocol.Extent{area.width,area.height}
+	if size == {} { size = protocol.GRID_DEFAULT }
+	box := term.cell_area(size)
+	left,top := int(box.x),int(box.y)
 	return {area.x+u32(left+int(c.column)*term.CELL_W),
 	        area.y+u32(top+(int(c.row)+1)*term.CELL_H-4), term.CELL_W-1, 3}
 }
@@ -36,10 +38,10 @@ caret_area :: proc "contextless" (area: protocol.Rect, c: Grid_Caret) -> protoco
 erase_caret :: proc "contextless" (screen: int, s: ^Surface, c: Grid_Caret) {
 	if !s.visible || c.version == 0 { return }
 	r := caret_area(s.area, c)
-	at := int(r.y-s.area.y)*WIDTH + int(r.x-s.area.x)
+	at := int(r.y-s.area.y)*int(s.area.width) + int(r.x-s.area.x)
 	for y in 0..<int(r.height) {
 		display_tile(screen, {r.x,r.y+u32(y),r.width,1}, s.pixels[at:][:r.width])
-		at += WIDTH
+		at += int(s.area.width)
 	}
 }
 
@@ -52,7 +54,11 @@ draw_indicator :: proc "contextless" (screen, i: int, s: ^Surface, c: Grid_Caret
 	old := indicators[i]
 	if !s.visible || c.version == 0 { return }
 	when abi.BULK {
-		if !full && !synchronous_control {
+		// A direct patch on a covered header would draw through the front
+		// window. Always include floating cues in the retained composition.
+		queue := !synchronous_control
+		when abi.OFFLINE_KIT { queue = queue || floating.factory > 0 }
+		if !full && queue {
 			// A pending frame owns the object. Only the logical cue may
 			// change until its read loan returns.
 			output_queue.cues[i] = mode
@@ -65,30 +71,40 @@ draw_indicator :: proc "contextless" (screen, i: int, s: ^Surface, c: Grid_Caret
 	// stack avoids charging every process that uses the grid executable.
 	scratch := term.Terminal{endpoint=screen, submit=chrome_tile}
 	t := &scratch
-	term.prepare_display(t, {WIDTH,HEIGHT}, mode)
+	width := int(s.area.width)
+	term.prepare_display(t, {s.area.width,s.area.height}, mode)
 	if full {
-		term.fill(t, 0, 0, WIDTH, 64, t.ink[0])
+		term.fill(t, 0, 0, width, 64, t.ink[0])
 		term.fill(t, 0, 2, 1, 62, {55,72,92})
-		term.fill(t, WIDTH-1, 2, 1, 62, {55,72,92})
-		term.fill(t, 0, 63, WIDTH, 1, {41,55,72})
+		term.fill(t, width-1, 2, 1, 62, {55,72,92})
+		term.fill(t, 0, 63, width, 1, {41,55,72})
 		when abi.OFFLINE_KIT {
-			for ch, x in point_title(scene_cue.state) {
+			title := point_title(scene_cue.state)
+			if scene_cue.state == .Normal {
+				switch floating.windows[i].notice {
+				case .None:
+				case .Waiting: title = "Finishing resize..."
+				case .Capacity: title = "Window too large"
+				case .Text: title = "Text will not fit"
+				}
+			}
+			for ch, x in title {
 				term.glyph(t,t.left+40+x*term.CELL_W,19,u8(ch))
 			}
 		} else { term.draw_title(t, false) }
 	} else {
 		if old == .Focused { erase_caret(screen, s, c) }
-		width := max(len(term.status_text(old)), len(term.status_text(mode)))*term.CELL_W+21
-		term.fill(t, WIDTH-t.left-width, 19, width, term.CELL_H, t.ink[0])
+		patch_width := max(len(term.status_text(old)), len(term.status_text(mode)))*term.CELL_W+21
+		term.fill(t, width-t.left-patch_width, 19, patch_width, term.CELL_H, t.ink[0])
 	}
 	term.draw_mercury(t)
-	term.draw_status(t, WIDTH)
+	term.draw_status(t, width)
 	if mode == .Focused && !capturing_header() {
 		t.column, t.row = int(c.column), int(c.row)
 		term.draw_cursor(t)
 	}
 	// The selection cue is always the last display submission.
-	term.fill(t, 0, 0, WIDTH, 2, t.accent)
+	term.fill(t, 0, 0, width, 2, t.accent)
 	require(t.submit != nil)
 	indicators[i] = mode
 }

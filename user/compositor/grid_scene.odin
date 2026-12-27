@@ -33,7 +33,19 @@ paint_grant :: proc "contextless" (scene, slot: int, window: ^Window_Id) -> int 
 	return h
 }
 
+// A trusted failure panel has its own retained pixels in the vacated
+// slot. It occludes a sibling but has no window grant or client caret.
+when abi.OFFLINE_KIT { panel_target: ^Surface }
+
 hint_tile :: proc "contextless" (screen: int, m: ^abi.Message) -> int {
+	when abi.OFFLINE_KIT {
+		if panel_target != nil {
+			a := panel_target.area
+			r, colors, ok := protocol.decode_rect(m, {a.width,a.height})
+			if !ok || !paint(panel_target,r,colors) { return abi.INVALID }
+			return 0
+		}
+	}
 	rt.message()^ = m^
 	rt.message().op = protocol.PRESENT
 	return stage_tile(screen)
@@ -76,12 +88,29 @@ failed_panel :: proc "contextless" (screen, i: int, keyboard: ^Keyboard, surface
 	require(rt.revoke(PAINT+u64(i)) == 0)
 	when abi.BULK { forget_paint(i) }
 	area := surfaces[i].area
+	when abi.OFFLINE_KIT { pixels := surfaces[i].pixels }
 	require(retire_surface(&surfaces[i], &frames[i]))
 	surfaces[i].area = area
 	bg := protocol.RGB{14,21,32}
 	accent := protocol.RGB{255,180,72}
-	require(submit(screen, protocol.PRESENT, area, bg) == 0)
-	require(submit(screen, protocol.PRESENT, {area.x,area.y,area.width,2}, accent) == 0)
+	direct := true
+	when abi.OFFLINE_KIT {
+		if floating.factory > 0 {
+			direct = false
+			area.x,area.y = 0,0
+			s := &surfaces[i]
+			s.pixels = pixels
+			require(paint(s,area,[]protocol.RGB{bg}))
+			require(paint(s,{0,0,area.width,2},[]protocol.RGB{accent}))
+			panel_target = s
+			floating.dirty = true
+		}
+		defer panel_target = nil
+	}
+	if direct {
+		require(submit(screen, protocol.PRESENT, area, bg) == 0)
+		require(submit(screen, protocol.PRESENT, {area.x,area.y,area.width,2}, accent) == 0)
+	}
 	if lost {
 		hint_line(screen, area, -52, "Terminal session ended", bg, accent)
 		hint_line(screen, area, -8, "Unsaved changes may have been lost.", bg, {224,234,245})
@@ -112,6 +141,9 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 			surfaces[i].pixels = front
 			frames[i].pending = Surface{surfaces[i].area, staging, false}
 		}
+		when abi.OFFLINE_KIT {
+			if floating.factory > 0 && !bind_grid_size(i,windows.ids[i],&surfaces[i]) { return abi.CLOSED }
+		}
 		return rt.mint_endpoint(PAINT+u64(i))
 	}
 	areas, rc := decode_grid(m, extent)
@@ -131,8 +163,25 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 	for &front, i in surfaces {
 		if front.area == {} { continue }
 		empty = false
+		when abi.OFFLINE_KIT {
+			if floating.factory > 0 && !takeover && areas[i] != {} && front.visible {
+				if front.area.width != WIDTH || front.area.height != HEIGHT {
+					areas[i] = front.area
+				}
+			}
+		}
 		if !takeover && front.area == areas[i] { continue }
-		require(submit(screen, protocol.PRESENT, front.area, BACKGROUND) == 0)
+		// A full composition must reveal the sibling in the same switch.
+		// Only the small grid or a layout without a survivor needs erasure.
+		clear := true
+		when abi.OFFLINE_KIT {
+			if floating.factory > 0 && !takeover {
+				for s,j in surfaces {
+					if s.visible && areas[j] != {} { clear = false; floating.dirty = true }
+				}
+			}
+		}
+		if clear { require(submit(screen, protocol.PRESENT, front.area, BACKGROUND) == 0) }
 		if takeover || areas[i] == {} {
 			windows.ids[i] = 0
 			require(rt.revoke(PAINT+u64(i)) == 0)
@@ -150,6 +199,14 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 			frames[i].pending = Surface{area, staging, false}
 		} else {
 			surfaces[i].area, frames[i].pending.area = area, area
+			when abi.OFFLINE_KIT {
+				if floating.factory > 0 {
+					g := &floating.windows[i].geometry
+					g.confirmed,g.desired = inner_grid(area),inner_grid(area)
+					floating.dirty = floating.dirty || surfaces[i].visible
+					continue
+				}
+			}
 			when ROUTING_TEST {
 				compose_region(screen, surfaces, area, BACKGROUND, display_tile)
 			} else {

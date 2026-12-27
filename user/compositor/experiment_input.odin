@@ -93,6 +93,11 @@ serve_input :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, surface
 			if target < 0 { m^ = {}; rt.reply(target); return }
 			when BOOT_GRID {
 				if target == 0 {
+					when abi.OFFLINE_KIT {
+						// The initial selection of an inactive title clears
+						// the old focus. Do not revoke the new title's grab.
+						if k.target == live_drag.slot+1 { withdraw_grab() }
+					}
 					when abi.PRESENT_TRACE {
 						selecting := false
 						for f in frames { if f.activation != 0 { selecting = true } }

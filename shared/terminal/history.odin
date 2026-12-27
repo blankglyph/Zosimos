@@ -11,6 +11,9 @@ scroll_position :: proc "contextless" (doc: ^Text_Buffer) -> Scroll_Position {
 // holds a ring of completed rows. Views and readers never receive the ring.
 History :: struct {
 	enabled, clipped: bool,
+	// The first live row must stand alone in a snapshot. Keep its
+	// connection to the newest retained row here until both scroll.
+	joined: bool,
 	count, next, back: int,
 }
 
@@ -19,6 +22,7 @@ remember_row :: proc "contextless" (doc: ^Text_Buffer) {
 	limit := len(doc.lines)-doc.rows
 	if !h.enabled || limit <= 0 { return }
 	doc.lines[doc.rows+h.next] = doc.lines[0]
+	doc.lines[doc.rows+h.next].continued = h.joined
 	h.next = (h.next+1)%limit
 	h.count = min(h.count+1,limit)
 	if h.back > 0 {
@@ -69,7 +73,13 @@ visible_rows :: proc "contextless" (doc: ^Text_Buffer, rows: []Text_Row) -> int 
 		if offset < 0 {
 			limit := len(doc.lines)-doc.rows
 			line = doc.lines[doc.rows+(h.next+limit+offset)%limit]
-		} else { line = doc.lines[offset] }
+		} else {
+			line = doc.lines[offset]
+			if offset == 0 { line.continued = h.joined }
+		}
+		// Erasing back to the top can empty a former continuation.
+		// Snapshot v6 only permits that flag on a nonempty row.
+		if line.size == 0 { line.continued = false }
 	}
 	rows[0].continued = false
 	marker := "-- earlier output / live below --"

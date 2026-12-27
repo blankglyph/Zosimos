@@ -101,6 +101,13 @@ grid_view :: proc "contextless" (w: ^Window, snapshot: int) -> ! {
 		}
 
 		rc = refresh(w, snapshot, msg.selection)
+		when abi.OFFLINE_KIT {
+			if rc == abi.CANCELLED {
+				// Superseded size or edit. The session already raised its dirty level.
+				unsent, w.shown.sequence = false,0
+				continue
+			}
+		}
 		if rc == abi.CLOSED {
 			if rt.invoke(abi.SYS_ENDPOINT_INFO, snapshot) == abi.CLOSED { rt.exit(0) }
 			if rt.invoke(abi.SYS_ENDPOINT_INFO, w.view) == abi.CLOSED {

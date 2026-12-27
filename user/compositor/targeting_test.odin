@@ -9,7 +9,7 @@ inactive_press_is_consumed_across_focus_confirmation :: proc(t: ^testing.T) {
 	windows: Grid_Windows
 	a, b := bind_window(&windows, 0), bind_window(&windows, 1)
 	stack := []Surface{{area={0,0,10,10},visible=true},{area={10,0,10,10},visible=true}}
-	scene := Pointer_Scene{stack, windows, 2, {1,1}}
+	scene := Pointer_Scene{surfaces=stack,windows=windows,header=2,layouts={1,1}}
 	hit := pointer_hit(&scene, nil, {10,2})
 	k := Keyboard{target=1, revision=3}
 	button: Primary_Button

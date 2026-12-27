@@ -86,7 +86,7 @@ Mode_Workspace :: struct {
 	candidate: Frame_Scene,
 	pairs: Pair_Set,
 	divider: Divider_Plan,
-	divider_serial: u64,
+	divider_serial, adjust_serial: u64,
 }
 
 // A picker can change the next tiling arrangement while floating.

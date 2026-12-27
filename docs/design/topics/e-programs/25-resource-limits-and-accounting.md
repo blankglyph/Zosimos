@@ -89,7 +89,9 @@ flowchart TD
 - [041 · Keep controls responsive when input queues fill](../../decisions.md#041--keep-controls-responsive-when-input-queues-fill)
 - [042 · Let recipients read input when ready](../../decisions.md#042--let-recipients-read-input-when-ready)
 - [084 · Use protected memory objects and bounded copies](../../decisions.md#084--use-protected-memory-objects-and-bounded-copies)
+- [107 · Budget protected window buffers on demand](../../decisions.md#107--budget-protected-window-buffers-on-demand)
 - [109 · Bound protected allocation and recovery work](../../decisions.md#109--bound-protected-allocation-and-recovery-work)
+- [112 · Share desktop capacity and protect essential operations](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations)
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
 - [142 · Reserve device resources before activation](../../decisions.md#142--reserve-device-resources-before-activation)
 - [149 · Stage essential boot drivers before firmware exit](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit)
@@ -109,11 +111,6 @@ flowchart TD
 - [HW-08 · Minimum memory](../../hardware-profiles.md#accepted-choices)
 - [HW-09 · Minimum storage](../../hardware-profiles.md#accepted-choices)
 - [HW-10 · Graphics, resolution, memory](../../hardware-profiles.md#accepted-choices)
-
-**Diagnostic**
-
-- [107 · Budget protected window buffers on demand](../../decisions.md#107--budget-protected-window-buffers-on-demand)
-- [112 · Share desktop capacity and protect essential operations](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations)
 
 **Design**
 

@@ -237,7 +237,8 @@ read_input :: proc "contextless" (s: ^Input_Service, generation: u64) -> int {
 // Validate the complete reply before applying even its first key. The
 // generation belongs to the driver snapshot, including any prefetched key.
 input_reports :: proc "contextless" (s: ^Input_Service, m: ^abi.Message, expired: bool, now: int,
-                                     recovery: ^Point_Recovery = nil, current: ^bool = nil) -> bool {
+                                     recovery: ^Point_Recovery = nil, current: ^bool = nil,
+                                     stream: ^Point_Stream = nil) -> bool {
 	batch: protocol.Key_Batch
 	n := protocol.decode_keys(m, expired, &batch)
 	if n == 0 { return false }
@@ -251,7 +252,7 @@ input_reports :: proc "contextless" (s: ^Input_Service, m: ^abi.Message, expired
 			confirm_key(recovery,key)
 			continue
 		}
-		input_key(s, {batch.generation, key}, now)
+		input_key(s, {batch.generation, key}, now, stream)
 	}
 	return true
 }
@@ -281,7 +282,8 @@ routing_switch_key :: proc "contextless" (s: ^Input_Service, event: protocol.Key
 	return true
 }
 
-input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report, now: int) {
+input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report, now: int,
+                                 stream: ^Point_Stream = nil) {
 	event := report.key
 	if report.generation != s.generation || event.value > 1 { return }
 	if s.cycle.left || s.cycle.right {
@@ -305,6 +307,21 @@ input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report,
 		return
 	}
 	if event.value == 0 && s.repeating == event.code { s.due, s.repeating = 0, 0 }
+	if key == protocol.KEY_ESCAPE && stream != nil && stream.primary {
+		press := undecided_press(stream)
+		if press != 0 || stream.frame_down {
+			// Cancellation remains available during a selection handoff and
+			// for a new reader. It changes nothing if the press is refused.
+			stream.escape_tail = true
+			s.repeating, s.due = 0,0
+			if s.reader != nil {
+				// An unresolved press may also have held typing for the reader.
+				if s.reader.wait.press != 0 { cancel_reader_pointer(s) }
+				else if press != 0 && s.action == .None { wait_escape(s,press,now) }
+			}
+			return
+		}
+	}
 	if key == 0 || s.action != .None { return }
 	if key == protocol.KEY_ESCAPE && s.reader != nil {
 		held := s.reader.box.held || s.reader.wait.press != 0

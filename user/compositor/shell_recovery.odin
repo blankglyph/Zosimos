@@ -59,6 +59,7 @@ show_stopped_shells :: proc "contextless" (screen: int, keyboard: ^Keyboard, sur
 	// the current selection has to be dropped.
 	finish_output(screen)
 	when abi.OFFLINE_KIT {
+		if floating.factory > 0 { drain_output(screen, keyboard, surfaces, frames) }
 		for restored, i in returning {
 			if restored { scene_point.confirmed_at[i] = u64(rt.monotonic_ns()) }
 		}

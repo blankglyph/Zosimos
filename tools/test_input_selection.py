@@ -50,7 +50,7 @@ def plan_for(images, case):
     assert case in ("same", "other", "expiry", "save", "escape", "cancel", "withdraw")
     grid = images["grid"]
     points = grid["compositor::points"]
-    readers = grid["compositor::readers"]
+    readers = grid["compositor::role_state"]
     order = grid["compositor::reader_order"]
     plan = Schedule(images)
 
@@ -62,20 +62,20 @@ def plan_for(images, case):
 
     def state(phase):
         dump(phase+".order", order, 8)
-        dump(phase+".stream", points+2152, 72)
-        dump(phase+".reader", readers, 8056)
+        dump(phase+".stream", points+2152, 152)
+        dump(phase+".reader", readers, 8064)
 
     # A one-sample question actually returned by the input owner. The prior
     # move is already visible. Ignore any unrelated reset-only questions.
-    plan.stop("grid", f"$rdi == 4 && $rsi == 0 && {word(MESSAGE+8)} == 136 && "
+    plan.stop("grid", f"$rdi == 4 && $rsi == 0 && {word(MESSAGE+8)} == 144 && "
               f"*(unsigned int*){PAYLOAD+4:#x} == 1 && {word(PAYLOAD+40)} == 0x101100001", "input")
-    dump("question", PAYLOAD, 136)
+    dump("question", PAYLOAD, 144)
     dump("prior.order", order, 8)
     plan.commands.append(f"set $ticket = {word(PAYLOAD+16)}")
     # Freeze this controller just before submitting the exact answer.
-    plan.stop("grid", f"$rdi == 38 && {word(MESSAGE)} == 23 && {word(MESSAGE+8)} == 360 && "
+    plan.stop("grid", f"$rdi == 38 && {word(MESSAGE)} == 23 && {word(MESSAGE+8)} == 392 && "
               f"{word(PAYLOAD+8)} == $ticket", "scene")
-    dump("answer", PAYLOAD, 360)
+    dump("answer", PAYLOAD, 392)
     plan.delay(.160 if case == "expiry" else .055)
 
     if case == "cancel":
@@ -84,13 +84,13 @@ def plan_for(images, case):
         status = f"$rdi == 4 && $rsi == 0 && {word(MESSAGE)} == 33 && {word(MESSAGE+8)} == 40"
         plan.stop("grid", f"{status} && *(unsigned int*){PAYLOAD+16:#x} == 1", "input")
         dump("status", PAYLOAD, 40)
-        dump("cancel.stream", points+2152, 72)
+        dump("cancel.stream", points+2152, 152)
         plan.commands.append(f"set $old = {word(PAYLOAD)}")
         plan.stop("grid", f"{status} && {word(PAYLOAD)} > $old && *(unsigned int*){PAYLOAD+8:#x} == 1", "input")
         dump("fresh", PAYLOAD, 40)
-        dump("fresh.stream", points+2152, 72)
+        dump("fresh.stream", points+2152, 152)
         plan.stop("grid", f"$rdi == 18 && $rdx == 25 && {word(points+2168)} == 0", "input")
-        dump("result.stream", points+2152, 72)
+        dump("result.stream", points+2152, 152)
         return plan
 
     # At the poll following key_turn the original collected Key_Report
@@ -132,14 +132,14 @@ def observation(folder, name, size):
 
 
 def verify_press(folder, *, left_hit, console=False):
-    q = observation(folder, "question", 136)
+    q = observation(folder, "question", 144)
     version, count, mode, reset, ticket = struct.unpack_from("<4IQ", q)
     kind, code, value, pressed = struct.unpack_from("<HHIQ", q, 40)
-    assert (version, count, mode, reset) == (4, 1, 2 if console else 1, 0) and ticket and pressed
+    assert (version, count, mode, reset) == (6, 1, 2 if console else 1, 0) and ticket and pressed
     assert (kind, code, value) == (1, 0x110, 1)
-    a = observation(folder, "answer", 360)
+    a = observation(folder, "answer", 392)
     version, count, reply, revision = struct.unpack_from("<IIQQ", a)
-    assert (version, count, reply) == (4, 1, ticket) and revision
+    assert (version, count, reply) == (6, 1, ticket) and revision
     x, y, hit, local_x, local_y, frame, mapping, slot = struct.unpack_from("<IIQII?7xQI", a, 72)
     left, right = struct.unpack_from("<QQ", a, 56)
     assert left and right and left != right
@@ -164,7 +164,7 @@ def verify_order(folder, case, *, escape=False, withdraw=False):
 
     generation, key, edge = struct.unpack("<QHH", raw("key", 12))
     assert generation and (key, edge) == (28, 1)
-    stream = raw("held.stream", 72)
+    stream = raw("held.stream", 152)
     head, count, issued, current, due = struct.unpack_from("<5Q", stream)
     require_overlap((current, issued) == (ticket, 1), "Enter missed the outstanding press")
     assert 0 <= head < 64 and count == 1 and due == pressed+100_000_000
@@ -172,29 +172,32 @@ def verify_order(folder, case, *, escape=False, withdraw=False):
     prior = number("prior.order")
     assert number("held.order") == prior, "delivery sequence advanced during selection"
 
-    reader = raw("held.reader", 8056)
+    reader = raw("held.reader", 8064)
     gen, active, first, last, waiting, queued = struct.unpack_from("<Q4B4xQ", reader)
     assert gen == generation and active == 1 and 1 <= first == last == waiting <= 96 and queued == 1
     at = 152+72*(waiting-1)
     kind, code, gen, received, sequence, dependency = struct.unpack_from("<QH6xQ8xQQ17xB", reader, at)
     assert (kind, code, gen, sequence, dependency) == (0, 13, generation, 0, head+1)
     assert reader[8017] == reader[8020] == reader[8021] == dependency
-    assert struct.unpack_from("<QQ", reader, 8032) == (0, 0)
+    assert struct.unpack_from("<QQ", reader, 8040) == (0, 0)
     require_overlap(pressed <= received < due, "key was outside the original targeting interval")
 
     if withdraw:
-        require_overlap(raw("notice.stream", 72) == stream, "question changed before host withdrawal")
-        assert number("notice.order") == prior and raw("notice.reader", 8056) == reader
+        require_overlap(raw("notice.stream", 152) == stream, "question changed before host withdrawal")
+        assert number("notice.order") == prior and raw("notice.reader", 8064) == reader
     if escape:
         assert struct.unpack("<QHH", raw("escape", 12)) == (generation, 1, 1)
-        require_overlap(raw("cancel.stream", 72) == stream, "question changed before Escape")
-        cleared = raw("cancel.reader", 8056)
+        # Only the cancellation at the unissued tail may have appeared.
+        assert stream[137] == 0
+        require_overlap(raw("cancel.stream", 152) == stream[:137]+b"\x01"+stream[138:],
+                        "question changed or tail Escape missing")
+        cleared = raw("cancel.reader", 8064)
         assert cleared[8:12] == bytes(4) and struct.unpack_from("<Q", cleared, 16)[0] == 0
-        assert cleared[8017:8023] == bytes(6) and cleared[8032:8048] == bytes(16)
+        assert cleared[8017:8024] == bytes(7) and cleared[8040:8056] == bytes(16)
         assert number("cancel.order") == prior
 
     # Before button release the group sequence bounds delivery to BOTH terminals.
-    result = raw("result.stream", 72)
+    result = raw("result.stream", 152)
     assert struct.unpack_from("<4Q", result, 8) == (0, 0, ticket, 0)
     selection, = struct.unpack_from("<Q", result, 48)
     if escape:
@@ -209,11 +212,11 @@ def verify_order(folder, case, *, escape=False, withdraw=False):
     assert selection == (0 if revoked or same else hit)
     assert number("result.order") == prior+int(deliver)
     assert number("ready") == int(deliver)
-    released = raw("result.reader", 8056)
-    assert released[8017:8022] == bytes(5)
-    assert released[8022] == int(not revoked and not same)
+    released = raw("result.reader", 8064)
+    assert released[8017:8023] == bytes(6)
+    assert released[8023] == int(not revoked and not same)
     assert released[11] == 0 and struct.unpack_from("<Q", released, 16)[0] == int(deliver)
-    assert struct.unpack_from("<QQ", released, 8032) == (prior+1 if deliver else 0, 0)
+    assert struct.unpack_from("<QQ", released, 8040) == (prior+1 if deliver else 0, 0)
     if deliver:
         assert released[8] == 1 and released[9] == first
         assert reader[at:at+40] == released[at:at+40]

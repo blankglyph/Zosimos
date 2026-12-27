@@ -70,6 +70,14 @@ Adjust_Target :: struct {
 	window: Window_Id,
 }
 
+// One adjustment, from its start to its end. A window, output and input
+// generation can all outlive several. The workspace issues the serial, so
+// a rebuilt geometry record cannot repeat one.
+Adjust_Owner :: struct {
+	target: Adjust_Target,
+	serial: u64,
+}
+
 adjust_delta :: proc "contextless" (action: Adjust_Action) -> (axis: int, direction: i64) {
 	#partial switch action {
 	case .Left:  return 0,-1
@@ -82,6 +90,7 @@ adjust_delta :: proc "contextless" (action: Adjust_Action) -> (axis: int, direct
 
 Frame_Adjust :: struct {
 	target: Adjust_Target,
+	serial: u64,
 	operation: Adjust_Action,
 	edges: bit_set[Frame_Edge],
 	low, high, minimum, maximum: [2]i64,
@@ -96,7 +105,7 @@ begin_frame_adjust :: proc "contextless" (a: ^Frame_Adjust, target: Adjust_Targe
 	if a.target != {} || !adjust_target_valid(target,ws,scene) || g.window != target.window ||
 	   g.generation != target.output || g.extent != scene.extent || g.dragging ||
 	   g.active != {} || g.desired != g.confirmed || !fits(g.confirmed,g.extent) ||
-	   operation != .Move && operation != .Resize { return false }
+	   operation != .Move && operation != .Resize || ws.adjust_serial == max(u64) { return false }
 	if operation == .Resize && (edges == {} || .Left in edges && .Right in edges ||
 	   .Top in edges && .Bottom in edges || pair_slot(&ws.pairs,g.window) >= 0) { return false }
 	member: Mode_Member
@@ -128,8 +137,18 @@ begin_frame_adjust :: proc "contextless" (a: ^Frame_Adjust, target: Adjust_Targe
 		   size[d] < next.minimum[d] || size[d] > next.maximum[d] { return false }
 	}
 	if !preview_geometry(g,g.confirmed,false) { return false }
+	ws.adjust_serial += 1
+	next.serial = ws.adjust_serial
+	g.owner = {target,next.serial}
 	a^ = next
 	return true
+}
+
+// Check before changing geometry, including to cancel it. An adjustment
+// that was already revoked can still have an unread key, release or loss.
+// By then the same record may be serving another one.
+adjust_owns :: proc "contextless" (a: ^Frame_Adjust, g: ^Window_Geometry) -> bool {
+	return a.target != {} && g.dragging && g.owner == {a.target,a.serial}
 }
 
 adjust_target_valid :: proc "contextless" (t: Adjust_Target, ws: ^Mode_Workspace, scene: ^Frame_Scene) -> bool {
@@ -144,8 +163,7 @@ adjust_target_valid :: proc "contextless" (t: Adjust_Target, ws: ^Mode_Workspace
 // latest desired rectangle. Geometry owns admission and late replies.
 adjust_frame :: proc "contextless" (a: ^Frame_Adjust, current: Adjust_Target, g: ^Window_Geometry,
                                    action: Adjust_Action, fine := false) -> bool {
-	if a.target == {} { return false }
-	if g.window != a.target.window || g.generation != a.target.output || !g.dragging {
+	if !adjust_owns(a,g) {
 		a^ = {}
 		return false
 	}

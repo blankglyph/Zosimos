@@ -121,7 +121,7 @@ class TraceTests(unittest.TestCase):
             ("held", "old/old.a", 8, "Q", 88),           # ticket mismatch
             ("held", "old/old.a", 40, "I", 630),         # wrong origin
             ("held", "old/packet", 36, "Q", 13),          # future mapping
-            ("held", "old/cancel.reader", 8024, "Q", 0), # same epoch
+            ("held", "old/cancel.reader", 8032, "Q", 0), # same epoch
             ("held", "old/packet.task", 0, "Q", 4),
             ("held", "old/old-issued.reader", 8017, "B", 0),
             ("held", "old/cancel.reader", 7953, "B", 1),
@@ -131,10 +131,10 @@ class TraceTests(unittest.TestCase):
             ("held", "orphan/orphan.a", 104, "Q", 12),
             ("copied", "old/suffix", 8+52, "H", 3),      # duplicate down
             ("copied", "old/packet", 8+104+2, "H", 97),  # no Enter
-            ("copied", "old/buffered.reader", 8040, "Q", 0),
+            ("copied", "old/buffered.reader", 8048, "Q", 0),
             ("copied", "old/buffered.reader", 16, "Q", 0),
-            ("copied", "old/cancel.reader", 8032, "Q", 5),
-            ("copied", "old/cancel.reader", 8040, "Q", 4),
+            ("copied", "old/cancel.reader", 8040, "Q", 5),
+            ("copied", "old/cancel.reader", 8048, "Q", 4),
             ("copied", "old/action", 0, "Q", 10),
             ("late", "old/expired.stream", 48, "Q", 11), # escaped selection
             ("late", "old/late.rc", 0, "Q", 0),          # accepted answer
@@ -304,7 +304,7 @@ class OwnerTests(unittest.TestCase):
 
 
 IMAGES = {"kernel": {"kernel::current": 1, "kernel::tasks": 2, "kernel::dispatch": 3},
-          "grid": {"invoke": 4, "compositor::points": 100, "compositor::readers": 3000,
+          "grid": {"invoke": 4, "compositor::points": 100, "compositor::role_state": 3000,
                    "compositor::reader_order": 20000}}
 
 

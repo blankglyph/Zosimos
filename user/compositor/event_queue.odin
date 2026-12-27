@@ -171,6 +171,27 @@ sequence_event :: proc "contextless" (order: ^Event_Order, box: ^Event_Inbox, e:
 	return true
 }
 
+// Forget every key of this code that still waits for a point. It never got
+// a place in the delivery order. The keys around it keep theirs.
+drop_waiting :: proc "contextless" (box: ^Event_Inbox, code: u16) {
+	q := &box.queues[.Keys]
+	last: u8
+	for slot := q.head; slot != 0; {
+		next := box.next[slot-1]
+		e := &box.events[slot-1]
+		if e.after_point == 0 || e.code != code {
+			last = slot
+		} else {
+			if last == 0 { q.head = next } else { box.next[last-1] = next }
+			if q.waiting == slot { q.waiting = next }
+			if q.tail == slot { q.tail = last }
+			box.next[slot-1], box.free = box.free, slot
+			q.count -= 1
+		}
+		slot = next
+	}
+}
+
 keys_ready :: proc "contextless" (q: ^Event_Queue) -> bool {
 	return q.head != 0 && q.head != q.waiting
 }

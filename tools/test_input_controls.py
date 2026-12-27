@@ -103,15 +103,15 @@ def verify_cancel(trace):
     ticket, hit, pressed = verify_press(trace, left_hit=True)
     old, active, lost, cancel = struct.unpack_from("<QIII", observation(trace, "status", 40))
     assert old and (active, lost, cancel) == (1, 0, 1)
-    stream = observation(trace, "cancel.stream", 72)
+    stream = observation(trace, "cancel.stream", 152)
     head, count, issued, current, due = struct.unpack_from("<5Q", stream)
     require_overlap(count == issued == 1 and current == ticket, "no outstanding click at cancellation")
     assert 0 <= head < 64 and due == pressed+100_000_000
     assert struct.unpack_from("<Q", stream, 64)[0] == old
     new, active, lost, cancel = struct.unpack_from("<QIII", observation(trace, "fresh", 40))
     assert new > old and (active, lost, cancel) == (1, 0, 0)
-    require_overlap(observation(trace, "fresh.stream", 72) == stream, "question changed before rearming")
-    result = observation(trace, "result.stream", 72)
+    require_overlap(observation(trace, "fresh.stream", 152) == stream, "question changed before rearming")
+    result = observation(trace, "result.stream", 152)
     require_overlap(result[42] == 0, "press expired before answering")
     assert struct.unpack_from("<4Q", result, 8) == (0, 0, ticket, 0)
     assert struct.unpack_from("<Q", result, 48)[0] == 0, "stale click selected the other window"

@@ -1,0 +1,234 @@
+#+build freestanding
+package compositor
+
+import "os:abi"
+import "os:protocol"
+import "os:render"
+import rt "os:native"
+
+when abi.OFFLINE_KIT {
+	Compose_Step :: enum { Idle, Arm, Draw, Switch }
+	Resize_Notice :: enum { None, Waiting, Capacity, Text }
+	Live_Window :: struct {
+		session: int,
+		mapping: u64,
+		size: protocol.Grid_Size,
+		geometry: Window_Geometry,
+		painting: protocol.Grid_Size,
+		outline, shown_outline: protocol.Rect,
+		notice: Resize_Notice,
+	}
+	floating: struct {
+		factory, worker: int,
+		epoch, serial, remaps: u64,
+		storage: []protocol.RGB,
+		extent: protocol.Extent,
+		windows: [protocol.GRID_WINDOWS]Live_Window,
+		front, submitted_front, shown_front: int,
+		dirty: bool,
+		step: Compose_Step,
+		job: render.Job,
+		cursor: protocol.Cursor_Update,
+		retried: bool,
+	}
+
+	grid_size_call :: proc "contextless" (window: ^Live_Window, request: protocol.Grid_Size) -> int {
+		buf := transmute([size_of(request)]u8)request
+		rc := rt.request(window.session,protocol.GRID_SIZE,string(buf[:]))
+		if rc != 0 { return rc }
+		m := rt.message()
+		if m.length != size_of(request) { return abi.INVALID }
+		copy((cast(^[size_of(request)]u8)&window.size)[:],m.bytes[:m.length])
+		if !protocol.grid_fits(window.size.extent) || window.size.serial == 0 { return abi.INVALID }
+		return 0
+	}
+
+	bind_grid_size :: proc "contextless" (i: int, id: Window_Id, s: ^Surface) -> bool {
+		w := &floating.windows[i]
+		if w.session > 0 { rt.close(w.session) }
+		w^ = {}
+		slot := [1]u8{u8(i)}
+		w.session = rt.request(floating.factory,protocol.RENDER_ROLE,string(slot[:]))
+		if w.session <= 0 || grid_size_call(w,{op=.Bind}) != 0 { return false }
+		a, size := s.area,w.size.extent
+		a.width,a.height = size[0],size[1]
+		if a.width > floating.extent[0] || a.height > floating.extent[1] { return false }
+		a.x,a.y = min(a.x,floating.extent[0]-a.width),min(a.y,floating.extent[1]-a.height)
+		g,ok := start_geometry(id,u64(id),floating.extent,inner_grid(a))
+		if !ok { return false }
+		s.area,w.geometry,w.mapping = a,g,u64(id)
+		return true
+	}
+
+	new_worker :: proc "contextless" () -> bool {
+		if floating.worker > 0 { rt.close(floating.worker); floating.worker = 0 }
+		lease := rt.mint_endpoint(protocol.RENDER_LIFETIME)
+		if lease <= 0 { return false }
+		defer rt.close(lease)
+		h := rt.request(floating.factory,protocol.RENDER_ROLE,"",lease)
+		if h <= 0 { return false }
+		m := rt.message()
+		epoch: u64
+		if m.length == 8 { copy((cast(^[8]u8)&epoch)[:],m.bytes[:8]) }
+		if epoch <= floating.epoch { rt.close(h); return false }
+		floating.worker,floating.epoch = h,epoch
+		return true
+	}
+
+	control_output :: proc "contextless" (screen: int, action: protocol.Final_Action) {
+		cmd := protocol.Final_Image{action=action,id=floating.job.id.output}
+		if action == .Switch { cmd.cursor = floating.cursor }
+		m := rt.message()
+		m^ = {op=protocol.PRESENT,length=size_of(cmd)}
+		copy(m.bytes[:],(cast(^[size_of(cmd)]u8)&cmd)[:])
+		output_queue.request = rt.submit(screen,abi.REPLY_VALUE)
+		require(output_queue.request > 0)
+		floating.step = .Arm if action == .Arm else .Switch
+	}
+
+	arm_worker :: proc "contextless" (screen: int) {
+		job := &floating.job
+		require(floating.serial != max(u64))
+		floating.serial += 1
+		job.id = {scene=floating.epoch,revision=floating.serial,output={floating.epoch,2,floating.serial}}
+		job.id.reads[0] = floating.serial
+		require(render.valid_layout(job,[]int{protocol.SCENE_PIXELS},protocol.FINAL_PIXELS))
+		stage_placements(job.id.output)
+		control_output(screen,.Arm)
+	}
+
+	begin_composition :: proc "contextless" (screen: int, surfaces: []Surface, frames: []Copy_Frame, cursor: protocol.Cursor_Update) {
+		if floating.worker <= 0 { require(new_worker()) }
+		floating.job = {version=render.VERSION,extent=floating.extent}
+		floating.cursor = cursor if cursor != {} else scene_point.shown
+		floating.dirty, floating.retried = false,false
+		job := &floating.job
+		solid :: protocol.GRID_CAPACITY*protocol.GRID_WINDOWS
+		floating.submitted_front = floating.front
+		for &w,i in floating.windows {
+			g := &w.geometry
+			if g.active != {} && !g.active.resize && !g.revoked { surfaces[i].area = outer_grid(g.active.area) }
+		}
+		for &p in floating.storage[solid:][:36] { p = {91,228,197} }
+		for i in ([2]int{1-floating.front,floating.front}) {
+			s := &surfaces[i]
+			if !s.visible { continue }
+			job.layers[job.count] = {area=s.area,offset=u32(i*protocol.GRID_CAPACITY)}
+			job.count += 1
+			if indicators[i] == .Focused && frames[i].caret.version != 0 {
+				job.layers[job.count] = {area=caret_area(s.area,frames[i].caret),offset=solid}
+				job.count += 1
+			}
+		}
+		// The draft and caret remain at their real size while the client
+		// reflows. Four amber strips are proposals, never a client frame.
+		for w in floating.windows {
+			r := w.outline
+			if r == {} { continue }
+			for &p in floating.storage[solid+36:][:max(r.width,r.height)] { p = {255,180,72} }
+			for edge in ([4]protocol.Rect{
+				{r.x,r.y,r.width,1}, {r.x,r.y+r.height-1,r.width,1},
+				{r.x,r.y,1,r.height}, {r.x+r.width-1,r.y,1,r.height},
+			}) {
+				job.layers[job.count] = {area=edge,offset=solid+36}
+				job.count += 1
+			}
+		}
+		arm_worker(screen)
+	}
+
+	// Only a confirmed worker exit frees its mappings and the reserved
+	// role. Keep the complete input frozen across one fresh construction.
+	retry_composition :: proc "contextless" (screen: int) {
+		require(!floating.retried && rt.invoke(abi.SYS_ENDPOINT_INFO,floating.worker) == abi.CLOSED)
+		floating.retried = true
+		require(new_worker())
+		arm_worker(screen)
+	}
+
+	advance_composition :: proc "contextless" (screen: int, result: abi.Request_Result) -> bool {
+		ok := result.kind == .Replied && result.value == 0
+		switch floating.step {
+		case .Idle: require(false)
+		case .Arm:
+			require(ok)
+			render.encode(rt.message(),&floating.job)
+			output_queue.request = rt.invoke(abi.BUFFER_SUBMIT,floating.worker)
+			if output_queue.request == abi.CLOSED { retry_composition(screen); return false }
+			require(output_queue.request > 0)
+			floating.step = .Draw
+		case .Draw:
+			if !ok { retry_composition(screen); return false }
+			require(render.matches(rt.message(),floating.job.id))
+			control_output(screen,.Switch)
+		case .Switch:
+			require(ok)
+			floating.step = .Idle
+			return true
+		}
+		return false
+	}
+}
+
+when abi.OFFLINE_KIT {
+	large_paint :: proc "contextless" (out: ^Frame_Output, f: ^Copy_Frame, s: ^Surface, m: ^abi.Message) -> (int,u64) {
+		p: protocol.Grid_Frame
+		if m.length != size_of(p) { return abi.INVALID,0 }
+		copy((cast(^[size_of(p)]u8)&p)[:],m.bytes[:m.length])
+		i := int(m.op-PAINT)
+		w := &floating.windows[i]
+		if p.size.serial != w.size.serial || p.size.snapshot == 0 || p.size.op != .Check {
+			return abi.CANCELLED,0
+		}
+		g := &w.geometry
+		resize := g.active.resize && g.pending == {}
+		candidate := s^
+		if resize {
+			candidate.area = outer_grid(g.active.area)
+			if g.revoked || p.size.extent != {candidate.area.width,candidate.area.height} {
+				if !g.revoked { resize_notice(i,.Text) }
+				refuse_resize(w)
+				return abi.CANCELLED,0
+			}
+			if p.body.base != 0 { return abi.INVALID,0 }
+		}
+		if p.size.extent != {candidate.area.width,candidate.area.height} { return abi.CANCELLED,0 }
+		if rc := check_bulk(out,f,&candidate,&p.body,true); rc != 0 { return rc,0 }
+		if resize {
+			rc := grid_size_call(w,p.size)
+			if rc != 0 {
+				if rc != abi.CANCELLED { refuse_resize(w) }
+				return abi.CANCELLED,0
+			}
+		}
+		addr := rt.invoke(abi.BUFFER_READ,protocol.LARGE_VIEW_PAGES)
+		if addr <= 0 { return abi.DENIED,0 }
+		src := (cast(^[protocol.GRID_CAPACITY]protocol.RGB)uintptr(addr))[:]
+		if resize {
+			w.painting = p.size
+			old := s.area.width*s.area.height
+			s.area = candidate.area
+			count := s.area.width*s.area.height
+			if count < old { for &px in s.pixels[count:old] { px = {} } }
+		}
+		n := 0
+		for r in p.body.damage.rects[:p.body.damage.count] {
+			if body,ok := grid_content(r); ok { p.body.damage.rects[n] = body; n += 1 }
+		}
+		p.body.damage.count = n
+		output_queue.confirm[i] = p.body.base == 0 || p.body.selection != 0
+		output_queue.prompt_route[i] = p.body.prompt_route
+		retain_bulk(out,f,s,&p.body,src)
+		if resize { output_queue.cues[i] = indicators[i] }
+		return 0,f.sequence
+	}
+
+	refuse_resize :: proc "contextless" (w: ^Live_Window) {
+		g := &w.geometry
+		if g.active.resize {
+			_ = grid_size_call(w,{op=.Cancel,serial=w.size.serial})
+		}
+		_ = reject_geometry(g,g.active)
+		w.painting = {}
+	}
+}

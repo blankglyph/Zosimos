@@ -38,7 +38,7 @@ repaint :: proc "contextless" (t: ^term.Terminal, view: int, mode: term.Input_Mo
 	next: term.Grid_Image
 	selective := shown != nil && term.grid_image(t, mode, &next)
 	when BOOT_GRID && !ROUTING_TEST {
-		require(selective && mode == .Inactive)
+		require((selective || abi.OFFLINE_KIT && protocol.grid_fits(t.extent)) && mode == .Inactive)
 		next.column, next.row = min(t.column, t.columns-1), t.row
 	}
 	base := shown.sequence if selective else u64(0)
@@ -91,6 +91,11 @@ repaint :: proc "contextless" (t: ^term.Terminal, view: int, mode: term.Input_Mo
 pull_screen :: proc "contextless" (w: ^Window, snapshot: int) -> int {
 	// Leave stack space for the optional shaper during repaint.
 	w.pending.header = {}
+	when abi.OFFLINE_KIT {
+		if view_buffer != nil {
+			if rc := start_grid_read(w,snapshot); rc != 0 { return rc }
+		}
+	}
 	for {
 		m := rt.message()
 		term.screen_request(m, SCREEN_READ, &w.pending, w.text.layout)
@@ -158,6 +163,10 @@ terminal_view :: proc "contextless" () -> ! {
 	init_text(&w.text)
 	when SHAPING_DEMO { enable_shaping(&w.display) }
 	term.open_display(&w.display, {WIDTH,HEIGHT}, w.mode)
+	when abi.OFFLINE_KIT {
+		addr := rt.invoke(abi.BUFFER_SELF,protocol.LARGE_VIEW_PAGES)
+		if addr > 0 { view_buffer = (cast(^[protocol.GRID_CAPACITY]protocol.RGB)uintptr(addr))[:] }
+	}
 	when BOOT_GRID { grid_view(w, snapshot) }
 	diagnostic_view(w, snapshot)
 }

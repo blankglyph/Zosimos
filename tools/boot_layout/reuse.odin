@@ -13,7 +13,7 @@ import c "../../user/compositor"
 #assert(abi.FIRST_SHELL == 1 && protocol.GRID_WINDOWS == 2 && protocol.POWER_SLOTS == 4)
 #assert(int(protocol.Shortcut.Close_Window) == 5)
 #assert(offset_of(c.Point_Answer, origins) == 40)
-#assert(offset_of(c.Reader, epoch) == 8024 && size_of(c.Event_Queue) == 64)
+#assert(offset_of(c.Reader, epoch) == 8032 && size_of(c.Event_Queue) == 64)
 #assert(int(c.Event_Source.Pointer) == 1 && int(c.Event_Kind.Button_Down) == 3 && int(c.Event_Kind.Button_Up) == 4)
 #assert(c.READER_VERSION == 3 && size_of(c.Reader_Request) == 32)
 #assert(offset_of(c.Reader_Packet, count) == 4 && offset_of(c.Reader_Packet, events) == 8)

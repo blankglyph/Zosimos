@@ -107,8 +107,12 @@ service_request :: proc "contextless" (m: ^abi.Message, count: int) -> int {
 // The exit watch uses the control slot, either directly or converted
 // to a wait. Prove room for routes and the outgoing copy before START.
 // No other request can allocate an init handle in this dispatch.
+// Each terminal needs an output root and a command monitor. Keep the
+// scene endpoint and two temporary slots for the recovery exchange.
+GRID_ROUTES :: 2*protocol.GRID_WINDOWS + 1 + 2
+
 room_for_routes :: proc "contextless" (count: int) -> bool {
-	slots: [2]int
+	slots: [GRID_ROUTES]int
 	defer { for h in slots { if h > 0 { rt.close(h) } } }
 	for &h in slots[:count] {
 		for {

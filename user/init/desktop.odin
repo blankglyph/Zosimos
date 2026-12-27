@@ -143,6 +143,7 @@ start_grid :: proc "contextless" (index: catalog.Index, display: int) -> ! {
 		if probe <= 0 { rt.exit(1) }
 		rt.close(probe)
 	}
+	when abi.OFFLINE_KIT { reserve_composition() }
 	when ROUTING_TEST { supervise(index, nil) }
 	else { supervise(index, grid.sessions[:]) }
 }
@@ -307,7 +308,7 @@ grant_grid :: proc "contextless" (start: ^abi.Startup, child: int, grants: []Gri
 		slot := protocol.add_grant(start, g.label)
 		if slot < 0 { return slot }
 		handle := g.op == protocol.POWER_METHOD || protocol.is_command_launch(g.op) || g.op == protocol.WINDOW_LAUNCH || g.op == protocol.SESSION_RENEW || g.op == protocol.REPLACE_INPUT ||
-		          g.op == protocol.REPLACE_SCENE || g.op == protocol.SCENE_FOCUS || g.op == protocol.POINT_SPARE
+		          g.op == protocol.REPLACE_SCENE || g.op == protocol.SCENE_FOCUS || g.op == protocol.POINT_SPARE || g.op == protocol.RENDER_ROLE
 		rc := rt.grant_endpoint(child, slot, g.owner, g.op, handle)
 		if rc != 0 { start.grants[slot] = {}; return rc }
 	}

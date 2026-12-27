@@ -374,8 +374,11 @@ def pointing(g, display, session, *, include_load):
     hover(314, 460)
     g.driver.verify_window(g.verify_pixels("text-click", pointer_tip(314, 460, text=True)))
     g.driver.point(314, 460, 1, True)
-    g.point_at("left", 300, 505, held=1)
+    # The tip can arrive on the intermediate frame with no focused
+    # terminal. Compare the whole presenter only after selection settles.
+    g.driver.point(300, 505, held=1)
     g.verify_pair("clicked", 0, left, right)
+    g.check_tip("left", 300, 505)
     g.point_at("right", 1020, 505, held=1)
     g.driver.point(1020, 505, 1)
     g.driver.point(1020, 505, 4, True)
@@ -401,8 +404,9 @@ def pointing(g, display, session, *, include_load):
     for loss in (["leave"] if display else []) + ["escape", "outside", "blur"]:
         g.point_at(loss+"-grip", 1626, 640)
         g.driver.point(1626, 640, 1, True)
-        g.point_at(loss+"-held", 300, 495, held=1)
+        g.driver.point(300, 495, held=1)
         g.verify_pair(loss+"-drag", 1, left, oldest)
+        g.check_tip(loss+"-held", 300, 495)
         if loss == "leave":
             g.driver.move_on_private_screen(2010, 1130)
             g.driver.move_on_private_screen(300, 495)
@@ -938,9 +942,10 @@ def timeout_window(display, *, pointer):
             g.verify_pair("both", 1, left, right[-8:])
             g.point_at("grip", 1626, 640)
             g.driver.point(1626, 640, 1, True)
-            g.point_at("drag", 1626, 495, held=1)
+            g.driver.point(1626, 495, held=1)
             earlier = right[:6]+["-- earlier output / live below --", right[-1]]
             g.verify_pair("earlier", 1, left, earlier)
+            g.check_tip("drag", 1626, 495)
             time.sleep(.2)  # Let the last allowance expire before the single next action.
             assert link.pending is None
             # Keep the guest parked through the real socket timeout and the
@@ -1041,9 +1046,11 @@ def ordinary_close(g, display, send, xt, left, right):
     g.check_tip("wm-grip", 1626, 640)
     send(xt.XTestFakeButtonEvent, 1, True)
     d.move_on_private_screen(1626, 495)
-    g.check_tip("wm-drag", 1626, 495)
     earlier = right[:6]+["-- earlier output / live below --", right[-1]]
+    # Cursor-only switches can precede the scroll. Check the resulting
+    # rows before using the guest frame as a full presenter reference.
     see("earlier", earlier)
+    g.check_tip("wm-drag", 1626, 495)
     levels(True)
     check_title(d, b"Zosimos - GTK")
     request_close(d, display, subscriber=False)
@@ -1053,8 +1060,8 @@ def ordinary_close(g, display, send, xt, left, right):
     see("advice", earlier)
     # No focus change. The drag and Shift remain live, Return does not repeat.
     d.move_on_private_screen(1626, 640)
-    g.check_tip("wm-return", 1626, 640)
     see("continued")
+    g.check_tip("wm-return", 1626, 640)
     send(xt.XTestFakeButtonEvent, 1, False)
     tap("b")
     right[-1] += "B"

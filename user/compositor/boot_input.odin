@@ -213,7 +213,7 @@ boot_input :: proc "contextless" () -> ! {
 	for &s in targets { s = Input_Service{generation=1, changed=true, paused=true} }
 	when abi.OFFLINE_KIT {
 		for &s, i in targets {
-			s.reader = &readers[i]
+			s.reader = &role_state.readers[i]
 			s.reader.order = &reader_order
 		}
 	}

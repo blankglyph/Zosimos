@@ -249,6 +249,7 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 		}
 		collect(&input_service, mask, protocol.INPUT_EXIT)
 		if rt.is_ready(&events, scene_service.wait) {
+			when abi.OFFLINE_KIT { if rt.revoke(protocol.RENDER_ROLE) != 0 { rt.exit(1) } }
 			if rt.revoke(protocol.SCENE_FOCUS) != 0 { rt.exit(1) }
 			when abi.BULK { if rt.revoke(protocol.PROMPT_READY) != 0 { rt.exit(1) } }
 			if grid.scene > 0 { rt.close(grid.scene); grid.scene = 0 }

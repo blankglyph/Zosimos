@@ -2,12 +2,15 @@ package compositor
 
 import "os:protocol"
 
-// Borrow the fixed grid's geometry for one controller decision. Keep the
+// Borrow the grid's geometry for one controller decision. Keep the
 // window names with that scene. A slot can be reused in the next layout.
 Pointer_Scene :: struct {
 	surfaces: []Surface,
 	windows: Grid_Windows,
 	header: u32,
+	floating, reordering: bool,
+	front: int,
+	disputed: [4*protocol.GRID_WINDOWS]protocol.Rect,
 	layouts: [protocol.GRID_WINDOWS]u64, // Content interpretation, independent of repaint.
 }
 
@@ -23,12 +26,16 @@ Pointer_Hit :: struct {
 grid_hit :: proc "contextless" (scene: ^Pointer_Scene, pixel: Point) -> Pointer_Hit {
 	if scene == nil { return {} }
 	slot := hit_test(scene.surfaces, pixel[0], pixel[1])-1
+	if scene.floating && scene.front >= 0 && scene.front < len(scene.surfaces) {
+		top := scene.surfaces[scene.front]
+		if top.visible && point_in(pixel,top.area) { slot = scene.front }
+	}
 	if slot < 0 || slot >= len(scene.windows.ids) { return {} }
 	id := scene.windows.ids[slot]
 	if id == 0 { return {} }
 	r := scene.surfaces[slot].area
 	local := Point{pixel[0]-r.x, pixel[1]-r.y}
-	if local[1] < scene.header { return {id, local, true, 0} }
+	if local[1] < scene.header || scene.floating && edge_cursor(local,{r.width,r.height}) != protocol.CURSOR_ARROW { return {id, local, true, 0} }
 	if scene.layouts[slot] == 0 { return {} }
 	return {id, local, false, scene.layouts[slot]}
 }

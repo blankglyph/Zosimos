@@ -5,7 +5,7 @@ import "os:abi"
 import "os:protocol"
 
 // One revision per committed change, even while no view is attached.
-// Layout and dimensions are fixed for this session.
+// Only the session can change the grid outside a writer request.
 commit_text :: proc "contextless" (doc, staged: ^Text_Buffer, result: int) -> (int, bool) {
 	if staged.history.back > 0 && history_room(staged) == 0 {
 		staged.history.back, staged.history.clipped = 0, false

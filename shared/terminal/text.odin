@@ -94,6 +94,9 @@ next_line :: proc "contextless" (doc: ^Text_Buffer, continued: bool) {
 	} else {
 		remember_row(doc)
 		for i in 1..<doc.rows { doc.lines[i-1] = doc.lines[i] }
+		if doc.history.count > 0 {
+			doc.history.joined = doc.lines[0].continued if doc.rows > 1 else continued
+		}
 		doc.lines[0].continued = false
 	}
 	doc.lines[doc.row] = {continued=continued && doc.row > 0}

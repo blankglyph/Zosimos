@@ -57,7 +57,7 @@ when abi.BULK {
 	}
 
 	pending_batch :: proc "contextless" () -> bool {
-		when abi.OFFLINE_KIT { if scene_point.pending != {} { return true } }
+		when abi.OFFLINE_KIT { if scene_point.pending != {} || floating.dirty { return true } }
 		return pending_view()
 	}
 
@@ -191,6 +191,15 @@ when abi.BULK {
 				header_target = nil
 				w.header = 1
 			}
+			when abi.OFFLINE_KIT {
+				if floating.factory > 0 {
+					floating.dirty = true
+					// Selecting raises. A later image of the old selection
+					// cannot cover a title already accepted by its press.
+					if indicators[i] == .Focused && (!was_focused || q.submitted[i].selection != 0) { floating.front = i }
+					continue
+				}
+			}
 			if was_focused && previous.version != 0 && (previous != f.caret || indicators[i] != .Focused) {
 				record_damage(&d, {0,0,WIDTH,HEIGHT}, caret_area({}, previous))
 			}
@@ -206,6 +215,12 @@ when abi.BULK {
 				when abi.GPU_TIMING { schedule.trace.windows += 1 }
 			}
 		}
+		when abi.OFFLINE_KIT {
+			if floating.factory > 0 && floating.dirty {
+				begin_composition(screen,surfaces,frames,batch.cursor)
+				return
+			}
+		}
 		when OUTPUT_PACE_HZ > 0 { pace_batch = background_update(&batch) }
 		if batch.windows == {} && batch.cursor == {} {
 			// Only metadata or an inactive caret changed.
@@ -216,7 +231,10 @@ when abi.BULK {
 		m := rt.message()
 		m^ = {op=protocol.PRESENT, length=size_of(batch)}
 		copy(m.bytes[:], (cast(^[size_of(batch)]u8)&batch)[:])
-		q.request = rt.invoke(abi.BUFFER_SUBMIT, screen)
+		when abi.OFFLINE_KIT {
+			if batch.windows == {} { q.request = rt.submit(screen,abi.REPLY_VALUE) }
+			else { q.request = rt.invoke(abi.BUFFER_SUBMIT,screen) }
+		} else { q.request = rt.invoke(abi.BUFFER_SUBMIT,screen) }
 		require(q.request > 0)
 	}
 
@@ -226,6 +244,16 @@ when abi.BULK {
 	advance_batch :: proc "contextless" (screen: int, k: ^Keyboard, surfaces: []Surface, frames: []Copy_Frame, draining := false) {
 		q := &output_queue
 		result, rc := rt.collect(q.request)
+		when abi.OFFLINE_KIT {
+			if floating.step != .Idle {
+				require(rc == 0)
+				if advance_composition(screen,result) {
+					confirm_placements(surfaces)
+					complete_batch(screen,k,surfaces,frames)
+				}
+				return
+			}
+		}
 		require(rc == 0 && result.kind == .Replied && result.value == 0)
 		if q.committing {
 			when abi.GPU_TIMING {
@@ -298,10 +326,11 @@ when abi.BULK {
 				// A terminal can move under a stationary pointer when its peer
 				// closes. Re-evaluate after publication, even without new motion.
 				when abi.OFFLINE_KIT {
+					if floating.factory > 0 { offer_geometry(surfaces) }
 					if scene_point.last.shape > protocol.CURSOR_HIDE {
 						scene := published_scene(windows,surfaces,frames)
 						pixel := scene_point.last.pixel
-						hover_point(&scene_point,pixel,grid_hit(&scene,pixel))
+						scene_hover(&scene_point,&scene,pixel,grid_hit(&scene,pixel))
 					}
 				}
 				// One poll after wakeup can repeatedly beat the renderer to
@@ -364,6 +393,17 @@ when abi.BULK {
 
 	forget_paint :: proc "contextless" (i: int) {
 		q := &output_queue
+		when abi.OFFLINE_KIT {
+			if floating.factory > 0 {
+				w := &floating.windows[i]
+				if live_drag.slot == i { withdraw_grab() }
+				if w.session > 0 {
+					if w.geometry.active.resize { refuse_resize(w) }
+					rt.close(w.session)
+				}
+				w^ = {}
+			}
+		}
 		q.submitted[i] = {}
 		q.cues[i] = .Serial
 		q.revoked[i] = q.frames[i].frame != nil

@@ -40,6 +40,7 @@ register_terminal :: proc "contextless" () {
 }
 
 Session :: struct {
+	sizes: Grid_Sizes,
 	doc: term.Text_Buffer,
 	input: term.Queue,
 	frozen: term.Screen_Transfer,
@@ -305,7 +306,7 @@ when abi.OFFLINE_KIT {
 				delta = int(e.y)
 			} else if e.mapping != 0 {
 				if e.generation != s.pointer || e.mapping != s.mapping || !s.active { continue }
-				if track_event(&s.track,&s.doc,e) { require(rt.set_ready(SCREEN_READ,true) == 0) }
+				if track_event(&s.track,&s.doc,e,s.sizes.active) { require(rt.set_ready(SCREEN_READ,true) == 0) }
 			} else {
 				if e.generation != s.generation || !s.active || !reading(&s.job.stack) { continue }
 				switch e.code {
@@ -392,10 +393,11 @@ wait_session :: proc "contextless" (s: ^Session) -> bool {
 }
 
 // Keep both the frozen and live text outside the 64 KiB task stack.
-session_state: Session
+when !abi.OFFLINE_KIT { session_state: Session }
 
 terminal_session :: proc "contextless" () -> ! {
-	s := &session_state
+	when abi.OFFLINE_KIT { s := &role_state.session }
+	else { s := &session_state }
 	draft: Draft_Store
 	s.job.draft = &draft
 	init_text(&s.doc)
@@ -485,6 +487,16 @@ terminal_session :: proc "contextless" () -> ! {
 			continue
 		}
 		if offers != 0 { m^ = {}; rt.reply(abi.INVALID); continue }
+		when abi.OFFLINE_KIT {
+			if m.op == protocol.GRID_SIZE {
+				rt.reply(size_request(s,m))
+				continue
+			}
+			if m.op == SCREEN_READ && m.length == len(protocol.GRID_SNAPSHOT) && string(m.bytes[:m.length]) == protocol.GRID_SNAPSHOT {
+				rt.reply(grid_snapshot(s,m))
+				continue
+			}
+		}
 		if m.op == SCREEN_READ {
 			ok, began := term.screen_reply(&s.frozen, &s.doc, m)
 			// A write after the first packet sets readiness again. Reading

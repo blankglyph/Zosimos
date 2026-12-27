@@ -20,38 +20,42 @@ local_pixel :: proc "contextless" (pixel, origin: Point) -> gesture.Point {
 	return {i64(pixel[0])-i64(origin[0]),i64(pixel[1])-i64(origin[1])}
 }
 
-track_item :: proc "contextless" (p: gesture.Point) -> u64 {
-	if p[0] < TRACK_LEFT || p[0] >= TRACK_LEFT+32 || p[1] < TRACK_TOP || p[1] >= TRACK_BOTTOM { return 0 }
+track_item :: proc "contextless" (p: gesture.Point, extent := protocol.GRID_DEFAULT) -> u64 {
+	size := protocol.GRID_DEFAULT if extent == {} else extent
+	left,bottom := i64(size[0])-40,i64(size[1])-28
+	if p[0] < left || p[0] >= left+32 || p[1] < TRACK_TOP || p[1] >= bottom { return 0 }
 	if p[1] < TRACK_BEGIN { return 1 }
-	if p[1] >= TRACK_END { return 2 }
+	if p[1] >= bottom-TRACK_BUTTON { return 2 }
 	return 3
 }
 
 draw_track :: proc "contextless" (s: ^Surface, d: ^Damage, state: term.Scroll_Position) {
 	// Repaint from the background every time. A disappearing control
 	// must erase the old thumb as well as the arrows.
-	rect := protocol.Rect{TRACK_LEFT,TRACK_TOP,32,TRACK_BOTTOM-TRACK_TOP}
+	width,bottom := int(s.area.width),int(s.area.height)-28
+	travel := bottom-TRACK_BUTTON-TRACK_BEGIN-TRACK_THUMB
+	rect := protocol.Rect{u32(width-40),TRACK_TOP,32,u32(bottom-TRACK_TOP)}
 	back := protocol.RGB{14,21,32}
 	track := protocol.RGB{35,49,67}
 	ink := protocol.RGB{183,203,220}
 	thumb := protocol.RGB{111,149,176}
 	top := TRACK_BEGIN
-	if state.count > 0 { top += (int(state.count-state.back)*TRACK_TRAVEL+int(state.count)/2)/int(state.count) }
-	for y in TRACK_TOP..<TRACK_BOTTOM {
+	if state.count > 0 { top += (int(state.count-state.back)*travel+int(state.count)/2)/int(state.count) }
+	for y in TRACK_TOP..<bottom {
 		for x in 0..<32 {
 			color := back
 			if state.count > 0 {
 				dx := abs(x-16)
 				if dx <= 2 { color = track }
-				if y < TRACK_BEGIN || y >= TRACK_END {
-					dy := y-TRACK_TOP if y < TRACK_BEGIN else TRACK_BOTTOM-1-y
+				if y < TRACK_BEGIN || y >= bottom-TRACK_BUTTON {
+					dy := y-TRACK_TOP if y < TRACK_BEGIN else bottom-1-y
 					color = back
 					if dx <= 6 && dy >= 12+dx && dy < 15+dx { color = ink }
 				} else if y >= top && y < top+TRACK_THUMB && dx <= 6 {
 					color = thumb
 				}
 			}
-			s.pixels[y*protocol.WINDOW_WIDTH+TRACK_LEFT+x] = color
+			s.pixels[y*width+width-40+x] = color
 		}
 	}
 	record_damage(d,s.area,rect)
@@ -69,7 +73,9 @@ navigate_history :: proc "contextless" (t: ^Track_Gesture, doc: ^term.Text_Buffe
 	return term.scroll_rows(doc,delta)
 }
 
-track_event :: proc "contextless" (t: ^Track_Gesture, doc: ^term.Text_Buffer, e: Reader_Event) -> bool {
+track_event :: proc "contextless" (t: ^Track_Gesture, doc: ^term.Text_Buffer, e: Reader_Event, extent := protocol.GRID_DEFAULT) -> bool {
+	size := protocol.GRID_DEFAULT if extent == {} else extent
+	travel := int(size[1])-28-TRACK_BUTTON-TRACK_BEGIN-TRACK_THUMB
 	state := term.scroll_position(doc)
 	if state.count == 0 {
 		t^ = {}
@@ -77,7 +83,7 @@ track_event :: proc "contextless" (t: ^Track_Gesture, doc: ^term.Text_Buffer, e:
 	}
 	_ = gesture.reconcile(&t.button,e.generation,TRACK_SETTINGS)
 	point := gesture.Point{e.x,e.y}
-	ev := gesture.Event{generation=e.generation,time_ns=e.time_ns,button=e.code,point=point,item=track_item(point)}
+	ev := gesture.Event{generation=e.generation,time_ns=e.time_ns,button=e.code,point=point,item=track_item(point,size)}
 	switch e.kind {
 	case READER_NEW_PRESS:
 		t.button.previous = {}
@@ -98,14 +104,14 @@ track_event :: proc "contextless" (t: ^Track_Gesture, doc: ^term.Text_Buffer, e:
 		case 1: delta = step
 		case 2: delta = -step
 		case 3:
-			at := clamp(int(e.y)-TRACK_BEGIN-TRACK_THUMB/2,0,TRACK_TRAVEL)
-			delta = (int(state.count)*(TRACK_TRAVEL-at)+TRACK_TRAVEL/2)/TRACK_TRAVEL-int(state.back)
+			at := clamp(int(e.y)-TRACK_BEGIN-TRACK_THUMB/2,0,travel)
+			delta = (int(state.count)*(travel-at)+travel/2)/travel-int(state.back)
 		}
 	case .Drag_Start,.Drag:
 		// A vertical drag has immediate, reversible effects. Releasing
 		// outside ends the hold without interpreting a second action.
-		dy := clamp(int(t.button.held.point[1]-e.y),-TRACK_TRAVEL,TRACK_TRAVEL)
-		delta = t.start+(dy*int(state.count))/TRACK_TRAVEL-int(state.back)
+		dy := clamp(int(t.button.held.point[1]-e.y),-travel,travel)
+		delta = t.start+(dy*int(state.count))/travel-int(state.back)
 	}
 	return delta != 0 && term.scroll_rows(doc,delta)
 }

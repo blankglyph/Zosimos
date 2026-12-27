@@ -509,7 +509,7 @@ def owner_loss(folder, role):
             right = history[:6]+["-- earlier output / live below --", history[-1]]
             g.verify_pair("held", 1, left, right)
             # Stop before returning the next targeting answer for this drag.
-            plan.stop("grid", "$rdi == 38 && *(long long*)0x401fe000 == 23 && *(long long*)0x401fe008 == 360", role)
+            plan.stop("grid", "$rdi == 38 && *(long long*)0x401fe000 == 23 && *(long long*)0x401fe008 == 392", role)
         else:
             point_at(g, "aim", 300, 505)
             # Stop before collecting the selection of the other window.
@@ -732,23 +732,25 @@ def pending_layout(folder):
         # The pixel belongs to the closing terminal until the switch.
         point_at(g, "left-content", 700, 505, text=True)
         plan = Schedule(images)
-        present = "$rdi == 2 && *(long long*)0x401fe000 == 5"
-        plan.stop("grid", present+" && *(long long*)0x401fe008 == 19"
-                  " && *(unsigned int*)0x401fe010 == 270 && *(unsigned int*)0x401fe018 == 660", "scene")
-        # Let the scene stage all the tiles first. An event injected at
-        # the first erasure can expire before the drawing is finished.
-        # Pause just before publishing the new layout. Require readiness
-        # before that same call resumes and collection after it.
-        commit = present+" && *(long long*)0x401fe008 == 2 && *(unsigned short*)0x401fe010 == 259"
+        # The worker now redraws the whole desktop instead of erasing
+        # the dropped rectangle with a direct tile. Identify the exact
+        # job moving the survivor to the center, then stop after staging
+        # but before the scene submits its matching scanout switch.
+        plan.stop("grid", "$rdi == 0x425506 && *(unsigned int*)0x401fe088 == 630"
+                  " && *(unsigned int*)0x401fe090 == 660", "scene")
+        plan.commands.append("set $layout_sequence = *(long long*)0x401fe018")
+        commit = ("$rdi == 38 && *(long long*)0x401fe000 == 5"
+                  " && *(long long*)0x401fe010 == 0x46524102"
+                  " && *(long long*)0x401fe028 == $layout_sequence")
         plan.stop("grid", commit, "scene")
         plan.delay(.035)
         plan.stop("grid", "$rdi == 18 && $rdx == 23 && $rcx != 0", "input")
         plan.stop("grid", commit, "scene")
-        plan.stop("grid", "$rdi == 4 && $rsi == 0 && *(long long*)0x401fe008 == 136", "input")
+        plan.stop("grid", "$rdi == 4 && $rsi == 0 && *(long long*)0x401fe008 == 144", "input")
         plan.commands.append('printf "Wheel question %u %lx\\n", *(unsigned int*)0x401fe014, *(long long*)0x401fe038')
         plan.commands.append('printf "Layout reset %u\\n", *(unsigned int*)0x401fe01c')
         plan.commands.append("set $ticket = *(long long*)0x401fe020")
-        plan.stop("grid", "$rdi == 38 && *(long long*)0x401fe000 == 23 && *(long long*)0x401fe008 == 360"
+        plan.stop("grid", "$rdi == 38 && *(long long*)0x401fe000 == 23 && *(long long*)0x401fe008 == 392"
                   " && *(long long*)0x401fe018 == $ticket", "scene")
         plan.commands.append('printf "Wheel decision %lu %u\\n", *(long long*)0x401fe060, *(unsigned int*)0x401fe080')
         plan.commands.append('printf "Layout position %u %u\\n", *(unsigned int*)0x401fe058, *(unsigned int*)0x401fe05c')

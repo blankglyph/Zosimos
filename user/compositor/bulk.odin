@@ -53,21 +53,29 @@ move_rows :: proc "contextless" (s: ^Surface, damage: ^Damage, t: ^term.Terminal
 
 // Validate everything before changing the retained front. One CALL is
 // the submission boundary. No partial paint is visible to the scene.
-check_bulk :: proc "contextless" (output: ^Frame_Output, f: ^Copy_Frame, s: ^Surface, p: ^protocol.Bulk_Frame) -> int {
+check_bulk :: proc "contextless" (output: ^Frame_Output, f: ^Copy_Frame, s: ^Surface, p: ^protocol.Bulk_Frame, large := false) -> int {
 	if output.frame != nil || f.phase != .Free { return abi.BUSY }
 	if p.selection != 0 && (abi.OFFLINE_KIT || p.selection != f.focus_request) { return abi.DENIED }
+	size := protocol.Extent{s.area.width,s.area.height}
+	if large {
+		if !protocol.grid_fits(size) || len(s.pixels) != protocol.GRID_CAPACITY { return abi.INVALID }
+	} else if size != protocol.GRID_DEFAULT || len(s.pixels) != protocol.WINDOW_PIXELS { return abi.INVALID }
+	cols,rows := term.dimensions(size)
 	if p.version != protocol.BULK_VERSION || f.sequence >= u64(max(int)) ||
-	   int(p.column) >= len(term.Grid_Image{}.cells[0]) || int(p.row) >= len(term.Grid_Image{}.cells) ||
-	   len(s.pixels) != protocol.WINDOW_PIXELS || s.area.width != protocol.WINDOW_WIDTH ||
-	   s.area.height != protocol.WINDOW_HEIGHT || !protocol.valid_regions(&p.damage, p.base == 0) ||
+	   int(p.column) >= cols || int(p.row) >= rows ||
 	   (p.base != 0 && (p.base != f.published || !s.visible)) { return abi.INVALID }
+	if size == protocol.GRID_DEFAULT {
+		if !protocol.valid_regions(&p.damage,p.base == 0) { return abi.INVALID }
+	} else if p.base != 0 || p.damage.count != 1 || p.damage.rects[0] != {0,0,size[0],size[1]} {
+		return abi.INVALID
+	}
 	return 0
 }
 
 retain_bulk :: proc "contextless" (output: ^Frame_Output, f: ^Copy_Frame, s: ^Surface, p: ^protocol.Bulk_Frame, src: []protocol.RGB) {
 	for r in p.damage.rects[:p.damage.count] {
 		for y in r.y..<r.y+r.height {
-			at := y*protocol.WINDOW_WIDTH+r.x
+			at := y*s.area.width+r.x
 			copy(s.pixels[at:][:r.width], src[at:][:r.width])
 		}
 	}

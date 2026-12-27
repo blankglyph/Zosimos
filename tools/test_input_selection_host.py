@@ -72,6 +72,7 @@ class TraceChecks(unittest.TestCase):
         self.assertEqual(check()["after"], 47)
         for file, offset, code, value in (
             ("escape", 8, "H", 28), ("cancel.stream", 16, "Q", 0),
+            ("cancel.stream", 137, "B", 0),
             ("cancel.reader", 11, "B", 1), ("cancel.reader", 8021, "B", 1),
             ("cancel.order", 0, "Q", 48), ("result.stream", 48, "Q", 12),
             ("result.order", 0, "Q", 48), ("ready", 0, "Q", 1),
@@ -141,7 +142,7 @@ class TraceChecks(unittest.TestCase):
             ("same", "result.order", 0, "Q", 49),  # duplicate Enter
             ("same", "result.order", 0, "Q", 47),  # swallowed Enter
             ("other", "ready", 0, "Q", 1),
-            ("other", "result.reader", 8022, "B", 0),
+            ("other", "result.reader", 8023, "B", 0),
             ("same", "result.reader", 160, "H", 97),
             ("other", "pickup", 8, "Q", 11),
             ("expiry", "action", 0, "Q", 10),

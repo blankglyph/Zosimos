@@ -35,7 +35,7 @@ when abi.BULK {
 	when abi.OFFLINE_KIT { view_track, old_track: term.Scroll_Position }
 
 	local_tile :: proc "contextless" (endpoint: int, m: ^abi.Message) -> int {
-		r, colors, ok := protocol.decode_rect(m, {WIDTH,HEIGHT})
+		r, colors, ok := protocol.decode_rect(m, {working.area.width,working.area.height})
 		if !ok || !paint(&working, r, colors) { return abi.INVALID }
 		record_damage(&changes, working.area, r)
 		return 0
@@ -43,6 +43,13 @@ when abi.BULK {
 
 	repaint_bulk :: proc "contextless" (t: ^term.Terminal, view: int, method: u64, shown: ^Presented_Grid,
 	                                     next: ^term.Grid_Image, focus: u64) -> int {
+		when abi.OFFLINE_KIT {
+			if view_buffer != nil {
+				size := view_size.extent
+				working = {{0,0,size[0],size[1]},view_buffer[:size[0]*size[1]],true}
+				if size != protocol.GRID_DEFAULT { shown.sequence = 0 }
+			}
+		}
 		if working.pixels == nil {
 			addr := rt.invoke(abi.BUFFER_SELF, protocol.VIEW_PAGES)
 			require(addr > 0)
@@ -57,7 +64,10 @@ when abi.BULK {
 		unsent = false
 		when abi.PRESENT_TRACE { draw := rt.monotonic_ns() }
 		t.submit = local_tile
-		if base == 0 { term.open_display(t, {WIDTH,HEIGHT}, .Inactive, content_only=true) }
+		if base == 0 {
+			term.open_display(t, {working.area.width,working.area.height}, .Inactive, content_only=true)
+			changes.count, changes.rects[0] = 1,working.area
+		}
 		else {
 			when #config(ROW_REUSE, true) {
 				move_rows(&working, &changes, t, &shown.image, next, find_rows(&shown.image, next))
@@ -84,6 +94,12 @@ when abi.BULK {
 			m := rt.message()
 			m^ = {op=method, length=size_of(p)}
 			copy(m.bytes[:], (cast(^[size_of(p)]u8)&p)[:])
+			when abi.OFFLINE_KIT {
+				if view_buffer != nil {
+					large := protocol.Grid_Frame{view_size,p}
+					m.length = u64(copy(m.bytes[:],(cast(^[size_of(large)]u8)&large)[:]))
+				}
+			}
 			rc := rt.invoke(abi.SYS_CALL, view, 0, abi.REPLY_VALUE, abi.CALL_BUFFER)
 			if rc == abi.WOULD_BLOCK {
 				unsent = true
@@ -109,6 +125,9 @@ when abi.BULK {
 	}
 
 	receive_bulk :: proc "contextless" (output: ^Frame_Output, f: ^Copy_Frame, s: ^Surface, m: ^abi.Message) -> (int, u64) {
+		when abi.OFFLINE_KIT {
+			if floating.factory > 0 { return large_paint(output,f,s,m) }
+		}
 		p: protocol.Bulk_Frame
 		if m.length != size_of(p) { return abi.INVALID, 0 }
 		copy((cast(^[size_of(p)]u8)&p)[:], m.bytes[:m.length])
@@ -140,6 +159,11 @@ when abi.BULK {
 
 grid_images :: proc "contextless" (storage: []protocol.RGB, slot: int) -> (front, staging: []protocol.RGB) {
 	when abi.BULK {
+		when abi.OFFLINE_KIT {
+			if len(storage) == protocol.GRID_WINDOWS*protocol.GRID_CAPACITY && slot >= 0 && slot < protocol.GRID_WINDOWS {
+				return storage[slot*protocol.GRID_CAPACITY:][:protocol.GRID_CAPACITY],nil
+			}
+		}
 		if slot < 0 || slot >= len(storage)/protocol.WINDOW_PIXELS { return nil, nil }
 		return storage[slot*protocol.WINDOW_PIXELS:][:protocol.WINDOW_PIXELS], nil
 	} else { return window_images(storage, slot, WIDTH*HEIGHT) }

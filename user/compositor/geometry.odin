@@ -25,6 +25,7 @@ Window_Geometry :: struct {
 	extent: protocol.Extent,
 	confirmed, desired, origin: protocol.Rect,
 	dragging, final, revoked: bool,
+	owner: Adjust_Owner, // The adjustment in progress. Empty for direct previews.
 	active: Geometry_Change,
 	pending: render.Output_Ticket,
 }
@@ -53,7 +54,7 @@ compatible_geometry :: proc "contextless" (base, offered, preview: protocol.Rect
 // An already submitted output can still land and must be reconciled.
 preview_geometry :: proc "contextless" (g: ^Window_Geometry, area: protocol.Rect, final: bool) -> bool {
 	if g.generation == 0 || !fits(area, g.extent) { return false }
-	if !g.dragging { g.origin = g.confirmed }
+	if !g.dragging { g.origin, g.owner = g.confirmed, {} }
 	if g.active != {} && g.pending == {} && area != g.active.area &&
 	   (final || g.final || !compatible_geometry(g.confirmed, g.active.area, area)) {
 		g.revoked = true
@@ -114,6 +115,15 @@ escape_geometry :: proc "contextless" (g: ^Window_Geometry) -> bool {
 	if g.active != {} && g.pending == {} { g.revoked = true }
 	g.desired, g.final, g.dragging = g.origin, true, false
 	return true
+}
+
+// Lost tracking already gave up this adjustment and kept its size. If its
+// Escape turns up late, ask for the starting bounds once after all. Any
+// other adjustment, binding or finished result since then refuses this.
+escape_lapsed :: proc "contextless" (g: ^Window_Geometry, owner: Adjust_Owner) -> bool {
+	if owner == {} || g.owner != owner || g.final { return false }
+	g.dragging = g.generation != 0
+	return escape_geometry(g)
 }
 
 // Loss of authority is distinct from Escape. Suspend targeting if the

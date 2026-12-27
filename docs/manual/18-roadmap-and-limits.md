@@ -126,7 +126,7 @@ Run `make test-mvp` for the persistent Virtio-GPU guest or [`make test-mvp-paire
 
 | Area | Features outside v0.1.0 |
 |---|---|
-| Terminal and desktop | Incremental snapshots, full text shaping, fonts and fallback, advanced Unicode layout, live grid resizing, scrollback, concurrent views, mouse input, desktop shells, screen capture, remote access |
+| Terminal and desktop | Incremental snapshots, full text shaping, fonts and fallback, advanced Unicode layout, application-defined resizing, persistent scrollback, concurrent views of one session, desktop shells, screen capture, remote access |
 | Graphics and hardware | Shared surfaces, accelerated composition, [general-purpose GPU compute and media acceleration](../design/hardware-profiles.md#hardware-acceleration), multiple monitors, physical hardware, production DMA and interrupt isolation |
 | Drivers and networking | USB and physical keyboards, hot-plug, general driver recovery, networking, Wi-Fi, Bluetooth, audio |
 | Storage | Filesystem v2: metadata pages, B+ trees, migration |

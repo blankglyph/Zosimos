@@ -6,7 +6,12 @@ import rt "os:native"
 import "os:protocol"
 
 when abi.OFFLINE_KIT {
-	readers: [WINDOWS]Reader
+	// Input and terminal are mutually exclusive, non-returning entry
+	// points in separate processes. Charge the larger scratch once.
+	role_state: struct #raw_union {
+		readers: [WINDOWS]Reader,
+		session: Session,
+	}
 	reader_order: Event_Order
 	// A port is watched for new work only while no read is pending.
 	// Waiting for a person has no timeout. Once submitted the exact request
@@ -268,7 +273,7 @@ when abi.OFFLINE_KIT {
 		if g.desktop > 0 && g.scene > 0 {
 			s := &g.targets[g.selected]
 			current: bool
-			require(input_reports(s,rt.message(),snapshot,rt.monotonic_ns(),&points.recovery,&current))
+			require(input_reports(s,rt.message(),snapshot,rt.monotonic_ns(),&points.recovery,&current,&points))
 			if !current { return false }
 			if snapshot { finish_key_check(&points.recovery) }
 		}

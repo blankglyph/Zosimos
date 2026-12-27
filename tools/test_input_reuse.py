@@ -90,7 +90,7 @@ class Witness(Schedule):
         super().__init__(images)
         grid = images["grid"]
         self.points = grid["compositor::points"]
-        self.reader = grid["compositor::readers"]+8056  # B
+        self.reader = grid["compositor::role_state"]+8064  # B
         self.order = grid["compositor::reader_order"]
 
     def dump(self, name, address, size):
@@ -101,19 +101,19 @@ class Witness(Schedule):
 
     def state(self, name):
         self.dump(name+".order", self.order, 8)
-        self.dump(name+".stream", self.points+2152, 72)
-        self.dump(name+".reader", self.reader, 8056)
+        self.dump(name+".stream", self.points+2152, 152)
+        self.dump(name+".reader", self.reader, 8064)
 
     def edge(self, name, down, late=False):
         change = 0x101100001 if down else 0x1100001
-        self.stop("grid", f"$rdi == 4 && $rsi == 0 && {word(MESSAGE+8)} == 136 && "
+        self.stop("grid", f"$rdi == 4 && $rsi == 0 && {word(MESSAGE+8)} == 144 && "
                   f"*(unsigned int*){PAYLOAD+4:#x} == 1 && {word(PAYLOAD+40)} == {change:#x}", "input")
-        self.dump(name+".q", PAYLOAD, 136)
+        self.dump(name+".q", PAYLOAD, 144)
         self.state(name+"-issued")
         self.commands.append(f"set $ticket = {word(PAYLOAD+16)}")
-        self.stop("grid", f"$rdi == 38 && {word(MESSAGE)} == 23 && {word(MESSAGE+8)} == 360 && "
+        self.stop("grid", f"$rdi == 38 && {word(MESSAGE)} == 23 && {word(MESSAGE+8)} == 392 && "
                   f"{word(PAYLOAD+8)} == $ticket", "scene")
-        self.dump(name+".a", PAYLOAD, 360)
+        self.dump(name+".a", PAYLOAD, 392)
         if late:
             self.delay(.200)
             return
@@ -249,12 +249,12 @@ def number(path):
 
 
 def state(folder, name):
-    stream = raw(folder/(name+".stream"), 72)
+    stream = raw(folder/(name+".stream"), 152)
     head, count, issued, ticket, due = struct.unpack_from("<5Q", stream)
     selection, _, keys = struct.unpack_from("<3Q", stream, 48)
     assert selection == 0 and keys > 0
-    reader = raw(folder/(name+".reader"), 8056)
-    epoch, pending, copied = struct.unpack_from("<3Q", reader, 8024)
+    reader = raw(folder/(name+".reader"), 8064)
+    epoch, pending, copied = struct.unpack_from("<3Q", reader, 8032)
     pointer, active, n = struct.unpack_from("<QB7xQ", reader, 64)
     return dict(order=number(folder/(name+".order")), head=head, count=count, issued=issued,
                 ticket=ticket, due=due, reset=stream[42], keys=keys, epoch=epoch, pending=pending,
@@ -262,19 +262,19 @@ def state(folder, name):
 
 
 def verify_edge(folder, name, down, *, late=False):
-    q = raw(folder/(name+".q"), 136)
+    q = raw(folder/(name+".q"), 144)
     version, count, mode, reset, ticket = struct.unpack_from("<4IQ", q)
     kind, code, value, received = struct.unpack_from("<HHIQ", q, 40)
-    assert (version, count, mode, reset) == (4, 1, 1, 0) and ticket and received
+    assert (version, count, mode, reset) == (6, 1, 1, 0) and ticket and received
     assert (kind, code, value) == (1, 0x110, int(down))
     before = state(folder, name+"-issued")
     assert (before["count"], before["issued"], before["ticket"], before["due"]) == (
         1, 1, ticket, received+100_000_000)
     if down:
         assert before["reader"][8017] == before["head"]+1
-    a = raw(folder/(name+".a"), 360)
+    a = raw(folder/(name+".a"), 392)
     version, count, reply, revision = struct.unpack_from("<IIQQ", a)
-    assert (version, count, reply) == (4, 1, ticket) and revision
+    assert (version, count, reply) == (6, 1, ticket) and revision
     ax, ay, bx, by, left, right = struct.unpack_from("<4I2Q", a, 40)
     assert (ax, ay, bx, by) == (270, 368, 990, 368) and left and right and left != right
     x, y, hit, lx, ly, frame, mapping, slot = struct.unpack_from("<IIQII?7xQI", a, 72)

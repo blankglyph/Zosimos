@@ -84,7 +84,7 @@ route_key :: proc(t: ^testing.T, f: ^Route_Trial, code, value: u16) {
 	b := protocol.Key_Batch{generation=s.generation}
 	b.keys[0] = {code,value}
 	m: abi.Message
-	testing.expect(t,protocol.encode_keys(&m,&b,1) && input_reports(s,&m,false,f.clock,&f.stream.recovery))
+	testing.expect(t,protocol.encode_keys(&m,&b,1) && input_reports(s,&m,false,f.clock,&f.stream.recovery,stream=&f.stream))
 }
 
 route_request :: proc(s: ^Input_Service, limit: u32) -> Reader_Request {

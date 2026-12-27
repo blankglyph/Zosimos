@@ -39,7 +39,7 @@ load :: proc "contextless" (child: int, elf: ^abi.Image) -> int {
 	return 0
 }
 
-Role :: enum { Display, Virtio_Display, Console, Desktop, Terminal, Keyboard, Pointer, Input, Scene, Shell, App, Storage, Driver, Disk, Input_Probe, Loader }
+Role :: enum { Display, Virtio_Display, Console, Desktop, Terminal, Keyboard, Pointer, Input, Scene, Shell, App, Storage, Driver, Disk, Input_Probe, Loader, Renderer }
 
 when #config(COMPOSITOR_TEST, false) { scene_display: int }
 
@@ -115,6 +115,17 @@ configure :: proc "contextless" (start: ^abi.Startup, child, peer: int, role: Ro
 	}
 	if role == .Desktop || role == .Input || role == .Terminal || role == .Input_Probe {
 		return configure_grid(start, child, role, peer)
+	}
+	when abi.OFFLINE_KIT {
+		if role == .Renderer {
+			slot := protocol.add_grant(start,"lifetime")
+			if slot < 0 { return slot }
+			if rc := rt.grant_copy(child,slot,peer); rc != 0 { return rc }
+			return grant_grid(start,child,[]Grid_Grant{{"pixels",grid.display,protocol.STAGE_PIXELS}})
+		}
+		if role == .Scene && large_grid {
+			if rc := grant_grid(start,child,[]Grid_Grant{{"renderer",abi.SELF,protocol.RENDER_ROLE}}); rc != 0 { return rc }
+		}
 	}
 	if role == .Scene {
 		when #config(LIMIT_TEST, false) {
@@ -303,6 +314,9 @@ launch_frames :: proc "contextless" (elf: ^abi.Image, role: Role, private_pages:
 	for segment in elf.segments[:elf.count] {
 		pages += int((segment.memory_size+abi.PAGE-1)/abi.PAGE)
 	}
+	if role == .Renderer {
+		pages += protocol.LARGE_SCENE_PAGES + abi.private_tables(protocol.LARGE_SCENE_PAGES)
+	}
 	if role == .Disk { pages += 1 } // exchange mapping
 	if role == .Display {
 		// One outstanding staging read can retain the entire scene across
@@ -318,6 +332,13 @@ launch_frames :: proc "contextless" (elf: ^abi.Image, role: Role, private_pages:
 // selectors, arguments and offers cannot request a page count.
 role_pages :: proc "contextless" (role: Role, reserve: int) -> int {
 	when abi.BULK {
+		when abi.OFFLINE_KIT {
+			if large_grid {
+				if role == .Renderer { return protocol.FINAL_PAGES }
+				if role == .Scene { return protocol.LARGE_SCENE_PAGES }
+				if role == .App && reserve >= VIEW_KEY && reserve < DISPLAY_KEY { return protocol.LARGE_VIEW_PAGES }
+			}
+		}
 		if role == .Scene { return protocol.FRONT_PAGES }
 		if role == .App && reserve >= VIEW_KEY && reserve < DISPLAY_KEY { return protocol.VIEW_PAGES }
 	} else {
@@ -460,6 +481,14 @@ serve_launch :: proc "contextless" (index: catalog.Index, desktop_wait := 0) {
 			rc := accept_prompt(m, count, desktop_wait)
 			m^ = {}
 			rt.reply(rc)
+			return
+		}
+	}
+	when abi.OFFLINE_KIT {
+		if m.op == protocol.RENDER_ROLE {
+			h := render_request(m,count)
+			if count != 1 || h <= 0 { rt.message()^ = {} }
+			if h > 0 { rt.reply(0,h) } else { rt.reply(h) }
 			return
 		}
 	}

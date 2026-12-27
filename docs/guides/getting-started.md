@@ -153,6 +153,10 @@ In the focused terminal, press **Shift+Page Up** to read earlier output above th
 
 In Zosimos GTK and Vulkan, move the arrow over a terminal and click once to focus it. Wait for **Focused** before typing. Turning the wheel over the other terminal scrolls it without moving keyboard focus. In the focused terminal you can click or drag the bar on the right. **Escape** ends a drag.
 
+Drag a terminal by its title to bring it forward and move it, even when the other terminal has focus. Wait for **Focused** before typing. At an edge or corner the pointer shows which way you can resize. Drag there to change the size. Press **Escape** during the drag to return to the starting position and size. Edits stay with their terminal. Use **Ctrl+]** to reach a covered terminal.
+
+An amber outline shows a pending size. **Window too large** or **Text will not fit** leaves the last usable size in place. Try a smaller change. If there isn’t enough room for both drawing and recovery, the terminals keep their fixed positions and sizes. You can still switch, type and save.
+
 Moving outside the window or switching to another application ends a drag. Release any held buttons, move back into the window and begin a new gesture. If you see **F11 resume pointer** or **F11 spare pointer**, release the buttons and press and release **F11** once. Typing and saving remain available with **Pointer offline**.
 
 ## Keyboard reference

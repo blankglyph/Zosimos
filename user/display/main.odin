@@ -49,6 +49,13 @@ present :: proc "contextless" (s: ^Scanout, m: ^abi.Message, offers: int, pair: 
 			bodies: [protocol.GRID_WINDOWS]protocol.Bulk_Output
 			copy((cast(^[size_of(batch)]u8)&batch)[:], m.bytes[:m.length])
 			if pair == nil || pair.changed != {} || !decode_batch(&batch, d, &bodies) { return abi.INVALID }
+			when abi.OFFLINE_KIT {
+				if batch.windows == {} {
+					if !stage_cursor(pair,s,batch.cursor) { return abi.INVALID }
+					m^ = {}
+					return 0
+				}
+			}
 			address := rt.invoke(abi.BUFFER_READ, protocol.FRONT_PAGES)
 			if address <= 0 { return abi.DENIED }
 			src := cast(^[protocol.GRID_WINDOWS][protocol.WINDOW_PIXELS]protocol.RGB)uintptr(address)
@@ -152,6 +159,10 @@ user_main :: proc "c" () -> ! {
 					// Withdraw queued callers and every delegated copy. A
 					// resumed device accepts only newly issued PRESENT grants.
 					if rt.revoke(protocol.PRESENT) != 0 { rt.exit(1) }
+					when abi.OFFLINE_KIT {
+						if rt.revoke(protocol.STAGE_PIXELS) != 0 { rt.exit(1) }
+						final_image.armed,final_image.filled = false,false
+					}
 					ok = stopped_notice(&screen, u8(p.reason), p.action)
 					when abi.GPU_GRID {
 						if !ok { rt.exit(1) }
@@ -167,6 +178,33 @@ user_main :: proc "c" () -> ! {
 				continue
 			}
 			if gate.reason != .None { m^ = {}; rt.reply(abi.CLOSED); continue }
+		}
+		when abi.OFFLINE_KIT {
+			if m.op == protocol.STAGE_PIXELS || m.op == protocol.PRESENT && m.length == size_of(protocol.Final_Image) {
+				rc := abi.INVALID
+				if offers == 0 {
+					if m.op == protocol.STAGE_PIXELS { rc = accept_pixels(&screen,m) }
+					else { rc = final_control(pair,&screen,m) }
+				}
+				m^ = {}
+				rt.reply(rc)
+				continue
+			}
+			// A new scene queries the extent before its initial full fill.
+			// A read leaves the hidden backing and its owner unchanged.
+			query := m.op == protocol.PRESENT && m.length == len(protocol.PRESENT_QUERY) &&
+			         string(m.bytes[:m.length]) == protocol.PRESENT_QUERY
+			if final_image.armed && !query {
+				// A replacement controller always starts with a full fill.
+				// No partial tile or generic commit can expose a stale stage.
+				r,_,ok := protocol.decode_rect(m,{d.width,d.height})
+				if offers != 0 || !ok || r != {0,0,d.width,d.height} {
+					m^ = {}
+					rt.reply(abi.BUSY)
+					continue
+				}
+				final_image.armed,final_image.filled = false,false
+			}
 		}
 		when #config(DISPLAY_EDIT_FAULT_TEST, false) {
 			// Initial cursor, banner, prompt, then six keystrokes ("echo h").

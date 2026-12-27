@@ -20,7 +20,10 @@ when abi.OFFLINE_KIT {
 		now := rt.monotonic_ns()
 		if a.version != POINT_VERSION { return abi.INVALID }
 		if a.ticket != 0 {
-			if !finish_points(&points,g,&a,now) { return abi.CANCELLED }
+			receipt: Point_Receipt
+			if !finish_points(&points,g,&a,now,&receipt) { return abi.CANCELLED }
+			m.length = size_of(receipt)
+			copy(m.bytes[:],(cast(^[size_of(receipt)]u8)&receipt)[:])
 			return 0
 		}
 		if a.shown.serial != 0 {
@@ -52,9 +55,20 @@ when abi.OFFLINE_KIT {
 
 	published_scene :: proc "contextless" (windows: ^Grid_Windows, surfaces: []Surface, frames: []Copy_Frame) -> Pointer_Scene {
 		scene := Pointer_Scene{surfaces=surfaces, windows=windows^, header=64}
+		scene.floating,scene.front = floating.factory > 0,floating.front
+		scene.reordering = scene.floating && (floating.shown_front != floating.front ||
+		                  floating.step != .Idle && floating.submitted_front != floating.shown_front)
 		for &id, i in scene.windows.ids {
 			if frames[i].published == 0 || output_queue.revoked[i] || stopped_shells[i] {
 				id = 0
+			} else if scene.floating {
+				w := &floating.windows[i]
+				scene.layouts[i] = w.mapping
+				g := &w.geometry
+				if g.active != {} {
+					scene.disputed[4*i],scene.disputed[4*i+1] = outer_grid(g.confirmed),outer_grid(g.active.area)
+				}
+				scene.disputed[4*i+2],scene.disputed[4*i+3] = w.outline,w.shown_outline
 			} else { scene.layouts[i] = u64(id) }
 		}
 		return scene
@@ -69,8 +83,22 @@ when abi.OFFLINE_KIT {
 		if m.length != size_of(q) { return }
 		copy((cast(^[size_of(q)]u8)&q)[:],m.bytes[:size_of(q)])
 		scene := published_scene(windows,surfaces,frames)
+		if q.reset != 0 && scene.floating {
+			frame_boundary(&live_drag.stream,&q,0,&floating.windows[live_drag.slot].geometry)
+			withdraw_grab()
+		}
 		if !resolve_points(&scene_point,extent,&scene,k.revision,&q,&answer) { return }
-		if point_call(&answer) != 0 { return }
+		if point_call(&answer) != 0 {
+			if scene.floating { withdraw_grab(&q) }
+			return
+		}
+		if scene.floating {
+			receipt: Point_Receipt
+			if m.length != size_of(receipt) { withdraw_grab(&q); return }
+			copy((cast(^[size_of(receipt)]u8)&receipt)[:],m.bytes[:m.length])
+			if receipt.ticket != q.ticket { withdraw_grab(&q); return }
+			live_frame_samples(&q,&answer,receipt)
+		}
 		if q.cue != scene_cue {
 			scene_cue = q.cue
 			for s, i in surfaces {
@@ -93,6 +121,7 @@ when abi.OFFLINE_KIT {
 		else { ev, rc = rt.wait_events(watch[:n]) }
 		require(rc == 0 && !rt.is_closed(&ev,screen))
 		if rt.is_closed(&ev,scene_focus) {
+			if floating.factory > 0 { withdraw_grab() }
 			rt.close(scene_focus)
 			scene_focus = 0
 			flight_cue = {}
@@ -100,7 +129,7 @@ when abi.OFFLINE_KIT {
 			for s, i in surfaces {
 				if s.visible && output_queue.cues[i] == .Serial { output_queue.cues[i] = indicators[i] }
 			}
-			scene_point = {confirmed_at=scene_point.confirmed_at,pending={shape=protocol.CURSOR_HIDE},
+			scene_point = {confirmed_at=scene_point.confirmed_at,vacated=scene_point.vacated,pending={shape=protocol.CURSOR_HIDE},
 			               flight=scene_point.flight,shown=scene_point.shown}
 		} else if rt.is_ready(&ev,scene_focus) {
 			scene_points(k,windows,extent,surfaces,frames)

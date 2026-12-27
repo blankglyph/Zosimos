@@ -322,9 +322,20 @@ display_tile :: proc "contextless" (screen: int, area: protocol.Rect, pixels: []
 composite :: proc "contextless" () -> ! {
 	storage: []protocol.RGB
 	when abi.BULK {
-		addr := rt.invoke(abi.BUFFER_SELF, protocol.FRONT_PAGES)
-		require(addr > 0)
-		storage = (cast(^[protocol.GRID_WINDOWS*protocol.WINDOW_PIXELS]protocol.RGB)uintptr(addr))[:]
+		when abi.OFFLINE_KIT {
+			floating.factory = rt.handle("renderer")
+			if floating.factory > 0 {
+				addr := rt.invoke(abi.BUFFER_SELF,protocol.LARGE_SCENE_PAGES)
+				require(addr > 0)
+				floating.storage = (cast(^[protocol.SCENE_PIXELS]protocol.RGB)uintptr(addr))[:]
+				storage = floating.storage[:protocol.GRID_CAPACITY*protocol.GRID_WINDOWS]
+			}
+		}
+		if storage == nil {
+			addr := rt.invoke(abi.BUFFER_SELF, protocol.FRONT_PAGES)
+			require(addr > 0)
+			storage = (cast(^[protocol.GRID_WINDOWS*protocol.WINDOW_PIXELS]protocol.RGB)uintptr(addr))[:]
+		}
 	} else when BOOT_GRID {
 		require(rt.startup().private_pages == protocol.GRID_PAGES)
 		when #config(MEMORY_TEST, false) {
@@ -337,6 +348,7 @@ composite :: proc "contextless" () -> ! {
 	}
 	screen := rt.handle("screen")
 	extent := screen_extent(screen)
+	when abi.OFFLINE_KIT { floating.extent = extent }
 	full := protocol.Rect{0,0,extent[0],extent[1]}
 	require(submit(screen, protocol.PRESENT, full, BACKGROUND) == 0)
 	finish_output(screen)
@@ -373,6 +385,9 @@ composite :: proc "contextless" () -> ! {
 				slot, lost := int(m.bytes[1]), m.bytes[0] == 'x'
 				rc := failed_panel(screen, slot, &keyboard, surfaces[:], frames[:], lost)
 				if rc == 0 && lost { windows.ids[slot] = 0 }
+				when abi.OFFLINE_KIT {
+					if rc == 0 && floating.factory > 0 { drain_output(screen, &keyboard, surfaces[:], frames[:]) }
+				}
 				finish_output(screen)
 				m^ = {}
 				rt.reply(rc)
@@ -422,7 +437,9 @@ composite :: proc "contextless" () -> ! {
 				}
 				paint := m.length == 3 && m.bytes[0] == 'r' && m.bytes[1] == SELECTION_VERSION
 				when abi.BULK {
-					if !paint {
+					drain := !paint
+					when abi.OFFLINE_KIT { drain = drain || floating.factory > 0 }
+					if drain {
 						if m.length >= 2 && m.bytes[0] == 't' {
 							if _, status := decode_grid(m, extent); status == 0 { cancel_selection(frames[:]) }
 						}
@@ -442,8 +459,15 @@ composite :: proc "contextless" () -> ! {
 					// A moving sibling keeps its already published image.
 					// Establish the new hit region only after the switch.
 					if h > 0 && !paint {
+						if floating.factory > 0 { drain_output(screen, &keyboard, surfaces[:], frames[:]) }
 						for s, i in surfaces {
-							if s.area != before[i] && frames[i].published != 0 {
+							if s.area == before[i] { continue }
+							// Closing a window can uncover a resized sibling
+							// without moving it. Keep the old bounds through
+							// confirmation even after its frame was retired.
+							vacated := floating.factory > 0 && before[i] != {}
+							if vacated { scene_point.vacated[i] = before[i] }
+							if vacated || frames[i].published != 0 {
 								scene_point.confirmed_at[i] = u64(rt.monotonic_ns())
 							}
 						}
@@ -543,6 +567,7 @@ user_main :: proc "c" () -> ! {
 		case "right": routing_client(1)
 		}
 	} else when BOOT_GRID {
+		when abi.OFFLINE_KIT { if rt.program() == "renderer" { render_worker() } }
 		when INPUT_STATUS_TEST {
 			if rt.program() == "reconnect" { check_reconnection() }
 		}
