@@ -138,8 +138,8 @@ test-host: check-decisions test-packages test-input-reverse test-present-input
 	python3 -B tools/test_cursor.py
 	python3 -B tools/test_registration_compatibility.py
 	python3 -B tools/test_registration_preservation.py
-	python3 -B tools/test_input_dispatch.py
-	python3 -B tools/test_input_interrupt.py
+	python3 -B tests/host/test_input_dispatch.py
+	python3 -B tests/host/test_input_interrupt.py
 	python3 -B tools/test_input_selection_host.py
 	python3 -B tools/test_input_reuse_host.py
 	python3 -B tools/test_window_link.py

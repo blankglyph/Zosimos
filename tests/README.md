@@ -15,6 +15,9 @@ Run these commands from the repository root, one at a time. Suites share `build/
 |---|---|
 | `make test-present-input` | [Presenter input](host/test_present_input.c) with scripted events and a simulated clock. Run `build/test-present-input repeat-close` to isolate one case. |
 | `python3 -B tests/host/test_build.py` | [Incremental builds](host/test_build.py) using disposable targets and Make dry runs. |
+| `python3 -B tests/host/test_input_dispatch.py` | [Input delivery](host/test_input_dispatch.py), scrollback and wheel ordering at different batch sizes. |
+| `python3 -B tests/host/test_input_interrupt.py` | [Input interruptions](host/test_input_interrupt.py), cancellation and recovery after focus loss. |
+| `make test-input-reverse` | [Keyboard-first recovery](host/test_input_reverse.py) with a spare pointer and an interrupted F12 press. |
 
 ## Where a test belongs
 

@@ -38,7 +38,7 @@ test-mvp-gtk-capture: mvp-paired-image
 .PHONY: test-input-reverse
 ## Host | Keyboard-first recovery replay
 test-input-reverse:
-	python3 -B tools/test_input_reverse.py
+	python3 -B tests/host/test_input_reverse.py
 
 .PHONY: test-present-input
 ## Host | Presenter input and cancellation (C, XCB)
