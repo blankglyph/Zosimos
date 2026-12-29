@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import zipfile
 
@@ -24,6 +25,7 @@ from test_drives import DISK, OURS, partition
 from test_grid import PROMPT
 from test_hardware_move import A, profile
 from test_offline import machine
+from test_offline_functional import install
 from volume import MAGIC, PAGE, SECOND, Volume, append, create, digest as volume_digest
 
 OFFLINE = ("provider unavailable", "Check available volumes with storage.")
@@ -86,6 +88,53 @@ def older_record(folder):
     volume = Volume(folder/"volume-0.img")
     old = struct.pack("<21Q", 2, volume.identity, 0, 0, *[volume.identity]*5, volume.blocks, 0, volume.blocks, 3, *[0]*8)
     make_image(folder/"boot.img", GRID_APPS, binaries=BUILD/"mvp-paired", paired=True, mounts=old)
+
+
+def older_record_case():
+    """Only change the boot record, then restore it on the same installed disk."""
+    report_phase("copies older-record")
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        folder = Path(tmp).resolve()
+        before, _, supported = install(folder, name="copies-record-setup")
+        boot, disk = folder/"boot.img", folder/"volume-0.img"
+        serial, original = recorded_serial(boot), digest(disk)
+        # A missing drive and a missing binding should both point to storage.
+        for name, outcome in (("record-absent-drive", ABSENT), ("older-record", OTHER)):
+            args, stages = profile(A), []
+            without_data(args)
+            if outcome == OTHER:
+                saved = boot.rename(folder/"supported.img")
+                older_record(folder)
+                attach(args, "original", disk.name, "05", serial)
+            held = digest(boot)
+            with machine(folder, "copies-"+name, args, wait=False, stages=stages) as (g, vm):
+                g.verify("boot")
+                g.submit("read", f"read @{NOTE}", *OFFLINE)
+                g.submit("write", f"write @{NOTE} risky", *OFFLINE)
+                desk = Desk(g)
+                desk.put("greet", "App storage unavailable. Check storage.")
+                desk.put("ps", "No running commands.")
+                desk.second()
+                desk.put("write @temporary/note safe", "saved revision 1 (volatile)")
+                desk.turn()
+                desk.put("read @temporary/note", "safe")
+                desk.put("greet", "App storage unavailable. Check storage.")
+                desk.put("ps", "No running commands.")
+                assert stages == [0xb0, 0xb3, 0xb6, outcome, 0xba, 0xbd], [hex(s) for s in stages]
+                desk.asks("shutdown")
+                desk.ends(vm.wait)
+            assert digest(boot) == held and digest(disk) == original
+            print(name, "storage unavailable twice, no jobs, sibling work intact, disk", original, flush=True)
+        saved.replace(boot)
+        with machine(folder, "copies-record-restored", profile(A)) as (g, vm):
+            g.submit("launch", "greet", "Hello from a local application!")
+            g.submit("note", f"read @{NOTE}", "base")
+            g.submit("idle", "ps", "No running commands.")
+            g.type("shutdown\n")
+            assert vm.wait(timeout=20) == 0
+        assert digest(boot) == supported.hex() and digest(disk) == original
+        assert stored(disk) == before
+    print("PASS copies older-record", flush=True)
 
 
 def later_format(folder):
@@ -180,6 +229,10 @@ class Partition:
 
 def main():
     select_profile(FUNCTIONAL)
+    if sys.argv[1:] == ["--older-record"]:
+        return older_record_case()
+    if sys.argv[1:]:
+        raise SystemExit("Usage: test_copies.py [--older-record]")
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         base = Path(tmp).resolve()/"base"
         base.mkdir()
@@ -217,10 +270,6 @@ def main():
         def boot_alone(args, serial):
             without_data(args)
             boot_drive(args, serial)
-
-        def renamed(args, serial):
-            without_data(args)
-            attach(args, "original", "volume-0.img", "05", serial)
 
         def mixed(args, _):
             attach(args, "exact", "exact.img", "02", "COPY-2", "nvme")
@@ -265,7 +314,7 @@ def main():
                 ("unreachable", SHARED, hidden, ("exact.img",))):
             case(base, before, name, outcome, change, others)
         case(base, before, "newer-copy-in-place", READY, moved, ("newer.img",), then=returned)
-        case(base, before, "older-record", OTHER, renamed, (), alter=older_record)
+        older_record_case()
         case(base, before, "later-format", REFUSED, lambda args, _: None, (), alter=later_format)
         case(base, before, "partitioned", READY, lambda args, _: None, (), Partition(Volume(original).blocks))
 

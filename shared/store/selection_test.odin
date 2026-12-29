@@ -53,8 +53,12 @@ selection_binds_revision_then_live_task_preserves_the_seal :: proc(t: ^testing.T
 	live.volume, live.seals[0] = d.id, max(u64)
 	testing.expect_value(t, prune(&v, &h, &live), fs.CORRUPT)
 	live.seals = {0=id, 1=id}
+	testing.expect_value(t, prune(&v, &h, &live), fs.CORRUPT)
+	live.digests = {0=r.build.digest, 1=r.build.digest}
 	testing.expect_value(t, prune(&v, &h, &live), 0)
 	live.seals[0] = 0
+	testing.expect_value(t, prune(&v, &h, &live), fs.CORRUPT)
+	live.digests[0] = {}
 	testing.expect_value(t, prune(&v, &h, &live), 0)
 	testing.expect(t, h.length == 0 && v.root.generation == gen && by_id(&v.files, id) >= 0)
 	collect(t, &v, 1)

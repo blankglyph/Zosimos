@@ -30,11 +30,25 @@ reset_focus :: proc "contextless" (g: ^Input_Group, reset, target: int, retry :=
 	snapshot := s.cycle.left || s.cycle.right
 	next := reset_keys(reset,snapshot)
 	defer rt.message()^ = {}
-	if next <= 0 || !finish_focus_reset(g, target, u64(next), retry, rt.message()) {
+	if next <= 0 || u64(next) <= s.generation || !finish_focus_reset(g, target, u64(next), retry, rt.message()) {
 		cancel_input(s)
 		return abi.CLOSED
 	}
 	return 0
+}
+
+when abi.OFFLINE_KIT {
+	// Keep the one-shot decision separate from action encoding. Inlining the
+	// two together duplicates the dispatch table in each paired grid image.
+	settle_choice :: #force_no_inline proc "contextless" (g: ^Input_Group, choices: Action_Choices,
+	                                                     action: protocol.Shortcut, reset: int) {
+		if !resume_refused(g,choices,action,points.selection) { return }
+		// Only this uninterrupted reader can renew here. As on a real
+		// transfer, reconcile any further taps and releases in the old
+		// snapshot before publishing the new interval.
+		if reset_focus(g,reset,g.selected+1) != 0 { lose_reader_keys(&g.targets[g.selected]) }
+		rt.message()^ = {op=protocol.INPUT_ACTION}
+	}
 }
 
 input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Message, offers: int) -> int {
@@ -54,7 +68,7 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 				m^ = {}
 				if list.ids[0] != 0 && list.ids[0] == list.ids[1] ||
 				   list.recent != 0 && list.recent != list.ids[0] && list.recent != list.ids[1] { return abi.INVALID }
-				for &s,i in g.targets { s.tasks,s.slot = list,i }
+				publish_tasks(g.targets,list)
 				return 0
 			}
 			if offers == 0 && m.length == size_of(Point_Answer) { return point_exchange(g,m) }
@@ -78,7 +92,7 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 			if h <= 0 { return h }
 			g.scene = h
 			when abi.OFFLINE_KIT {
-				for &s in g.targets { s.tasks = {} }
+				publish_tasks(g.targets,{})
 				revoke_points(g)
 			}
 			return reset_focus(g, reset, 0)
@@ -93,6 +107,13 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 	current := &g.targets[g.selected]
 	switch m.op {
 	case protocol.INPUT_ACTION:
+		when abi.OFFLINE_KIT {
+			if length == size_of(Close_Refusal) && g.desktop > 0 {
+				reply: Close_Refusal
+				copy((cast(^[size_of(reply)]u8)&reply)[:],m.bytes[:length])
+				return 0 if refuse_close(g.targets,reply) else abi.INVALID
+			}
+		}
 		when SERVICE_TEST {
 			if length == 4 && string(m.bytes[:4]) == "fail" { intrinsics.trap() }
 		}
@@ -116,10 +137,19 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 			if !current.focused { return reset_focus(g, reset, 0) }
 			return 0
 		}
-		if length != 0 { return abi.INVALID }
-		action := next_shortcut(current)
+		choices: Action_Choices
+		when abi.OFFLINE_KIT {
+			if length != size_of(choices) || g.desktop <= 0 { return abi.INVALID }
+			copy((cast(^[size_of(choices)]u8)&choices)[:],m.bytes[:length])
+			if choices.version != CHOICES_VERSION || choices.focus > protocol.GRID_WINDOWS ||
+			   choices.block_peer > 1 || choices.ids[0] != 0 && choices.ids[0] == choices.ids[1] { return abi.INVALID }
+		} else {
+			if length != 0 { return abi.INVALID }
+		}
+		action := next_shortcut(current,g.targets)
 		if action == .None { return abi.WOULD_BLOCK }
 		when abi.OFFLINE_KIT {
+			settle_choice(g,choices,action,reset)
 			if action == .Toggle_Focus && current.peer_only {
 				current.peer_only = false
 				m.length,m.bytes[0] = 1,1

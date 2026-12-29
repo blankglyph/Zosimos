@@ -75,10 +75,15 @@ Point_Stream :: struct {
 
 // Only a selection not yet taken by the desktop can be cancelled here.
 // Restore the old reader only if it remains eligible for typing.
-cancel_point_selection :: proc "contextless" (s: ^Input_Service) {
-	if s.action != .Point_Window { return }
+cancel_point_selection :: proc "contextless" (s: ^Input_Service, blur := false) {
+	// Blur already discarded the cycle queue. Its untaken step can
+	// still own a suspension without occupying the shortcut field.
+	if s.action != .Point_Window && !(blur && (s.action == .Toggle_Focus ||
+	   s.action == .None && s.suspended != 0)) { return }
 	s.action, s.changed = .None, true
-	s.active = s.focused && !s.paused && !s.lost && s.retry == .None
+	s.peer_only, s.reactivate = false,false
+	s.active = s.suspended != 0 && s.suspended == s.generation && s.focused && !s.paused && !s.lost && s.retry == .None
+	s.suspended = 0
 }
 
 // An Escape before the first button change belongs to the hold the scene
@@ -279,6 +284,10 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 			p.buttons[button] = e.value == 1
 			if button != 0 { continue }
 			p.frame_down = false
+			if e.value == 1 && task_closing(s,result.hit.window) {
+				if s.reader != nil && s.reader.wait.guarded != 0 { lose_reader_keys(s) }
+				continue
+			}
 			if e.value == 1 && press_control(s,p,g.selected,at,result,reply) { continue }
 			// The scene owns the front frame. A new reader in its terminal, or
 			// an Escape after this press, does not make the press invalid.
@@ -337,7 +346,7 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 		if s.cycle.pending != 0 || s.action != .None && !(wheel && slot != g.selected && s.action == .Input_Lost) {
 			continue
 		}
-		if !point_grant_current(p,at,target,slot) || target.fresh & (1<<uint(slot)) != 0 ||
+		if task_closing(s,result.hit.window) || !point_grant_current(p,at,target,slot) || target.fresh & (1<<uint(slot)) != 0 ||
 		   target.reader != nil && !current_hit(result,reply,slot) {
 			// Refused stale ownership is not evidence that intervening
 			// typing was intended for the still-visible old foreground.
@@ -370,10 +379,7 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 		   (!s.focused || slot != g.selected) && !s.lost {
 			// The selecting press and its release never become client events.
 			// Revoke typing before asking the desktop for the trusted cue.
-			uncertain := s.reader != nil && unsettled_typing(s.reader)
-			cancel_input(s)
-			if s.reader != nil { s.reader.selection_typing = uncertain }
-			s.action, p.selection = .Point_Window, result.hit.window
+			choose_window(s,p,result.hit.window)
 		}
 	}
 	p.head, p.count = (p.head+p.issued)%len(p.samples), p.count-p.issued

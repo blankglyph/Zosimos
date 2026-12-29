@@ -94,8 +94,10 @@ Input_Service :: struct {
 	switch_other: bool,
 	slot: int,
 	tasks: Task_List,
+	closing: [protocol.GRID_WINDOWS]Window_Id,
 	gesture: Window_Switch,
 	generation: u64,
+	suspended: u64, // Only the active interval interrupted by this choice.
 	focused, paused, active, lost, changed, reactivate, cancel: bool,
 	action, retry: protocol.Shortcut,
 	fresh: u8,
@@ -103,6 +105,16 @@ Input_Service :: struct {
 	head, count: int,
 	repeating: u16,
 	due: int,
+}
+
+// A tap can arrive during an active interval or before the scene grants
+// the next one. Suspend that grant exactly once. Only the desktop gesture
+// survives cancellation of the reader's input, including later taps.
+suspend_cycle :: proc "contextless" (s: ^Input_Service) {
+	if !s.active || s.cycle.pending == 0 { return }
+	cycle := s.cycle
+	suspend_choice(s)
+	s.cycle = cycle
 }
 
 // Only an uninterrupted scene can continue a Ctrl+] gesture. Reconcile
@@ -122,15 +134,21 @@ finish_focus_reset :: proc "contextless" (g: ^Input_Group, target: int, generati
 	next := &g.targets[g.selected]
 	if next.action != .Input_Lost {
 		next.cycle = cycle
-		if cycle.pending > 0 { next.active = false }
+		suspend_cycle(next)
 	}
 	return true
 }
 
-next_shortcut :: proc "contextless" (s: ^Input_Service) -> protocol.Shortcut {
+next_shortcut :: proc "contextless" (s: ^Input_Service, targets: []Input_Service = nil) -> protocol.Shortcut {
 	if s.action != .None {
 		action := s.action
 		s.action = .None
+		if action == .Close_Task {
+			withhold_task(s,s.close_id)
+			for &other in targets {
+				if &other != s { withhold_task(&other,s.close_id) }
+			}
+		}
 		return action
 	}
 	if s.cycle.pending == 0 { return .None }
@@ -184,6 +202,7 @@ refresh_target :: proc "contextless" (s: ^Input_Service, generation: u64) -> boo
 
 cancel_input :: proc "contextless" (s: ^Input_Service) {
 	drop_text(s)
+	s.suspended = 0
 	s.active, s.changed, s.cancel = false, true, false
 }
 
@@ -295,9 +314,7 @@ input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report,
 	if report.generation != s.generation || event.value > 1 { return }
 	if s.cycle.left || s.cycle.right {
 		cycle_key(&s.cycle, event)
-		if s.cycle.pending > 0 && s.active {
-			s.active, s.changed = false, true
-		}
+		suspend_cycle(s)
 		return
 	}
 	if s.cycle.pending > 0 { return }
@@ -354,7 +371,8 @@ input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report,
 	// Keep navigation available even after a shell exhausts its retries.
 	if key == 0x1d || key == 0x14 || key == 0x0e || key == 0x17 {
 		left, right := s.keys.held[29], s.keys.held[97]
-		cancel_input(s)
+		if key == 0x1d { suspend_choice(s) }
+		else { cancel_input(s) }
 		s.reactivate = s.lost && key == 0x1d
 		switch key {
 		case 0x1d:

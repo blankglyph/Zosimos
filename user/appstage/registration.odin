@@ -4,6 +4,7 @@ import "os:abi"
 import app "os:application"
 import rt "os:native"
 import "os:sha256"
+import "os:protocol"
 import fs "os:storage"
 
 // Only the main shell can create the installation plan. The worker
@@ -32,6 +33,7 @@ install_issue :: proc "contextless" (rc: int) -> string {
 	case fs.CONFLICT: return "Changed. Check apps before retrying."
 	case fs.EXISTS: return "Command in use. Choose another name."
 	case abi.NO_SPACE: return "No space. Check storage or apps --prune."
+	case fs.NEWER_APP: return "Use a newer Zosimos to manage apps."
 	case fs.CORRUPT: return "Damaged installation. Check storage."
 	case abi.CLOSED, fs.OFFLINE: return "Apps unavailable. Check storage."
 	case fs.IO: return "Install failed. Check storage."
@@ -113,6 +115,7 @@ show :: proc "contextless" (r: ^fs.Registration) {
 	}
 	write("Revision ")
 	number(r.revision)
+	if !protocol.executable_request(r.build.requested) { write("  Needs newer Zosimos") }
 	if r.rollback != 0 { write("  Rollback") }
 	key := sha256.hex(r.build.digest)
 	write("\r\nPackage SHA-256\r\n")

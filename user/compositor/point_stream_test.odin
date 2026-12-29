@@ -149,8 +149,14 @@ an_unsettled_enter_needs_review_but_not_a_release_or_repeat :: proc(t: ^testing.
 host_interruption_drops_selection_and_preserves_the_recovery_budget :: proc(t: ^testing.T) {
 	s := Input_Service{focused=true,action=.Point_Window}
 	cancel_point_selection(&s)
+	testing.expect(t,!s.active && s.action == .None)
+	s.active,s.generation = true,3
+	stream: Point_Stream
+	choose_window(&s,&stream,9)
+	cancel_point_selection(&s)
 	testing.expect(t,s.active && s.changed && s.action == .None)
-	s.active,s.action,s.paused = false,.Point_Window,true
+	choose_window(&s,&stream,9)
+	s.paused = true
 	cancel_point_selection(&s)
 	testing.expect(t,!s.active && s.action == .None)
 	for spent in ([2]bool{false,true}) {

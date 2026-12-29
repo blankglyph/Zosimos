@@ -2,6 +2,7 @@ package store
 
 import "os:abi"
 import "os:catalog"
+import "os:protocol"
 import "os:sha256"
 import fs "os:storage"
 
@@ -47,9 +48,18 @@ seal_matches :: proc "contextless" (v: ^Volume, id: u64, digest: [32]u8) -> bool
 	return i >= 0 && !v.damaged[i] && sealed_entry(&v.files[i]) && name(&v.files[i]) == string(key[:])
 }
 
-command_taken :: proc "contextless" (v: ^Volume, c: ^fs.Candidate) -> bool {
+// A personal package names one product. Before sealing we have only the
+// proposed digest. At publication and recovery check both object claims.
+registration_conflict :: proc "contextless" (v: ^Volume, c: ^fs.Candidate, active: u64 = 0, rollback: u64 = 0) -> bool {
 	for &r in v.registrations {
-		if r.id != 0 && r.build.app_id != c.app_id && (r.build.command == c.command || r.build.digest == c.digest) { return true }
+		if r.id == 0 || r.build.app_id == c.app_id { continue }
+		if r.build.command == c.command { return true }
+		if active == 0 {
+			if r.build.digest == c.digest || r.rollback != 0 && r.previous == c.digest { return true }
+			continue
+		}
+		if active == r.active || active == r.rollback ||
+		   rollback != 0 && (rollback == r.active || rollback == r.rollback) { return true }
 	}
 	return false
 }
@@ -68,12 +78,13 @@ recover_registry :: proc "contextless" (v: ^Volume) {
 		key := registration_key(r.build.app_id)
 		if !ok || count == len(v.registrations) || name(&f) != string(key[:]) || r.volume != v.device.id || r.id != f.id ||
 		   r.revision != f.revision || r.token != f.token || r.token >= v.root.next ||
-		   r.installation != installation_id(r.volume, r.id) || command_taken(v, &r.build) ||
+		   r.installation != installation_id(r.volume, r.id) || registration_conflict(v, &r.build, r.active, r.rollback) ||
 		   !seal_matches(v, r.active, r.build.digest) ||
 		   r.rollback != 0 && !seal_matches(v, r.rollback, r.previous) {
 			mark_damaged(v, i)
 			continue
 		}
+		if !protocol.executable_request(r.build.requested) { v.newer_app = true }
 		v.registrations[count] = r
 		count += 1
 	}
@@ -87,6 +98,7 @@ prepare_registry :: proc "contextless" (v: ^Volume, root: ^Session, h: fs.Header
 		return {kind=.Inventory, epoch=v.root.generation}, 0
 	}
 	if v.read_only { return {}, abi.DENIED }
+	if v.newer_app { return {}, fs.NEWER_APP }
 	if root.kind == .Registry_Root && h.action == .Prune_Access { return {kind=.Pruner}, 0 }
 	if root.kind == .Uninstall_Root && h.action == .Prepare_Uninstall { return {kind=.Uninstall}, 0 }
 	if root.kind == .Install_Root && h.action == .Prepare_Install { return {kind=.Install}, 0 }
@@ -120,7 +132,7 @@ plan_install :: proc "contextless" (v: ^Volume, s: ^Session, h: ^fs.Header, data
 	copy((cast(^[size_of(fs.Candidate)]u8)c)[:], transmute([]u8)data)
 	if !fs.valid_candidate(c) || c.native_abi != abi.VERSION { return abi.INVALID }
 	if catalog.protected(string(c.command[:c.length])) { return abi.DENIED }
-	if command_taken(v, c) { return fs.EXISTS }
+	if registration_conflict(v, c) { return fs.EXISTS }
 	i := lookup(v, c.app_id)
 	if i >= 0 {
 		old := &v.registrations[i]
@@ -153,7 +165,7 @@ approve_install :: proc "contextless" (v: ^Volume, s: ^Session, h: fs.Header, da
 	if i < 0 || v.registrations[i].id != p.id || v.registrations[i].revision != p.revision {
 		return fs.CONFLICT
 	}
-	if command_taken(v, &p.build) { return fs.EXISTS }
+	if registration_conflict(v, &p.build) { return fs.EXISTS }
 	s.kind = .Stage
 	return 0
 }
@@ -207,7 +219,7 @@ register :: proc "contextless" (v: ^Volume, s: ^Session) -> (string, int) {
 		r.id, r.installation, r.revision = old.id, old.installation, old.revision+1
 		r.rollback, r.previous = old.active, old.build.digest
 	}
-	if command_taken(v, &p.build) { return "", fs.EXISTS }
+	if registration_conflict(v, &r.build, r.active, r.rollback) { return "", fs.EXISTS }
 	if p.page == 0 || !v.pinned[p.page] { return "", abi.INVALID }
 	page: Page
 	n := copy(page[:], transmute([]u8)fs.registration_bytes(&r))
@@ -228,13 +240,17 @@ register :: proc "contextless" (v: ^Volume, s: ^Session) -> (string, int) {
 // Uninstall targets only this registration's two builds. Global prune
 // can also reclaim unrelated, abandoned stages.
 prepare_cleanup :: proc "contextless" (v: ^Volume, h: ^fs.Header, live: ^fs.Live_Builds, removing: ^fs.Registration) -> int {
+	if v.registry_bad || v.read_only { return fs.CORRUPT }
+	if v.newer_app { return fs.NEWER_APP }
 	if live == nil || live.volume != v.device.id || live.version != fs.VERSION { return fs.OFFLINE }
 	keep := v.leases
-	for id in live.seals {
-		if id == 0 { continue }
-		i := by_id(&v.files, id)
-		if i < 0 || !sealed_entry(&v.files[i]) { return fs.CORRUPT }
-		keep[i] = 1
+	for id,slot in live.seals {
+		if id == 0 {
+			if live.digests[slot] != {} { return fs.CORRUPT }
+			continue
+		}
+		if !seal_matches(v,id,live.digests[slot]) { return fs.CORRUPT }
+		keep[by_id(&v.files,id)] = 1
 	}
 	for &r in v.registrations {
 		if r.id == 0 || &r == removing { continue }
@@ -285,6 +301,7 @@ registry_request :: proc "contextless" (v: ^Volume, s: ^Session, h: ^fs.Header, 
 		return fs.registration_bytes(&v.registrations[i]), 0
 	}
 	if v.read_only { return "", abi.DENIED }
+	if v.newer_app { return "", fs.NEWER_APP }
 	if s.kind == .Uninstall && h.action == .Plan { return plan_uninstall(v, s, h, data) }
 	if s.kind == .Ready_Uninstall && h.action == .Uninstall {
 		defer release(v, s)

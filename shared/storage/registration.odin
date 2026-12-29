@@ -33,7 +33,12 @@ registration_bytes :: proc "contextless" (r: ^Registration) -> string {
 	return string((cast(^[size_of(Registration)]u8)r)[:])
 }
 valid_candidate :: proc "contextless" (c: ^Candidate) -> bool {
-	if c.app_id == {} || c.native_abi == 0 || c.requested != 1 ||
+	return stored_candidate(c) && protocol.executable_request(c.requested)
+}
+
+// Recovery can preserve a registration that this build cannot execute.
+stored_candidate :: proc "contextless" (c: ^Candidate) -> bool {
+	if c.app_id == {} || c.native_abi == 0 || !protocol.preservable_request(c.requested) ||
 	   !protocol.valid_selector(string(c.command[:c.length])) { return false }
 	for b in c.command[c.length:] { if b != 0 { return false } }
 	return true
@@ -45,14 +50,16 @@ decode_registration :: proc "contextless" (data: string, r: ^Registration) -> bo
 	       r.volume != 0 && r.id > 5 && r.revision != 0 && r.token != 0 && r.installation != {} &&
 	       r.active > 5 && r.rollback != r.active && (r.rollback == 0) == (r.revision == 1) &&
 	       (r.rollback != 0 || r.previous == {}) && r.owner == LOCAL_OWNER &&
-	       r.scope == PERSONAL && r.policy == MANUAL && r.pinned == 0 && valid_candidate(&r.build)
+	       r.scope == PERSONAL && r.policy == MANUAL && r.pinned == 0 && stored_candidate(&r.build)
 }
 
-// The storage provider asks the command owner at reclamation time.
+// The storage provider asks the factory at reclamation time.
 // This survives a provider restart without persisting transient leases.
+BUILD_LIMIT :: 4
 Live_Builds :: struct {
 	version, volume: u64,
-	seals: [protocol.GRID_WINDOWS]u64,
+	seals: [BUILD_LIMIT]u64,
+	digests: [BUILD_LIMIT][32]u8,
 }
 
 valid_plan :: proc "contextless" (h: Header) -> bool {

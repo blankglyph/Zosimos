@@ -73,6 +73,10 @@ The installer checks the selected file itself. You can skip both `appcheck` and 
 - **After an interruption**, use `apps` before retrying. If the provider restarted, use `cd @home` or an explicit collection path to get a fresh directory grant. If the installer cannot confirm what happened, compare the listed build with the expected digest. An update keeps the previous build for rollback. A rollback command is still pending.
 - **To free space**, use `apps --prune`. This removes all unused private seals on the home volume, including standalone stages that no longer have a live grant. It keeps the active build, one previous build per installation and every build still loading or running. It never removes imported documents or uninstalls an app. Keep source files for any other builds you want to retain.
 
+If `apps` shows **Needs newer Zosimos**, the command remains reserved. You can still save documents and run other supported apps. Return to the version that installed the build before running it, changing installations or pruning that volume. Keep the current and previous packages. The v0.1.0 reader can refuse persistent changes when it encounters an unfamiliar app.
+
+If two apps claim the same build, Zosimos treats the volume as damaged. It refuses app operations and persistent changes. You can still read healthy documents. Anything you save in `@temporary` disappears at shutdown.
+
 Use current guest and host tools together. [Record a workspace from v0.1.0](../manual/14-storage.md#recording-an-older-workspace), or [convert one from before it](storage.md#convert-a-workspace-from-before-v010), before importing or installing packages.
 
 ## Run an installed command

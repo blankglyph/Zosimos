@@ -7,7 +7,7 @@ import "os:abi"
 PREPARE_APP :: "os.prepare.v1"
 PREPARE_INSTALLED :: 0x4c44_0001
 LOAD_FIRST :: 0x4c44_0010
-LOAD_VERSION :: 1
+LOAD_VERSION :: 2
 LOAD_PLAN :: 1
 LOAD_DATA :: 2
 LOAD_READY :: 3
@@ -21,6 +21,7 @@ Load_Plan :: struct {
 	version, action: u8,
 	reserved: [6]u8,
 	volume, seal: u64,
+	digest: [32]u8,
 	layout: abi.Image,
 }
 #assert(size_of(Load_Plan) <= len(abi.Payload))

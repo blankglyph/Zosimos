@@ -23,6 +23,7 @@ selected :: proc "contextless" (r: ^fs.Registration) -> (fs.Header, int) {
 	if !fs.decode_registration(raw, r) || h.id != r.active || h.volume != r.volume ||
 	   h.writable != 0 || h.durable != 1 || h.revision != 1 || h.length > 64<<20 ||
 	   h.directory != 0 || h.length == 0 { return {}, fs.CORRUPT }
+	if !protocol.executable_request(r.build.requested) { return {}, fs.NEWER_APP }
 	return h, 0
 }
 
@@ -91,7 +92,7 @@ load :: proc "contextless" (selector: string) -> int {
 	layout, rc := preflight(info)
 	if rc != 0 { return rc }
 	plan := protocol.Load_Plan{version=protocol.LOAD_VERSION, action=protocol.LOAD_PLAN,
-	                           volume=r.volume, seal=r.active, layout=layout}
+	                           volume=r.volume, seal=r.active, digest=r.build.digest, layout=layout}
 	for &seg in plan.layout.segments { seg.source = 0 }
 	if rc = submit(string((cast(^[size_of(plan)]u8)&plan)[:])); rc != 0 { return rc }
 

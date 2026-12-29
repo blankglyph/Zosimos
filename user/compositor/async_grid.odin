@@ -306,7 +306,8 @@ when abi.BULK {
 
 	// A layout or failure panel recycles retained storage. Drain before
 	// touching it, preserving the incoming IPC page across collections.
-	drain_output :: proc "contextless" (screen: int, k: ^Keyboard, surfaces: []Surface, frames: []Copy_Frame) {
+	drain_output :: proc "contextless" (screen: int, k: ^Keyboard, surfaces: []Surface, frames: []Copy_Frame,
+	                                    eligible: ^Grid_Windows = nil) {
 		when OUTPUT_PACE_HZ > 0 { commit_clock = {} }
 		when abi.GPU_TIMING {
 			schedule.hint = {}
@@ -315,8 +316,18 @@ when abi.BULK {
 		saved := rt.message()^
 		for pending_batch() || output_queue.request > 0 {
 			if output_queue.request == 0 { begin_batch(screen, k, surfaces, frames); continue }
-			require(rt.wait_any([]int{output_queue.request}) > 0)
+			if eligible == nil {
+				require(rt.wait_any([]int{output_queue.request}) > 0)
+			} else {
+				when abi.OFFLINE_KIT {
+					ev := wait_scene(screen,k,eligible,floating.extent,surfaces,frames,closing=true)
+					if !rt.is_ready(&ev,output_queue.request) { continue }
+				}
+			}
 			advance_batch(screen, k, surfaces, frames, draining=true)
+			// The old reader has finished. New motion and cues belong to
+			// the correction and cannot keep the old layout alive.
+			if eligible != nil && output_queue.request == 0 { break }
 		}
 		rt.message()^ = saved
 	}

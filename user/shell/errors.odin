@@ -23,6 +23,7 @@ parse_message :: proc "contextless" (issue: Parse_Error) -> string {
 launch_message :: proc "contextless" (rc: int, role: Command_Role) -> string {
 	switch rc {
 	case protocol.DRAFT_BLOCKED: return "Draft pending. Use edit in its shell.\r\n"
+	case fs.NEWER_APP: return "App needs a newer Zosimos.\r\n"
 	case protocol.LOAD_FAILED: return "App failed verification. Check apps.\r\n"
 	case protocol.LOAD_OFFLINE: return "App storage unavailable. Check storage.\r\n"
 	case protocol.LOAD_CHANGED: return "App changed. Check apps and try again.\r\n"
@@ -57,6 +58,7 @@ storage_hint :: proc "contextless" (rc: int) -> string {
 	case fs.EXISTS: return "Choose an unused name."
 	case fs.NOT_EMPTY: return "Use ls to check the directory first."
 	case fs.CONFLICT: return "Read the latest version before retrying."
+	case fs.NEWER_APP: return "Use a newer Zosimos to manage apps."
 	case fs.CORRUPT: return "Stop writes and check the volume offline."
 	case fs.MOVE_UNCERTAIN: return "Use ls and info before retrying."
 	case fs.UNCERTAIN: return "" // The provider already advises reopening.

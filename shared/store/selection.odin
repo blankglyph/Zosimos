@@ -16,6 +16,7 @@ select_command :: proc "contextless" (v: ^Volume, root: ^Session, h: fs.Header, 
 	if catalog.protected(key) { return {}, abi.NOT_FOUND }
 	for &r in v.registrations {
 		if r.id == 0 || string(r.build.command[:r.build.length]) != key { continue }
+		if !protocol.executable_request(r.build.requested) { return {}, fs.NEWER_APP }
 		if !seal_matches(v, r.active, r.build.digest) { return {}, fs.CORRUPT }
 		i := by_id(&v.files, r.active)
 		v.leases[i] += 1
@@ -33,6 +34,7 @@ selected :: proc "contextless" (v: ^Volume, s: ^Session, h: ^fs.Header, data: st
 	for &r in v.registrations {
 		if r.id != s.boundary { continue }
 		if r.revision != s.epoch || r.active != s.id { return "", fs.CONFLICT }
+		if !protocol.executable_request(r.build.requested) { return "", fs.NEWER_APP }
 		describe(v, &v.files[s.lease-1], h)
 		h.writable = 0
 		return fs.registration_bytes(&r), 0

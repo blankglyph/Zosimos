@@ -93,7 +93,7 @@ when abi.OFFLINE_KIT {
 	}
 
 	scene_points :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, extent: protocol.Extent,
-	                                   surfaces: []Surface, frames: []Copy_Frame) {
+	                                   surfaces: []Surface, frames: []Copy_Frame, closing: bool) {
 		answer := Point_Answer{version=POINT_VERSION}
 		if point_call(&answer) != 0 { return }
 		m := rt.message()
@@ -118,7 +118,7 @@ when abi.OFFLINE_KIT {
 		                    unsettled=c.shown != c.cue || c.flight != c.shown}
 		if scene.floating {
 			menu.tasks,menu.tasks_at = active_tasks(),strip.changed_at
-			menu.changing = requested_parking() != strip.shown.parked || menu.tasks != strip.sent || menu.focus != strip.shown_focus ||
+			menu.changing = closing || requested_parking() != strip.shown.parked || menu.tasks != strip.sent || menu.focus != strip.shown_focus ||
 			                floating.step != .Idle && (strip.flight_focus != strip.shown_focus ||
 			                strip.flight.frames != strip.shown.frames ||
 			                strip.flight.parked != strip.shown.parked)
@@ -150,15 +150,17 @@ when abi.OFFLINE_KIT {
 	// Sample all ready work, including an output already in flight.
 	// At most one question turn before checking receiver and output again.
 	wait_scene :: proc "contextless" (screen: int, k: ^Keyboard, windows: ^Grid_Windows, extent: protocol.Extent,
-	                                 surfaces: []Surface, frames: []Copy_Frame, due := 0) -> rt.Events {
+	                                 surfaces: []Surface, frames: []Copy_Frame, due := 0, closing := false) -> rt.Events {
 		watch := [4]int{abi.SELF,screen,0,0}
+		// During close we already hold CONTROL. Do not poll for another call.
+		first := int(closing)
 		n := 2
 		if output_queue.request > 0 { watch[n] = output_queue.request; n += 1 }
 		if scene_focus > 0 { watch[n] = scene_focus; n += 1 }
 		ev: rt.Events
 		rc: int
-		if due > 0 { ev, rc = rt.wait_until(watch[:n],due) }
-		else { ev, rc = rt.wait_events(watch[:n]) }
+		if due > 0 { ev, rc = rt.wait_until(watch[first:n],due) }
+		else { ev, rc = rt.wait_events(watch[first:n]) }
 		require(rc == 0 && !rt.is_closed(&ev,screen))
 		if rt.is_closed(&ev,scene_focus) {
 			stop_adjustment()
@@ -174,7 +176,7 @@ when abi.OFFLINE_KIT {
 			scene_point = {confirmed_at=scene_point.confirmed_at,vacated=scene_point.vacated,pending={shape=protocol.CURSOR_HIDE},
 			               flight=scene_point.flight,shown=scene_point.shown}
 		} else if rt.is_ready(&ev,scene_focus) {
-			scene_points(k,windows,extent,surfaces,frames)
+			scene_points(k,windows,extent,surfaces,frames,closing)
 		}
 		return ev
 	}

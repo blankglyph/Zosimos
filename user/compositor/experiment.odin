@@ -445,14 +445,31 @@ composite :: proc "contextless" () -> ! {
 					continue
 				}
 				paint := m.length == 3 && m.bytes[0] == 'r' && m.bytes[1] == SELECTION_VERSION
+				eligible: ^Grid_Windows
 				when abi.BULK {
 					drain := !paint
 					when abi.OFFLINE_KIT { drain = drain || floating.factory > 0 }
 					if drain {
+						when abi.OFFLINE_KIT {
+							// A close may arrive while the renderer still reads
+							// the pair. Only a survivor retaining focus can
+							// accept new hits during that wait.
+							peer: Grid_Windows
+							if floating.factory > 0 && surfaces[0].area != {} && surfaces[1].area != {} &&
+							   m.length >= 2 && m.bytes[0] == 'l' {
+								areas, rc := decode_grid(m, extent)
+								if rc == 0 && (areas[0] == {}) != (areas[1] == {}) {
+									for area, i in areas {
+										if area != {} && keyboard.target == i+1 { peer.ids[i] = windows.ids[i] }
+									}
+									eligible = &peer
+								}
+							}
+						}
 						if m.length >= 2 && m.bytes[0] == 't' {
 							if _, status := decode_grid(m, extent); status == 0 { cancel_selection(frames[:]) }
 						}
-						drain_output(screen, &keyboard, surfaces[:], frames[:])
+						drain_output(screen, &keyboard, surfaces[:], frames[:], eligible)
 						synchronous_control = true
 					}
 				}
@@ -468,7 +485,15 @@ composite :: proc "contextless" () -> ! {
 					// A moving sibling keeps its already published image.
 					// Establish the new hit region only after the switch.
 					if h > 0 && !paint {
-						if floating.factory > 0 { drain_output(screen, &keyboard, surfaces[:], frames[:]) }
+						// The old read loan ended before grid_control. Submit the
+						// survivor now, then collect points and control normally
+						// while the worker draws. Only its switch confirms hits.
+						closing := eligible != nil && floating.dirty
+						if closing {
+							begin_batch(screen, &keyboard, surfaces[:], frames[:])
+						} else if floating.factory > 0 {
+							drain_output(screen, &keyboard, surfaces[:], frames[:])
+						}
 						for s, i in surfaces {
 							if s.area == before[i] { continue }
 							// Closing a window can uncover a resized sibling
@@ -478,7 +503,7 @@ composite :: proc "contextless" () -> ! {
 							if vacated { scene_point.vacated[i] = before[i] }
 							// The empty hint is actionable on the fixed grid too.
 							if vacated || s.area == {} || frames[i].published != 0 {
-								scene_point.confirmed_at[i] = u64(rt.monotonic_ns())
+								scene_point.confirmed_at[i] = PLACEMENT_PENDING if closing else u64(rt.monotonic_ns())
 							}
 						}
 					}

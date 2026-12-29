@@ -113,7 +113,7 @@ uninstall_preserves_live_builds_and_unrelated_stages :: proc(t: ^testing.T) {
 	testing.expect_value(t, prepare_install(&v, &updating, candidate("new"), true), 0)
 	testing.expect_value(t, ready(&v, &updating, "new"), 0)
 	s, h := removal(t, &v, second)
-	live := fs.Live_Builds{version=fs.VERSION, volume=v.device.id, seals={0=first.active}}
+	live := fs.Live_Builds{version=fs.VERSION, volume=v.device.id, seals={0=first.active}, digests={0=first.build.digest}}
 	_, rc := request(&v, &s, &h, "", &live)
 	testing.expect(t, rc == 0 && h.length == 0 && v.registrations[1] == other)
 	for id in ([]u64{first.active, second.active, other.active, loose}) {

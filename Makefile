@@ -31,6 +31,10 @@ ELF += -define:GPU_GRID=true
 ifeq ($(MVP_BUILD),paired)
 COMMON += -define:OFFLINE_KIT=true
 ELF += -define:OFFLINE_KIT=true
+ifeq ($(GUEST),build/registration-writer)
+# Paired comparison only. Keep the writer out of the ordinary kit.
+ELF += -define:QUALIFIED_WRITER=true
+endif
 # Grid code is resident in several roles alongside the controller. Keep
 # code, both terminals and standby keyboard admission within 88 MiB.
 # The isolated timing and scheduled builds retain their own settings.
@@ -113,7 +117,7 @@ test: check-decisions test-store-v2 test-block test-files image build/fault.elf 
 	$(ODIN) test user/exercise -collection:os=shared -out:build/exercise-tests
 	python3 tools/test.py $(SERIAL_TEST_FLAGS)
 
-build build/mvp build/mvp-paired build/mvp-timing build/mvp-scheduled:
+build build/mvp build/mvp-paired build/mvp-timing build/mvp-scheduled build/registration-writer:
 	mkdir -p $@
 
 $(GUEST)/loader.obj: $(wildcard loader/*.odin shared/sha256/*.odin) $(CORE) Makefile | $(GUEST)

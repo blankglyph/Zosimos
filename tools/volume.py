@@ -20,6 +20,9 @@ FAMILY = b"DINOSFP"  # The next byte is the format number, 1 for this one.
 ENTRY = struct.Struct("<7QBB255s7x")
 ROOT = struct.Struct(f"<{7+BANK}Q")
 REGISTRATION = struct.Struct("<8s7Q16s32sBBB5s16s32sIIB255s")
+# Mirror shared/storage/registration.odin. Offline tools only preserve these
+# exact requests. Neither the inventory nor a successful import grants launch.
+PRESERVABLE_REQUESTS = (1, 0x40000001)
 
 
 class Registration(NamedTuple):
@@ -253,13 +256,17 @@ class Volume:
         check(magic == b"NREG\x01\0\0\0" and (volume, rid, revision, op) == (self.identity, oid, rev, token)
               and installation == expected and 0 < op < self.next_id and key == "reg."+app_id.hex()
               and any(app_id) and app_id not in records, "invalid installation identity")
-        check((owner, scope, policy, pinned, requested) == (1, 1, 1, 0, 1) and abi and not any(reserved)
+        check((owner, scope, policy, pinned) == (1, 1, 1, 0) and requested in PRESERVABLE_REQUESTS
+              and abi and not any(reserved)
               and n and b"\0" not in command and not any(raw[n:])
-              and all(command != r.command and active != r.active for r in records.values()),
+              and all(command != r.command for r in records.values()),
               "invalid registration policy or command")
         check(self.seals.get(build.hex()) == active and active != rollback and
               ((rev == 1 and not rollback and not any(previous)) or
                (rev > 1 and self.seals.get(previous.hex()) == rollback)), "invalid build reference")
+        check(all(active not in (r.active, r.rollback) and
+                  (not rollback or rollback not in (r.active, r.rollback))
+                  for r in records.values()), "conflicting build ownership")
         records[app_id] = Registration(oid, installation, rev, token, command, active,
                                        build, rollback, previous, abi)
 

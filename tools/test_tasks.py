@@ -1,10 +1,12 @@
 """Two retained terminal sessions on the normal Q35 desktop."""
-from hashlib import sha256
+import argparse
+from hashlib import file_digest, sha256
 from pathlib import Path
 import tempfile
 import time
 import zipfile
 
+from bundle import BUILD
 from desktop_pixels import strip
 from mvp import ARCHIVE
 from mvp_vm import FUNCTIONAL, flags, select_profile
@@ -24,6 +26,7 @@ from test_recovery import Schedule
 SINGLE = (630, 368, 660, 344)
 LARGE = (448, 142, 1024, 768)
 TITLE = "Zosimos  /  Terminal"
+CLOSE_CASES = ("tap-during", "tap-after", "held-during", "held-after", "typing")
 
 
 def scene(g, name, lines, areas, focus, *, parked=(), enlarged=(), highlight=None,
@@ -40,6 +43,7 @@ def scene(g, name, lines, areas, focus, *, parked=(), enlarged=(), highlight=Non
         image = overlay(image, *cursor)
     pixels = g.verify_pixels(name, [(0, image)], timeout=7)
     print("Frame", name, sha256(pixels).hexdigest(), flush=True)
+    return pixels
 
 
 def drafts(g):
@@ -193,6 +197,122 @@ def pointing(g):
     lines[1][-1] += "y"
     scene(g, "private", lines, (None, SINGLE), 1, cursor=pos)
     print("PASS close origin during switch, focus survivor, last close, fresh relaunch and both drafts")
+
+
+def hold_survivor(folder, g, case):
+    """Detach after delaying only the first right-only renderer reply."""
+    plan = Schedule({name: symbols(folder, name) for name in ("kernel", "grid")})
+    # The desktop has taken the strip close. Match the Draw with four
+    # layers (right body, caret, right strip entry and hint). The scene
+    # publishes the changed membership only after this image switches.
+    plan.stop("grid", "$rdi == 0x425506 && *(unsigned int*)0x401fe084 == 4 && "
+              "*(unsigned int*)0x401fe088 == 990 && *(unsigned int*)0x401fe090 == 660 && "
+              "*(unsigned int*)0x401fe0b8 == 966", "scene")
+    plan.stop("grid", "$rdi == 4", "renderer")
+    plan.delay(.35)
+    trace = Path(tempfile.mkdtemp(prefix=f"selection-close-{case}-", dir=BUILD))
+    print("Renderer schedule", trace, flush=True)
+    (trace/"debug").symlink_to(folder/"debug")
+    try:
+        with plan.run(trace):
+            button(g, True)
+            button(g, False)
+        assert (trace/"delayed").is_file()
+    finally:
+        (trace/"debug").unlink()
+
+
+def switch_during_close(folder, g, case):
+    lines = drafts(g)
+    held = case.startswith("held-")
+    after = case.endswith("-after")
+    pos = 930, 1062
+    pair = LEFT, RIGHT
+    execute = g.execute
+
+    def record(command, **args):
+        if command == "input-send-event":
+            print("Close input", args["events"], flush=True)
+        return execute(command, **args)
+
+    g.execute = record
+    if held:
+        g.edge(True, "alt")
+        g.key("tab")
+        scene(g, "highlight", lines, pair, 1, highlight=0)
+    move_pointer(g, *pos)
+    previous = scene(g, "aim", lines, pair, 1, highlight=0 if held else None, cursor=pos)
+    hold_survivor(folder, g, case)
+
+    def only(name, focus=1):
+        scene(g, name, lines, (None, RIGHT), focus, cursor=pos)
+
+    if after:
+        only("only")
+    if held:
+        g.edge(False, "alt")
+    elif case == "typing":
+        g.type("x")
+    else:
+        g.key("alt", "tab")
+    if not after:
+        # One capture after sending, without polling. Missing this order
+        # must not silently turn an early gesture into the late control.
+        g.verify_pixels("withheld", [(0, previous)], timeout=0)
+        if case != "typing":
+            only("only")
+
+    # No further motion, click or focus change before either fresh edit.
+    # On failure retain both observations and check deliberate recovery,
+    # then fail the visit even if that recovery succeeds.
+    failure = None
+    for key in "xb":
+        if key != "x" or case != "typing":
+            g.type(key)
+        lines[1][-1] += key
+        try:
+            only("added-"+key)
+        except AssertionError as error:
+            failure = error
+            lines[1][-1] = lines[1][-1][:-1]
+            only("unchanged-"+key)
+    if failure:
+        g.key("ctrl", "bracket_right")
+        only("off", None)
+        g.key("ctrl", "bracket_right")
+        only("on")
+        g.type("y")
+        lines[1][-1] += "y"
+        only("resumed")
+    g.key("ctrl", "ret")
+    scene(g, "both", lines, pair, None, cursor=pos)
+    g.type("z")
+    g.key("ctrl", "bracket_right")
+    scene(g, "selected", lines, pair, 0, cursor=pos)
+    g.key("alt", "tab")
+    scene(g, "switched", lines, pair, 1, cursor=pos)
+    print("Verified both drafts after reopening", lines)
+    if failure:
+        raise failure
+
+
+def close_case(folder, case):
+    def media():
+        hashes = {}
+        for name in ("boot.img", "volume-0.img"):
+            with (folder/name).open("rb") as source:
+                hashes[name] = file_digest(source, "sha256").hexdigest()
+        return hashes
+
+    before = media()
+    try:
+        with machine(folder, "close-"+case, profile(A), debug=True) as (g, vm):
+            switch_during_close(folder, g, case)
+    finally:
+        after = media()
+        print("Close media", case, before, after)
+        assert before == after
+    print(f"PASS close-{case} focused survivor edits, both drafts and unchanged media")
 
 
 def delayed_minimize(folder):
@@ -424,15 +544,23 @@ def publication(folder):
 
 def main():
     assert __debug__
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--close", choices=CLOSE_CASES, help="run just one background close case")
+    args = parser.parse_args()
     select_profile(FUNCTIONAL)
     with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(ARCHIVE) as kit:
         folder = Path(tmp).resolve()
         extract_kit(kit, folder)
         report_kit(folder)
+        if args.close:
+            close_case(folder, args.close)
+            return
         with machine(folder, "switch-keys", flags("tcg", paired=True, headless=True, pointing=False)) as (g, vm):
             switching(g)
         with guest(folder, "switch-pointer", A) as (g, vm):
             pointing(g)
+        for case in CLOSE_CASES:
+            close_case(folder, case)
         delayed_minimize(folder)
         interrupt(folder)
         refit(folder)

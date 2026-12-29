@@ -55,3 +55,6 @@ import c "../../user/compositor"
 #assert(offset_of(c.Point_Question, escapes) == 136)
 #assert(offset_of(c.Point_Answer, sizes) == 360 && offset_of(c.Point_Answer, mappings) == 376)
 #assert(offset_of(c.Point_Stream, escape_tail)-offset_of(c.Point_Stream, head) == 137)
+#assert(int(protocol.Shortcut.Toggle_Focus) == 1 && int(protocol.Shortcut.Close_Task) == 12)
+#assert(size_of(c.Close_Refusal) == 16 && c.CLOSE_REFUSAL_VERSION == 1)
+#assert(size_of(c.Action_Choices) == 24 && c.CHOICES_VERSION == 1)

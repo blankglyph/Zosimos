@@ -61,10 +61,13 @@ window_command :: proc "contextless" (s: ^Input_Service, cmd: Window_Command) {
 		w.mode = .None
 	case .Commit:
 		w.mode = .None
-	case .Open, .Other, .Close, .Reopen:
+	case .Other:
+		suspend_choice(s)
+		s.action,s.peer_only = .Toggle_Focus,true
+		return
+	case .Open, .Close, .Reopen:
 		cancel_input(s)
-		if cmd == .Other { s.action,s.peer_only = .Toggle_Focus,true }
-		else if cmd == .Close { s.action,s.close_id = .Close_Window,0 }
+		if cmd == .Close { s.action,s.close_id = .Close_Window,0 }
 		else { s.action = .Open_Terminal }
 		return
 	}
@@ -237,9 +240,8 @@ press_control :: proc "contextless" (s: ^Input_Service, p: ^Point_Stream, slot: 
 		window_command(s,cmd)
 	} else if s.adjust.mode == .Menu && cmd >= .Move && cmd <= .Close {
 		if cmd == .Other {
-			if id := a.windows[1-slot]; id != 0 {
-				cancel_input(s)
-				s.action,p.selection = .Point_Window,id
+			if id := a.windows[1-slot]; id != 0 && !task_closing(s,id) {
+				choose_window(s,p,id)
 			} else { window_command(s,.Cancel) }
 		} else {
 			window_command(s,cmd)

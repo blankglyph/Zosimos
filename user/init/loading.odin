@@ -38,7 +38,8 @@ discard_load :: proc "contextless" (record: ^Command_Record) {
 	// worker for this slot cannot inherit any old mapping authority.
 	if rt.revoke(protocol.LOAD_FIRST+u64(c.slot)) != 0 { rt.exit(1) }
 	if c.child > 0 && rt.invoke(abi.SYS_ABORT, c.child) != 0 { rt.exit(1) }
-	record.loading, record.seal = nil, 0
+	abort_build(&builds_in_use,record.row.id)
+	record.loading = nil
 }
 
 prepare_installed :: proc "contextless" (index: catalog.Index, m: ^abi.Message, count: int) -> int {
@@ -59,6 +60,8 @@ prepare_installed :: proc "contextless" (index: catalog.Index, m: ^abi.Message, 
 	launch: abi.Payload
 	n, ok := protocol.encode_launch(launch[:], key, nil)
 	if !ok { return abi.INVALID }
+	collect_builds()
+	if status := reserve_build(&builds_in_use, record.row.id, mounts.collections[0]); status != 0 { return status }
 	record.loading = c
 	worker := spawn({key="appload", label="appload"}, launch[:n], .Loader, slot)
 	if worker < 0 { discard_load(record); return worker }
@@ -124,11 +127,14 @@ map_installed :: proc "contextless" (m: ^abi.Message, count: int) -> int {
 		if m.length != size_of(p) { return abi.INVALID }
 		copy((cast(^[size_of(p)]u8)&p)[:], m.bytes[:size_of(p)])
 		if !valid_plan(&p, mounts.collections[0]) { return abi.BAD_IMAGE }
+		b := build_for(&builds_in_use,record.row.id)
+		if b == nil || b.volume != p.volume || b.access != 0 || b.seal != 0 { return abi.DENIED }
 		child := create(&p.layout, .App, 0, 0, protocol.EXECUTE_FIRST+slot)
 		if child < 0 { return child }
 		// Publish the transient reference before the worker makes its
 		// last check on the exact storage grant.
-		c.child, c.layout, record.seal = child, p.layout, p.seal
+		c.child, c.layout = child, p.layout
+		b.seal, b.digest = p.seal, p.digest
 		return 0
 	}
 	if m.bytes[1] == protocol.LOAD_READY {
@@ -144,11 +150,9 @@ map_installed :: proc "contextless" (m: ^abi.Message, count: int) -> int {
 
 live_builds :: proc "contextless" (m: ^abi.Message, count: int) {
 	if count != 0 || m.length != 1 || m.bytes[0] != fs.VERSION { rt.reply(abi.INVALID); return }
-	live := fs.Live_Builds{version=fs.VERSION, volume=mounts.collections[0]}
-	for &record, i in commands {
-		refresh_command(&record)
-		live.seals[i] = record.seal
-	}
+	collect_builds()
+	live, ok := build_snapshot(&builds_in_use,mounts.collections[0])
+	if !ok { rt.reply(fs.OFFLINE); return }
 	m^ = {length=size_of(live)}
 	copy(m.bytes[:], (cast(^[size_of(live)]u8)&live)[:])
 	rt.reply(0)

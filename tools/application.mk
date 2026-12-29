@@ -15,6 +15,16 @@ local-app: build/appcheck $(USER_OBJECTS)
 test-local-app: image build/block.elf build/appcheck build/operation-filesystem.elf build/test-filesystem.elf $(USER_OBJECTS)
 	python3 tools/test_application.py
 
+.PHONY: test-running-builds test-registration-versions registration-writer
+test-running-builds: mvp-paired-image
+	python3 -B tools/test_running_builds.py
+
+registration-writer:
+	$(MAKE) MVP_BUILD=paired GUEST=build/registration-writer mvp-binaries
+
+test-registration-versions: mvp-paired-image registration-writer
+	python3 -B tools/test_registration_versions.py
+
 .PHONY: test-compute
 test-compute: mvp-paired-image
 	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg

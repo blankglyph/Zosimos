@@ -6,6 +6,7 @@ import fs "os:storage"
 import "os:store"
 
 volume: store.Volume
+#assert(size_of(fs.Live_Builds) <= len(abi.Payload))
 // The provider chooses one backend at startup. Disk mounts can use
 // the RAM disk's otherwise idle address range for private checksums.
 backing: struct #raw_union {
@@ -116,7 +117,7 @@ serve :: proc "contextless" (source: ^Binding, m: ^abi.Message) -> (int, int) {
 		live: fs.Live_Builds
 		if session.kind == .Pruner && h.action == .Prune || session.kind == .Ready_Uninstall && h.action == .Uninstall {
 			// Keep selection, snapshot and removal serialized. Init only
-			// inspects its own command records and never calls us back.
+			// inspects its own build inventory and never calls us back.
 			req := rt.message()
 			req^ = {op=fs.LIVE_BUILDS, length=1}
 			req.bytes[0] = fs.VERSION

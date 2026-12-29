@@ -600,10 +600,44 @@ boot_desktop :: proc "contextless" () -> ! {
 			indicator(&d, 'w')
 		}
 		if !rt.is_ready(&events, actions) { continue }
-		rc := rt.request(actions, protocol.INPUT_ACTION, "")
+		// No desktop state changes between collection and the decision.
+		// Exclude even still-published names when the view is leaving.
+		choices := Action_Choices{version=CHOICES_VERSION}
+		rc: int
+		when abi.OFFLINE_KIT {
+			if confirm <= 0 && d.layout.count != 0 {
+				for win,i in d.windows {
+					if win.state == .Open && !win.control.replace { choices.ids[i] = win.id }
+				}
+				if d.focused {
+					choices.focus = u16(d.selected+1)
+					peer := &d.windows[1-d.selected]
+					choices.block_peer = u16(peer.state == .Open && peer.control.replace)
+				}
+			}
+			bytes := transmute([size_of(choices)]u8)choices
+			rc = rt.request(actions,protocol.INPUT_ACTION,string(bytes[:]))
+		} else {
+			rc = rt.request(actions,protocol.INPUT_ACTION,"")
+		}
 		if rc == abi.CLOSED { continue }
 		if rc == abi.WOULD_BLOCK { continue }
 		require(rc > 0)
+		// The input owner has withheld this name at pickup. Resolve a
+		// refusal before collecting another action, including on early
+		// exits during recovery. Only the scene publishes a successor.
+		when abi.OFFLINE_KIT {
+			refusal: Close_Refusal
+			if protocol.Shortcut(rc) == .Close_Task && rt.message().length == size_of(Window_Id) {
+				refusal.version = CLOSE_REFUSAL_VERSION
+				copy((cast(^[size_of(Window_Id)]u8)&refusal.id)[:],rt.message().bytes[:size_of(Window_Id)])
+			}
+			defer if refusal.id != 0 {
+				bytes := transmute([size_of(refusal)]u8)refusal
+				result := rt.request(actions,protocol.INPUT_ACTION,string(bytes[:]))
+				require(result == 0 || result == abi.CLOSED)
+			}
+		}
 		if confirm > 0 { continue }
 		action := protocol.Shortcut(rc)
 		if d.layout.count == 0 && action != .Open_Terminal { continue }
@@ -618,14 +652,10 @@ boot_desktop :: proc "contextless" () -> ! {
 			m := rt.message()
 			if m.length != size_of(id) { continue }
 			copy((cast(^[size_of(id)]u8)&id)[:],m.bytes[:m.length])
-			for win, i in d.windows {
-				if id != 0 && win.id == id && win.state == .Open && !win.control.replace {
-					select_window(&d,i)
-					break
-				}
-			}
+			if i := choice_slot(choices,id); i >= 0 { select_window(&d,i) }
 		case .Toggle_Focus:
 			when abi.OFFLINE_KIT {
+				if choices.block_peer == 1 { continue }
 				if rt.message().length == 1 {
 					// Other never deactivates the last visible terminal.
 					if d.focused {
@@ -692,6 +722,9 @@ boot_desktop :: proc "contextless" () -> ! {
 				}
 			}
 			close_window(&d, extent,named)
+			when abi.OFFLINE_KIT {
+				if named >= 0 && d.windows[named].state == .Closed { refusal.id = 0 }
+			}
 		case .Replace_View:
 			when #config(LIMIT_TEST, false) || #config(SESSION_TEST, false) { intrinsics.trap() }
 			replace_view(&d)

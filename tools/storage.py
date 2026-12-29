@@ -187,7 +187,7 @@ def prepare(folder, state, image, programs=APPS, *, binaries=BUILD, images=None)
     bindings = [state["bindings"][key] for key in NAMES]
     check(set(bindings) <= {d["id"] for d in disks}, "unknown binding")
     make_image(image, programs, mounts=encode_mounts(ids, bindings, regions, drives), binaries=binaries,
-               paired=binaries == BUILD / "mvp-paired")
+               paired=binaries in (BUILD / "mvp-paired", BUILD / "registration-writer"))
     return flags
 
 

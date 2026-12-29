@@ -64,6 +64,9 @@ when abi.OFFLINE_KIT {
 		// Retire the entire suffix before pointer cancellation can make a
 		// waiting history command eligible. Do not wait for a receipt.
 		drop_text(s)
+		// Blur supersedes a pending relative switch too. A pointer-only
+		// departure above leaves the keyboard gesture alone.
+		cancel_point_selection(s,true)
 		revoke_points(g,true)
 		points.recovery.down = false
 		// A terminal with a copied packet must stop at its next status

@@ -436,7 +436,7 @@ start_image :: proc "contextless" (child: int, entry: u64, label: string, launch
 		rc = rt.invoke(abi.SYS_START, child, int(entry), critical, private_pages)
 	}
 	if rc < 0 {
-		rt.invoke(abi.SYS_ABORT, child)
+		if rt.invoke(abi.SYS_ABORT, child) != 0 { rt.exit(1) }
 		if right > 0 { rt.close(right) }
 		return rc
 	}
@@ -635,7 +635,10 @@ serve_launch :: proc "contextless" (index: catalog.Index, desktop_wait := 0) {
 		if record.root <= 0 { rt.reply(abi.CLOSED); return }
 	}
 	installed := managed && record.loading != nil
+	use: ^Build_Use
 	if installed {
+		use = build_for(&builds_in_use,record.row.id)
+		if use == nil || use.seal == 0 || use.access != 0 { rt.reply(abi.DENIED); return }
 		c := record.loading
 		if !c.ready || found || string(c.selector[:c.length]) != selector ||
 		   count != 1 || names[0] != protocol.OUTPUT { rt.reply(abi.DENIED); return }
@@ -668,22 +671,30 @@ serve_launch :: proc "contextless" (index: catalog.Index, desktop_wait := 0) {
 	}
 	rt.message()^ = {}
 	if child < 0 {
+		if installed { abort_build(&builds_in_use,record.row.id) }
 		if managed { record^ = {} }
 		if access > 0 { rt.close(access) }
 		rt.reply(child)
 		return
 	}
+	// A started application owns the task grant even if conversion
+	// to the shell wait fails. Termination alone cannot refund a pin.
+	if installed { use.access = access }
 	wait := rt.invoke(abi.SYS_MAKE_WAIT, child)
 	if wait < 0 {
-		if managed { record^ = {} }
-		if access > 0 { rt.invoke(abi.SYS_TERMINATE, access); rt.close(access) }
+		if access > 0 { rt.invoke(abi.SYS_TERMINATE, access) }
+		if installed { refresh_command(record) }
+		else {
+			if managed { record^ = {} }
+			if access > 0 { rt.close(access) }
+		}
 		rt.close(child)
 		rt.reply(wait)
 		return
 	}
 	if managed {
 		// Stop requests queued during construction now target this task.
-		record.access = access
+		if !installed { record.access = access }
 		name_command(&record.row, selector)
 	}
 	rt.reply(0, wait)

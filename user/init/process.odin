@@ -11,7 +11,6 @@ Command_Record :: struct {
 	root, access: int,
 	row: protocol.Process_Row,
 	loading: ^Construction,
-	seal: u64, // exact home-volume build until construction abort or task exit
 }
 commands: [protocol.GRID_WINDOWS]Command_Record
 last_command: u64
@@ -29,6 +28,14 @@ release_ticket :: proc "contextless" (record: ^Command_Record) {
 	record.root = 0
 }
 
+// A sibling's cleanup can collect an exited task before its terminal
+// asks for status or itself exits. Retire only the old command display.
+installed_task :: proc "contextless" (table: ^Build_Table, record: ^Command_Record) -> ^Build_Use {
+	b := build_for(table, record.row.id)
+	if b == nil { record^ = {} }
+	return b
+}
+
 refresh_command :: proc "contextless" (record: ^Command_Record) {
 	if record.root > 0 {
 		// A built-in, failed launch or departed workspace may have
@@ -42,7 +49,17 @@ refresh_command :: proc "contextless" (record: ^Command_Record) {
 		}
 		return
 	}
-	if record.access == 0 { return }
+	if record.access == 0 {
+		if record.row.id == 0 { return }
+		// Installed processes have their own lifetime. Only their shell
+		// command reflects the state of that same launch ID.
+		b := installed_task(&builds_in_use, record)
+		if b == nil { return }
+		state := inspect_build(b)
+		if state == abi.CLOSED { record^ = {} }
+		else if state > 0 { record.row.state = u8(state) }
+		return
+	}
 	state := rt.invoke(abi.SYS_INSPECT, record.access)
 	if state == abi.CLOSED {
 		rt.close(record.access)
@@ -78,8 +95,13 @@ stop_command :: proc "contextless" (record: ^Command_Record) -> int {
 		record^ = {}
 		return 0
 	}
-	if record.access <= 0 { return abi.NOT_FOUND }
-	rc := rt.invoke(abi.SYS_TERMINATE, record.access)
+	access := record.access
+	if access <= 0 {
+		b := installed_task(&builds_in_use, record)
+		if b == nil || b.access <= 0 { return abi.NOT_FOUND }
+		access = b.access
+	}
+	rc := rt.invoke(abi.SYS_TERMINATE, access)
 	refresh_command(record)
 	return rc
 }

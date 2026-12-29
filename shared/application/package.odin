@@ -9,7 +9,7 @@ import "os:protocol"
 import "os:sha256"
 
 MAGIC :: "NAPP\x01\x00\x00\x00"
-OUTPUT :: 1
+OUTPUT :: protocol.OUTPUT_REQUEST
 
 // One little-endian header and exactly one aligned static executable.
 // A complete header fits in the first v1 storage read.
@@ -29,7 +29,8 @@ check_manifest :: proc "contextless" (h: ^Header, size: u64) -> string {
 	if string(h.magic[:]) != MAGIC { return "Unknown package format or version." }
 	if h.native_abi != abi.VERSION { return "Incompatible native ABI. Rebuild the app." }
 	if h.app_id == {} { return "Missing application UUID." }
-	if h.requested != OUTPUT { return "Only os.output is allowed for this package." }
+	if h.requested == protocol.QUALIFIED_OUTPUT && !protocol.QUALIFIED_WRITER { return "App needs a newer Zosimos." }
+	if !protocol.executable_request(h.requested) { return "Only os.output is allowed for this package." }
 	if !protocol.valid_selector(string(h.command[:h.length])) { return "Invalid command selector." }
 	for c in h.command[h.length:] {
 		if c != 0 { return "Invalid command padding." }

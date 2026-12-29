@@ -132,12 +132,19 @@ when abi.OFFLINE_KIT {
 		}
 	}
 
+	// No sample can postdate an unconfirmed layout. One switch is
+	// outstanding and the next membership change must drain it first.
+	PLACEMENT_PENDING :: max(u64)
+
 	confirm_placements :: proc "contextless" (surfaces: []Surface) {
 		if floating.shown_front != floating.submitted_front {
 			floating.shown_front = floating.submitted_front
 			scene_point.confirmed_at[floating.shown_front] = u64(rt.monotonic_ns())
 		}
 		for &w,i in floating.windows {
+			if scene_point.confirmed_at[i] == PLACEMENT_PENDING {
+				scene_point.confirmed_at[i] = u64(rt.monotonic_ns())
+			}
 			w.shown_outline = w.outline
 			g := &w.geometry
 			if g.pending == {} { continue }

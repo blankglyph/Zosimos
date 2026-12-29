@@ -39,6 +39,7 @@ CORRUPT :: -26
 UNCERTAIN :: -27
 AT_ROOT :: -28
 MOVE_UNCERTAIN :: -29
+NEWER_APP :: -31
 
 // A collection always returns a handle. A document, cursor or mutation
 // session returns values. Method numbers select sessions, never objects.
@@ -120,6 +121,7 @@ error_text :: proc "contextless" (rc: int) -> string {
 	case NOT_EMPTY: return "directory not empty"
 	case WRONG_TYPE: return "wrong object type"
 	case CORRUPT: return "damaged volume"
+	case NEWER_APP: return "app needs newer software"
 	case AT_ROOT: return "at collection root"
 	case MOVE_UNCERTAIN: return "Move uncertain. Check both paths."
 	case UNCERTAIN: return "save uncertain, reopen before retry"

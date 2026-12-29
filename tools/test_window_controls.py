@@ -1,7 +1,10 @@
 """Whole-screen checks for the installed paired desktop and its two private drafts."""
+import argparse
 from hashlib import sha256
 from pathlib import Path
+import struct
 import tempfile
+import time
 import zipfile
 
 from mvp import ARCHIVE
@@ -10,18 +13,21 @@ from test_boot import memory, symbols, tasks
 from test_cursor import NW_SE, overlay
 from test_display import terminal_grid
 from test_floating import LEFT, RIGHT, check, redraw
-from test_input_recovery import window_guest
+from test_input_recovery import reopen_after_remap, save_after_remap, scroll_drafts, window_guest
 from test_grid import BANNER, PROMPT, empty_desktop, move_pointer
 from test_hardware_move import A, profile
 from test_mvp import extract_kit, report_kit
 from test_offline import machine
+from test_recovery import Schedule
 from test_startup_memory import spare
-from test_system import guest, button
+from test_system import guest, button, point_at
+from volume import Volume
 
 TITLE = "Zosimos  /  Terminal"
 MOVE = "Move   Arrows  Enter OK  Esc"
 MENU = "Move  Size  Open  Other Close"
 SINGLE = (630, 368, 660, 344)
+CLOSE_CASES = ("still-menu", "still-drag", "delayed-menu", "delayed-drag", "outgoing-drag")
 
 
 def expect(g, step, panes, pos=None, *, item=None, text=False, slots=None):
@@ -52,7 +58,7 @@ def click(g, label, panes, pos, *, menu=False, slots=None):
     button(g, False)
 
 
-def controls(g):
+def left_menu(g):
     a, b = [BANNER, PROMPT+"echo left"], [BANNER, PROMPT+"echo right"]
     g.type("echo left")
     one = [(SINGLE, a, True, None)]
@@ -66,6 +72,11 @@ def controls(g):
     click(g, "other", pair, (1330, 400), menu=True)
     back = [(RIGHT, b, False, None), (LEFT, a, True, None)]
     click(g, "first", back, (325, 400))
+    return a, b, back
+
+
+def controls(g):
+    a, b, back = left_menu(g)
     click(g, "close", back, (685, 400), menu=True)
     second = [(SINGLE, b, True, None)]
     click(g, "alone", second, (685, 400), slots=(1,))
@@ -80,6 +91,144 @@ def controls(g):
     b[-1] += "y"
     expect(g, "typed", second, (685, 400), slots=(1,))
     print("PASS trusted pointer menu, named peer and close, empty desktop and deliberate return")
+
+
+def held_close(folder, g, close, pos, outgoing):
+    """Hold the old pair's last read or the centered survivor's first redraw."""
+    plan = Schedule({name: symbols(folder, name) for name in ("kernel", "grid")})
+    x = LEFT[0] if outgoing else SINGLE[0]
+    plan.stop("grid", f"$rdi == 0x425506 && *(unsigned int*)0x401fe088 == {x} && "
+              "*(unsigned int*)0x401fe090 == 660", "scene")
+    plan.stop("grid", "$rdi == 4", "renderer")
+    plan.delay(.35)
+    # Record the first point question and whether collection really happened
+    # while the renderer was asleep. A fresh report after the delay cannot pass.
+    plan.stop("grid", "$rdi == 4 && $rsi == 0 && *(long long*)0x401fe008 == 144", "input")
+    plan.commands.extend(["dump binary memory question 0x401fe010 0x401fe0a0",
+                          "if *(long long*)($task+728) == 6", "shell touch collected", "end"])
+    with plan.run(folder):
+        close()
+        until = time.monotonic()+5
+        while not (folder/"delayed").exists():
+            assert time.monotonic() < until
+            time.sleep(.01)
+        print("Renderer held at x", x, "sending one position", pos)
+        move_pointer(g, *pos)
+    raw = (folder/"question").read_bytes()
+    header = struct.unpack_from("<4IQ", raw)
+    held = (folder/"collected").exists()
+    print("Point question (version, count, absolute, reset, ticket)", header,
+          "while renderer asleep", held, raw.hex())
+    return header, held
+
+
+def close_survivor(folder, g, menu, delayed, lines, outgoing):
+    """Check every pixel, then exercise the same aim without another axis event."""
+    def close():
+        if menu:
+            button(g, True)
+            button(g, False)
+        else:
+            g.key("ctrl", "w")
+
+    pos = (685, 400) if menu else (1730, 505) if delayed else (1626, 495)
+    pane = [(SINGLE, lines, True, None)]
+    slots = (int(menu),)
+    if delayed:
+        header, held = held_close(folder, g, close, pos, outgoing)
+    else:
+        close()
+    expect(g, "alone" if menu else "vacant", pane, pos, slots=slots)
+    if delayed:
+        version, count, absolute, reset, ticket = header
+        assert held and version == 8 and 0 < count <= 6 and absolute == 1 and reset == 0 and ticket
+    if menu:
+        # This press belongs to the surviving window. One click opens one
+        # menu. One Escape must return to the focused command line.
+        button(g, True)
+        button(g, False)
+        expect(g, "stationary-click", pane, pos, item=0, slots=slots)
+        g.key("esc")
+        expect(g, "returned", pane, pos, slots=slots)
+    g.type("x")
+    lines[-1] += "x"
+    expect(g, "typed", pane, pos, slots=slots)
+
+
+def close_case(folder, name):
+    menu = name.endswith("-menu")
+    delayed = not name.startswith("still-")
+    path = "projects/remap"
+    disk = folder/"volume-0.img"
+    identity = Volume(disk).identity
+    visit = machine(folder, name, profile(A), debug=True) if delayed else guest(folder, name, A)
+    with visit as (g, vm):
+        execute = g.execute
+        positions = []
+
+        def record(command, **args):
+            if command == "input-send-event":
+                events = args["events"]
+                print("Close input", events)
+                if any(e["type"] in ("abs", "rel") for e in events):
+                    positions.append(events)
+            return execute(command, **args)
+
+        g.execute = record
+        if menu:
+            left, right, back = left_menu(g)
+            move_pointer(g, 685, 400)
+            expect(g, "close", back, (685, 400), item=0)
+        else:
+            left, history = scroll_drafts(g, path)
+            oldest = history[:6]+["-- earlier output / live below --", history[-1]]
+            point_at(g, "thumb", 1626, 640)
+            button(g, True)
+            point_at(g, "drag", 1626, 495)
+            g.verify_pair("applied", 1, left, oldest)
+        before = len(positions)
+        close_survivor(folder, g, menu, delayed, right if menu else left, name == "outgoing-drag")
+        assert len(positions) == before + int(delayed)
+        if menu:
+            g.key("ctrl", "ret")
+            pair = [(LEFT, left, False, None), (RIGHT, right, False, None)]
+            expect(g, "reopened", pair, (685, 400))
+            g.key("ctrl", "bracket_right")
+            expect(g, "fresh", [pair[1], (LEFT, left, True, None)], (685, 400))
+            g.type("y")
+            left[-1] += "y"
+            expect(g, "left-only", [pair[1], (LEFT, left, True, None)], (685, 400))
+            assert len(positions) == before + int(delayed)
+        else:
+            # Only after the full stationary edit may we aim at the old
+            # track. Keep the original button down until the peer reopens.
+            point_at(g, "old-track", 1626, 640)
+            g.key("ctrl", "ret")
+            g.verify_pair("reopened", None, left, oldest)
+            point_at(g, "return", 1626, 495)
+            point_at(g, "bottom", 1626, 640)
+            button(g, False)
+            g.verify_pair("no-drop", None, left, oldest)
+            button(g, True)
+            button(g, False)
+            g.verify_pair("select", 1, left, oldest)
+            g.type("z")
+            oldest[-1] += "z"
+            history[-1] += "z"
+            g.verify_pair("right-only", 1, left, oldest)
+            point_at(g, "fresh", 1626, 505)
+            button(g, True)
+            point_at(g, "restored", 1626, 646)
+            button(g, False)
+            g.verify_pair("live", 1, left, history[-8:])
+            g.key("ret")
+            right = history[-6:]+["rightz", PROMPT]
+            g.verify_pair("once", 1, left, right)
+            g.key("ctrl", "bracket_right")
+            save_after_remap(g, vm, left, right)
+    if not menu:
+        reopen_after_remap(folder, path, name, identity)
+    print("PASS", name, "stationary menu, both edits" if menu else "inert old release, fresh drag and cold save")
 
 
 def resize_refusal(g, *, text):
@@ -415,9 +564,7 @@ def reuse(g, folder):
     print("PASS three complete overlaps, pointer retrieval, refusal, retirement and identical resource counts")
 
 
-def main():
-    assert __debug__
-    select_profile(FUNCTIONAL)
+def window_controls():
     with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(ARCHIVE) as kit:
         folder = Path(tmp).resolve()
         extract_kit(kit, folder)
@@ -433,6 +580,22 @@ def main():
                     test(g, folder)
                 else:
                     test(g)
+
+
+def main():
+    assert __debug__
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--close", choices=CLOSE_CASES, help="run just one survivor case")
+    args = parser.parse_args()
+    select_profile(FUNCTIONAL)
+    if not args.close:
+        window_controls()
+    for name in (args.close,) if args.close else CLOSE_CASES:
+        with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(ARCHIVE) as kit:
+            folder = Path(tmp).resolve()
+            extract_kit(kit, folder)
+            report_kit(folder)
+            close_case(folder, name)
 
 
 if __name__ == "__main__":

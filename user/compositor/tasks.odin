@@ -11,6 +11,106 @@ Task_List :: struct {
 }
 #assert(protocol.GRID_WINDOWS == 2)
 
+// The desktop supplies its decision in the same turn that collects a
+// shortcut. Names survive view replacement, eligibility does not.
+CHOICES_VERSION :: 1
+Action_Choices :: struct {
+	version: u32,
+	focus, block_peer: u16,
+	ids: [protocol.GRID_WINDOWS]Window_Id,
+}
+
+choice_slot :: proc "contextless" (choices: Action_Choices, id: Window_Id) -> int {
+	if id != 0 {
+		for member,i in choices.ids {
+			if member == id { return i }
+		}
+	}
+	return -1
+}
+
+// Retire queued, copied and guarded text immediately. Keep no bytes or
+// authority to activate another reader. A superseding cancel forgets this
+// interval, even if the next reader belongs to the same terminal.
+suspend_choice :: proc "contextless" (s: ^Input_Service) {
+	active := s.active && s.focused && !s.paused && !s.lost && s.retry == .None
+	uncertain := s.reader != nil && (unsettled_typing(s.reader) || s.reader.wait.guarded != 0)
+	cancel_input(s)
+	if active { s.suspended = s.generation }
+	if s.reader != nil { s.reader.selection_typing = uncertain }
+}
+
+choose_window :: proc "contextless" (s: ^Input_Service, p: ^Point_Stream, id: Window_Id) {
+	suspend_choice(s)
+	s.action,p.selection = .Point_Window,id
+}
+
+// Consume the suspension once, before returning the action. An accepted
+// choice still waits for scene confirmation. A refusal can only continue
+// the already focused route and only across a fresh keyboard boundary.
+resume_refused :: proc "contextless" (g: ^Input_Group, choices: Action_Choices, action: protocol.Shortcut, id: Window_Id) -> bool {
+	s := &g.targets[g.selected]
+	prior := s.suspended
+	s.suspended = 0
+	if prior == 0 || prior != s.generation || g.scene <= 0 || g.desktop <= 0 ||
+	   int(choices.focus) != g.selected+1 || choices.ids[g.selected] == 0 ||
+	   !s.focused || s.active || s.paused || s.lost || s.retry != .None || s.action != .None { return false }
+	if !(action == .Point_Window && choice_slot(choices,id) < 0 ||
+	     action == .Toggle_Focus && choices.block_peer == 1) { return false }
+	if s.reader != nil && unsettled_typing(s.reader) {
+		lose_reader_keys(s)
+		return false
+	}
+	return true
+}
+
+// The desktop serializes close requests and any refusal on INPUT_ACTION.
+// A new scene resets both the confirmed list and the pending exclusions.
+Close_Refusal :: struct { version: u64, id: Window_Id }
+CLOSE_REFUSAL_VERSION :: 1
+
+// The old strip can remain visible through the next render. Once the
+// desktop takes the close, no selection can rely on that lifetime alone.
+// A refused close can admit a *new* gesture, never refill a frozen hole.
+withhold_task :: proc "contextless" (s: ^Input_Service, id: Window_Id) {
+	if id == 0 { return }
+	for member,i in s.tasks.ids {
+		if member == id { s.closing[i] = id }
+	}
+	for &entry in s.gesture.order[:s.gesture.count] {
+		if entry == id { entry = 0 }
+	}
+	// Withdraw an uncollected offer. If the scene already drew the
+	// highlight it removes it with the window, in the same redraw.
+	if s.adjust.turn.highlight == id && s.adjust.turn.count != 0 { reset_window_keys(s) }
+}
+
+task_closing :: proc "contextless" (s: ^Input_Service, id: Window_Id) -> bool {
+	return id != 0 && (id == s.closing[0] || id == s.closing[1])
+}
+
+publish_tasks :: proc "contextless" (targets: []Input_Service, list: Task_List) {
+	for &s,i in targets {
+		s.tasks,s.slot = list,i
+		for &id,j in s.closing {
+			if id != list.ids[j] { id = 0 }
+		}
+	}
+}
+
+refuse_close :: proc "contextless" (targets: []Input_Service, reply: Close_Refusal) -> bool {
+	if reply.version != CLOSE_REFUSAL_VERSION || reply.id == 0 { return false }
+	for &s in targets {
+		for &id in s.closing {
+			if id == reply.id {
+				if s.adjust.turn.highlight == id { reset_window_keys(&s) }
+				id = 0
+			}
+		}
+	}
+	return true
+}
+
 Task_Frame :: struct {
 	id: Window_Id,
 	area, normal: protocol.Rect, // normal is present only while maximized
@@ -100,7 +200,7 @@ task_chord :: proc "contextless" (s: ^Input_Service, p: ^Point_Stream, event: pr
 	items: [2]Switch_Item
 	n := 0
 	for id,i in s.tasks.ids {
-		if id == 0 { continue }
+		if id == 0 || task_closing(s,id) { continue }
 		items[n] = {id=id,workspace=1,display=1}
 		n += 1
 		if s.focused && i == s.slot { view.focused = id }
@@ -115,8 +215,13 @@ task_chord :: proc "contextless" (s: ^Input_Service, p: ^Point_Stream, event: pr
 		if p.frame_down || undecided_press(p) != 0 { p.escape_tail = true }
 		if step_switch(&s.gesture,view,&history,action) {
 			s.adjust.turn.highlight = switch_highlight(&s.gesture,view).id
-		} else { s.switch_keys.cancelled = true }
-		queue_window(s,.Highlight)
+			queue_window(s,.Highlight)
+		} else {
+			// The last visible entry can itself be closing. The cancelled
+			// Alt release is consumed, so clear the tentative mode now.
+			s.switch_keys.cancelled = true
+			reset_window_keys(s)
+		}
 		return true
 	}
 	// A later primary press can be a close on either lifetime. Do
@@ -135,8 +240,7 @@ task_chord :: proc "contextless" (s: ^Input_Service, p: ^Point_Stream, event: pr
 	choice := finish_switch(&s.gesture,view,action)
 	reset_window_keys(s)
 	if choice.item.id != 0 {
-		cancel_input(s)
-		s.action,p.selection = .Point_Window,choice.item.id
+		choose_window(s,p,choice.item.id)
 	}
 	return true
 }
@@ -162,13 +266,12 @@ task_press :: proc "contextless" (s: ^Input_Service, p: ^Point_Stream, cmd: Wind
 	if cmd == .First || cmd == .Second || cmd == .Shut_First || cmd == .Shut_Second {
 		i := int(cmd == .Second || cmd == .Shut_Second)
 		id := s.tasks.ids[i]
-		if id == 0 { return }
+		if id == 0 || task_closing(s,id) { return }
 		if cmd == .Shut_First || cmd == .Shut_Second {
 			if s.focused && s.slot == i { cancel_input(s) }
 			s.action,s.close_id = .Close_Task,id
 		} else if !s.switch_keys.held && (!s.focused || i != s.slot) {
-			cancel_input(s)
-			s.action,p.selection = .Point_Window,id
+			choose_window(s,p,id)
 		}
 	} else if s.focused && !s.switch_keys.held {
 		window_command(s,cmd)

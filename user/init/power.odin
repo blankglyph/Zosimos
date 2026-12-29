@@ -35,7 +35,7 @@ valid_power_step :: proc "contextless" (m: ^abi.Message, count: int) -> bool {
 	       m.bytes[1] <= protocol.REBOOT
 }
 
-// The shell waits for I/O. Init only inspects local command records and
+// The shell waits for I/O. Init only inspects local lifetimes and
 // kernel readiness on the current provider, never an earlier instance.
 power_request :: proc "contextless" (m: ^abi.Message, count: int) -> int {
 	if !valid_power_step(m, count) { return abi.INVALID }
@@ -45,6 +45,8 @@ power_request :: proc "contextless" (m: ^abi.Message, count: int) -> int {
 		refresh_command(&record)
 		if record.row.id != 0 { return abi.BUSY }
 	}
+	collect_builds()
+	if builds_pending(&builds_in_use) { return abi.BUSY }
 	for session in grid.sessions {
 		if session <= 0 { continue }
 		status := rt.invoke(abi.SYS_CONTROL_ENDPOINT, session, protocol.DRAFT_PENDING)

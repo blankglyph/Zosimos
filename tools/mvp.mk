@@ -135,6 +135,7 @@ test-system: mvp-paired-image
 test-tasks: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
 	python3 -u tools/test_tasks.py
+	python3 -u tools/test_selection.py
 
 .PHONY: test-window-controls
 test-window-controls: mvp-paired-image

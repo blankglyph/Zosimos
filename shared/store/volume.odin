@@ -65,6 +65,7 @@ Volume :: struct {
 	issued: u64,
 	attempt: u8,
 	registry_bad: bool,
+	newer_app: bool, // retain inventory and document writes, defer installation changes
 }
 SEED :: 14695981039346656037
 hash :: proc "contextless" (data:[]u8, seed:u64 = SEED) -> u64 {
