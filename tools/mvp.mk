@@ -62,7 +62,7 @@ mvp-programs mvp-paired-programs:
 ifeq ($(MVP_BUILD),paired)
 mvp-binaries: $(GUEST)/hwcoord.elf $(GUEST)/keyboard32.elf $(GUEST)/pointer.elf
 
-$(GUEST)/keyboard32.elf: $(wildcard user/keyboard/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
+$(GUEST)/keyboard32.elf: $(call guest_sources,user/keyboard) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
 	$(ODIN) build user/keyboard $(ELF) -define:SHORT_INPUT_RING=true -out:$(@:.elf=.o)
 	$(LINK_USER)
 endif
@@ -113,19 +113,19 @@ mvp-paired-probes: mvp-paired-programs
 ifeq ($(MVP_BUILD),paired)
 $(GUEST)/delay-display.elf: private INJECT := -define:GPU_DELAY_TEST=true
 $(GUEST)/flush-display.elf: private INJECT := -define:GPU_FLUSH_TEST=true
-$(GUEST)/delay-display.elf $(GUEST)/flush-display.elf: $(wildcard user/display/*.odin) $(TERMINAL) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
+$(GUEST)/delay-display.elf $(GUEST)/flush-display.elf: $(call guest_sources,user/display) $(TERMINAL) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
 	$(ODIN) build user/display $(ELF) $(INJECT) -out:$(@:.elf=.o)
 	$(LINK_USER)
 
-$(GUEST)/retry-block.elf: $(wildcard user/block/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
+$(GUEST)/retry-block.elf: $(call guest_sources,user/block) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
 	$(ODIN) build user/block $(ELF) -define:RETRY_TEST=true -out:$(@:.elf=.o)
 	$(LINK_USER)
 
-$(GUEST)/held-filesystem.elf: $(wildcard user/filesystem/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
+$(GUEST)/held-filesystem.elf: $(call guest_sources,user/filesystem) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
 	$(ODIN) build user/filesystem $(ELF) -define:FAULT_TEST=true -define:HELD_TEST=true -out:$(@:.elf=.o)
 	$(LINK_USER)
 
-$(GUEST)/scroll-shell.elf: $(wildcard user/shell/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
+$(GUEST)/scroll-shell.elf: $(call guest_sources,user/shell) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile tools/mvp.mk | $(GUEST)
 	$(ODIN) build user/shell $(ELF) -define:RECOVERY_TEST=true -out:$(@:.elf=.o)
 	$(LINK_USER)
 endif

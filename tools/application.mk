@@ -2,7 +2,9 @@
 APP ?= examples/greet
 PACKAGE ?= build/$(notdir $(APP)).pkg
 
-build/appcheck: $(wildcard tools/appcheck/*.odin shared/sha256/*.odin shared/application/*.odin shared/protocol/*.odin shared/catalog/*.odin shared/storage/*.odin) $(CORE) | build
+# The native compiler reads host-only declarations in imported packages too.
+build/appcheck: $(call odin_sources,tools/appcheck $(CORE_PACKAGES) shared/sha256 shared/application \
+                 shared/protocol shared/catalog shared/storage shared/native) tools/application.mk | build
 	$(ODIN) build tools/appcheck -collection:os=shared -out:$@
 
 .PHONY: local-app test-local-app
