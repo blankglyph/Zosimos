@@ -9,6 +9,12 @@ Run these commands from the repository root, one at a time. Suites share `build/
 | `make -j1 test-host` | Run those checks plus headless input, build and reporting tests without booting a guest. |
 | `make -j1 test-system` | Exercise the paired desktop, recovery and saved data after restart in QEMU. |
 
+## Host checks
+
+| Command | Checks |
+|---|---|
+| `make test-present-input` | [Presenter input](host/test_present_input.c) with scripted events and a simulated clock. Run `build/test-present-input repeat-close` to isolate one case. |
+
 ## Where a test belongs
 
 - Put standalone checks that run on the development machine in `tests/host/`. Keep the headers, libraries and programs they exercise in their own packages.

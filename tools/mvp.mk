@@ -45,9 +45,9 @@ test-input-reverse:
 test-present-input: build/test-present-input
 	build/test-present-input
 
-build/test-present-input: tools/test_present_input.c tools/present_window.h tools/present_input.h \
+build/test-present-input: tests/host/test_present_input.c tools/present_window.h tools/present_input.h \
                          tools/present_pointer.h tools/present_delivery.h tools/present_warning.h tools/mvp.mk | build
-	$(CC) -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -o $@ $< \
+	$(CC) -std=gnu11 -iquote tools -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -o $@ $< \
 	    $$(pkg-config --cflags --libs gio-unix-2.0 xcb xcb-icccm xkbcommon-x11 xcb-xkb cairo)
 
 .PHONY: mvp-programs mvp-image run-mvp test-mvp
