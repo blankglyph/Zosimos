@@ -14,25 +14,30 @@ local-app: export APP_LINK := ld.lld -nostdlib -static --wrap=memcpy -s -T arch/
 local-app: build/appcheck build/syscall.o build/memcpy.o
 	python3 tools/application.py "$(APP)" "$(PACKAGE)"
 
+## Q35 | Packages and local applications
 test-local-app: image build/block.elf build/appcheck build/operation-filesystem.elf build/test-filesystem.elf $(USER_OBJECTS)
 	python3 tools/test_application.py
 
 .PHONY: test-running-builds test-registration-versions registration-writer
+## Paired | Installed tasks during replacement
 test-running-builds: mvp-paired-image
 	python3 -B tools/test_running_builds.py
 
 registration-writer:
 	$(MAKE) MVP_BUILD=paired GUEST=build/registration-writer mvp-binaries
 
+## Paired | Registration and version compatibility
 test-registration-versions: mvp-paired-image registration-writer
 	python3 -B tools/test_registration_versions.py
 
 .PHONY: test-compute
+## Paired | Save and cancel during CPU-bound work
 test-compute: mvp-paired-image
 	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
 	python3 tools/test_compute.py
 
 .PHONY: test-boot
+## Paired | Startup, refusal and memory boundaries
 test-boot: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true
 	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
@@ -41,6 +46,7 @@ test-boot: mvp-paired-image
 	python3 -u tools/test_startup_memory.py
 
 .PHONY: test-recovery
+## Paired | Storage recovery beside an installed worker
 test-recovery: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true
 	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg

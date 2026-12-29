@@ -56,5 +56,6 @@ build/shaped-terminal.img: $(TERMINAL_IMAGE) build/shaped-reader.elf build/shapi
 	python3 tools/terminal_image.py --shaping
 
 .PHONY: test-terminal-shaping
+## Q35 | Optional HarfBuzz and font fixtures
 test-terminal-shaping: build/shaped-terminal.img
 	python3 tools/test_terminal_shaping.py

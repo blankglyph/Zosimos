@@ -67,12 +67,15 @@ run debug: image
 	@test -r "$(OVMF)" || { echo "Set OVMF to a combined x64 OVMF firmware file"; exit 1; }
 	$(QEMU) $(QEMU_FLAGS) $(DEBUG_FLAGS) -drive format=raw,readonly=on,if=virtio,file=build/zosimos.img
 
+## Host | Storage record codec
 test-store-v2: | build
 	$(ODIN) test shared/store_v2 -collection:os=shared -out:build/store-v2-tests
 
+## Host | Block commands, grants and disk layouts
 test-block: | build
 	$(ODIN) test user/block -collection:os=shared -out:build/block-tests
 
+## Host | Editor actions and snapshots
 test-files: | build
 	$(ODIN) test user/files -collection:os=shared -out:build/files-tests
 
@@ -113,8 +116,34 @@ index-decisions:
 audit-decisions:
 	python3 tools/decisions.py audit
 
+# Run the first three packages before image construction as in the serial suite.
+## PC | Standard host checks and serial guest suite
 test: check-decisions test-store-v2 test-block test-files image build/fault.elf build/probe.elf build/alternate-probe.elf build/exercise.elf build/spin.elf build/test-init.elf build/events.elf \
-      build/recovery-shell.elf build/recovery-init.elf build/stress-init.elf build/quiet-console.elf
+      build/recovery-shell.elf build/recovery-init.elf build/stress-init.elf build/quiet-console.elf test-packages
+	python3 tools/test.py $(SERIAL_TEST_FLAGS)
+
+.PHONY: list-tests test-host test-packages
+list-tests:
+	@python3 -B tools/list_tests.py $(MAKEFILE_LIST)
+
+## Host | Headless packages, fixtures and reporting
+test-host: check-decisions test-packages test-input-reverse test-present-input
+	python3 -B tools/test_cursor.py
+	python3 -B tools/test_registration_compatibility.py
+	python3 -B tools/test_registration_preservation.py
+	python3 -B tools/test_input_dispatch.py
+	python3 -B tools/test_input_interrupt.py
+	python3 -B tools/test_input_selection_host.py
+	python3 -B tools/test_input_reuse_host.py
+	python3 -B tools/test_window_link.py
+	python3 -B tools/test_fallback_retirement.py
+	python3 -B tools/test_standby_capture.py
+	python3 -B tools/test_standby_order_report.py
+	# This fixture shares a canvas between callbacks. Give it a single test worker.
+	$(ODIN) test tools/client_repaint -collection:os=shared -define:ODIN_TEST_THREADS=1 -out:build/client-repaint-tests
+
+## Host | Odin package tests and boot archive
+test-packages: test-store-v2 test-block test-files | build
 	$(ODIN) test shared/application -collection:os=shared -out:build/application-tests
 	$(ODIN) test shared/storage -collection:os=shared -out:build/storage-tests
 	$(ODIN) test shared/store -collection:os=shared -out:build/store-tests
@@ -139,7 +168,6 @@ test: check-decisions test-store-v2 test-block test-files image build/fault.elf 
 	$(ODIN) test shared/shape -collection:os=shared -out:build/shape-tests
 	$(ODIN) test shared/terminal -collection:os=shared -out:build/terminal-tests
 	$(ODIN) test user/exercise -collection:os=shared -out:build/exercise-tests
-	python3 tools/test.py $(SERIAL_TEST_FLAGS)
 
 build build/mvp build/mvp-paired build/mvp-timing build/mvp-scheduled build/registration-writer:
 	mkdir -p $@
@@ -253,6 +281,7 @@ storage-init:
 storage-run: image build/block.elf
 	python3 tools/storage.py --folder "$(STORAGE_FOLDER)" run
 
+## PC/Q35 | Block and storage scenarios
 test-storage: build/stale-grant-init.elf build/range-filesystem.elf test-block image build/block.elf build/fsprobe.elf build/test-filesystem.elf build/test-block.elf
 	python3 tools/test_storage.py
 	python3 -u tools/test_migrate.py
@@ -261,6 +290,7 @@ test-storage: build/stale-grant-init.elf build/range-filesystem.elf test-block i
 	python3 -u tools/test_older.py converted-grid converted-serial
 
 .PHONY: test-uefi
+## PC | Firmware and boot origin
 test-uefi: image build/origin-init.elf build/boot-origin.elf
 	python3 tools/test_uefi.py
 
@@ -273,6 +303,7 @@ build/boot-origin.elf: $(wildcard user/origin/*.odin) $(USER_OBJECTS) arch/x86_6
 	$(LINK_USER)
 
 # With the PIT and HPET off, only the local timer keeps time. Check its setup first.
+## Q35 | Standard suite using the local timer
 test-q35:
 	$(MAKE) test SERIAL_TEST_FLAGS=--local-timer QEMU_FLAGS="$(subst -machine pc,-machine q35$(comma)pit=off$(comma)hpet=off,$(QEMU_FLAGS))"
 
@@ -337,6 +368,7 @@ build/gpu-view.elf build/gpu-stalled-view.elf build/cadence-view.elf: $(READER) 
 build/virtio-grid.img: build/zosimos.img build/gpu-kernel.elf build/gpu-init.elf build/gpu-display.elf build/gpu-grid.elf build/gpu-view.elf tools/virtio_grid.py
 	python3 tools/virtio_grid.py $(PROGRAMS)
 
+## Q35 | Paired kernel and Virtio grid scenarios
 test-virtio-grid: build/gpu-reset-stall.elf build/gpu-delay-display.elf build/cadence-grid.elf build/cadence-kernel.elf
 test-virtio-grid: build/virtio-grid.img build/gpu-service-grid.elf build/gpu-recovery-shell.elf build/gpu-fault-display.elf build/gpu-limit-grid.elf build/gpu-focus-grid.elf build/gpu-stalled-view.elf
 	$(ODIN) test kernel -collection:os=shared -define:GPU_GRID=true -define:ODIN_TEST_THREADS=1 -out:build/bulk-kernel-tests
@@ -366,6 +398,7 @@ measure-host: build/cadence.img build/observe-window build/observe-gtk.so
 measure-host-gl: build/cadence.img build/observe-window build/observe-gtk.so build/observe-sdl-gl.so
 	python3 tools/cadence.py gtk sdl-gl --host compare $(ACCEL_OPTION)
 
+## Timing | Numbered frames, pacing and focus
 test-cadence: build/cadence.img build/cadence-paced.img build/gpu-delay-display.elf build/gpu-fault-display.elf
 	python3 tools/test_cadence.py
 	python3 tools/test_host_delivery.py
@@ -389,6 +422,7 @@ $(GUEST)/grid-view.elf: $(READER) | $(GUEST)
 	$(LINK_USER)
 
 .PHONY: test-frame-schedule
+## Timing | Frame deadlines and burst edits
 test-frame-schedule: image build/paced-view.elf
 	python3 tools/test_frame_schedule.py
 
@@ -463,6 +497,7 @@ build/blocks.so: tools/blocks.c | build
 	$(CC) -O2 -fPIC -shared $$(pkg-config --cflags glib-2.0) -o $@ $<
 
 .PHONY: test-pci
+## Q35 | PCI discovery and driver supervision
 test-pci: build/pci-budget.elf build/plan-pointer.elf
 test-pci: build/init.elf build/console.elf build/display.elf build/shell.elf build/grid.elf build/grid-view.elf build/echo.elf build/prepared-keyboard.elf
 test-pci: build/supervision-init.elf build/watch-observer.elf build/hwcoord.elf
@@ -479,6 +514,7 @@ build/pci-budget.elf build/pci-kernel.elf build/pci-replace-pointer.elf build/pc
 	$(LINK_ELF) -T arch/x86_64/kernel.ld -o $@ $(@:.elf=.o) $(KERNEL_OBJECTS)
 
 .PHONY: test-pointer
+## Q35 | Pointer reports and virtual devices
 test-pointer: build/display.elf build/BOOTX64.EFI build/kernel.elf build/pointer-init.elf build/keyboard.elf build/pointer.elf build/fault-pointer.elf build/pressure-pointer-init.elf build/stall-keyboard.elf
 	$(ODIN) test user/pointer -collection:os=shared -out:build/pointer-tests
 	python3 tools/test_pointer.py
@@ -523,9 +559,11 @@ build/supervision-init.elf build/claim-init.elf build/match-init.elf build/point
 
 .PHONY: test-grid test-contention
 CONTENTION := image build/trace-kernel.elf build/contention-shell.elf build/contention.elf
+## Q35 | Scheduler contention and progress
 test-contention: $(CONTENTION)
 	python3 tools/test_contention.py
 
+## Q35 | Graphical grid with QMP input
 test-grid: $(CONTENTION) build/recovery-shell.elf build/gpu-recovery-shell.elf build/fault-editor.elf build/block.elf build/power-test-block.elf build/test-filesystem.elf build/checknote.elf build/stalled-view.elf build/operation-filesystem.elf build/fault-view.elf build/probe.elf build/status-grid.elf build/status-init.elf build/repeat-keyboard.elf \
            build/routing-grid.elf build/routing-init.elf build/release-grid.elf \
            build/service-grid.elf build/focus-grid.elf build/budget-grid.elf build/desktop-grid.elf build/desktop-init.elf build/desktop-shell.elf
@@ -545,9 +583,11 @@ include tools/application.mk
 include tools/mvp.mk
 
 .PHONY: test-terminal-session
+## Q35 | Session and view detachment
 test-terminal-session: build/terminal.img
 	python3 tools/test_terminal_session.py
 
+## Q35 | Display and screen capture
 test-display: image build/virtio-display.img build/terminal.img build/probe.elf build/fault.elf build/test-display.elf build/edit-fault-display.elf \
               build/scene-init.elf build/compositor.elf
 	python3 tools/test_display.py
@@ -593,6 +633,7 @@ build/stall-%.elf: $(wildcard user/filesystem/*.odin) $(USER_OBJECTS) arch/x86_6
 	$(LINK_USER)
 
 .PHONY: test-memory-objects
+## Q35 | Mapping, partial allocation and cancellation
 test-memory-objects: build/BOOTX64.EFI build/object-kernel.elf build/object-init.elf
 	python3 tools/test_memory_objects.py
 
@@ -637,6 +678,7 @@ build/generation-keyboard.elf: $(wildcard user/keyboard/*.odin) $(USER_OBJECTS) 
 	$(LINK_USER)
 
 .PHONY: test-lifecycle
+## Q35 | Stalled peers, startup and recovery
 test-lifecycle: build/service-grid.elf build/desktop-grid.elf build/recovery-init.elf build/appcheck build/power-test-block.elf build/test-filesystem.elf build/binding-grid.elf build/generation-keyboard.elf
 test-lifecycle: build/session-grid.elf build/limit-init.elf build/limit-grid.elf build/desktop-shell.elf
 test-lifecycle: build/memory-kernel.elf build/memory-grid.elf build/memory-init.elf

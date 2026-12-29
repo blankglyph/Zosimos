@@ -109,6 +109,10 @@ If an external notice interrupted the work, stop the affected action. Preserve t
 
 ## 16.1 Suites
 
+Use `make list-tests` from the checkout root to see the purpose, profile and functional report coverage of each test target without building or running anything. A batch name means the [reporter](../../tools/regression.py) schedules the target directly. **Prereq** means a scheduled suite depends on it. **Separate** means you need a separate invocation for that suite. The list describes the plan. Check the completed attempts for results. Use `make -n test-host` to inspect individual commands.
+
+Start with `make -j1 test-packages` for the standard Odin packages and boot archive checks. Use `make -j1 test-host` to include those checks, decision and reporting tests, registration, input and presenter fixtures, and client repaint. This needs Python, Odin and the [presenter development libraries](#162-host-tests). It requires no guest, packaged kit or graphical session. The repaint fixture uses one test worker because its callbacks share a canvas. This run cannot certify concurrent repaint. For a normal boot and recovery, use [whole-system testing](#whole-system-testing).
+
 Run [decision lookup](../../CONTRIBUTING.md) before implementation. Both `make test` and `make test-system` include `make check-decisions`. It checks the records, subsystem indexes and links, then [tests the contributor workflow](../../tools/test_decisions.py) in a temporary tree. The [shared journey](../../tools/test_system.py) also checks that its test entry leads back to the rules for the behavior it exercises. This host check cannot establish guest behavior.
 
 Run the suites one after another from the repository root. They share `build/` and its log files.
@@ -741,6 +745,8 @@ Test builds use compile-time definitions (listed in [Building and running](02-bu
 
 ## 16.7 Adding tests
 
-- **Logic.** Add an `@(test)` procedure in a `*_test.odin` file beside the code. Add the package to the `test` target in the Makefile if it is new.
+Give each literal `test` or `test-*` Make target one comment immediately above its rule, for example `## Host | Check document selection`. Use a profile from [the inventory](../../tools/list_tests.py). For a target with several prerequisite lines, label just one. Run `make list-tests` and `make check-decisions`. Adding a suite to the functional report also requires its batch, case labels and reporting checks.
+
+- **Logic.** Add an `@(test)` procedure in a `*_test.odin` file beside the code. Add new packages to `test-packages` in the Makefile so both `test-host` and `test` run them.
 - **Behaviour.** Add a scenario to the relevant harness. Build a variant image with `make_image`, expect exact transcripts with `Serial.command`, and keep any test-only program out of the normal `PROGRAMS` list.
 - **Evidence.** Record the build, VM configuration, commands and expected behavior so another developer can reproduce the test.
