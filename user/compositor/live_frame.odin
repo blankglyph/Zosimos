@@ -37,7 +37,14 @@ when abi.OFFLINE_KIT {
 		              content={area=g.confirmed,stride=u16(g.confirmed.width)}}
 	}
 
+	pressed_title: Title_Button
+
+	show_title_press :: proc "contextless" (next: Title_Button) {
+		if next != pressed_title { pressed_title,floating.dirty = next,true }
+	}
+
 	withdraw_grab :: proc "contextless" (lost: ^Point_Question = nil) {
+		show_title_press({})
 		s := &live_drag.stream
 		w := &floating.windows[live_drag.slot]
 		g := &w.geometry
@@ -55,6 +62,12 @@ when abi.OFFLINE_KIT {
 	}
 
 	live_frame_samples :: proc "contextless" (q: ^Point_Question, answer: ^Point_Answer, receipt: Point_Receipt) {
+		show_title_press(receipt.pressed)
+		if receipt.maximize != 0 {
+			for w,i in floating.windows {
+				if w.geometry.window == receipt.maximize { change_maximum(i); break }
+			}
+		}
 		s := &live_drag.stream
 		for i in 0..=int(q.count) {
 			frame_boundary(s,q,i,&floating.windows[live_drag.slot].geometry)
@@ -66,10 +79,6 @@ when abi.OFFLINE_KIT {
 				slot := int(hit.slot)-1
 				if slot < 0 || slot >= len(floating.windows) { continue }
 				g := &floating.windows[slot].geometry
-				if hit.command == .Maximize {
-					if g.window == hit.hit.window { change_maximum(slot) }
-					continue
-				}
 				if floating.windows[slot].normal != {} || floating.windows[slot].toggle || g.window != hit.hit.window || g.active != {} || g.desired != g.confirmed { continue }
 				prime_frame(slot,g)
 				if int(floating.members.order[0]) != slot {

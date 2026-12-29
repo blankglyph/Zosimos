@@ -21,6 +21,7 @@ from mvp_vm import (GRAPHICAL, OUTPUT_STOPPED, OUTPUT_WARNING, add_accel, boot_c
 from test import recorded_drive
 from test_display import monitor, terminal_grid, verify_accel
 from test_cursor import native_pixels, reopen_cursor
+from desktop_pixels import bar_row
 from test_grid import Grid, BANNER, PROMPT, editor_rows, pointer_tip
 from test_mvp import extract_kit, workflow
 from volume import Volume
@@ -207,7 +208,7 @@ class Interactive(Grid):
 
     def check_tip(self, step, x, y):
         self.driver.require_focus()
-        frame = self.verify_pixels(step, pointer_tip(x, y), 4)
+        frame = self.verify_pixels(step, pointer_tip(x, y, floating=True), 4)
         self.driver.verify_window(frame)
 
     def edge(self, down, *codes):
@@ -359,7 +360,7 @@ def pointing(g, display, session, *, include_load):
     # window's first neutral report can change both recovery titles.
     g.point_at("neutral", 1919, 1079)
     g.driver.point(1920, 1079)
-    restored = [((1920*1080-1)*3, bytes((27, 40, 57)))]
+    restored = [((1920*1080-1)*3, bar_row(39))]
     for x, lines in [(270, left), (990, right)]:
         restored.extend(terminal_grid(lines, x == 990, area=(x, 368, 660, 344),
                                       title="Zosimos  /  Terminal"))

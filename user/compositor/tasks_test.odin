@@ -11,7 +11,7 @@ task_record_bound_to_current_complete_layout :: proc(t: ^testing.T) {
 	work := task_extent(extent,true)
 	a := protocol.Rect{500,708,660,344}
 	b := protocol.Rect{156,88,1152,682}
-	testing.expect_value(t,task_fit(a,work),protocol.Rect{500,680,660,344})
+	testing.expect_value(t,task_fit(a,work),protocol.Rect{500,668,660,344})
 	testing.expect(t,task_maximum(b,work).width == b.width)
 	q := Task_Layout{revision=5,guide=true,parked=1,front=1,order={1,0,2}}
 	q.frames = {{13,task_maximum(a,work),a},{7,b,{}},{}}
@@ -37,16 +37,17 @@ task_record_bound_to_current_complete_layout :: proc(t: ^testing.T) {
 task_press_uses_confirmed_role_and_half_open_bounds :: proc(t: ^testing.T) {
 	menu := Window_Menu{focus=1,tasks={ids={4,12,0}},tasks_at=35}
 	out := protocol.Extent{1920,1080}
-	testing.expect(t,task_hit(menu,out,{590,1052},35) == .Block)
-	testing.expect(t,task_hit(menu,out,{590,1052},36) == .First)
+	testing.expect(t,task_hit(menu,out,{590,1046},35) == .Block)
+	testing.expect(t,task_hit(menu,out,{590,1046},36) == .First)
 	testing.expect(t,task_hit(menu,out,{800,1052},36) == .First)
 	testing.expect(t,task_hit(menu,out,{850,1052},36) == .First)
-	testing.expect(t,task_hit(menu,out,{953,1079},36) == .First)
-	testing.expect(t,task_hit(menu,out,{954,1079},36) == .None)
-	testing.expect(t,task_hit(menu,out,{966,1051},36) == .None)
-	testing.expect(t,task_hit(menu,out,{1210,1079},36) == .Second)
+	testing.expect(t,task_hit(menu,out,{953,1073},36) == .First)
+	testing.expect(t,task_hit(menu,out,{954,1073},36) == .None)
+	testing.expect(t,task_hit(menu,out,{966,1045},36) == .None)
+	testing.expect(t,task_hit(menu,out,{1210,1073},36) == .Second)
+	testing.expect(t,task_hit(menu,out,{1210,1074},36) == .None)
 	menu.changing = true
-	testing.expect(t,task_hit(menu,out,{953,1079},36) == .Block)
+	testing.expect(t,task_hit(menu,out,{953,1073},36) == .Block)
 }
 
 @(test)

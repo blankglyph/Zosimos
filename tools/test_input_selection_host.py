@@ -134,6 +134,7 @@ class TraceChecks(unittest.TestCase):
             ("other", "answer", 120, "Q", 13),     # changed mapping
             ("other", "key", 0, "Q", 2),           # stale generation
             ("other", "key", 8, "H", 30),          # different physical key
+            ("other", "result.stream", 160, "Q", 12),  # spurious title hold
             ("other", "held.reader", 160, "H", 97),  # wrong translated byte
             ("other", "held.reader", 192, "Q", 48),  # eligible too early
             ("other", "held.reader", 217, "B", 0),   # missing dependency

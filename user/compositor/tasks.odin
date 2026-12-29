@@ -147,6 +147,9 @@ forget_task :: proc "contextless" (h: ^Task_History, i: int) {
 
 task_bit :: proc "contextless" (i: int) -> u8 { return 1<<uint(i) }
 
+// Leave room for the raised rim above and below the task buttons.
+TASK_BAR_HEIGHT :: 40
+TASK_INSET :: (TASK_BAR_HEIGHT-term.CELL_H)/2
 TASK_CELLS :: 28
 TASK_WIDTH :: TASK_CELLS*term.CELL_W
 TASK_GAP :: 12
@@ -158,7 +161,7 @@ task_area :: proc "contextless" (extent: protocol.Extent, i: int) -> protocol.Re
 }
 
 task_extent :: proc "contextless" (extent: protocol.Extent, guide: bool) -> protocol.Extent {
-	return {extent[0],extent[1]-(2*term.CELL_H if guide else term.CELL_H)}
+	return {extent[0],extent[1]-TASK_BAR_HEIGHT-(term.CELL_H if guide else 0)}
 }
 
 task_fit :: proc "contextless" (area: protocol.Rect, work: protocol.Extent) -> protocol.Rect {

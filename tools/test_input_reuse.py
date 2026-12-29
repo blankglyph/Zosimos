@@ -14,7 +14,7 @@ from test_display import terminal_grid
 from test_grid import BANNER, PROMPT, recovery_panel
 from test_hardware_move import A, profile
 from test_input_recovery import window_guest
-from test_input_selection import Inconclusive, MESSAGE, PAYLOAD, shutdown
+from test_input_selection import Inconclusive, MESSAGE, PAYLOAD, STREAM_TAIL, shutdown
 from test_recovery import Schedule
 from test_system import button, point_at
 
@@ -101,7 +101,7 @@ class Witness(Schedule):
 
     def state(self, name):
         self.dump(name+".order", self.order, 8)
-        self.dump(name+".stream", self.points+2664, 160)
+        self.dump(name+".stream", self.points+2664, STREAM_TAIL)
         self.dump(name+".reader", self.reader, 8064)
 
     def edge(self, name, down, late=False):
@@ -249,7 +249,7 @@ def number(path):
 
 
 def state(folder, name):
-    stream = raw(folder/(name+".stream"), 160)
+    stream = raw(folder/(name+".stream"), STREAM_TAIL)
     head, count, issued, ticket, due = struct.unpack_from("<5Q", stream)
     selection, _, keys = struct.unpack_from("<3Q", stream, 48)
     assert selection == 0 and keys > 0
@@ -265,7 +265,7 @@ def verify_edge(folder, name, down, *, late=False):
     q = raw(folder/(name+".q"), 144)
     version, count, mode, reset, ticket = struct.unpack_from("<4IQ", q)
     kind, code, value, received = struct.unpack_from("<HHIQ", q, 40)
-    assert (version, count, mode, reset) == (10, 1, 1, 0) and ticket and received
+    assert (version, count, mode, reset) == (11, 1, 1, 0) and ticket and received
     assert (kind, code, value) == (1, 0x110, int(down))
     before = state(folder, name+"-issued")
     assert (before["count"], before["issued"], before["ticket"], before["due"]) == (
@@ -274,7 +274,7 @@ def verify_edge(folder, name, down, *, late=False):
         assert before["reader"][8017] == before["head"]+1
     a = raw(folder/(name+".a"), 424)
     version, count, reply, revision = struct.unpack_from("<IIQQ", a)
-    assert (version, count, reply) == (10, 1, ticket) and revision
+    assert (version, count, reply) == (11, 1, ticket) and revision
     ax, ay, bx, by, left, right = struct.unpack_from("<4I8x2Q", a, 40)
     assert (ax, ay, bx, by) == (270, 368, 990, 368) and left and right and left != right
     x, y, hit, lx, ly, frame, mapping, slot = struct.unpack_from("<IIQII?7xQI", a, 88)

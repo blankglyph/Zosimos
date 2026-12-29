@@ -19,16 +19,16 @@ when abi.OFFLINE_KIT {
 	}
 
 	// Use the same font as the terminals, without borrowing client pixels.
-	task_text :: proc "contextless" (pixels: []protocol.RGB, x: int, text: string, ink,paper: protocol.RGB) {
+	task_text :: proc "contextless" (pixels: []protocol.RGB, x: int, text: string, ink: protocol.RGB, dx := 0, dy := 0) {
 		font := term.FONT
 		for c,i in text {
 			base := int(c-' ')*term.CELL_W*term.CELL_H
-			for y in 0..<term.CELL_H {
-				at := y*(len(pixels)/term.CELL_H)+(x+i)*term.CELL_W
+			for y in 0..<term.CELL_H-dy {
+				at := (y+dy)*(len(pixels)/term.CELL_H)+(x+i)*term.CELL_W+dx
 				for &p,j in pixels[at:][:term.CELL_W] {
 					weight := int(font[base+y*term.CELL_W+j])
 					for &channel,k in p {
-						channel = u8((int(ink[k])*weight+int(paper[k])*(255-weight))/255)
+						channel = u8((int(ink[k])*weight+int(channel)*(255-weight))/255)
 					}
 				}
 			}
@@ -51,32 +51,6 @@ when abi.OFFLINE_KIT {
 		return w.normal
 	}
 
-	// These pixels belong to the retained frame. They share its clipping,
-	// stacking and switch ticket, without another allocation or layer.
-	draw_title_buttons :: proc "contextless" (i: int, a: protocol.Rect, image: []protocol.RGB, ink,paper: protocol.RGB) {
-		r := title_buttons(a.width,.Application if i == CLIENT_INDEX else .Terminal)
-		restore := frame_normal(&floating.windows[i],a) != {}
-		for k in 0..<3 {
-			for y in 0..<16 {
-				at := (int(r.y+r.height/2)-8+y)*int(a.width)+int(r.x)+k*TITLE_STEP+TITLE_STEP/2-8
-				for &pixel,x in image[at:][:16] {
-					mark := false
-					switch k {
-					case 0: mark = y == 12 || y == 13
-					case 1:
-						if restore {
-							// Two overlapping outlines, with the front square opaque.
-							if x < 12 && y >= 4 { mark = x < 2 || x >= 10 || y < 6 || y >= 14 }
-							else { mark = x >= 4 && y < 12 && (x < 6 || x >= 14 || y < 2 || y >= 10) }
-						} else { mark = x < 2 || x >= 14 || y < 2 || y >= 14 }
-					case 2: mark = abs(x-y) <= 1 || abs(x+y-15) <= 1
-					}
-					pixel = ink if mark else paper
-				}
-			}
-		}
-	}
-
 	// Freeze once, before arming the worker. A worker retry retains this
 	// candidate and these pixels. Only the replacement ticket can confirm it.
 	stage_tasks :: proc "contextless" (surfaces: []Surface) {
@@ -95,16 +69,19 @@ when abi.OFFLINE_KIT {
 			f := &t.frames[i]
 			f^ = {w.geometry.window,s.area,frame_normal(&w,s.area)}
 			active := indicators[i] == .Focused || indicators[i] == .Retry_Shell
-			ink,paper := protocol.RGB{229,238,248},protocol.RGB{44,60,80}
+			ink,paper := protocol.RGB{239,246,253},protocol.RGB{64,88,111}
 			if active { strip.flight_focus = i+1; ink,paper = {9,39,48},{104,221,207} }
 			if w.parked {
 				t.parked |= task_bit(i)
-				ink,paper = {186,205,227},{25,37,54}
+				ink,paper = {195,213,233},{40,55,74}
 			}
 			if strip.highlight == f.id { ink,paper = {23,30,42},{255,190,82} }
 			line := task_line(strip_button(floating.extent,count,i),base+i*step,paper)
-			task_text(line,1,"3 App" if i == CLIENT_INDEX else ("1 Terminal" if i == 0 else "2 Terminal"),ink,paper)
-			if w.parked { task_text(line,13,"- Minimized",ink,paper) }
+			inset := active && !w.parked
+			bevel(line,TASK_WIDTH,paper,inset)
+			shift := 1 if inset else 0
+			task_text(line,1,"3 App" if i == CLIENT_INDEX else ("1 Terminal" if i == 0 else "2 Terminal"),ink,shift,1+shift)
+			if w.parked { task_text(line,13,"- Minimized",ink,shift,1+shift) }
 		}
 		plan,ok := strip_plan(floating.extent,count)
 		require(ok && base+plan.pixels <= len(floating.storage))
@@ -112,12 +89,12 @@ when abi.OFFLINE_KIT {
 		if t.frames != {} && scene_cue.state != .Normal && scene_cue.state != .Unavailable {
 			bg := protocol.RGB{23,37,53}
 			line := task_line(plan.hint,base+(count+2)*step,bg)
-			task_text(line,0,point_title(scene_cue.state),{227,235,249},bg)
+			task_text(line,0,point_title(scene_cue.state),{227,235,249})
 		}
 		if surfaces[0].area == {} && surfaces[1].area == {} && surfaces[CLIENT_INDEX].area == {} {
 			// A full menu redraw must keep the empty-desktop action visible.
 			a := reopen_area(floating.extent)
-			task_text(task_line(a,base,BACKGROUND),0,REOPEN_LABEL,{234,234,234},BACKGROUND)
+			task_text(task_line(a,base,BACKGROUND),0,REOPEN_LABEL,{234,234,234})
 		}
 		stage_start(base+count*step)
 		panel.flight = 0
@@ -127,7 +104,7 @@ when abi.OFFLINE_KIT {
 		} else if strip.guide && start_menu.flight == .Closed {
 			a := plan.guide
 			bg := protocol.RGB{23,37,53}
-			task_text(task_line(a,base+count*step,bg),2,TASK_GUIDE,{227,235,249},bg)
+			task_text(task_line(a,base+count*step,bg),2,TASK_GUIDE,{227,235,249})
 		}
 	}
 

@@ -10,7 +10,7 @@ from bundle import BUILD
 from desktop_pixels import strip, title_point
 from mvp import ARCHIVE
 from mvp_vm import FUNCTIONAL, flags, select_profile
-from test_cursor import EW, NE_SW, overlay
+from test_cursor import EW, NW_SE, overlay
 from test_display import terminal_grid
 from test_boot import symbols
 from test_input_recovery import exit_on_reply, window_guest
@@ -24,13 +24,13 @@ from test_system import button, guest
 from test_recovery import Schedule
 
 SINGLE = (630, 368, 660, 344)
-LARGE = (448, 142, 1024, 768)
+LARGE = (448, 136, 1024, 768)
 TITLE = "Zosimos  /  Terminal"
 CLOSE_CASES = ("tap-during", "tap-after", "held-during", "held-after", "typing")
 
 
 def scene(g, name, lines, areas, focus, *, parked=(), enlarged=(), highlight=None,
-          guide=False, cursor=None, front=None, title=TITLE, caret=None):
+          guide=False, cursor=None, front=None, title=TITLE, caret=None, pressed=None):
     """Require the strip, all visible content, caret and exposure in one frame."""
     slots = [i for i, area in enumerate(areas) if area]
     assert focus is None or focus in slots and focus not in parked
@@ -38,7 +38,8 @@ def scene(g, name, lines, areas, focus, *, parked=(), enlarged=(), highlight=Non
                    key=lambda i: i == (focus if front is None else front))
     panes = [(areas[i], lines[i], i == focus, caret if i == focus else None) for i in stack]
     maximum = [j for j, i in enumerate(stack) if i in enlarged]
-    image = redraw(panes, title, slots=(), maximized=maximum) if slots else empty_desktop()
+    held = (stack.index(pressed[0]), pressed[1]) if pressed else None
+    image = redraw(panes, title, slots=(), maximized=maximum, pressed=held) if slots else empty_desktop()
     strip(image, slots, focus, parked=parked, highlight=highlight, guide=guide)
     if cursor is not None:
         image = overlay(image, *cursor)
@@ -144,6 +145,25 @@ def pointing(g):
     def press(tag, point, focus, *, areas=pair, **kw):
         click(g, *point, lambda point: scene(g, tag, lines, areas, focus, cursor=point, **kw))
 
+    # Leave the close button and return while held. Neither this nor an
+    # escaped press should reach a draft, move the window or act on release.
+    for name, which in (("leave", 2), ("escape", 0)):
+        point = title_point(RIGHT, which)
+        move_pointer(g, *point)
+        scene(g, name+"-raised", lines, pair, 1, cursor=point)
+        button(g, True)
+        scene(g, name+"-pressed", lines, pair, 1, cursor=point, pressed=(1, which))
+        if name == "leave":
+            move_pointer(g, *pos)
+            scene(g, "off-button", lines, pair, 1, cursor=pos)
+            move_pointer(g, *point)
+        else:
+            g.key("esc")
+        scene(g, name+"-cancelled", lines, pair, 1, cursor=point)
+        button(g, False)
+        move_pointer(g, *pos)
+        scene(g, name+"-released", lines, pair, 1, cursor=pos)
+
     press("max", title_point(RIGHT, 1), 1)
     press("hide", title_point(LARGE, 0), 1, areas=(LEFT, LARGE), enlarged=(1,))
     press("last", title_point(LEFT, 0), 0, areas=(LEFT, LARGE), parked=(1,), enlarged=(1,))
@@ -221,7 +241,6 @@ def hold_survivor(folder, g, case):
     (trace/"debug").symlink_to(folder/"debug")
     try:
         with plan.run(trace):
-            button(g, True)
             button(g, False)
         assert (trace/"delayed").is_file()
     finally:
@@ -248,6 +267,8 @@ def switch_during_close(folder, g, case):
         scene(g, "highlight", lines, pair, 1, highlight=0)
     move_pointer(g, *pos)
     previous = scene(g, "aim", lines, pair, 1, highlight=0 if held else None, cursor=pos)
+    button(g, True)
+    down = scene(g, "held", lines, pair, 1, highlight=0 if held else None, cursor=pos, pressed=(0, 2))
     hold_survivor(folder, g, case)
 
     def only(name, focus=1):
@@ -264,7 +285,9 @@ def switch_during_close(folder, g, case):
     if not after:
         # One capture after sending, without polling. Missing this order
         # must not silently turn an early gesture into the late control.
-        g.verify_pixels("withheld", [(0, previous)], timeout=0)
+        # The release can repaint the button before the right-only draw.
+        # Both exact frames still have the old membership and keyboard cue.
+        g.verify_pixels("withheld", [(0, previous)], timeout=0, alternative=[(0, down)])
         if case != "typing":
             only("only")
 
@@ -385,7 +408,7 @@ def refit(folder):
         scene(g, "grab", lines, (LEFT, LARGE), 0, cursor=(490, 400), **hidden)
         button(g, True)
         move_pointer(g, 490, 740)
-        bottom = (270, 708, 660, 344)
+        bottom = (270, 696, 660, 344)
         scene(g, "bottom", lines, (bottom, LARGE), 0, cursor=(490, 740), **hidden)
         button(g, False)
         # Observe a later mouse report before starting the independent
@@ -393,12 +416,12 @@ def refit(folder):
         move_pointer(g, 470, 740)
         scene(g, "released", lines, (bottom, LARGE), 0, cursor=(470, 740), **hidden)
         menu(g, "h")
-        smaller = (270, 680, 660, 344), (448, 128, 1024, 768)
+        smaller = (270, 668, 660, 344), (448, 122, 1024, 768)
         move_pointer(g, 490, 712)
         scene(g, "refit", lines, smaller, 0, cursor=(490, 712), guide=True, **hidden)
         button(g, True)
         move_pointer(g, 530, 660)
-        held = (310, 628, 660, 344), smaller[1]
+        held = (310, 616, 660, 344), smaller[1]
         scene(g, "confirmed", lines, held, 0, cursor=(530, 660), guide=True, **hidden)
         # A further move is staged but cannot be displayed. Replacement
         # must use the real confirmed arrangement and discard the hold.
@@ -478,13 +501,14 @@ def publication(folder):
         g.key("alt", "tab")
         pair = [(LEFT, a, False, None), (RIGHT, b, True, None)]
         check(g, "other", pair)
-        # Both dimensions fit individually. Their product exceeds the hold.
-        move_pointer(g, 992, 709)
-        check(g, "limit", pair, (992, 709), resize=NE_SW)
+        # Grow upward so the bar cannot clamp the height. Both dimensions
+        # fit individually, but 1152 x 685 exceeds the pixel budget.
+        move_pointer(g, 992, 370)
+        check(g, "limit", pair, (992, 370), resize=NW_SE)
         button(g, True)
-        move_pointer(g, 500, 1050)
+        move_pointer(g, 500, 29)
         notice = (TITLE, "Window too large")
-        check(g, "refusal", pair, (500, 1050), title=notice)
+        check(g, "refusal", pair, (500, 29), title=notice)
         button(g, False)
         move_pointer(g, 1647, 560)
         check(g, "resize", pair, (1647, 560), title=notice, resize=EW)

@@ -4,7 +4,7 @@ import socket
 import struct
 import time
 
-from desktop_pixels import label
+from desktop_pixels import bar_row, label
 from regression_timeline import phase as report_phase
 from test_boot import memory, symbols
 from test_cursor import DESKTOP
@@ -85,10 +85,10 @@ def headers(g, step, title, left, right, active, *, fixed=False):
     # Recovery can temporarily use the space beside the two task entries.
     # Once the invitation ends, even its background must disappear.
     if title in ("Zosimos  /  Terminal", "Pointer offline"):
-        rows = [DESKTOP * 260] * 28
+        rows = [bar_row(y)*260 for y in range(6, 34)]
     else:
         rows = label(title.ljust(20), (23, 37, 53), (227, 235, 249))
-    for y, pixels in enumerate(rows, 1052):
+    for y, pixels in enumerate(rows, 1046):
         expected.append(((1920*y+1342)*3, pixels))
     return g.verify_pixels(step, expected)
 

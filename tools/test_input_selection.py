@@ -24,6 +24,7 @@ from volume import Volume
 
 MESSAGE = 0x401fe000
 PAYLOAD = MESSAGE + 16
+STREAM_TAIL = 2880 - 2664  # Point_Stream from head through the held title button.
 SOURCE = "projects/focus.txt"
 SAVED = b"left base"
 # One distinct registered observation per run, including the undelayed control.
@@ -62,7 +63,7 @@ def plan_for(images, case):
 
     def state(phase):
         dump(phase+".order", order, 8)
-        dump(phase+".stream", points+2664, 160)
+        dump(phase+".stream", points+2664, STREAM_TAIL)
         dump(phase+".reader", readers, 8064)
 
     # A one-sample question actually returned by the input owner. The prior
@@ -84,13 +85,13 @@ def plan_for(images, case):
         status = f"$rdi == 4 && $rsi == 0 && {word(MESSAGE)} == 33 && {word(MESSAGE+8)} == 40"
         plan.stop("grid", f"{status} && *(unsigned int*){PAYLOAD+16:#x} == 1", "input")
         dump("status", PAYLOAD, 40)
-        dump("cancel.stream", points+2664, 160)
+        dump("cancel.stream", points+2664, STREAM_TAIL)
         plan.commands.append(f"set $old = {word(PAYLOAD)}")
         plan.stop("grid", f"{status} && {word(PAYLOAD)} > $old && *(unsigned int*){PAYLOAD+8:#x} == 1", "input")
         dump("fresh", PAYLOAD, 40)
-        dump("fresh.stream", points+2664, 160)
+        dump("fresh.stream", points+2664, STREAM_TAIL)
         plan.stop("grid", f"$rdi == 18 && $rdx == 25 && {word(points+2680)} == 0", "input")
-        dump("result.stream", points+2664, 160)
+        dump("result.stream", points+2664, STREAM_TAIL)
         return plan
 
     # At the poll following key_turn the original collected Key_Report
@@ -135,11 +136,11 @@ def verify_press(folder, *, left_hit, console=False):
     q = observation(folder, "question", 144)
     version, count, mode, reset, ticket = struct.unpack_from("<4IQ", q)
     kind, code, value, pressed = struct.unpack_from("<HHIQ", q, 40)
-    assert (version, count, mode, reset) == (10, 1, 2 if console else 1, 0) and ticket and pressed
+    assert (version, count, mode, reset) == (11, 1, 2 if console else 1, 0) and ticket and pressed
     assert (kind, code, value) == (1, 0x110, 1)
     a = observation(folder, "answer", 424)
     version, count, reply, revision = struct.unpack_from("<IIQQ", a)
-    assert (version, count, reply) == (10, 1, ticket) and revision
+    assert (version, count, reply) == (11, 1, ticket) and revision
     x, y, hit, local_x, local_y, frame, mapping, slot = struct.unpack_from("<IIQII?7xQI", a, 88)
     left, right = struct.unpack_from("<QQ", a, 64)
     assert left and right and left != right
@@ -164,7 +165,7 @@ def verify_order(folder, case, *, escape=False, withdraw=False):
 
     generation, key, edge = struct.unpack("<QHH", raw("key", 12))
     assert generation and (key, edge) == (28, 1)
-    stream = raw("held.stream", 160)
+    stream = raw("held.stream", STREAM_TAIL)
     head, count, issued, current, due = struct.unpack_from("<5Q", stream)
     require_overlap((current, issued) == (ticket, 1), "Enter missed the outstanding press")
     assert 0 <= head < 64 and count == 1 and due == pressed+100_000_000
@@ -183,13 +184,13 @@ def verify_order(folder, case, *, escape=False, withdraw=False):
     require_overlap(pressed <= received < due, "key was outside the original targeting interval")
 
     if withdraw:
-        require_overlap(raw("notice.stream", 160) == stream, "question changed before host withdrawal")
+        require_overlap(raw("notice.stream", STREAM_TAIL) == stream, "question changed before host withdrawal")
         assert number("notice.order") == prior and raw("notice.reader", 8064) == reader
     if escape:
         assert struct.unpack("<QHH", raw("escape", 12)) == (generation, 1, 1)
         # Only the cancellation at the unissued tail may have appeared.
         assert stream[145] == 0
-        require_overlap(raw("cancel.stream", 160) == stream[:145]+b"\x01"+stream[146:],
+        require_overlap(raw("cancel.stream", STREAM_TAIL) == stream[:145]+b"\x01"+stream[146:],
                         "question changed or tail Escape missing")
         cleared = raw("cancel.reader", 8064)
         assert cleared[8:12] == bytes(4) and struct.unpack_from("<Q", cleared, 16)[0] == 0
@@ -197,7 +198,8 @@ def verify_order(folder, case, *, escape=False, withdraw=False):
         assert number("cancel.order") == prior
 
     # Before button release the group sequence bounds delivery to BOTH terminals.
-    result = raw("result.stream", 160)
+    result = raw("result.stream", STREAM_TAIL)
+    assert not any(result[160:]), "content press armed a title button"
     assert struct.unpack_from("<4Q", result, 8) == (0, 0, ticket, 0)
     selection, = struct.unpack_from("<Q", result, 48)
     if escape:

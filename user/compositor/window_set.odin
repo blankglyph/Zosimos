@@ -95,11 +95,11 @@ valid_list :: proc "contextless" (list: Task_List, allowed: int) -> bool {
 // Keep a stable pair on today's desktop, including the vacant terminal
 // button. The third position is enabled only in the three-owner model.
 strip_button :: proc "contextless" (extent: protocol.Extent, count, i: int) -> protocol.Rect {
-	if count < 1 || count > FLOATING_LIMIT || i < 0 || i >= count || extent[1] < term.CELL_H { return {} }
+	if count < 1 || count > FLOATING_LIMIT || i < 0 || i >= count || extent[1] < TASK_BAR_HEIGHT { return {} }
 	width := u32(count)*(TASK_WIDTH+TASK_GAP)-TASK_GAP
 	if width > extent[0] { return {} }
 	x := (extent[0]-width)/2+u32(i)*(TASK_WIDTH+TASK_GAP)
-	return {x,extent[1]-term.CELL_H,TASK_WIDTH,term.CELL_H}
+	return {x,extent[1]-TASK_BAR_HEIGHT+TASK_INSET,TASK_WIDTH,term.CELL_H}
 }
 
 // Validate a complete cut before applying any of it. A vacant slot can
@@ -136,11 +136,11 @@ valid_members :: proc "contextless" (frames: []Task_Frame, ids: []Window_Id,
 Strip_Plan :: struct { guide, hint: protocol.Rect, pixels: int }
 strip_plan :: proc "contextless" (extent: protocol.Extent, count: int) -> (Strip_Plan, bool) {
 	a,b := strip_button(extent,count,0),strip_button(extent,count,count-1)
-	if count < 2 || b == {} || a.y < term.CELL_H { return {},false }
+	if count < 2 || b == {} || a.y < TASK_INSET+term.CELL_H { return {},false }
 	end := b.x+b.width
 	if extent[0]-end < TASK_GAP+20*term.CELL_W { return {},false }
 	return {
-		guide={a.x,a.y-term.CELL_H,2*a.width,term.CELL_H},
+		guide={a.x,a.y-TASK_INSET-term.CELL_H,2*a.width,term.CELL_H},
 		hint={end+TASK_GAP,a.y,20*term.CELL_W,term.CELL_H},
 		pixels=((count+2)*TASK_WIDTH+20*term.CELL_W)*term.CELL_H,
 	},true

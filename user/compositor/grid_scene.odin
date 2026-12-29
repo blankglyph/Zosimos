@@ -246,7 +246,8 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 	}
 	when abi.OFFLINE_KIT {
 		if floating.factory > 0 && !client_visible && (areas == {} || takeover) {
-			r := protocol.Rect{0,extent[1]-56,extent[0],56}
+			h :: TASK_BAR_HEIGHT+term.CELL_H
+			r := protocol.Rect{0,extent[1]-h,extent[0],h}
 			require(submit(screen,protocol.PRESENT,r,BACKGROUND) == 0)
 			strip.shown = {}
 			send_tasks()

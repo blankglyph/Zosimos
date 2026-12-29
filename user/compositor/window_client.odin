@@ -92,7 +92,7 @@ when abi.OFFLINE_KIT {
 		require(render.mirror_rows(client_slot(size),previous,size,0,int(size[1]),restore))
 	}
 
-	client_header :: proc "contextless" (s: Surface) {
+	client_header :: proc "contextless" (s: Surface) -> protocol.RGB {
 		size := client_extent(s.area)
 		width := int(s.area.width)
 		image := client_slot(size)
@@ -103,14 +103,13 @@ when abi.OFFLINE_KIT {
 		for y in FRAME_HEADER..<int(s.area.height)-4 {
 			for i in 0..<4 { image[y*width+i],image[(y+1)*width-1-i] = paper,paper }
 		}
-		draw_title_buttons(CLIENT_INDEX,s.area,image,ink,paper)
 		columns := int(title_buttons(s.area.width,.Application).x)/term.CELL_W
 		line := image[width*term.TITLE_Y:][:width*term.CELL_H]
 		if scene_app.lost {
 			text := "Input lost. F5 then Enter"
 			if scene_app.event.interrupted != 0 { text = "Input lost. Waiting for app" }
-			task_text(line,1,text,ink,paper)
-			return
+			task_text(line,1,text,ink)
+			return paper
 		}
 		c := window_controls.cue
 		if c.window == scene_app.turn.confirmed.window.id && c.mode != .None {
@@ -119,14 +118,15 @@ when abi.OFFLINE_KIT {
 			if c.mode == .Resize {
 				text = "Resize  Tab edge  Arrows  Enter / Esc"
 			}
-			task_text(line,1,text,ink,paper)
-			return
+			task_text(line,1,text,ink)
+			return paper
 		}
-		if floating.windows[CLIENT_INDEX].notice == .Capacity { task_text(line,1,"Size unavailable. Try smaller.",ink,paper); return }
-		task_text(line,1,"App",ink,paper)
+		if floating.windows[CLIENT_INDEX].notice == .Capacity { task_text(line,1,"Size unavailable. Try smaller.",ink); return paper }
+		task_text(line,1,"App",ink)
 		n := min(int(scene_app.identity.length),columns-17)
-		task_text(line,5,string(scene_app.identity.name[:n]),ink,paper)
-		if scene_app.event.close != 0 { task_text(line,columns-11,"Closing...",ink,paper) }
+		task_text(line,5,string(scene_app.identity.name[:n]),ink)
+		if scene_app.event.close != 0 { task_text(line,columns-11,"Closing...",ink) }
+		return paper
 	}
 
 	bind_client :: proc "contextless" (cmd: Client_Control, windows: ^Grid_Windows, s: ^Surface) -> int {

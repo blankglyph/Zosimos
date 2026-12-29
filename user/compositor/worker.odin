@@ -34,7 +34,13 @@ when abi.OFFLINE_KIT {
 			if !render.bind_layers(&job,[]render.Source{source},output,&layers) { rt.exit(1) }
 			w,h := job.extent[0],job.extent[1]
 			for y in 0..<h {
-				render.compose_row(layers[:job.count],0,y,output[y*w:][:w],BACKGROUND)
+				// Only this floating desktop uses the worker. Shade the
+				// exposed strip in the existing background pass.
+				bg := BACKGROUND
+				if h >= TASK_BAR_HEIGHT && y >= h-TASK_BAR_HEIGHT {
+					bg = taskbar_row(int(y-(h-TASK_BAR_HEIGHT)))
+				}
+				render.compose_row(layers[:job.count],0,y,output[y*w:][:w],bg)
 			}
 			m^ = {op=protocol.STAGE_PIXELS,length=size_of(id)}
 			copy(m.bytes[:],(cast(^[size_of(id)]u8)&id)[:])

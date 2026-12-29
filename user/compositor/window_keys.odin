@@ -233,6 +233,29 @@ window_hit :: proc "contextless" (menu: Window_Menu, extent: protocol.Extent, a:
 	return .None
 }
 
+over_title :: proc "contextless" (held: Title_Hold, r: Point_Result, a: ^Point_Answer) -> bool {
+	i := int(r.slot)-1
+	return i >= 0 && i < len(a.windows) && r.hit.frame && held.button.window == r.hit.window &&
+	       title_hit(i,a.sizes[i],r.hit.local) == held.button.command
+}
+
+title_candidate :: proc "contextless" (s: ^Input_Service, p: ^Point_Stream, selected, at: int,
+                                      r: Point_Result, a: ^Point_Answer, targets: []Input_Service) -> Title_Hold {
+	i := int(r.slot)-1
+	if i < 0 || i >= len(targets) || i >= len(a.windows) || !r.hit.frame || r.hit.window == 0 ||
+	   s.tasks.ids[i] != r.hit.window || task_closing(s,r.hit.window) ||
+	   s.lost || s.retry != .None || s.action != .None || s.cycle.pending != 0 ||
+	   s.reader != nil && s.reader.wait.guarded != 0 || !point_grant_current(p,at,s,selected) { return {} }
+	owner := Window_Owner.Application if i == CLIENT_INDEX else Window_Owner.Terminal
+	if !current_hit(r,a,i,owner) || r.command == .None || r.command != title_hit(i,a.sizes[i],r.hit.local) { return {} }
+	if r.command == .Minimize || r.command == .Maximize {
+		if s.switch_keys.held || s.adjust.mode != .None && s.adjust.mode != .Menu ||
+		   !point_grant_current(p,at,&targets[i],i) || targets[i].fresh & task_bit(i) != 0 { return {} }
+	}
+	area := protocol.Rect{a.origins[i][0],a.origins[i][1],a.sizes[i][0],a.sizes[i][1]}
+	return {{r.hit.window,r.command},area,selected,s.generation,targets[i].generation}
+}
+
 press_control :: proc "contextless" (s: ^Input_Service, p: ^Point_Stream, slot: int, at: int,
                                     r: Point_Result, a: ^Point_Answer, targets: []Input_Service = nil) -> bool {
 	cmd := r.command
@@ -252,21 +275,8 @@ press_control :: proc "contextless" (s: ^Input_Service, p: ^Point_Stream, slot: 
 	if cmd >= .First && cmd <= .Shut_Third {
 		if s.reader != nil && s.reader.wait.guarded != 0 { lose_reader_keys(s); return true }
 		if r.slot == 0 { task_press(s,p,cmd); return true }
-		i := int(r.slot)-1
-		owner := Window_Owner.Application if i == CLIENT_INDEX else Window_Owner.Terminal
-		if i < 0 || i >= len(targets) || !r.hit.frame || s.tasks.ids[i] != r.hit.window ||
-		   !current_hit(r,a,i,owner) || title_hit(i,a.sizes[i],r.hit.local) != cmd { return true }
-		if cmd == .Shut_First || cmd == .Shut_Second || cmd == .Shut_Third {
-			title_action(s,i,cmd)
-			return true
-		}
-		if s.switch_keys.held || s.adjust.mode != .None && s.adjust.mode != .Menu ||
-		   !point_grant_current(p,at,&targets[i],i) || targets[i].fresh & task_bit(i) != 0 { return true }
-		if s.adjust.mode == .Menu { window_command(s,.Cancel) }
-		if cmd == .Minimize { title_action(s,i,cmd) }
-		// Only the ordinary accepted-frame receipt may authorize a
-		// maximize. It also selects an inactive frame on the same press.
-		if cmd == .Maximize { return false }
+		p.title = title_candidate(s,p,slot,at,r,a,targets)
+		p.frame_down = p.title != {}
 		return true
 	}
 	if s.switch_keys.held { return true }

@@ -7,7 +7,7 @@ import term "os:terminal"
 
 // Private to the service and the live scene. One outstanding collection.
 // Each reply refers to the same ordered prefix, never to a later position.
-POINT_VERSION :: 10
+POINT_VERSION :: 11
 // 0 relative, 1 tablet range, 2 display-pixel scale on the same tablet.
 POINT_CONSOLE :: 2
 POINT_TURN :: 6
@@ -26,11 +26,26 @@ Point_Question :: struct {
 	escapes: u32,
 }
 #assert(POINT_TURN < 32)
+// The scene mirrors this visual state. Only the input owner can commit
+// a release, and only against the same lifetime and placement.
+Title_Button :: struct {
+	window: Window_Id,
+	command: Window_Command,
+}
+Title_Hold :: struct {
+	button: Title_Button,
+	area: protocol.Rect,
+	selected: int,
+	generation, owner_generation: u64,
+}
+
 Point_Receipt :: struct {
 	ticket: u64,
 	frames: u32, // Only individually accepted primary frame presses.
 	clicks: u32,
 	generation: u64, // Only for the admitted client click.
+	pressed: Title_Button,
+	maximize: Window_Id, // A matched release, never a raw press.
 }
 Point_Result :: struct {
 	pixel: Point,
@@ -75,6 +90,7 @@ Point_Stream :: struct {
 	escape_tail: bool,
 	asked: u32, // Escapes in the outstanding question.
 	asked_reset: bool, // It is also the first to report a loss.
+	title: Title_Hold,
 }
 
 // Only a selection not yet taken by the desktop can be cancelled here.
@@ -109,7 +125,7 @@ withdraw_points :: proc "contextless" (p: ^Point_Stream) {
 	cancel := cancel_before_loss(p)
 	p.capture = .Free
 	p.head, p.count, p.issued, p.deadline = 0, 0, 0, 0
-	p.reset, p.selection = true, 0
+	p.reset, p.selection, p.title = true, 0, {}
 	p.buttons, p.primary = {},false
 	p.frame_down, p.escape_tail, p.escape_before = false,cancel,{}
 	p.asked, p.asked_reset = 0,false
@@ -296,16 +312,35 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 	s := &g.targets[g.selected]
 	for result, i in reply.results[:p.issued] {
 		at := (p.head+i)%len(p.samples)
+		if p.asked & (u32(1)<<uint(i)) != 0 { p.title = {} }
 		// For a press, frame_down now tells whether the frame accepted it.
 		defer resolve_reader_point(s,u8(at+1),p.frame_down)
 		sample := p.samples[at]
 		e := sample.change
+		if p.title != {} && e.kind != 1 && e.code < 2 && !over_title(p.title,result,reply) {
+			p.title = {}
+		}
 		if e.kind == 1 {
 			button := e.code-protocol.POINTER_LEFT
 			if p.buttons[button] == (e.value == 1) { continue }
 			p.buttons[button] = e.value == 1
 			if button != 0 { continue }
 			p.frame_down = false
+			if e.value == 0 && p.title != {} {
+				held := p.title
+				p.title = {}
+				if held == title_candidate(s,p,g.selected,at,result,reply,g.targets) {
+					slot := int(result.slot)-1
+					if s.adjust.mode == .Menu { window_command(s,.Cancel) }
+					if held.button.command == .Maximize {
+						if receipt != nil {
+							receipt.maximize = held.button.window
+							if !s.focused || slot != g.selected { choose_window(s,p,held.button.window) }
+						}
+					} else { title_action(s,slot,held.button.command) }
+				}
+				continue
+			}
 			if e.value == 1 && task_closing(s,result.hit.window) {
 				if s.reader != nil && s.reader.wait.guarded != 0 { lose_reader_keys(s) }
 				continue
@@ -417,6 +452,8 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 			choose_window(s,p,result.hit.window)
 		}
 	}
+	if p.asked & (u32(1)<<uint(p.issued)) != 0 { p.title = {} }
+	if receipt != nil { receipt.pressed = p.title.button }
 	p.head, p.count = (p.head+p.issued)%len(p.samples), p.count-p.issued
 	p.deadline, p.issued = 0, 0
 	p.asked, p.asked_reset = 0,false
@@ -566,16 +603,19 @@ resolve_points :: proc "contextless" (c: ^Scene_Cursor($N), extent: protocol.Ext
 		if next.last.shape <= protocol.CURSOR_HIDE { continue }
 		r := &answer.results[i]
 		r.pixel = next.last.pixel
-		// A press at a point not yet visible is ambiguous. Motion can
-		// still update the display while a previous switch is delayed.
-		action := sample.change.kind == 1 && sample.change.value == 1 ||
+		// A frame release can now commit a title action. Check both ends
+		// against the same visible stack, pending changes and vacated areas.
+		// Even if a hit is refused, a drag still gets the release pixel.
+		primary := sample.change.kind == 1 && sample.change.code == protocol.POINTER_LEFT
+		frame_up := primary && sample.change.value == 0 && scene.floating && hit.frame
+		action := frame_up || sample.change.kind == 1 && sample.change.value == 1 ||
 		          sample.change.kind == 2 && sample.change.code == protocol.POINTER_WHEEL
 		if action && (next.last != next.shown || next.flight != {} && next.flight != next.last) { continue }
 		// A start-menu press belongs to the desktop, even over an exposed
 		// window. Dismissing it must not activate the underlying control.
 		if action && scene.floating {
 			if cmd := start_hit(menu,extent,r.pixel,sample.time_ns); cmd != .None {
-				if sample.change.kind == 1 && sample.change.code == protocol.POINTER_LEFT { r.command = cmd }
+				if primary && !frame_up { r.command = cmd }
 				continue
 			}
 			blocked := reorder_doubt(scene,r.pixel)
@@ -601,7 +641,9 @@ resolve_points :: proc "contextless" (c: ^Scene_Cursor($N), extent: protocol.Ext
 				break
 			}
 		}
-		if sample.change.kind == 1 && sample.change.code == protocol.POINTER_LEFT && sample.change.value == 1 {
+		if primary && (sample.change.value == 1 || frame_up) {
+			if frame_up && (r.slot == 0 || menu.start_pending ||
+			   title_hit(int(r.slot)-1,answer.sizes[r.slot-1],r.hit.local) == .None) { continue }
 			owner := scene.owners[r.slot-1] if r.slot != 0 else Window_Owner.None
 			r.command = window_hit(menu,extent,answer,r^,sample.time_ns,owner)
 		}

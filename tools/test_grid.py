@@ -63,7 +63,7 @@ def move_pointer(g, x, y, *, console=False):
     g.execute("input-send-event", events=axes)
 
 
-def pointer_tip(x, y, *, text=False):
+def pointer_tip(x, y, *, text=False, floating=False):
     """Sample only visible parts of a native cursor, one RGB run per scanline."""
     if not (0 <= x < 1920 and 0 <= y < 1080):
         raise ValueError("hotspot outside native display")
@@ -78,13 +78,17 @@ def pointer_tip(x, y, *, text=False):
         if y+dy < 1080:
             samples.append((tip+dy*5760, run[:(1920-x)*3]))
     # At the right and bottom edges two adjacent tips can both leave
-    # black at the last pixel. This band is always bare desktop.
+    # black at the last pixel. The floating desktop has a raised rim.
     if x >= 1918 or y >= 1078:
-        background = bytes((27, 40, 57))
+        def background(row):
+            if floating and row >= 1040:
+                from desktop_pixels import bar_row
+                return bar_row(row-1040)
+            return bytes((27, 40, 57))
         if x:
-            samples.append((tip-3, background))
+            samples.append((tip-3, background(y)))
         if y:
-            samples.append((tip-5760, background))
+            samples.append((tip-5760, background(y-1)))
     return samples
 
 

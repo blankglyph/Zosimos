@@ -52,7 +52,7 @@ class Pair:
                      order=(1,2,0) if focus==1 else (2,1,0))
         if not app:
             screen=redraw([(area,self.lines[i],focus==i,None) for i,area in enumerate((LEFT,RIGHT))])
-        parts=list(region(screen,(402,1052,1116,28)))
+        parts=list(region(screen,(402,1046,1116,28)))
         parts.extend(region(screen,(270,368,286,344)))
         if app:
             width=434 if focus==1 else INITIAL[2]

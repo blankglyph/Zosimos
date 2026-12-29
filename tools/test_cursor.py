@@ -141,6 +141,13 @@ class CursorPixels(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, "pixels tip: expected"):
                         self.matches(frame, x, y)
 
+    def test_bottom_rim(self):
+        clean = start_button(bytearray(self.clean))
+        for x, y in ((0, 1079), (1918, 1078), (1919, 1079), (1919, 1040)):
+            frame = overlay(clean, x, y)
+            for at, run in grid.pointer_tip(x, y, floating=True):
+                self.assertEqual(frame[at:at+len(run)], run)
+
     def test_neighbor_is_not_the_corner(self):
         for a, b in (((1919, 1079), (1918, 1078)), ((1918, 1078), (1919, 1079)),
                      ((1919, 1079), (1919, 1078)), ((1919, 1079), (1918, 1079))):

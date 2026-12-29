@@ -134,7 +134,78 @@ stale_button_cannot_close_a_new_owner :: proc(t: ^testing.T) {
 	r.command = .Minimize
 	testing.expect(t,press_control(s,&p,0,0,r,&a,services[:]) && s.action == .None)
 	r.command = .Shut_Third
-	testing.expect(t,press_control(s,&p,0,0,r,&a,services[:]) && s.action == .Close_Task && s.close_id == 90 && s.active)
+	testing.expect(t,press_control(s,&p,0,0,r,&a,services[:]) && s.action == .None && s.active)
+	testing.expect(t,p.title.button == Title_Button{90,.Shut_Third} && p.frame_down)
+}
+
+@(test)
+title_release_needs_the_original_button_and_owner :: proc(t: ^testing.T) {
+	for change in ([]string{"click","escape","lost","other button","uncertain","moved","replaced","new grant"}) {
+		a := Point_Answer{version=POINT_VERSION,ticket=1,revision=1,count=1,
+		                  windows={11,12,90},sizes={{660,344},{660,344},{648,436}}}
+		services := [3]Input_Service{{generation=1,active=true,focused=true},{generation=2},{generation=3}}
+		publish_tasks(services[:],{ids=a.windows})
+		g := Input_Group{desktop=1,scene=1,targets=services[:]}
+		p := Point_Stream{generations={1,2,3},ticket=1,count=1,issued=1,deadline=99}
+		r := &a.results[0]
+		r^ = {slot=3,pixel={616,24},hit={window=90,local={616,24},frame=true},command=.Shut_Third}
+		p.samples[0].change = {1,protocol.POINTER_LEFT,1}
+		receipt: Point_Receipt
+		testing.expect(t,finish_points(&p,&g,&a,1,&receipt))
+		testing.expect(t,receipt.pressed == Title_Button{90,.Shut_Third} && receipt.frames == 0 &&
+		                 receipt.clicks == 0 && receipt.maximize == 0 && services[0].action == .None)
+
+		switch change {
+		case "escape": p.asked = 1
+		case "lost": withdraw_points(&p)
+		case "other button":
+			r.command,r.pixel,r.hit.local = .Maximize,{576,24},{576,24}
+		case "uncertain": r.command = .Block
+		case "moved": a.origins[2][0],r.pixel[0] = 1,617
+		case "replaced":
+			a.windows[2],r.hit.window = 91,91
+			publish_tasks(services[:],{ids=a.windows})
+		case "new grant": p.generations[2],services[2].generation = 4,4
+		}
+		p.ticket,a.ticket,p.count,p.issued,p.deadline = 2,2,1,1,99
+		p.samples[p.head].change = {1,protocol.POINTER_LEFT,0}
+		testing.expect(t,finish_points(&p,&g,&a,2,&receipt) && receipt == Point_Receipt{ticket=2})
+		s := &services[0]
+		if change == "click" {
+			testing.expect(t,s.action == .Close_Task && s.close_id == 90 && s.active)
+		} else {
+			testing.expectf(t,s.action == .None && s.close_id == 0 && s.active,"release after %s",change)
+		}
+		testing.expect(t,p.title == {} && !p.frame_down && !p.buttons[0])
+	}
+}
+
+@(test)
+a_title_release_checks_the_visible_scene_again :: proc(t: ^testing.T) {
+	m := new(Mixed)
+	defer free(m)
+	mixed_scene(m,{{0,0,652,316},{700,0,660,344},{400,400,648,436}},{2,0,1})
+	rest_at(m,{976,424}) // Maximize on the installed client.
+	menu := Window_Menu{focus=3,tasks={ids=m.scene.windows.ids}}
+	q := Point_Question{version=POINT_VERSION,ticket=1,count=2}
+	q.samples[0],q.samples[1] = {{1,protocol.POINTER_LEFT,1},11},{{1,protocol.POINTER_LEFT,0},12}
+	testing.expect(t,resolve_points(&m.cursor,{1920,1080},&m.scene,1,&q,&m.reply,menu))
+	services := [3]Input_Service{{generation=1},{generation=2},{generation=3,active=true,focused=true}}
+	publish_tasks(services[:],menu.tasks)
+	g := Input_Group{desktop=1,scene=1,targets=services[:],selected=2}
+	p := Point_Stream{generations={1,2,3},ticket=1,count=2,issued=2,deadline=99}
+	copy(p.samples[:2],q.samples[:2])
+	r: Point_Receipt
+	testing.expect(t,finish_points(&p,&g,&m.reply,13,&r))
+	testing.expect(t,r == Point_Receipt{ticket=1,maximize=90} && p.title == {} && services[2].action == .None)
+
+	// The button is still under the pointer, but its frame is changing.
+	// A drag still receives the final pixel. No title action can commit.
+	m.scene.disputed[4*2] = m.surfaces[2].area
+	testing.expect(t,resolve_points(&m.cursor,{1920,1080},&m.scene,2,&q,&m.reply,menu))
+	for result in m.reply.results[:2] {
+		testing.expect(t,result.command == .None && result.pixel == {976,424})
+	}
 }
 
 @(test)
@@ -142,17 +213,20 @@ start_menu_requires_a_displayed_choice_and_a_new_press :: proc(t: ^testing.T) {
 	extent := protocol.Extent{1920,1080}
 	m := Window_Menu{start=.Closed,start_at=20}
 	testing.expect(t,start_hit({},extent,{26,1066},21) == .None)
+	testing.expect_value(t,start_button(extent),protocol.Rect{4,1044,32,32})
 	testing.expect(t,start_hit(m,extent,{0,1079},21) == .Start)
-	testing.expect(t,start_hit(m,extent,{51,1052},21) == .Start)
-	testing.expect(t,start_hit(m,extent,{52,1052},21) == .None)
+	testing.expect(t,start_hit(m,extent,{4,1044},21) == .Start)
+	testing.expect(t,start_hit(m,extent,{4,1043},21) == .None)
+	testing.expect(t,start_hit(m,extent,{35,1075},21) == .Start)
+	testing.expect(t,start_hit(m,extent,{36,1052},21) == .None)
 	testing.expect(t,start_hit(m,extent,{80,1024},21) == .None)
 	m.start_pending = true
 	testing.expect(t,start_hit(m,extent,{80,1024},21) == .Block)
 	m.start,m.start_pending,m.start_at = .Open,false,30
 	testing.expect(t,start_hit(m,extent,{80,1024},30) == .Block)
-	testing.expect(t,start_hit(m,extent,{4,1000},31) == .Shut_Down)
-	testing.expect(t,start_hit(m,extent,{211,1047},31) == .Shut_Down)
-	testing.expect(t,start_hit(m,extent,{212,1047},31) == .Dismiss_Start)
+	testing.expect(t,start_hit(m,extent,{4,988},31) == .Shut_Down)
+	testing.expect(t,start_hit(m,extent,{211,1035},31) == .Shut_Down)
+	testing.expect(t,start_hit(m,extent,{212,1035},31) == .Dismiss_Start)
 	testing.expect(t,start_hit(m,extent,{26,1066},31) == .Dismiss_Start)
 	m.start = .Notice
 	testing.expect(t,start_hit(m,extent,{80,1024},31) == .Dismiss_Start)

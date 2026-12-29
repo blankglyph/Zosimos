@@ -17,9 +17,11 @@ The paired source build can also open [Field](local-applications.md#open-field-b
 
 The top right of each floating window has **Minimize (−)**, **Maximize (□)** and **Close (×)**. When the window is maximized, two overlapping squares replace the maximize button. Click them to restore the previous size.
 
+Each button sinks while you hold the mouse button down. Release over the same button to act. To cancel, move off the button or press **Escape** before releasing. Moving back onto the button while still holding it won’t reactivate it.
+
 To [shut down the guest](getting-started.md#restart-and-shut-down), click **☿** at the bottom left and choose **Shut down**. This works even with every window closed. Press **Escape** or click outside to dismiss the menu. The ☿ in a terminal title opens that window’s controls.
 
-The strip keeps the two terminals in number order even when they overlap. The terminal with the lighter teal title bar and the underline cursor receives your typing. Other terminals have a dark title bar and no text cursor. Moving the pointer over another window leaves keyboard focus alone.
+The strip keeps the two terminals in number order even when they overlap. The button for the focused window looks pressed in. The other buttons stay raised, including those for minimized windows. The terminal with the lighter teal title bar and the underline cursor receives your typing. Other terminals have a dark title bar and no text cursor. Moving the pointer over another window leaves keyboard focus alone.
 
 | What you see | How to get back to work |
 |---|---|

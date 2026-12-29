@@ -65,11 +65,11 @@ when abi.OFFLINE_KIT {
 		q := &panel.request
 		paper,ink := protocol.RGB{23,37,53},protocol.RGB{240,243,249}
 		line := task_line(area,offset,paper)
-		task_text(line,0,string(q.text[:q.length]),ink,paper)
+		task_text(line,0,string(q.text[:q.length]),ink)
 		if q.mode == .Name || q.mode == .Leaf {
 			v := &panel.result
-			task_text(line,int(q.length),string(v.input[:v.length]),{104,221,207},paper)
-			task_text(line,int(q.length+v.length),"_",ink,paper)
+			task_text(line,int(q.length),string(v.input[:v.length]),{104,221,207})
+			task_text(line,int(q.length+v.length),"_",ink)
 		}
 	}
 

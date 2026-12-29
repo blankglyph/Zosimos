@@ -2,14 +2,14 @@
 from functools import lru_cache
 from hashlib import sha256
 
-from desktop_pixels import FONT, label, start_button, title_icons
+from desktop_pixels import FONT, label, strip, title_icons, window_edges
 from test_cursor import overlay
 from test_grid import editor_caret
 from test_floating import LEFT, RIGHT, redraw
 
 START = "Field notes\n\nLow tide at North Pier.\nThree gulls above the bay."
 INITIAL = (556,224,808,564)
-MAXIMUM = (476,212,968,628)
+MAXIMUM = (476,206,968,628)
 PAPER, INK, TEAL = (253,251,245), (28,46,56), (0,99,83)
 DARK, LIGHT = (36,54,78), (229,238,248)
 ACTIVE, IDENT = (104,221,207),(9,39,48)
@@ -37,11 +37,12 @@ def client_text(text,paper,ink):
     return [b"".join(colors[v] for cell in cells for v in cell[y:y+13]) for y in range(0,364,13)]
 
 
-def field(frame,area,active,content,*,notice="",closing=False,edition="One",caret=None,title=None,restore=False,body_active=None):
+def field(frame,area,active,content,*,notice="",closing=False,edition="One",caret=None,title=None,restore=False,body_active=None,pressed=None):
     x,y,w,h = area
     paper,ink = (ACTIVE,IDENT) if active else (DARK,LIGHT)
     rect(frame,x,y,w,h,paper)
-    title_icons(frame,area,restore,ink)
+    window_edges(frame,area,paper)
+    title_icons(frame,area,restore,pressed)
     put(frame,x+13,y+10,label(title or "App field",paper,ink))
     if closing and not title:
         put(frame,x+13*((w-132)//13-11),y+10,label("Closing...",paper,ink))
@@ -84,22 +85,6 @@ def field(frame,area,active,content,*,notice="",closing=False,edition="One",care
         rect(frame,px,py,1,1,mark)
 
 
-def tasks(frame,live,focus,parked,highlight):
-    start_button(frame)
-    for i in live:
-        paper,ink = (44,60,80),LIGHT
-        state = ""
-        if i == focus:
-            paper,ink = ACTIVE,IDENT
-        if i in parked:
-            paper,ink = (25,37,54),(186,205,227)
-            state = " - Minimized"
-        if i == highlight:
-            paper,ink = (255,190,82),(23,30,42)
-        name = "3 App" if i == 2 else f"{i+1} Terminal"
-        put(frame,402+i*376,1052,label(f" {name:11}{state:16}",paper,ink))
-
-
 def three(lines,focus,*,area=INITIAL,content=START,order=(2,1,0),parked=(),enlarged=(),
           highlight=None,tip=None,resize=None,beam=False,areas=(LEFT,RIGHT),**options):
     frame=redraw([],slots=())
@@ -116,7 +101,7 @@ def three(lines,focus,*,area=INITIAL,content=START,order=(2,1,0),parked=(),enlar
         for row in range(y,y+h):
             pos=(row*1920+x)*3
             frame[pos:pos+3*w]=terminal[pos:pos+3*w]
-    tasks(frame,live,focus,parked,highlight)
+    strip(frame,live,focus,parked=parked,highlight=highlight,third=True)
     if tip:
         frame=overlay(frame,*tip,text=beam,resize=resize)
     return frame

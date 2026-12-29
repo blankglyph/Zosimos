@@ -27,21 +27,21 @@ def menu_text(g, name, notice=None):
     # Move the pointer away before inspecting both the icon and lettering.
     point_at(g, name+"-away", 400, 984)
     pixels = start_button(bytearray(1920*1080*3), opened=True)
-    checks = [(y*1920*3, pixels[y*1920*3:(y*1920+52)*3]) for y in range(1052, 1080)]
+    checks = [(y*1920*3, pixels[y*1920*3:(y*1920+52)*3]) for y in range(1040, 1080)]
     paper, light = (35, 52, 73), (235, 243, 251)
     if notice:
         rows = label(notice[0], paper, (255, 190, 82)) + label(notice[1], paper, light)
-        x, y, width = 17, 992, 338
+        x, y, width = 17, 980, 338
     else:
         rows = label("Shut down", paper, light)
-        x, y, width = 56, 1010, 208
-    checks.append((((992 if notice else 1000)*1920+4)*3, bytes((104,221,207))*width))
-    checks.extend(((row*1920+x)*3, rgb) for row,rgb in enumerate(rows,y) if row >= 994)
+        x, y, width = 56, 998, 208
+    checks.append((((980 if notice else 988)*1920+4)*3, bytes((104,221,207))*width))
+    checks.extend(((row*1920+x)*3, rgb) for row,rgb in enumerate(rows,y) if row >= 982)
     g.verify_pixels(name, checks, timeout=5)
 
 
 def open_menu(g, step):
-    press(g, step+"-button", 26, 1066)
+    press(g, step+"-button", 20, 1060)
     menu_text(g, step)
 
 
@@ -61,7 +61,8 @@ def exercise(folder):
     events = []
     with guest(folder, "start-menu", A, events) as (g, vm):
         initial = g.verify("boot")
-        open_menu(g, "escape")
+        press(g, "corner", 0, 1079)
+        menu_text(g, "escape")
         g.key("esc")
         g.verify_pixels("closed", [(0, overlay(initial, 400, 984))], timeout=5)
         open_menu(g, "outside")

@@ -8,7 +8,7 @@ from test_cursor import NW_SE
 from test_grid import BANNER, PROMPT, move_pointer
 from test_tasks import LEFT, RIGHT, scene
 from test_registration_versions import visit
-from test_system import button
+from test_system import button, check_relief
 from test_start_menu import open_menu, press, menu_text
 from test_window_app import workspace, register, registration
 from window_pixels import expect, START, INITIAL, MAXIMUM
@@ -17,7 +17,7 @@ from window_pixels import expect, START, INITIAL, MAXIMUM
 def panel(g,step,text,*,third=False):
     x=402 if third else 590
     rows=label(text,(23,37,53),(240,243,249))
-    f=g.verify_pixels(step,[(((1024+y)*1920+x)*3,p) for y,p in enumerate(rows)])
+    f=g.verify_pixels(step,[(((1012+y)*1920+x)*3,p) for y,p in enumerate(rows)])
     print("Panel",step,text,sha256(f).hexdigest(),flush=True)
 
 
@@ -58,9 +58,9 @@ def lifetime(g):
     g.key("esc")
     scene(g,"cancelled",lines,[LEFT,RIGHT],None)
     launch(g)
-    expect(g,"appeared",lines,None)
+    check_relief(expect(g,"appeared",lines,None),None,(402,778,1154))
     select_app(g)
-    expect(g,"active",lines,2)
+    check_relief(expect(g,"active",lines,2),2,(402,778,1154))
     g.type("test")
     edited=START+"test"
     observed=expect(g,"edited",lines,2,content=edited,notice="Modified")
@@ -82,6 +82,7 @@ def lifetime(g):
     move_pointer(g,*pos)
     expect(g,"inactive-close",lines,1,order=(1,2,0),content=edited,notice="Modified",tip=pos)
     button(g,True)
+    expect(g,"inactive-held",lines,1,order=(1,2,0),content=edited,notice="Modified",tip=pos,pressed=2)
     button(g,False)
     expect(g,"title-asking",lines,2,content=edited,closing=True,tip=pos)
     g.key("esc")
@@ -124,6 +125,7 @@ def lifetime(g):
         move_pointer(g,*pos)
         expect(g,step,lines,2,area=rect,tip=pos,enlarged=enlarged)
         button(g,True)
+        expect(g,step+"-pressed",lines,2,area=rect,tip=pos,enlarged=enlarged,pressed=which)
         button(g,False)
         move_pointer(g,100,100)
 

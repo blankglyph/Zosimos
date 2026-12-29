@@ -159,15 +159,17 @@ when abi.OFFLINE_KIT {
 			if i >= len(surfaces) { continue }
 			s := &surfaces[i]
 			if !s.visible || floating.windows[i].parked { continue }
+			paper := term.title_background(indicators[i])
+			if i == CLIENT_INDEX { paper = client_header(s^) }
+			// A failure panel has no actionable title.
+			w := &floating.windows[i]
+			if w.geometry.window != 0 && (i == CLIENT_INDEX || frames[i].caret.version != 0) {
+				pressed := pressed_title.command if pressed_title.window == w.geometry.window else Window_Command.None
+				draw_window_frame(s.pixels,s.area,i,paper,frame_normal(w,s.area) != {},pressed)
+			}
 			if i == CLIENT_INDEX {
-				client_header(s^)
 				require(render.append_layer(job,{area=s.area,offset=protocol.CLIENT_SLOT}))
 				continue
-			}
-			// A failure panel occupies the retired view's rectangle without
-			// a terminal frame or any actionable title.
-			if frames[i].caret.version != 0 && floating.windows[i].geometry.window != 0 {
-				draw_title_buttons(i,s.area,s.pixels,term.FOREGROUND,term.title_background(indicators[i]))
 			}
 			require(render.append_layer(job,{area=s.area,offset=u32(i*protocol.GRID_CAPACITY)}))
 			if indicators[i] == .Focused && frames[i].caret.version != 0 {

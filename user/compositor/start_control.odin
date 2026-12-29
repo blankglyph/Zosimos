@@ -70,19 +70,44 @@ when abi.OFFLINE_KIT {
 	stage_start :: proc "contextless" (guide_offset: int) {
 		s := &start_menu
 		s.flight = s.mode
-		bg,ink := protocol.RGB{44,60,80},protocol.RGB{104,221,207}
-		if s.flight != .Closed { bg,ink = ink,protocol.RGB{9,39,48} }
+		down := s.flight != .Closed
+		metal := protocol.RGB{112,207,199}
+		if down { metal = {88,178,173} }
 		solid :: protocol.GRID_WINDOWS*protocol.GRID_CAPACITY
-		button := task_line(start_button(floating.extent),solid+START_OFFSET,bg)
-		start_symbol(button,START_WIDTH,19,3,[]string{
-			"##          ##"," ##        ## ","  ##      ##  ","   ########   ",
-			"    ######    ","  ###    ###  "," ##        ## ","##          ##",
-			"##          ##","##          ##","##          ##"," ##        ## ",
-			"  ###    ###  ","    ######    ","      ##      ","      ##      ",
-			"  ##########  ","  ##########  ","      ##      ","      ##      ",
-			"      ##      ","      ##      ",
-		},ink)
-		if s.flight == .Closed { return }
+		button := task_line(start_button(floating.extent),solid+START_OFFSET,metal)
+		bevel(button,START_SIDE,metal,down)
+		// A 12 × 12 ring below the horns, with the cross on its axis.
+		mark := []string{
+			"##        ##",
+			"##        ##",
+			" ##      ## ",
+			"  ##    ##  ",
+			"   ######   ",
+			"  ########  ",
+			" ###    ### ",
+			" ##      ## ",
+			"##        ##",
+			"##        ##",
+			"##        ##",
+			"##        ##",
+			" ##      ## ",
+			" ###    ### ",
+			"  ########  ",
+			"   ######   ",
+			"     ##     ",
+			"     ##     ",
+			"  ########  ",
+			"  ########  ",
+			"     ##     ",
+			"     ##     ",
+			"     ##     ",
+		}
+		// Engraved strokes have a bright lower lip and a shadowed cut.
+		x,y := (START_SIDE-len(mark[0]))/2,(START_SIDE-len(mark))/2
+		if down { x += 1; y += 1 }
+		start_symbol(button,START_SIDE,x+1,y+1,mark,{194,251,238})
+		start_symbol(button,START_SIDE,x,y,mark,{11,46,55})
+		if !down { return }
 		area := start_popup(floating.extent,s.flight)
 		paper,light := protocol.RGB{35,52,73},protocol.RGB{235,243,251}
 		pixels := task_line(area,guide_offset,paper)
@@ -96,12 +121,12 @@ when abi.OFFLINE_KIT {
 				" ##            ## ","  ##          ##  ","   ##        ##   ",
 				"    ###    ###    ","      ######      ",
 			},{104,221,207})
-			task_text(pixels[10*width:][:term.CELL_H*width],4,"Shut down",light,paper)
+			task_text(pixels[10*width:][:term.CELL_H*width],4,"Shut down",light)
 		} else {
 			line,detail := "Checking storage...", "Finishing shutdown"
 			if s.flight == .Notice { line,detail = shutdown_notice(s.reason) }
-			task_text(pixels[:term.CELL_H*width],1,line,{255,190,82},paper)
-			task_text(pixels[term.CELL_H*width:],1,detail,light,paper)
+			task_text(pixels[:term.CELL_H*width],1,line,{255,190,82})
+			task_text(pixels[term.CELL_H*width:],1,detail,light)
 		}
 		for &p in pixels[:width*2] { p = {104,221,207} }
 	}

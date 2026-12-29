@@ -12,23 +12,86 @@ def label(text, paper, ink):
     return [b"".join(palette[m] for glyph in glyphs for m in glyph[y:y+13]) for y in range(0, 364, 13)]
 
 
+def blend(base, tint, weight):
+    return bytes((a*(256-weight) + b*weight)//256 for a,b in zip(base, tint))
+
+
+def bar_row(y):
+    if y < 3:
+        return bytes((137,163,185))
+    if y >= 37:
+        return bytes((15,25,39))
+    return bytes((49,68,89))
+
+
+def bevel(width, height, color, down):
+    # Pick a uniform colour by distance to the nearest edge.
+    pale, dark = (222,246,255), (4,13,25)
+    top, left = blend(color,pale,140), blend(color,pale,90)
+    bottom, right = blend(color,dark,210), blend(color,dark,154)
+    if down:
+        top, left, bottom, right = bottom, right, top, left
+    def pixel(x,y):
+        nearest = min(x, width-x-1, y, height-y-1)
+        if nearest >= 3:
+            return bytes(color)
+        if nearest == y:
+            return top
+        if nearest == height-y-1:
+            return bottom
+        return left if nearest == x else right
+    return [bytearray(b"".join(pixel(x,y) for x in range(width))) for y in range(height)]
+
+
+@lru_cache(maxsize=2)
+def bar(opened=False):
+    frame = bytearray(b"".join(bar_row(i)*1920 for i in range(40)))
+    button = bevel(32, 32, (88,178,173) if opened else (112,207,199), opened)
+    horns = ("##        ##", "##        ##", " ##      ## ", "  ##    ##  ")
+    arc = ("   ######   ", "  ########  ", " ###    ### ", " ##      ## ")
+    ring = arc + ("##        ##",)*4 + arc[::-1]
+    stem = ("     ##     ",)
+    mark = horns + ring + stem*2 + ("  ########  ",)*2 + stem*3
+    for offset, color in ((1, (194,251,238)), (0, (11,46,55))):
+        for y, line in enumerate(mark, 4+opened+offset):
+            for x, c in enumerate(line, 10+opened+offset):
+                if c == "#":
+                    button[y][3*x:3*x+3] = bytes(color)
+    for y, row in enumerate(button, 4):
+        pos = (y*1920+4)*3
+        frame[pos:pos+32*3] = row
+    return bytes(frame)
+
+
 def start_button(frame, opened=False):
-    # The small Mercury mark is centred in a 52 by 28 target.
-    paper, ink = bytes((44, 60, 80)), bytes((104, 221, 207))
-    if opened:
-        paper, ink = ink, bytes((9, 39, 48))
-    mark = ("##          ##", " ##        ## ", "  ##      ##  ", "   ########   ",
-            "    ######    ", "  ###    ###  ", " ##        ## ", *("##          ##",)*4,
-            " ##        ## ", "  ###    ###  ", "    ######    ", *("      ##      ",)*2,
-            *("  ##########  ",)*2, *("      ##      ",)*4)
-    for y in range(28):
-        at = (1052+y)*1920*3
-        row = mark[y-3] if 3 <= y < 25 else ""
-        frame[at:at+52*3] = b"".join(ink if c == "#" else paper for c in row.center(52))
+    frame[1040*1920*3:] = bar(opened)
     return frame
 
 
-def strip(frame, live, active, *, parked=(), highlight=None, guide=False, warning=None):
+@lru_cache(maxsize=32)
+def task_rows(i, down, parked, highlight):
+    paper, ink = (64,88,111), (239,246,253)
+    if down:
+        paper, ink = (104,221,207), (9,39,48)
+    if parked:
+        paper, ink = (40,55,74), (195,213,233)
+    if highlight:
+        paper, ink = (255,190,82), (23,30,42)
+    rows = bevel(364, 28, paper, down)
+    name = "3 App" if i == 2 else f"{i+1} Terminal"
+    text = f" {name:12}" + ("- Minimized" if parked else "")
+    for x, c in enumerate(text):
+        glyph = FONT[(ord(c)-32)*364:][:364]
+        for j, amount in enumerate(glyph):
+            if amount:
+                y, col = divmod(j, 13)
+                at = 3*(13*x+col+down)
+                row = rows[y+1+down]
+                row[at:at+3] = bytes((a*(255-amount)+b*amount)//255 for a,b in zip(row[at:at+3], ink))
+    return tuple(bytes(r) for r in rows)
+
+
+def strip(frame, live, active, *, parked=(), highlight=None, guide=False, warning=None, third=False):
     start_button(frame)
     def put(x, y, lines):
         for row, line in enumerate(lines):
@@ -36,34 +99,63 @@ def strip(frame, live, active, *, parked=(), highlight=None, guide=False, warnin
             frame[pos:pos+len(line)] = line
 
     assert active is None or active in live and active not in parked
+    left = 402 if third else 590
     for i in live:
-        paper, ink = (44, 60, 80), (229, 238, 248)
-        state = ""
-        if i == active:
-            paper, ink = (104, 221, 207), (9, 39, 48)
-        if i in parked:
-            paper, ink = (25, 37, 54), (186, 205, 227)
-            state = " - Minimized"
-        if i == highlight:
-            paper, ink = (255, 190, 82), (23, 30, 42)
-        text = f" {i+1} Terminal {state:16}"
-        assert len(text) == 28
-        put(590+i*376, 1052, label(text, paper, ink))
+        put(left+i*376, 1046, task_rows(i, i == active, i in parked, i == highlight))
     colors = (23, 37, 53), (227, 235, 249)
     if live and warning:
-        put(1342, 1052, label(warning.ljust(20), *colors))
+        put(1342, 1046, label(warning.ljust(20), *colors))
     if guide:
-        put(590, 1024, label("  Ctrl+Space then N Minimize   X Max/Back   H Hide keys".ljust(56), *colors))
+        put(590, 1012, label("  Ctrl+Space then N Minimize   X Max/Back   H Hide keys".ljust(56), *colors))
 
 def title_point(area, button):
     x, y, width, _ = area
     return x+width-112+40*button, y+24
 
 
-def title_icons(frame, area, restore, ink=(224, 234, 245)):
+def window_edges(frame, area, paper, terminal=False):
+    x, y, w, h = area
+    # Terminals retain the accent above their title and the last border row.
+    base = (52,72,94) if terminal and paper == (14,21,32) else paper
+    top, left = (blend(base, (222,246,255), n) for n in (140,90))
+    bottom, right = (blend(base, (4,13,25), n) for n in (210,154))
+    def paint(col, row, run):
+        at = ((y+row)*1920+x+col)*3
+        frame[at:at+len(run)] = run
+    for row in range(h-terminal):
+        d = min(row, h-terminal-1-row, 3)
+        if terminal and row < 3:
+            if row == 2:
+                paint(0, row, left)
+                paint(w-1, row, right)
+            continue
+        if d < 3:
+            paint(d, row, (top if row < 3 else bottom)*(w-2*d))
+        if d:
+            paint(0, row, left*d)
+            paint(w-d, row, right*d)
+    paint(3, 47, bottom*(w-6))
+
+
+@lru_cache(maxsize=2)
+def title_face(down):
+    return bevel(34, 32, (64,88,111), down)
+
+
+def title_icons(frame, area, restore, pressed=None):
     """Reference strokes in the retained frame, before occlusion and cursor."""
+    ink = (239,246,253)
+    for button in range(3):
+        cx, cy = title_point(area, button)
+        for row, pixels in enumerate(title_face(button == pressed), cy-16):
+            start = 3*(1920*row+cx-17)
+            frame[start:start+len(pixels)] = pixels
+
     def stroke(button, x, y, w, h):
         cx, cy = title_point(area, button)
+        if button == pressed:
+            cx += 1
+            cy += 1
         for row in range(cy-8+y, cy-8+y+h):
             at = 3*(1920*row+cx-8+x)
             frame[at:at+3*w] = bytes(ink)*w

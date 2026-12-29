@@ -10,7 +10,7 @@ from mvp import ARCHIVE
 from mvp_vm import FUNCTIONAL, select_profile
 from test_cursor import DESKTOP, EW, NS, NW_SE, NE_SW, overlay
 from test_display import FOCUSED_TITLE, terminal_grid
-from desktop_pixels import strip, title_icons
+from desktop_pixels import strip, title_icons, window_edges
 from test_grid import BANNER, PROMPT, editor_caret, editor_rows, move_pointer
 from test_hardware_move import A, profile
 from test_boot import symbols
@@ -37,7 +37,7 @@ MARK = (".##.           .##.", " ##.           .## ", " ###           ### ",
         *("        ###        ",)*2, *("   #############   ",)*3, *("        ###        ",)*4)
 
 
-def redraw(panes, title="Zosimos  /  Terminal", *, slots=None, maximized=(), floating=True):
+def redraw(panes, title="Zosimos  /  Terminal", *, slots=None, maximized=(), floating=True, pressed=None):
     """Full reference independent of the damage list, renderer job and viewport."""
     frame = bytearray(DESKTOP*(1920*1080))
 
@@ -66,7 +66,9 @@ def redraw(panes, title="Zosimos  /  Terminal", *, slots=None, maximized=(), flo
         for at, run in terminal_grid(lines, active, caret=caret, area=area, title=label):
             frame[at:at+len(run)] = run
         if floating:
-            title_icons(frame, area, index in maximized)
+            window_edges(frame, area, tuple(paper), terminal=True)
+            button = pressed[1] if pressed and index == pressed[0] else None
+            title_icons(frame, area, index in maximized, button)
     # Older journeys leave the first slot on the left. Tests that
     # cross, coincide or start with only slot two supply explicit IDs.
     if slots is None:
@@ -576,7 +578,7 @@ def covered_press(g, folder, position, *, closing=False):
         (folder/marker).unlink()
     question, answer = (folder/"question").read_bytes(), (folder/"answer").read_bytes()
     version, count, _, reset, ticket = struct.unpack_from("<4IQ", question)
-    assert version == 10 and count in (1, 2) and reset == 0 and ticket
+    assert version == 11 and count in (1, 2) and reset == 0 and ticket
     assert struct.unpack_from("<IIQ", answer) == (version, count, ticket)
     assert struct.unpack_from("<HHi", question, 40+16*(count-1)) == (1, 0x110, 1)
     at = 88+48*(count-1)

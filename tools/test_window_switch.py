@@ -46,10 +46,10 @@ def press_during_highlight(g,folder,img,attempt,pos):
     assert (trace/"asleep").read_bytes()==struct.pack("<Q",6),"INCONCLUSIVE frame already resumed"
     q=(trace/"question").read_bytes()
     a=(trace/"answer").read_bytes()
-    assert struct.unpack_from("<4I",q)==(10,1,1,0)
+    assert struct.unpack_from("<4I",q)==(11,1,1,0)
     assert struct.unpack_from("<HHi",q,40)==(1,0x110,1)
     version,count,ticket=struct.unpack_from("<IIQ",a)
-    assert (version,count)==(10,1) and ticket and a[8:16]==q[16:24]
+    assert (version,count)==(11,1) and ticket and a[8:16]==q[16:24]
     x,y,hit,_,_,frame,_,slot=struct.unpack_from("<IIQII?7xQI",a,88)
     assert (x,y)==pos and hit and hit==struct.unpack_from("<Q",a,80)[0] and slot==3 and frame
     job=(trace/"job").read_bytes()
@@ -93,9 +93,11 @@ def exercise(g,folder,img):
         hit=press_during_highlight(g,folder,img,attempt,pos)
         if attempt=="keep":
             old=hit
-            button(g,False)
         else:
             assert hit==old
+        expect(g,attempt+"-held",lines,1,order=(1,2,0),content=later,notice="Modified",
+               tip=pos,highlight=2,pressed=2)
+        button(g,False)
         expect(g,attempt+"-question",lines,2,content=later,closing=True,tip=pos)
         g.edge(False,"alt")
         expect(g,attempt+"-release",lines,2,content=later,closing=True,tip=pos)
@@ -106,6 +108,9 @@ def exercise(g,folder,img):
             later+="x"
             expect(g,"fresh-edit",lines,2,content=later,notice="Modified",tip=pos)
         else:
+            # Keep a second press down across the owner's retirement.
+            # Its eventual release must leave the replacement untouched.
+            button(g,True)
             g.key("y")
     scene(g,"hole",lines,[LEFT,RIGHT],None,cursor=pos)
     launch(g,step="reuse")

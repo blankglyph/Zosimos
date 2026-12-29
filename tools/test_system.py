@@ -14,6 +14,7 @@ from regression_timeline import phase as report_phase
 from bundle import BUILD
 from decisions import load, lookup
 from desk import CHECKING, Desk
+from desktop_pixels import bar, blend, task_rows
 from mvp import ARCHIVE
 from mvp_vm import boot_channel
 from test import recorded_drive
@@ -31,16 +32,48 @@ def check_terminal_focus(frame, active):
     # clear space below the title buttons and beside both task names.
     for i, x in enumerate((270, 990)):
         paper = bytes(FOCUSED_TITLE if i == active else (14, 21, 32))
-        for y in range(368+32, 368+47):
+        for y in range(368+40, 368+47):
             start = (1920*y+x+660-44-125)*3
             assert frame[start:start+125*3] == paper*125, (i, y)
-        for row, color in ((47, (41, 55, 72)), (48, (14, 21, 32))):
-            start = (1920*(368+row)+x+1)*3
-            assert frame[start:start+658*3] == bytes(color)*658, (i, row)
-        task = bytes((104, 221, 207) if i == active else (44, 60, 80))
-        for y in range(1052, 1080):
-            start = (1920*y+590+376*i+15*13)*3
-            assert frame[start:start+7*13*3] == task*91, (i, y)
+        edge = blend(paper if i == active else (52,72,94), (4,13,25), 210)
+        for row, color in ((47, edge), (48, (14, 21, 32))):
+            start = (1920*(368+row)+x+3)*3
+            assert frame[start:start+654*3] == bytes(color)*654, (i, row)
+        for col in (548, 588, 628):
+            def sample(row):
+                start = (1920*(368+row)+x+col-12)*3
+                return frame[start:start+72]
+            assert sample(8) == sample(10) > sample(12) > sample(37) == sample(39)
+            assert sample(12) == bytes((64,88,111))*24
+        # Check both bevels and the exact label in the same frame as
+        # the two drafts. Only the receiving window should look pressed.
+        for y, row in enumerate(task_rows(i, i == active, False, False), 1046):
+            start = (1920*y+590+376*i)*3
+            assert frame[start:start+len(row)] == row, (i, y)
+    for y in range(40):
+        start = (1040+y)*1920*3
+        at = y*1920*3
+        assert frame[start:start+3*590] == bar()[at:at+3*590], y
+    check_relief(frame, active, (590,966))
+
+
+def check_relief(frame, active, xs):
+    # Independent of the reference palette, check lighting in both axes.
+    def light(x, y):
+        at = (y*1920+x)*3
+        return sum(frame[at:at+3])
+
+    for i,x in enumerate(xs):
+        # Every clear pixel on the top face has the same colour.
+        at = (1050*1920+x+200)*3
+        solid = frame[at:at+3]*90
+        for y in range(1049,1071):
+            at = (y*1920+x+200)*3
+            assert frame[at:at+len(solid)] == solid, (i, y)
+        for upper,lower in ((light(x+180,1046), light(x+180,1073)),
+                            (light(x,1060), light(x+363,1060))):
+            contrast = lower-upper if i == active else upper-lower
+            assert contrast > 100, (i, active)
 
 
 def edit_with_blocked_sibling(g):
@@ -205,7 +238,7 @@ def refuse_ambiguous_keyboard(folder):
 
 def point_at(g, step, x, y, *, console=False, text=False):
     move_pointer(g, x, y, console=console)
-    return g.verify_pixels(step, pointer_tip(x, y, text=text))
+    return g.verify_pixels(step, pointer_tip(x, y, text=text, floating=True))
 
 
 def button(g, down, name="left"):

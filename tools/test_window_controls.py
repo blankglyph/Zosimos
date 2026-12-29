@@ -11,7 +11,7 @@ from desktop_pixels import start_button
 from mvp import ARCHIVE
 from mvp_vm import FUNCTIONAL, flags, select_profile
 from test_boot import memory, symbols, tasks
-from test_cursor import NW_SE, overlay
+from test_cursor import NE_SW, NW_SE, overlay
 from test_display import terminal_grid
 from test_floating import LEFT, RIGHT, check, redraw
 from test_input_recovery import reopen_after_remap, save_after_remap, scroll_drafts, window_guest
@@ -142,7 +142,7 @@ def close_survivor(folder, g, menu, delayed, lines, outgoing):
     expect(g, "alone" if menu else "vacant", pane, pos, slots=slots)
     if delayed:
         version, count, absolute, reset, ticket = header
-        assert held and version == 10 and 0 < count <= 6 and absolute == 1 and reset == 0 and ticket
+        assert held and version == 11 and 0 < count <= 6 and absolute == 1 and reset == 0 and ticket
     if menu:
         # This press belongs to the surviving window. One click opens one
         # menu. One Escape must return to the focused command line.
@@ -262,10 +262,10 @@ def resize_refusal(g, *, text):
         # Keep the original 1124 x 696 admission and 1132 x 696 refusal
         # above the strip. The other draft remains at its initial origin.
         g.key("f7")
-        g.key("up")
-        g.key("up")
+        for _ in range(3):
+            g.key("up")
         g.key("ret")
-        origin = (270, 352, 660, 344)
+        origin = (270, 344, 660, 344)
         seen("room", origin)
     if text:
         # 45 columns. Banner, 31 commands with one output row each and
@@ -537,12 +537,13 @@ def reuse(g, folder):
         frame("adjust", [(one, b, False, None), ((645, 368, 660, 344), a, True, None)], title=(TITLE, MOVE), slots=(1, 0))
         g.key("ctrl", "bracket_right")
         frame("return", full)
-        move_pointer(g, 1294, 709)
-        frame("corner", full, (1294, 709), resize=NW_SE)
+        # The upper grip can exceed the pixel budget without hitting the bar.
+        move_pointer(g, 1294, 370)
+        frame("corner", full, (1294, 370), resize=NE_SW)
         button(g, True)
-        move_pointer(g, 1786, 1077)
+        move_pointer(g, 1786, 2)
         refused = (TITLE, "Window too large")
-        frame("refused", full, (1786, 1077), title=refused)
+        frame("refused", full, (1786, 2), title=refused)
         button(g, False)
         move_pointer(g, *away)
         frame("released", full, title=refused)
