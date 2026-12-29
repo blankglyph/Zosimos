@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PAIRED = "build/mvp-paired/"
 GUESTS = [PAIRED + f for f in ("loader.obj", "kernel.o", "init.elf", "grid.elf", "keyboard32.elf")]
 GUESTS += ["build/test-init.elf", "build/trace-kernel.elf"]

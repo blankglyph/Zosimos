@@ -134,7 +134,7 @@ list-tests:
 
 ## Host | Headless packages, fixtures and reporting
 test-host: check-decisions test-packages test-input-reverse test-present-input
-	python3 -B tools/test_build.py
+	python3 -B tests/host/test_build.py
 	python3 -B tools/test_cursor.py
 	python3 -B tools/test_registration_compatibility.py
 	python3 -B tools/test_registration_preservation.py

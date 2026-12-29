@@ -14,6 +14,7 @@ Run these commands from the repository root, one at a time. Suites share `build/
 | Command | Checks |
 |---|---|
 | `make test-present-input` | [Presenter input](host/test_present_input.c) with scripted events and a simulated clock. Run `build/test-present-input repeat-close` to isolate one case. |
+| `python3 -B tests/host/test_build.py` | [Incremental builds](host/test_build.py) using disposable targets and Make dry runs. |
 
 ## Where a test belongs
 

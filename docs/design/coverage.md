@@ -14,7 +14,7 @@ These paths broaden a lookup beyond the files explicitly listed for a decision. 
 | kernel/power.odin | 12 36 |
 | kernel/display.odin kernel/virtio_gpu.odin kernel/bulk.odin | 10 27 |
 | loader tools/boot_layout | 2 6 20 22 39 |
-| tests/host | 3 7 10 24 25 26 27 28 30 31 32 36 37 |
+| tests/host | 2 3 7 10 24 25 26 27 28 30 31 32 35 36 37 |
 | tools/client_repaint | 24 27 28 36 |
 | shared/abi shared/native | 3 7 17 23 |
 | shared/application shared/catalog user/appcheck user/appload user/appstage tools/appcheck | 18 20 22 24 34 |
