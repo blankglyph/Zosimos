@@ -9,6 +9,7 @@ import "os:protocol"
 import "os:sha256"
 
 MAGIC :: "NAPP\x01\x00\x00\x00"
+WINDOW_MAGIC :: "NAPP\x02\x00\x00\x00"
 OUTPUT :: protocol.OUTPUT_REQUEST
 
 // One little-endian header and exactly one aligned static executable.
@@ -25,12 +26,33 @@ Header :: struct {
 
 protected :: catalog.protected
 
-check_manifest :: proc "contextless" (h: ^Header, size: u64) -> string {
-	if string(h.magic[:]) != MAGIC { return "Unknown package format or version." }
-	if h.native_abi != abi.VERSION { return "Incompatible native ABI. Rebuild the app." }
+BAD_ABI :: "Incompatible native ABI. Rebuild the app."
+BAD_WINDOW :: "Unsupported window request."
+WINDOW_VERSION :: "Unsupported window version."
+
+check_manifest :: proc "contextless" (h: ^Header, size: u64, expected := u32(abi.VERSION)) -> string {
+	window := string(h.magic[:]) == WINDOW_MAGIC
+	if !window && string(h.magic[:]) != MAGIC { return "Unknown package format or version." }
 	if h.app_id == {} { return "Missing application UUID." }
-	if h.requested == protocol.QUALIFIED_OUTPUT && !protocol.QUALIFIED_WRITER { return "App needs a newer Zosimos." }
-	if !protocol.executable_request(h.requested) { return "Only os.output is allowed for this package." }
+	if window {
+		// Recognize an otherwise well-formed version for the intake
+		// diagnostic only. Admission always compares the full word.
+		if !protocol.window_request(h.requested) {
+			if h.requested>>16 != 0 && protocol.window_request(0x10000 | (h.requested & 0xffff)) {
+				return WINDOW_VERSION
+			}
+			return BAD_WINDOW
+		}
+		if !protocol.WINDOW_WRITER { return "Window v1 unavailable. Use a paired kit." }
+		if !protocol.window_selector(string(h.command[:h.length])) {
+			return "Use 1-32 visible ASCII characters."
+		}
+	} else {
+		if h.requested == protocol.QUALIFIED_OUTPUT && !protocol.QUALIFIED_WRITER { return "App needs a newer Zosimos." }
+		if protocol.window_request(h.requested) || !protocol.executable_request(h.requested) {
+			return "Only os.output is allowed for this package."
+		}
+	}
 	if !protocol.valid_selector(string(h.command[:h.length])) { return "Invalid command selector." }
 	for c in h.command[h.length:] {
 		if c != 0 { return "Invalid command padding." }
@@ -39,12 +61,14 @@ check_manifest :: proc "contextless" (h: ^Header, size: u64) -> string {
 	if h.executable_size == 0 || h.executable_size != size-size_of(Header) {
 		return "Executable length mismatch."
 	}
+	if h.native_abi == 0 || h.native_abi != expected { return BAD_ABI }
 	return ""
 }
 
 // A single forward pass retains the manifest, one program header, the
 // bounded load plan and the build hash. No allocation depends on file data.
 Scan :: struct {
+	expected: u32,
 	size: u64,
 	hash: sha256.SHA256,
 	header: Header,
@@ -56,7 +80,7 @@ Scan :: struct {
 }
 
 begin :: proc "contextless" (size: u64) -> Scan {
-	s := Scan{size=size, hash=sha256.start_hash()}
+	s := Scan{expected=abi.VERSION, size=size, hash=sha256.start_hash()}
 	if size < size_of(Header) { s.issue = "Truncated package header." }
 	return s
 }
@@ -79,7 +103,7 @@ consume :: proc "contextless" (s: ^Scan, data: []u8) -> string {
 	at := s.hash.bytes
 	if len(data) == 0 || u64(len(data)) > s.size-at { return "Executable length mismatch." }
 	if record(&s.header, 0, at, data) {
-		if issue := check_manifest(&s.header, s.size); issue != "" { return issue }
+		if issue := check_manifest(&s.header, s.size, s.expected); issue != "" { return issue }
 	}
 	if record(&s.elf, size_of(Header), at, data) {
 		if !image.valid_header(&s.elf, s.header.executable_size) { return BAD_ELF }
@@ -114,10 +138,24 @@ finish :: proc "contextless" (s: ^Scan) -> (Header, [32]u8, string) {
 	return s.header, sha256.finish_hash(&hash), ""
 }
 
-parse :: proc "contextless" (bytes: []u8) -> (Header, abi.Image, string) {
+intake_error :: proc "contextless" (s: ^Scan, buf: ^protocol.ABI_Message) -> string {
+	if buf != nil && s.issue == WINDOW_VERSION && protocol.WINDOW_WRITER {
+		n := copy(buf[:], transmute([]u8)string("Declares window v"))
+		n += protocol.abi_digits(buf[n:], s.header.requested>>16)
+		n += copy(buf[n:], transmute([]u8)string(".\r\nChoose a build for window v1."))
+		return string(buf[:n])
+	}
+	if buf != nil && s.issue == BAD_ABI && s.header.native_abi != 0 {
+		return protocol.abi_message(buf,s.header.native_abi,false)
+	}
+	return s.issue
+}
+
+parse :: proc "contextless" (bytes: []u8, buf: ^protocol.ABI_Message = nil) -> (Header, abi.Image, string) {
 	s := begin(u64(len(bytes)))
 	feed(&s, bytes)
 	h, _, issue := finish(&s)
+	if issue == BAD_ABI || issue == WINDOW_VERSION { return {}, {}, intake_error(&s,buf) }
 	if issue != "" { return {}, {}, issue }
 	// Only a contiguous caller can turn file offsets into memory addresses.
 	for &segment in s.layout.segments[:s.layout.count] {

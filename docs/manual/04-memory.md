@@ -192,6 +192,12 @@ The scheduler test init verifies that 20 rounds of CREATE, MAP and CLOSE return 
 
 **[ADR 039](../design/decisions.md#039--allocate-private-memory-separately-at-launch).** Init selects the private page count by authorized role. The [Bochs grid compositor](11-graphics-and-display.md#116-memory-budget) gets 666 zeroed data pages and two tables for two windows. The released grid divides the same pixel storage among the scene and two views using [protected CPU objects](#protected-cpu-objects). MAP remains limited to image pages. Private regions remain fixed at launch. The separate [protected object diagnostic](#protected-cpu-objects) exercises CPU sharing.
 
+### Growth and memory pressure
+
+In the [accepted design](../design/decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement), an application can reserve addresses, commit memory as it grows and return unused memory. Only commitment secures backing for the contents. A separately approved residency request keeps specified pages in RAM. The minimum desktop must work with swap disabled. These operations remain unimplemented.
+
+An editor can respond to memory pressure by dropping old previews. It can also explicitly let the OS discard idle previews even while the editor is unresponsive. When the editor needs a preview again, it either acquires the intact data for use or learns it must rebuild it. The unsaved draft stays protected. If a game still cannot load a larger level, it can retry at a smaller size or keep the current level.
+
 ### Boot and physical memory review (H2)
 
 [HW-08](../design/hardware-profiles.md#implications-for-implementation) targets an 8 GiB desktop without mandatory swap. [Object checks](../../tools/test_memory_objects.py) use a split guest to exercise actual data and detached tables above 4 GiB. [The normal kit](../../tools/test_layout.py) checks permissions during a held display read. Device reach is checked separately, including [GPU runs](../../kernel/virtio_gpu.odin).

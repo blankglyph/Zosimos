@@ -1,20 +1,22 @@
 # Image building and host tests
 
-These Python helpers run on the build host. The Makefile provides the compiled files, firmware location and QEMU flags. All line numbers here refer to the Python sources.
+These Python helpers run on the build host. The Makefile provides the compiled files, firmware location and QEMU flags. For the normal graphical image, see the [paired guest checks](desktop.md#tests-to-follow). The serial harness below boots its own fixtures.
 
 ## [tools/bundle.py](../../tools/bundle.py)
 
-### [`pack`](../../tools/bundle.py#L59)
+### [`pack`](../../tools/bundle.py#L60)
 
-Map public selectors to compiled ELF basenames in `programs`. Boot services keep fixed archive names for the loader and init. For applications, [sort the selectors and assign keys](../../tools/bundle.py#L70-L96) in the private `app.N` namespace. Each selector gets its own version 2 [index record](../guides/boot-and-memory.md#boot-application-index), including the action declared by the binary and a diagnostic label that `labels` can override.
+Map public selectors to compiled ELF basenames in `programs`. Boot services keep fixed archive names for the loader and init. For applications, [sort the selectors and assign keys](../../tools/bundle.py#L71-L97) in the private `app.N` namespace. Each selector gets its own version 2 [index record](../guides/boot-and-memory.md#boot-application-index), including the action declared by the binary and a diagnostic label that `labels` can override.
 
-Multiple selectors for the same application binary share one key and one archive member. For example, the [process-control fixture](../../tools/test_grid.py#L1061) launches `busy` and `park` from the same image. Both see their own full selector. The shell boot role keeps its separate entry even in this fixture. The builder rejects publishing a boot service by its binary name as an application.
+Multiple selectors for the same application binary share one key and one archive member. For example, the [process-control fixture](../../tools/test_grid.py#L1103) launches `busy` and `park` from the same image. Both see their own full selector. The shell boot role keeps its separate entry even in this fixture. The builder rejects publishing a boot service by its binary name as an application.
 
-### [`make_image`](../../tools/bundle.py#L107)
+### [`make_image`](../../tools/bundle.py#L108)
+
+With `paired=True`, [`make_image`](../../tools/bundle.py#L108-L126) requires a mount policy and adds the coordinator, alternate keyboard and pointer builds. [`check_set`](../../tools/bundle.py#L33-L42) checks the full set of offline prerequisites and allowed diagnostic substitutions. [`pin_kit`](../../tools/bundle.py#L44) embeds the kernel and archive digests in the EFI image. The [loader](loader.md#efi_main) checks the pair again before using either the primary or recovery set.
 
 The archive must fit in the loader's 4 MiB buffer. The builder writes a 64 MiB bootable FAT image at `path`, replacing its contents.
 
-**[Lines 119–121](../../tools/bundle.py#L119-L121)** pack CRC32 as a little-endian 32-bit integer. In the corruption test, flipping a bit at byte 512 **after** computing the checksum changes the first payload byte while retaining the original checksum.
+**[Lines 120–122](../../tools/bundle.py#L120-L122)** pack CRC32 as a little-endian 32-bit integer. In the corruption test, flipping a bit at byte 512 **after** computing the checksum changes the first payload byte while retaining the original checksum.
 
 ```python
 crc = struct.pack("<I", zlib.crc32(archive))
@@ -22,7 +24,7 @@ if corrupt:
     archive = archive[:512] + bytes([archive[512] ^ 1]) + archive[513:]
 ```
 
-**[Lines 130–146](../../tools/bundle.py#L130-L146)** size and format the destination, create the firmware boot path and copy the loader, kernel, archive and checksum. The paired build also writes the `SAFE.*` copies used by the [offline boot path](../manual/03-boot.md#offline-driver-availability). In an ordinary image `missing_kernel` skips the kernel copy to test the loader’s diagnostic.
+**[Lines 131–147](../../tools/bundle.py#L131-L147)** size and format the destination, create the firmware boot path and copy the loader, kernel, archive and checksum. The paired build also writes the `SAFE.*` copies used by the [offline boot path](../manual/03-boot.md#offline-driver-availability). In an ordinary image `missing_kernel` skips the kernel copy to test the loader’s diagnostic.
 
 ```python
 with path.open("wb") as disk:
@@ -44,7 +46,7 @@ mtools("mcopy", "-", "::/BOOT.TAR", payload=archive)
 mtools("mcopy", "-", "::/BOOT.CRC", payload=crc)
 ```
 
-### [`make_image.mtools`](../../tools/bundle.py#L127)
+### [`make_image.mtools`](../../tools/bundle.py#L128)
 
 Runs one mtools command against the image path captured from `make_image`. `-i` points the tool at that disk file. The argument list passes paths as separate arguments. `input=payload` supplies bytes to commands such as `mcopy -`, avoiding intermediate tar and CRC files. `check=True` raises on a failed command.
 

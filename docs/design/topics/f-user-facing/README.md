@@ -6,8 +6,8 @@ What a person sees and touches. The v0.1.0 release centered on keyboard-driven t
 
 | # | Topic | Status | In brief |
 |---|---|---|---|
-| 26 | [Console, terminal and shell](26-console-terminal-and-shell.md) | Implemented | Two supervised graphical terminals. The paired grid has scrollback and fixed window sizes. |
-| 27 | [Graphics stack](27-graphics-stack.md) | Partial | Two floating terminals with confirmed focus, pointer and keyboard adjustment on paired Q35. Fixed fallback. No guest GPU acceleration. |
+| 26 | [Console, terminal and shell](26-console-terminal-and-shell.md) | Implemented | Two supervised terminals with scrollback and session-controlled resizing on the paired desktop. |
+| 27 | [Graphics stack](27-graphics-stack.md) | Partial | Two floating terminals with a task strip, confirmed focus and layout recovery on paired Q35. Fixed fallback. No guest GPU acceleration. |
 | 28 | [Input](28-input.md) | Partial | Paired Q35 terminals support US typing, click to focus, wheel scrolling and a draggable scroll bar. |
 | 29 | [Audio](29-audio.md) | Tentative | Shared audio, [hardware](29-audio/hardware.md), [MIDI](29-audio/midi.md), [production](29-audio/production.md) and [latency](29-audio/latency.md). Nothing runs yet. |
 | 30 | [Accessibility and internationalization](30-accessibility-and-internationalization.md) | Not started · Partial | No accessibility. Unicode text designed, ASCII in use. |

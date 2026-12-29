@@ -3,6 +3,7 @@ package init
 import "base:intrinsics"
 import "os:abi"
 import "os:image"
+import "os:protocol"
 import rt "os:native"
 
 when abi.OBJECT_TEST {
@@ -10,13 +11,33 @@ when abi.OBJECT_TEST {
 	PROBE_PAGES :: abi.LEAF_PAGES+1
 	PROBE_BYTES :: PROBE_PAGES*abi.PAGE
 	PROBE_SYNC :: 2
-	Probe_Mode :: enum u8 { Write, Read, Revoke, Execute, End, Absent, Producer, Reader, Abandon, Render, Render_Fault }
+	Probe_Mode :: enum u8 { Write, Read, Revoke, Execute, End, Absent, Producer, Reader, Abandon, Render, Render_Fault, Private, Private_End, Private_NX }
 
 	// The only user image in this fixture is the diagnostic init. Its
 	// children run the same code without any factory or statistics grant.
 	object_child :: proc "contextless" () -> ! {
 		mode := Probe_Mode(rt.startup().data[0])
 		if build_object(abi.PROBE_CREATE, abi.FACTORY, 1) != abi.DENIED { rt.exit(1) }
+		if mode == .Private || mode == .Private_End || mode == .Private_NX {
+			if rt.startup().private_pages != protocol.CLIENT_PAGES ||
+			   rt.invoke(abi.PRIVATE_INIT, abi.FACTORY, 1) != abi.DENIED { rt.exit(1) }
+			body := cast(^[protocol.CLIENT_BYTES]u8)uintptr(abi.PRIVATE_BASE)
+			for &b in body[:] {
+				if intrinsics.volatile_load(&b) != 0 { rt.exit(1) }
+				b = 0xad
+			}
+			if mode == .Private_NX {
+				intrinsics.volatile_store(&body[0],u8(0xc3))
+				run := cast(proc "c" ())rawptr(body)
+				run()
+				rt.exit(1)
+			}
+			if mode == .Private_End {
+				intrinsics.volatile_store(cast(^u8)uintptr(abi.PRIVATE_BASE+protocol.CLIENT_BYTES), u8(1))
+				rt.exit(1)
+			}
+			rt.exit(0)
+		}
 		if mode == .Render || mode == .Render_Fault { render_child(mode) }
 		if mode == .Producer || mode == .Reader || mode == .Abandon { frame_child(mode) }
 		first := cast(^u8)uintptr(abi.PROBE_BASE)
@@ -152,6 +173,7 @@ when abi.OBJECT_TEST {
 		}
 		retire(97)
 		check_object_preparation()
+		check_private_image(&elf)
 		check_object_slots()
 		check_buffer_budget(&elf)
 		check_frame_handoff(&elf)
@@ -184,5 +206,60 @@ when abi.OBJECT_TEST {
 		   rt.invoke(abi.SYS_STATS, abi.FRAME_STATS) != baseline { rt.exit(1) }
 		rt.invoke(abi.PROBE_DONE, abi.FACTORY)
 		rt.exit(1)
+	}
+}
+
+when abi.OBJECT_TEST {
+	// A private ticket must coexist with the scene ticket without
+	// disclosing the private suffix or consuming a second object slot.
+	check_private_image :: proc "contextless" (elf: ^abi.Image) {
+		pages :: protocol.CLIENT_PAGES
+		scene :: protocol.CLIENT_SCENE_PAGES
+		free := rt.invoke(abi.SYS_STATS,abi.FRAME_STATS)
+		available := rt.invoke(abi.SYS_STATS,abi.FACTORY)
+		prior := 0
+		for phase in 0..<7 {
+			budget := launch_frames(elf,.App,0)+scene+abi.private_tables(scene)+pages+1-int(phase == 0)
+			child := rt.invoke(abi.SYS_CREATE_RESERVED,abi.FACTORY,97,budget)
+			if child <= 0 || load(child,elf) != 0 || build_object(abi.PROBE_CREATE,child,scene) <= 0 { rt.exit(1) }
+			if prior > 0 && rt.invoke(abi.PRIVATE_INIT,child,pages,prior) != abi.DENIED { rt.exit(1) }
+			id := rt.invoke(abi.PRIVATE_INIT,child,pages)
+			if phase == 0 {
+				if id != abi.NO_SPACE { rt.exit(1) }
+			} else {
+				if id <= prior || rt.invoke(abi.PRIVATE_INIT,child,pages) != abi.BUSY ||
+				   rt.invoke(abi.PRIVATE_INIT,child,pages-1,id) != abi.DENIED ||
+				   rt.invoke(abi.SYS_START,child) != abi.BUSY { rt.exit(1) }
+				prior = id
+				for phase > 1 {
+					before := rt.invoke(abi.SYS_STATS,abi.FRAME_STATS)
+					rc := rt.invoke(abi.PRIVATE_INIT,child,pages,id)
+					delta := before-rt.invoke(abi.SYS_STATS,abi.FRAME_STATS)
+					if delta < 1 || delta > 65 { rt.exit(1) }
+					if rc == 0 { break }
+					if rc != abi.WOULD_BLOCK { rt.exit(1) }
+					if phase == 2 { break }
+				}
+			}
+			if phase <= 3 {
+				if rt.invoke(abi.SYS_ABORT,child) != 0 { rt.exit(1) }
+			} else {
+				start := cast(^abi.Startup)uintptr(abi.BUFFER)
+				start^ = {version=abi.VERSION,data_len=1}
+				start.data[0] = u8(Probe_Mode.Private if phase == 4 else Probe_Mode.Private_End if phase == 5 else Probe_Mode.Private_NX)
+				if rt.invoke(abi.SYS_START,child,int(elf.entry),0,1) != abi.BUSY ||
+				   rt.invoke(abi.SYS_START,child,int(elf.entry)) != 0 { rt.exit(1) }
+				result,rc := rt.wait(rt.invoke(abi.SYS_MAKE_WAIT,child))
+				if rc != 0 { rt.exit(1) }
+				if phase == 4 {
+					if result.kind != .Exited || result.exit_code != 0 { rt.exit(1) }
+				} else if phase == 6 {
+					if result.kind != .Faulted || result.fault.address != abi.PRIVATE_BASE || result.fault.error_code != 21 { rt.exit(1) }
+				} else if result.kind != .Faulted || result.fault.address != abi.PRIVATE_BASE+protocol.CLIENT_BYTES ||
+				          result.fault.error_code != 6 { rt.exit(1) }
+			}
+			retire(97)
+			if rt.invoke(abi.SYS_STATS,abi.FRAME_STATS) != free || rt.invoke(abi.SYS_STATS,abi.FACTORY) != available { rt.exit(1) }
+		}
 	}
 }

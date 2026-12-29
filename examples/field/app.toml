@@ -1,0 +1,4 @@
+id = "d26d5287-b533-4a53-8c13-2a2df8ed691b"
+command = "field"
+abi = 22
+capabilities = ["os.window.v1", "os.document.edit"]

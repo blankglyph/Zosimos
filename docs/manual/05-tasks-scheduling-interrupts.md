@@ -121,6 +121,26 @@ There are no priorities, no priority donation through IPC and no scheduling clas
 
 [ADR 053](../design/decisions.md#053--bound-direct-handoffs-during-synchronous-calls) selects shorter turns by hardware profile. A blocking CALL may let the eligible service run next. Its REPLY may return execution directly to the waiting caller. Each task keeps its own CPU balance and early-rotation flag. The scheduler saves the ordinary scan position and bounds the whole exchange, including nested calls, with one elapsed-time limit. A deadline waking a waiter ends the preference. The Q35 implementation caps the full chain at 1 ms. PC uses ordinary rotation. Programs continue to use ordinary service handles and must allow for a peer that never replies.
 
+### Application and job accounting
+
+The scheduler currently gives turns to individual tasks. [ADR 171](../design/decisions.md#171--account-for-jobs-within-each-application) defines the intended hierarchy. Applications compete within the user's available capacity. Each application starts with a default job and can account for independently managed work separately.
+
+For example, a compiler running two builds could use sixteen workers for one and four for the other. Both builds would share the compiler's allocation. Starting more helpers would give the compiler no additional claim against a video export in another application.
+
+[ADR 173](../design/decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference) calls for equal shares by default among eligible peers at each level, accounting for CPU time actually used. A trusted response such as displaying a typed letter could run earlier within its normal share. Holding a key would not renew that preference indefinitely. Once the allowance runs out, ordinary fair scheduling resumes. This policy has yet to be implemented or compared with plain fair sharing.
+
+### Multicore placement
+
+[ADR 174](../design/decisions.md#174--balance-work-automatically-with-soft-cpu-affinity) calls for automatic placement with **soft affinity**. If two cores can start a task about as soon, the scheduler would prefer one where the task may still have data in cache. A delay on that core can outweigh the preference. The application can leave placement to the OS.
+
+All workers draw on the same application allocation across CPUs. A move preserves the task's remaining allowance and processor state. The current paired guest still runs on one CPU.
+
+### Timing guarantees
+
+Under [ADR 178](../design/decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately), **best effort** remains the default. **Protected real-time** reserves specified resources at agreed intervals. **Verified hard real-time** requires a separately established worst-case delay across the entire path under stated conditions. The current system offers only best effort.
+
+For example, a game can request recurring service for audio while its asset build uses ordinary capacity. The audio reservation can cover CPU time and resident buffers without promising when the player will hear a sound. A guarantee from an input event to audible output would also have to cover every intervening stage and the output device.
+
 ## 5.5 Switching tasks
 
 [`resume`](../../arch/x86_64/cpu.asm) restores a task:
@@ -136,7 +156,7 @@ The kernel saves floating-point state on entry from user space and restores it w
 
 Every vector stub pushes a normalized error code and the vector number, then jumps to `trap_entry`:
 
-1. **Kernel interrupts.** A timer or device interrupt (32, 36, 48–53) from ring 0 can occur during `idle` or the [paired boot timer check](03-boot.md#310-interrupt-controllers-and-timers). The stub [clears IF in the saved flags](../../arch/x86_64/cpu.asm) before returning the vector in RAX. This keeps a second interrupt from overwriting it. User flags are unchanged.
+1. **Kernel interrupts.** A timer or device interrupt (32, 35, 36, 48–55) from ring 0 can occur during `idle` or the [paired boot timer check](03-boot.md#310-interrupt-controllers-and-timers). The stub [clears IF in the saved flags](../../arch/x86_64/cpu.asm) before returning the vector in RAX. This keeps a second interrupt from overwriting it. User flags are unchanged.
 2. **Everything else.** Push the general registers, align the stack, `fxsave64` and call [`trap`](../../kernel/task.odin) with pointers to both.
 
 `trap` then:
@@ -144,15 +164,16 @@ Every vector stub pushes a normalized error code and the vector number, then jum
 | Condition | Action |
 |---|---|
 | Exception in ring 0 | Print `kernel exception vector=… rip=… error=… cr2=…` and halt. A kernel bug is fatal. |
-| Vector 32, 36 or 48–53 from ring 3 | Save the task's state, service the interrupt and dispatch. Device interrupts rotate. Timer interrupts recheck budgets and deadlines. |
+| Vector 32, 35, 36 or 48–55 from ring 3 | Save the task's state, service the interrupt and dispatch. Device interrupts rotate. Timer interrupts recheck budgets and deadlines. |
 | Vector 128 (`int 0x80`) | Save the state, run the system call, put the result in RAX and dispatch. |
 | Any other vector from ring 3 | A **fault**: finish the task with a fault completion. |
 
 Servicing an interrupt:
 
-- **Device (48–53):** mark the device's interrupt pending and acknowledge the local APIC. The owning driver observes it with WAIT_ANY.
+- **Device interrupts (48–55)** mark the device's interrupt pending and acknowledge the local APIC. The owning driver observes it with WAIT_ANY.
 - **Timer (32)** advances the PIT clock on PC or acknowledges the fired one-shot alarm on Q35. The scheduler checks the elapsed clock before waking any task.
-- **COM1 (36):** mark the serial interrupt pending. IRQ4 is masked at the PIC from boot until the console first calls REARM_SERIAL. The console clears the pending flag with the same call and controls further interrupts through the UART's own interrupt-enable register while it drains the device.
+- **Host window (35)** signals a [private input notice](../../kernel/host_notice.odin) on paired Q35. The current owner can wait for it independently of the keyboard and tablet queues.
+- **COM1 interrupts (36)** mark the serial interrupt pending. IRQ4 is masked at the PIC from boot until the console first calls REARM_SERIAL. The console clears the pending flag with the same call and controls further interrupts through the UART's own interrupt-enable register while it drains the device.
 - PIC interrupts are acknowledged with an end-of-interrupt to the master PIC.
 
 ## 5.7 System call entry

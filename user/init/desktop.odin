@@ -54,6 +54,10 @@ hold :: proc "contextless" (child: int) -> int {
 	return rt.invoke(abi.SYS_ABORT, child)
 }
 
+// Paired terminal code resides with the view. Each instance is still a
+// separate protected process with just its own entry point's grants.
+SESSION_IMAGE :: "grid-view" when abi.OFFLINE_KIT else "grid"
+
 // The desktop launches these roles later through its private method. Admit
 // them before serving ordinary requests, including the second view while
 // only one is visible.
@@ -78,8 +82,8 @@ when abi.GPU_GRID {
 			{"keyboard", .Keyboard, KEYBOARD_KEY},
 			{"grid", .Input, INPUT_KEY},
 			{"grid", .Desktop, DESKTOP_KEY},
-			{"grid", .Terminal, SESSION_KEY},
-			{"grid", .Terminal, SESSION_KEY+1},
+			{SESSION_IMAGE, .Terminal, SESSION_KEY},
+			{SESSION_IMAGE, .Terminal, SESSION_KEY+1},
 			{"shell", .Shell, SHELL_KEY},
 			{"shell", .Shell, SHELL_KEY+1},
 		}
@@ -135,7 +139,7 @@ start_grid :: proc "contextless" (index: catalog.Index, display: int) -> ! {
 	for &session, i in grid.sessions {
 		label := "terminal"
 		when ROUTING_TEST { label = "left" if i == 0 else "right" }
-		session = launch_role("grid", label, .Terminal, SESSION_KEY+i, i)
+		session = launch_role(SESSION_IMAGE, label, .Terminal, SESSION_KEY+i, i)
 		if session <= 0 { rt.exit(1) }
 	}
 	when #config(INPUT_STATUS_TEST, false) {
@@ -263,6 +267,14 @@ configure_grid :: proc "contextless" (start: ^abi.Startup, child: int, role: Rol
 		}
 		return rt.issue_input(grid.input, input_slot, child, start)
 	} else {
+		when abi.OFFLINE_KIT {
+			if rc := grant_grid(start,child,[]Grid_Grant{{"windows",abi.SELF,protocol.WINDOW_FACTORY}}); rc != 0 { return rc }
+			if client_grid {
+				slot := protocol.add_grant(start,"choose-file")
+				if slot < 0 { return slot }
+				if rc := rt.grant_endpoint(child,slot,abi.SELF,protocol.WINDOW_PICK,true); rc != 0 { return rc }
+			}
+		}
 		if restoring {
 			if rc := grant_grid(start, child, []Grid_Grant{{"restored", abi.SELF, protocol.GRID_READY}}); rc != 0 { return rc }
 		}
@@ -307,7 +319,8 @@ grant_grid :: proc "contextless" (start: ^abi.Startup, child: int, grants: []Gri
 	for g in grants {
 		slot := protocol.add_grant(start, g.label)
 		if slot < 0 { return slot }
-		handle := g.op == protocol.POWER_METHOD || protocol.is_command_launch(g.op) || g.op == protocol.WINDOW_LAUNCH || g.op == protocol.SESSION_RENEW || g.op == protocol.REPLACE_INPUT ||
+		handle := g.op == protocol.MENU_SHUTDOWN || g.op == protocol.SHUTDOWN_STEP ||
+		          g.op == protocol.POWER_METHOD || protocol.is_command_launch(g.op) || g.op == protocol.WINDOW_LAUNCH || g.op == protocol.SESSION_RENEW || g.op == protocol.REPLACE_INPUT ||
 		          g.op == protocol.REPLACE_SCENE || g.op == protocol.SCENE_FOCUS || g.op == protocol.POINT_SPARE || g.op == protocol.RENDER_ROLE
 		rc := rt.grant_endpoint(child, slot, g.owner, g.op, handle)
 		if rc != 0 { start.grants[slot] = {}; return rc }

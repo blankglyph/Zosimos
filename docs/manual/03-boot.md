@@ -99,9 +99,10 @@ The loader fills one page with an [`abi.Boot`](../../shared/abi/abi.odin) record
 | Field | Meaning |
 |---|---|
 | `magic` | `0x4f44494e4f533031`. Read as ASCII from the high byte, the hex digits spell `ODINOS01`, a remnant of the project's former name. |
-| `version` | [`abi.BOOT_VERSION`](../../shared/abi/origin.odin) combines loader layout 2 in the upper 32 bits and native ABI 22 in the lower 32 bits. Both must match. |
+| `version` | [`abi.BOOT_VERSION`](../../shared/abi/origin.odin) combines loader layout 3 in the upper 32 bits and native ABI 22 in the lower 32 bits. Both must match. |
 | `memory_map`, `map_size`, `stride` | Physical address, byte length and descriptor stride of the final UEFI memory map. |
 | `info`, `raw`, `raw_size`, `tables` | Physical handoff, kernel input and transition table locations, with the file length in bytes. |
+| `table_pages` | Number of pages reserved for transition tables. The [placement checks](../../shared/abi/placement.odin) use this count to validate the allocation. |
 | `map_version`, `run_count`, `runs` | Descriptor version 1 and a bounded list of linked addresses, physical bases and byte counts. |
 | `bundle`, `bundle_size` | Physical address and length of `BOOT.TAR` in memory. |
 | `kernel`, `init` | Two `Image` records: entry point, segment count and up to eight segment recipes each. `source` addresses point into loader memory. |
@@ -216,8 +217,9 @@ The scheduler arms the timer for the earliest required wakeup or remaining quant
 |---|---|
 | 0–31 | CPU exceptions |
 | 32 | Scheduler tick: PIT IRQ0 or local APIC timer |
+| 35 | Paired host window notifications (IRQ3) when the [private link](10-devices-and-drivers.md#105-interrupts) is present |
 | 36 | COM1 (IRQ4) through the PIC, unmasked once the console first calls REARM_SERIAL |
-| 48–53 | MSI or MSI-X from storage, keyboard, paired GPU and pointer slots (Q35 only) |
+| 48–55 | MSI or MSI-X for Q35 [device roles](appendix-a-reference-tables.md#interrupt-vectors), including the standby keyboard and pointer |
 | 128 | System call (`int 0x80`) |
 
 ## 3.11 The first task
@@ -241,7 +243,7 @@ The scheduler then resumes init in ring 3 with interrupts enabled. Init's view o
 | `loader: damaged boot bundle` | `BOOT.TAR` missing, larger than 4 MiB, or CRC mismatch. |
 | `loader: invalid init ELF` | No `init` member, or it violates the ELF rules. |
 | `loader: firmware handoff failed` | The memory map changed three times or `ExitBootServices` failed. |
-| `PANIC: bad handoff` | Loader and kernel built from different ABI versions. Rebuild with `make -B image`. |
+| `PANIC: bad handoff` | Check the magic, loader layout version, native ABI and display descriptor. Rebuild the loader and kernel together for the selected image. |
 | `PANIC: invalid memory map or bundle size` | Malformed memory map or bundle over 4 MiB. |
 | `PANIC: insufficient boot memory` | Too few reachable frames to build the tables or prepare initial tasks. Early metadata needs RAM below 256 MiB. |
 | `essential service failed: init` | Init exited, for example because the `apps` index is missing or invalid. |

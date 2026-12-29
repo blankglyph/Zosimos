@@ -15,8 +15,8 @@ Frame_Trial :: struct {
 frame_trial :: proc(t: ^testing.T, x: ^Frame_Trial) {
 	route_start(t,&x.r,1)
 	x.b = drag_bench(t)
-	x.r.scene.windows.ids = {9,10}
-	x.r.scene.layouts = {9,10}
+	x.r.scene.windows.ids = {9,10,{}}
+	x.r.scene.layouts = {9,10,{}}
 	for w,i in x.b.scene.layout.windows[:2] { x.r.areas[i].area = w.area }
 	route_aim(t,&x.r,223,87)
 }

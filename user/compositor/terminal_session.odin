@@ -396,7 +396,7 @@ wait_session :: proc "contextless" (s: ^Session) -> bool {
 when !abi.OFFLINE_KIT { session_state: Session }
 
 terminal_session :: proc "contextless" () -> ! {
-	when abi.OFFLINE_KIT { s := &role_state.session }
+	when abi.OFFLINE_KIT { s := &window_state.session }
 	else { s := &session_state }
 	draft: Draft_Store
 	s.job.draft = &draft

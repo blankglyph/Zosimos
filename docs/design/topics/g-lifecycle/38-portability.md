@@ -84,6 +84,7 @@ A port would need its own version of every yellow box. Separating those pieces b
 - [149 · Stage essential boot drivers before firmware exit](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit)
 - [150 · Separate kernel virtual addresses from boot placement](../../decisions.md#150--separate-kernel-virtual-addresses-from-boot-placement)
 - [156 · Recognize a VM disk image by its file and last clean close](../../decisions.md#156--recognize-a-vm-disk-image-by-its-file-and-last-clean-close)
+- [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
 - [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
 - [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
 - [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
@@ -95,6 +96,13 @@ A port would need its own version of every yellow box. Separating those pieces b
 
 **Design**
 
+- [167 · Use a custom Odin compiler for applications only](../../decisions.md#167--use-a-custom-odin-compiler-for-applications-only)
+- [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
+- [176 · Share accelerators fairly and bound interactive preference](../../decisions.md#176--share-accelerators-fairly-and-bound-interactive-preference)
+- [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
+- [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
+- [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
 - [HW-06 · Mobile support](../../hardware-profiles.md#accepted-choices)
 - [HW-07 · Unified memory · Design objective](../../hardware-profiles.md#accepted-choices)
 

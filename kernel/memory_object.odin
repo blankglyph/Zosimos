@@ -75,12 +75,16 @@ reserve_object :: proc "contextless" (store: ^Object_Store, owner: ^Space, pages
 				if entry != 0 { return abi.BUSY }
 			}
 		}
-		if r := owner.reservation; r != nil { r.held -= cost } else { held_frames += cost }
-		o = {owner=owner, id=store.last_id+1, pages=int(pages), pending=int(pages), first_pd=first}
+		hold_pages(&o, owner, int(pages), cost, store.last_id+1, first)
 		store.last_id += ids
 		return o.id
 	}
 	return abi.NO_SPACE
+}
+
+hold_pages :: proc "contextless" (o: ^Memory_Object, owner: ^Space, pages, cost, id, first: int) {
+	if r := owner.reservation; r != nil { r.held -= cost } else { held_frames += cost }
+	o^ = {owner=owner, id=id, pages=pages, pending=pages, first_pd=first}
 }
 
 // Provisional work limits. The page cap also applies on a coarse clock.
@@ -198,5 +202,36 @@ detach_objects :: proc "contextless" (store: ^Object_Store, s: ^Space) {
 			continue
 		}
 		for &m in o.mappings { if m.space == s { remove_mapping(&o, &m) } }
+	}
+}
+
+when abi.BULK || abi.OBJECT_TEST {
+	// One independent private region for the single controller profile.
+	// No object lookup, reader or sender can name these pages. The ticket
+	// lasts until space teardown, even on abort during a partial leaf.
+	private_image: Memory_Object
+	last_private: int
+
+	stage_private :: proc "contextless" (task: ^Task, cap: Cap, pages, ticket: u64) -> int {
+		if task != &tasks[0] || cap.kind != .Control || cap.target.state != .Building { return abi.DENIED }
+		s := &cap.target.space
+		o := &private_image
+		if ticket == 0 {
+			if pages == 0 || pages > abi.PRIVATE_MAX_PAGES { return abi.INVALID }
+			if o.owner != nil { return abi.BUSY }
+			if last_private == max(int) { return abi.NO_SPACE }
+			if rc := check_private(table(s.user_pd), pages, available_frames(s)); rc != 0 { return rc }
+			last_private += 1
+			hold_pages(o, s, int(pages), object_cost(pages), last_private, PRIVATE_PD)
+			return o.id
+		}
+		if o.owner != s || o.pending == 0 || ticket != u64(o.id) || pages != u64(o.pages) { return abi.DENIED }
+		if rc := prepare_object(o); rc != 0 { return rc }
+		// Only START could otherwise populate this range. It is excluded
+		// during construction. The child cannot execute before START.
+		for &e, i in table(s.user_pd)[PRIVATE_PD:][:abi.private_tables(o.pages)] {
+			e = o.leaves[i]|BRANCH|NX
+		}
+		return 0
 	}
 }

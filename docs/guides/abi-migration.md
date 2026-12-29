@@ -46,7 +46,7 @@ Direct callers of WAIT_ANY must pass the fourth argument explicitly. Use 0 for r
 
 ## Migrating from ABI 14
 
-Rebuild all components with `make -B image`. The startup record grows from 1600 to 1616 bytes. START fills the new display fields. Only init can request the optional [Q35 diagnostic display](../../tools/test_display.py#L118) for a building child with ATTACH slot 4. Existing programs need no new endpoint, and the message, handle and storage layouts are unchanged. Update numeric checks to version 15.
+Rebuild all components with `make -B image`. The startup record grows from 1600 to 1616 bytes. START fills the new display fields. Only init can request the optional [Q35 diagnostic display](../../tools/test_display.py#L120) for a building child with ATTACH slot 4. Existing programs need no new endpoint, and the message, handle and storage layouts are unchanged. Update numeric checks to version 15.
 
 ## Migrating from ABI 13
 

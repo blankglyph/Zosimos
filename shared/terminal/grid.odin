@@ -82,10 +82,7 @@ redraw_grid :: proc "contextless" (t: ^Terminal, old, next: ^Grid_Image, refresh
 	if old.mode != next.mode || refresh_status {
 		w := int(t.extent[0])
 		fill(t, 0, 0, w, 2, t.accent)
-		draw_mercury(t)
-		width := max(len(status_text(old.mode)), len(status_text(next.mode)))*CELL_W+21
-		fill(t, w-t.left-width, 19, width, CELL_H, t.ink[0])
-		draw_status(t, w)
+		draw_header(t, false)
 	}
 	for &line, y in next.cells {
 		start := -1

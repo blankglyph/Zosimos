@@ -18,6 +18,8 @@ ROUTING_TEST :: #config(INPUT_ROUTING_TEST, false)
 TERMINAL_DEMO :: BOOT_GRID || #config(TERMINAL_DEMO, false)
 WIDTH    :: protocol.WINDOW_WIDTH when TERMINAL_DEMO else 144
 HEIGHT   :: protocol.WINDOW_HEIGHT when TERMINAL_DEMO else 96
+#assert(PAINT+protocol.GRID_WINDOWS <= SOURCE)
+SCENE_SLOTS :: FLOATING_LIMIT when abi.OFFLINE_KIT else WINDOWS
 WINDOWS  :: protocol.GRID_WINDOWS when BOOT_GRID else 1 when TERMINAL_DEMO else 2
 
 require :: proc "contextless" (ok: bool) {
@@ -323,11 +325,16 @@ composite :: proc "contextless" () -> ! {
 	storage: []protocol.RGB
 	when abi.BULK {
 		when abi.OFFLINE_KIT {
+			floating.members.order,floating.shown_order,floating.submitted_order = initial_stack,initial_stack,initial_stack
 			floating.factory = rt.handle("renderer")
 			if floating.factory > 0 {
-				addr := rt.invoke(abi.BUFFER_SELF,protocol.LARGE_SCENE_PAGES)
+				start_menu.mode = .Closed
+				private_pages := rt.startup().private_pages
+				require(private_pages == 0 || private_pages == protocol.SCENE_PRIVATE)
+				pages,pixels := protocol.scene_span(private_pages != 0)
+				addr := rt.invoke(abi.BUFFER_SELF,pages)
 				require(addr > 0)
-				floating.storage = (cast(^[protocol.SCENE_PIXELS]protocol.RGB)uintptr(addr))[:]
+				floating.storage = (cast([^]protocol.RGB)uintptr(addr))[:pixels]
 				storage = floating.storage[:protocol.GRID_CAPACITY*protocol.GRID_WINDOWS]
 			}
 		}
@@ -353,8 +360,8 @@ composite :: proc "contextless" () -> ! {
 	require(submit(screen, protocol.PRESENT, full, BACKGROUND) == 0)
 	finish_output(screen)
 	when !BOOT_GRID { register(true) }
-	surfaces: [WINDOWS]Surface
-	frames: [WINDOWS]Copy_Frame
+	surfaces: [SCENE_SLOTS]Surface
+	frames: [SCENE_SLOTS]Copy_Frame
 	when !abi.BULK { output: Frame_Output }
 	keyboard: Keyboard
 	windows: Grid_Windows
@@ -366,7 +373,50 @@ composite :: proc "contextless" () -> ! {
 			synchronous_control = false
 			m, offers := receive_scene(screen, &keyboard, surfaces[:], frames[:], &windows, extent)
 		} else { m, offers := rt.receive_offers() }
+		when abi.OFFLINE_KIT {
+			if m.op == SOURCE && (m.length == size_of(protocol.Window_File) || m.length == size_of(protocol.Window_Preview)) {
+				rc := change_file(m,offers)
+				m^ = {}
+				rt.reply(rc)
+				continue
+			}
+			if m.op == protocol.WINDOW_DOCUMENT && offers == 0 { file_pickup(m); continue }
+		}
 		if offers != 0 { m^ = {}; rt.reply(abi.INVALID); continue }
+		when abi.OFFLINE_KIT {
+			if m.op == protocol.WINDOW_STREAM || m.op == protocol.WINDOW_DOCUMENT {
+				serve_client(m,&surfaces[CLIENT_INDEX])
+				continue
+			}
+			if m.op == SOURCE && m.length == 1 && (m.bytes[0] == 'N' || m.bytes[0] == 'R') {
+				rc := protocol.NO_SURFACE
+				if floating.factory <= 0 {
+					// Fixed terminal layouts leave this margin clear.
+					text := "Apps need fewer device connections." if m.bytes[0] == 'R' else "Apps need more desktop memory."
+					drain_output(screen,&keyboard,surfaces[:],frames[:])
+					synchronous_control = true
+					hint_line(screen,{0,0,extent[0],64},0,text,BACKGROUND,{234,234,234})
+					finish_output(screen)
+					rc = 0
+				}
+				m^ = {}
+				rt.reply(rc)
+				continue
+			}
+			if m.op == SOURCE && (m.length == size_of(Panel_Request) || m.length == 1 && m.bytes[0] == 'A') {
+				rc := panel_control(m)
+				rt.reply(rc)
+				continue
+			}
+			if m.op == SOURCE && m.length == size_of(Client_Control) {
+				cmd: Client_Control
+				copy((cast(^[size_of(cmd)]u8)&cmd)[:],m.bytes[:m.length])
+				m^ = {}
+				rc := client_control(screen,cmd,&keyboard,&windows,surfaces[:],frames[:])
+				rt.reply(rc)
+				continue
+			}
+		}
 		when SERVICE_TEST {
 			if m.op == SOURCE && m.length == 4 && (string(m.bytes[:4]) == "fail" || string(m.bytes[:4]) == "exit") {
 				exit_during_paint = m.bytes[0] == 'e'
@@ -432,6 +482,7 @@ composite :: proc "contextless" () -> ! {
 		}
 		if m.op == SOURCE || (m.op >= KEYS && m.op < KEYS+u64(count)) {
 			serve_input(&keyboard, &windows, surfaces[:count], frames[:count], m, screen)
+			when abi.OFFLINE_KIT { client_focus(&keyboard) }
 			continue
 		}
 		if m.op == CONTROL {
@@ -462,6 +513,7 @@ composite :: proc "contextless" () -> ! {
 									for area, i in areas {
 										if area != {} && keyboard.target == i+1 { peer.ids[i] = windows.ids[i] }
 									}
+									if keyboard.target == CLIENT_INDEX+1 { peer.ids[CLIENT_INDEX] = windows.ids[CLIENT_INDEX] }
 									eligible = &peer
 								}
 							}
@@ -476,10 +528,10 @@ composite :: proc "contextless" () -> ! {
 				slot := -1
 				if paint { slot = int(m.bytes[2]) }
 				when abi.OFFLINE_KIT {
-					before: [WINDOWS]protocol.Rect
+					before: [SCENE_SLOTS]protocol.Rect
 					for s, i in surfaces { before[i] = s.area }
 				}
-				h := grid_control(m, &windows, slot, &keyboard, screen, extent, storage, surfaces[:], frames[:])
+				h := grid_control(m, &windows, slot, &keyboard, screen, extent, storage, surfaces[:WINDOWS], frames[:WINDOWS])
 				finish_output(screen)
 				when abi.OFFLINE_KIT {
 					// A moving sibling keeps its already published image.
@@ -500,7 +552,7 @@ composite :: proc "contextless" () -> ! {
 							// without moving it. Keep the old bounds through
 							// confirmation even after its frame was retired.
 							vacated := floating.factory > 0 && before[i] != {}
-							if vacated { scene_point.vacated[i] = before[i] }
+							if vacated { retire_place(&scene_point,i,before[i],u64(rt.monotonic_ns())) }
 							// The empty hint is actionable on the fixed grid too.
 							if vacated || s.area == {} || frames[i].published != 0 {
 								scene_point.confirmed_at[i] = PLACEMENT_PENDING if closing else u64(rt.monotonic_ns())
@@ -591,6 +643,9 @@ user_main :: proc "c" () -> ! {
 		if rt.program() != "scene" { require(rt.startup().private_pages == 0) }
 	}
 	when #config(TERMINAL_READER, false) {
+		when abi.OFFLINE_KIT {
+			if rt.program() == "terminal" || rt.program() == "fresh-terminal" { terminal_session() }
+		}
 		require(rt.program() == "reader" || rt.program() == "reader2")
 		terminal_view()
 	} else when ROUTING_TEST {
@@ -610,7 +665,7 @@ user_main :: proc "c" () -> ! {
 		case "input": boot_input()
 		case "desktop", "desktop-restart": boot_desktop()
 		case "scene": composite()
-		case "terminal", "fresh-terminal": terminal_session()
+		case "terminal", "fresh-terminal": when !abi.OFFLINE_KIT { terminal_session() }
 		}
 	} else when TERMINAL_DEMO {
 		switch rt.program() {

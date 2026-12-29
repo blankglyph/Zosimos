@@ -32,7 +32,7 @@ flowchart TB
 
 **Calling the kernel.** A small assembly stub puts the call number and up to four arguments in registers and executes `int 0x80`. Larger data uses the task's private buffer page ([3 · Interrupts and system calls](../a-kernel-core/03-interrupts-exceptions-and-system-calls.md)).
 
-**Versioning.** The ABI version lives in [`shared/abi/abi.odin`](../../../../shared/abi/abi.odin) and is currently 22. Init checks it at boot. When a contract changes, the version advances, incompatible participants are rejected and everything is rebuilt together. There is no backward compatibility during experimentation ([project policy](../../decisions.md#project-policy), [ABI migration](../../../guides/abi-migration.md)).
+**Versioning.** The [native ABI](../../../../shared/abi/abi.odin) is currently 22. Init checks it at boot. Under [ADR 169](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately), a breaking change to the binary contract requires a new ABI. Version service interfaces separately. A private change requires matching internal participants while preserving unaffected application binaries. The [project policy](../../decisions.md#project-policy) makes no general promise of backward compatibility during experimentation. See [ABI migration](../../../guides/abi-migration.md).
 
 **Writing a program today.** Applications live without a heap and keep large buffers static. They must copy IPC results before the next call and reacquire grants after a service restart ([manual 8.12](../../../manual/08-native-runtime-and-apps.md#812-what-the-platform-does-for-you-and-what-it-does-not-yet)). Pure logic can be tested on the host with `odin test`.
 
@@ -90,6 +90,7 @@ flowchart TB
 - [150 · Separate kernel virtual addresses from boot placement](../../decisions.md#150--separate-kernel-virtual-addresses-from-boot-placement)
 - [153 · Map managed RAM through a sparse supervisor region](../../decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region)
 - [154 · Limit device addresses to verified paths](../../decisions.md#154--limit-device-addresses-to-verified-paths)
+- [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
 - [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
 - [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
 - [HW-11 · Graphics API, Vulkan version, surface transport](../../hardware-profiles.md#accepted-choices)
@@ -97,6 +98,23 @@ flowchart TB
 **Diagnostic**
 
 - [032 · Keep text layout native and the shaper replaceable](../../decisions.md#032--keep-text-layout-native-and-the-shaper-replaceable)
+
+**Design**
+
+- [167 · Use a custom Odin compiler for applications only](../../decisions.md#167--use-a-custom-odin-compiler-for-applications-only)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
+- [176 · Share accelerators fairly and bound interactive preference](../../decisions.md#176--share-accelerators-fairly-and-bound-interactive-preference)
+- [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
+- [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
+- [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
+- [180 · Use an immediate-mode API with selectively retained state](../../decisions.md#180--use-an-immediate-mode-api-with-selectively-retained-state)
+- [181 · Select a replacement before resolving unsaved work](../../decisions.md#181--select-a-replacement-before-resolving-unsaved-work)
+- [183 · Keep the terminal editor open on Save](../../decisions.md#183--keep-the-terminal-editor-open-on-save)
+- [184 · Combine exact filename entry with optional browsing](../../decisions.md#184--combine-exact-filename-entry-with-optional-browsing)
+- [185 · Run the system picker independently of the file manager](../../decisions.md#185--run-the-system-picker-independently-of-the-file-manager)
+- [186 · Protect interactive progress during slow operations](../../decisions.md#186--protect-interactive-progress-during-slow-operations)
+- [187 · Recover recording segments independently of the selected edit](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit)
+- [188 · Pursue atomic incremental file revisions](../../decisions.md#188--pursue-atomic-incremental-file-revisions)
 
 **Tentative**
 

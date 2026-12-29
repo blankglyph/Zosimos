@@ -67,6 +67,7 @@ Quick lookup for numbers, methods, labels and messages. Definitions live in [`sh
 | −28 | `AT_ROOT` | Storage |
 | −29 | `MOVE_UNCERTAIN` | Storage client |
 | −30 | `RESTART_LIMIT` | Storage |
+| −31 | [`NEWER_APP`](../../shared/storage/protocol.odin) | Storage. The installed application requires newer software. |
 
 ## System call numbers
 
@@ -131,6 +132,8 @@ Methods are meaningful only for the service that defines them. The same number c
 | Init | GRID_READY | 47 | value | Rebuilding desktop confirms attachment after an explicit recovery |
 | Init | SHELL_RECOVERY | 46 | value | Current desktop reads shell and session offers and can retry a stopped shell |
 | Init | SESSION_RENEW | 48 | handle | Current desktop starts one fresh session and fetches its snapshot grant |
+| Init | [POINT_SPARE](../../user/init/standby.odin) | 0x534713 | handle | Input service requests the standby pointer |
+| Init | [RENDER_ROLE](../../user/init/render_service.odin) | 0x534722 | handle | Floating scene obtains a worker or a session size endpoint |
 | Init | SCENE_FOCUS | 43 | handle | Compositor |
 | Init | PROMPT_READY | 49 | value | Paired compositor during startup |
 | Terminal session | SHELL_START | 27 | handle | Supervised shell |
@@ -142,7 +145,8 @@ Methods are meaningful only for the service that defines them. The same number c
 | Terminal session | TERMINAL_EDIT | 7 | value | Diagnostic shell (`os.terminal.edit`) |
 | Terminal session | TERMINAL_INFO | 8 | value | Diagnostic supervisor |
 | Terminal session | SESSION_CONTROL | 11 | value | Desktop supervisor (`session`) |
-| Terminal session | SCREEN_READ | 18 | value | Desktop supervisor and view (`snapshot`) |
+| Terminal session | SCREEN_READ | 18 | value | Desktop supervisor and view (`snapshot`). A floating view uses the [`grid-v1` request](../../user/compositor/grid_transfer.odin). |
+| Terminal session | [GRID_SIZE](../../user/compositor/session_size.odin) | 0x534721 | value | Floating scene checks and applies session geometry |
 | Terminal session | TERMINAL_CLEAR | 45 | value | Active grid shell |
 | Terminal session | DRAFT_EDIT, DRAFT_ADMIN | 0x44520001, 0x44520002 | value | Editor and owning shell respectively |
 | Terminal session | DRAFT_PENDING | 0x44520003 | value | Init observes readiness during power checks |
@@ -154,6 +158,9 @@ Methods are meaningful only for the service that defines them. The same number c
 | Compositor | PAINT + *n* | 12 + *n* | value | View of surface *n* |
 | Compositor | SOURCE | 14 | value | Desktop supervisor |
 | Compositor | KEYS + *n* | 16 + *n* | value | Diagnostic session of surface *n* |
+| Compositor | RENDER_LIFETIME | 0x534723 | value | Renderer observes scene closure |
+| Renderer | [COMPOSE](../../shared/render/job.odin) | 0x524e4401 | value | Floating scene submits a composition job |
+| Display | [STAGE_PIXELS](../../user/display/final.odin) | 0x534724 | value | Renderer fills the hidden image authorized by the scene |
 | Compositor | SCENE_LIFETIME | 44 | value | Input service observes closure |
 | Desktop | DESKTOP_LIFETIME | 39 | value | Input service observes closure |
 | Desktop | VIEW_BIND + *n* | 70, 71 | handle | Grid view of slot *n* fetches its paint grant |
@@ -162,6 +169,7 @@ Methods are meaningful only for the service that defines them. The same number c
 | Input service | INPUT_ACTION | 24 | value | Desktop |
 | Input service | Read, status, target | 25, 26, 30 or 32, 33, 34 | value | One terminal session |
 | Diagnostic view | CONTROL | 11 | value | Diagnostic supervisor |
+| Pointer driver | [POINTER_READ](../../shared/protocol/pointer.odin) | 1 | value | Input service (`os.pointer`) |
 | Keyboard driver | KEY_EVENT | 20 | value | Input service (`os.keyboard`) |
 | Keyboard driver | KEY_RESET | 22 | value | Input service |
 | Filesystem | QUIESCE | 0x53460016 | handle | Power barrier requested through init. The message carries `Held`: version, generation and entries |
@@ -198,7 +206,11 @@ Methods are meaningful only for the service that defines them. The same number c
 | `diagnostics` | Init | INIT_LOG for the console or first terminal, SECOND_LOG for the second |
 | `os.boot_display` | Init | PRESENT on the display service |
 | `os.display_setup` | Init | DISPLAY_READY on the console |
-| `os.keyboard` | Init | KEY_EVENT on the keyboard driver |
+| `os.keyboard`, `reset` | Init → input service | KEY_EVENT and KEY_RESET on the keyboard driver |
+| `os.pointer`, `spare` | Init → input service, when available | POINTER_READ on the tablet driver and POINT_SPARE on init |
+| `os.window` | Init → input service or recovery keyboard | [Host_Notice](07-system-call-reference.md#private-build-extensions) for the current owner of the host link |
+| `renderer` | Init → floating scene | RENDER_ROLE on init |
+| `lifetime`, `pixels` | Init → renderer | Observe scene loss and stage the authorized image on the display |
 | `os.frame_stats` | Test init | Frame_Stats |
 | `session`, `snapshot` and `session2`, `snapshot2` | Init → desktop | SESSION_CONTROL and SCREEN_READ on each terminal session |
 | `disk` | Init → provider | BLOCK on the provider's driver |
@@ -227,8 +239,8 @@ Methods are meaningful only for the service that defines them. The same number c
 | Member | Kind |
 |---|---|
 | `init`, `console`, `display`, `virtio-display`, `shell`, `filesystem`, `block`, `grid`, `grid-view`, `keyboard`, `appload` | Boot roles, loaded by fixed key according to the image |
-| `hwcoord`, `keyboard32` | Hardware coordinator and alternate keyboard build in the paired kit |
-| `matcher`, `boot-origin`, `pointer` | Roles in separate diagnostic images |
+| `hwcoord`, `keyboard32`, `pointer` | Hardware coordinator, alternate keyboard build and pointer driver in the current [paired kit](../../tools/mvp.mk) |
+| `matcher`, `boot-origin` | Roles in separate diagnostic images |
 | `app.N` | Applications, reachable only through `apps` |
 | `apps` | [Application index](09-init-and-supervision.md#96-the-application-index) (format 2 with an action byte per entry) |
 | `mounts` | [Drives, layouts, volume bindings and data ranges](14-storage.md#boot-record-and-host-tools) in storage images |
@@ -237,7 +249,7 @@ Methods are meaningful only for the service that defines them. The same number c
 
 ## PCI functions
 
-These are the default or diagnostic addresses. The paired guest discovers devices and uses [logical roles](10-devices-and-drivers.md#102-device-grants) 5–7 for candidate data drives, 8 for graphics and 9 for the keyboard. An address can change across boots. The boot controller is excluded from data grants.
+These are the default or diagnostic addresses. The paired guest discovers devices and uses [logical roles](10-devices-and-drivers.md#102-device-grants) 5–7 for candidate data drives, 8 for graphics, 9 for the primary keyboard and 11 for the primary pointer. The [launcher](../../tools/mvp_vm.py) marks the root ports for standby input. The guest identifies the spares by those port and slot labels, independently of bus numbering. QEMU GTK omits both tablets. An address can change across boots. The boot controller is excluded from data grants.
 
 | Address | Device | Owner |
 |---|---|---|
@@ -246,6 +258,9 @@ These are the default or diagnostic addresses. The paired guest discovers device
 | `00:08.0` | Virtio-GPU `1af4:1050` | Paired display service or serial GPU diagnostic |
 | `00:09.0` | virtio-input `1af4:1052` | Keyboard driver |
 | `00:0b.0` | virtio-input `1af4:1052` | Pointer driver (diagnostic) |
+| `00:15.0` | Paired Virtio tablet | Pointer driver (role 11) |
+| Behind `00:16.0` | Standby tablet, port and slot 70 | Replacement pointer driver (role 3) |
+| Behind `00:17.0` | Standby keyboard, port and slot 71 | Replacement keyboard driver (role 2) |
 | other | The virtio boot disk and platform devices | Not assignable |
 
 ## Interrupt vectors
@@ -254,8 +269,11 @@ These are the default or diagnostic addresses. The paired guest discovers device
 |---|---|
 | 0–31 | CPU exceptions (14 = page fault) |
 | 32 | Scheduler timer |
-| 36 | COM1 |
-| 48–53 | MSI or MSI-X of device slots 5, 6, 7, 9, 8, 11 respectively |
+| 35 | [Paired host window notices](../../kernel/host_notice.odin) on IRQ3 |
+| 36 | COM1 on IRQ4 |
+| 48–50 | Storage roles 5, 6 and 7 |
+| 51–53 | Primary keyboard, GPU and primary pointer, respectively |
+| 54–55 | [Standby keyboard and pointer](../../kernel/device.odin), respectively |
 | 128 | System call |
 | 255 | Local APIC spurious vector (Q35) |
 

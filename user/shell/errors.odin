@@ -24,6 +24,8 @@ launch_message :: proc "contextless" (rc: int, role: Command_Role) -> string {
 	switch rc {
 	case protocol.DRAFT_BLOCKED: return "Draft pending. Use edit in its shell.\r\n"
 	case fs.NEWER_APP: return "App needs a newer Zosimos.\r\n"
+	case fs.RECORDED_WINDOW: return "Recorded window v1 unavailable.\r\nUse a paired kit with window v1.\r\n"
+	case protocol.LOAD_DESKTOP: return "Open this app from the desktop.\r\n"
 	case protocol.LOAD_FAILED: return "App failed verification. Check apps.\r\n"
 	case protocol.LOAD_OFFLINE: return "App storage unavailable. Check storage.\r\n"
 	case protocol.LOAD_CHANGED: return "App changed. Check apps and try again.\r\n"

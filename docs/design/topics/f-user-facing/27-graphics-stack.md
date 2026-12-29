@@ -23,13 +23,16 @@ The compositor controls the visible scene and selects the keyboard target. The [
 1. The [display service](../../../../user/display/main.odin) owns the two Virtio-GPU resources on the paired grid or the boot framebuffer on Bochs. It accepts PRESENT requests.
 2. The [compositor](../../../../user/compositor/experiment.odin) retains a front image for each window. On the paired grid each view owns its working image. On Bochs the compositor owns both images per window in [private launch memory](../../decisions.md#039--allocate-private-memory-separately-at-launch).
 3. Each terminal view reads its session's snapshot, renders bitmap text and uses its PAINT grant to submit changes.
-4. The compositor merges damaged regions, draws trusted decorations (header, focus accent, caret) and presents the changed regions to the display.
+4. The compositor draws trusted decorations, including the header, focus accent and caret. On the fixed grid it submits changed regions. On the [floating desktop](../../../guides/desktop.md) it sends ordered layers to an [isolated renderer](../../../../user/compositor/worker.odin). The renderer stages the complete image. Only the compositor can ask the display to switch to it.
 
 ```mermaid
 flowchart LR
     S["Terminal session<br/>text and caret"] -->|"versioned snapshot"| V["Terminal view<br/>draws the bitmap font"]
     V -->|"PAINT image or tiles"| C["Compositor<br/>retained fronts,<br/>trusted decorations"]
-    C -->|"PRESENT changed regions"| D["Display service"]
+    C -->|"PRESENT · fixed grid"| D["Display service"]
+    C -->|"COMPOSE · floating windows"| R["Renderer"]
+    R -->|"STAGE_PIXELS"| D
+    C -->|"PRESENT · arm and switch"| D
     D --> FB[("Framebuffer<br/>or Virtio-GPU")]
 ```
 
@@ -39,11 +42,11 @@ flowchart LR
 
 The [paired timing experiment](../../decisions.md#092--test-pacing-at-the-final-output-switch) leaves the view free to render and tests a bounded wait just before switching a staged image. The normal path submits immediately.
 
-**Presentation.** The [paired grid](../../decisions.md#087--present-complete-images-through-virtio-gpu-2d) groups window damage and trusted decorations into one update. The scene [collects staging and commit asynchronously](../../decisions.md#090--keep-output-staging-and-commit-asynchronous), so it can revoke focus during a delayed read or switch. Staging releases the retained fronts. Acknowledgement requires the fenced transfer, scanout switch and flush. The legacy Bochs path still writes directly to visible memory. The [60 Hz software check](../../../manual/18-roadmap-and-limits.md#181-the-v010-release) passed with KVM and the interactive Vulkan presenter. It measures delivery to the host window. Physical scanout remains unverified.
+**Presentation.** The [paired grid](../../decisions.md#087--present-complete-images-through-virtio-gpu-2d) switches window content and decorations together. The scene [collects staging and commit asynchronously](../../decisions.md#090--keep-output-staging-and-commit-asynchronous), so it can revoke focus during a delayed read or switch. Staging releases the retained fronts. Acknowledgement requires the fenced transfer, scanout switch and flush. The legacy Bochs path still writes directly to visible memory. The [60 Hz software check](../../../manual/18-roadmap-and-limits.md#181-the-v010-release) passed with KVM and the interactive Vulkan presenter. It measures delivery to the host window. Physical scanout remains unverified.
 
 **Focus belongs to the compositor.** Keyboard selection names a [live window](../../decisions.md#105--select-windows-by-lifetime). Pointer selection uses a separate hit test. The compositor starts a fresh input interval only after the display accepts the selected window's frame ([ADR 060](../../decisions.md#060--activate-input-after-the-selected-frame)). It draws focus cues itself, so a stalled renderer cannot block switching windows ([ADR 065](../../decisions.md#065--keep-window-control-independent-of-renderer-progress)).
 
-**Recovery.** If the compositor fails, applications keep running. The desktop supervisor keeps the last committed layout, starts a replacement through init, gives surviving views fresh paint grants and asks for complete redraws ([compositor recovery](../../hardware-profiles.md#compositor-failure-recovery)).
+**Recovery.** If the compositor fails, applications keep running. The desktop supervisor starts a replacement through init, gives surviving views fresh paint grants and asks for complete redraws. It uses the last [confirmed layout it collected](../../decisions.md#129--checkpoint-the-layout-that-reached-the-display) if still valid. A change can reach the screen just before a failure and be missing from that record. See [layout recovery](../../../manual/11-graphics-and-display.md#115-layout-and-compositor-recovery).
 
 ```mermaid
 sequenceDiagram
@@ -57,7 +60,7 @@ sequenceDiagram
     I->>D: exit report for that exact instance
     D->>I: replace that compositor instance
     I->>C2: start with fresh grants
-    D->>C2: the last committed layout
+    D->>C2: last valid layout or built-in placement
     D->>V: fresh paint grants, request complete frames
     V->>C2: complete frames
     Note over In: input stays off until the user<br/>refocuses with Ctrl+]
@@ -93,6 +96,7 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 | [HW-12](../../hardware-profiles.md#gpu-driver-strategy), [HW-13](../../hardware-profiles.md#gpu-hardware-sequence) | Native user-space GPU services. Staged hardware sequence. |
 | [HW-14](../../hardware-profiles.md#display-server-and-compositor) | One system compositor per session with replaceable desktop shells. Screen capture needs consent, a visible indicator and revocation. |
 | [HW-15](../../hardware-profiles.md#hardware-acceleration) | Keep the desktop responsive during background GPU compute. Qualify media engines separately and require profiling and measured benefit for each optimization. |
+| [ADR 176](../../decisions.md#176--share-accelerators-fairly-and-bound-interactive-preference) | Bound the work that can delay presentation. Advance an imminent visible response within the job's share while background work progresses. |
 | [ADR 087](../../decisions.md#087--present-complete-images-through-virtio-gpu-2d), [088](../../decisions.md#088--transfer-window-damage-in-bulk), [090](../../decisions.md#090--keep-output-staging-and-commit-asynchronous) | Stage changed regions on a hidden resource and acknowledge the complete switch independently of buffer release. |
 | [ADR 089](../../decisions.md#089--verify-presentation-by-displayed-content), [103](../../decisions.md#103--integrate-the-host-window-with-the-guest-keyboard), [104](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows) | Qualify the interactive window by content. Ship one paired guest with two host window options. |
 | [ADR 105](../../decisions.md#105--select-windows-by-lifetime) | A window has its own identity, separate from its process, buffers and position. Keyboard and pointer selection are separate. |
@@ -109,8 +113,8 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 
 ## Missing and open
 
-- **Window management.** The normal desktop cannot move, resize, tile or overlap windows. Live applications, interactive controls and performance under load remain untested.
-- **Acceleration.** No guest GPU acceleration, guest Vulkan or shared client surfaces.
+- **Window management.** The [paired tests](../../../../tools/test_floating.py) cover movement, resizing and overlap for two terminals. [Tiling](../../../guides/window-layout.md) remains diagnostic. An independently installed graphical application beside the terminals and performance under load remain unverified.
+- **Acceleration.** No guest GPU acceleration, guest Vulkan or shared client surfaces. [Sharing](../../../manual/11-graphics-and-display.md#sharing-accelerators) needs per-device checks of interference, progress and recovery.
 - **Displays.** No multiple monitors or scaling.
 - **Text.** No production fonts or fallback. Shaped and flowing text still redraws fully.
 - **Desktop.** No desktop shells or screen capture.
@@ -123,7 +127,7 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 ## Where to look
 
 - **Source.** [`user/display/`](../../../../user/display/), [`user/compositor/`](../../../../user/compositor/), [`shared/render/`](../../../../shared/render/), [`shared/shape/`](../../../../shared/shape/).
-- **Tests.** [`tools/test_display.py`](../../../../tools/test_display.py), [`user/compositor/damage_test.odin`](../../../../user/compositor/damage_test.odin).
+- **Tests.** [Display](../../../../tools/test_display.py), [damage tracking](../../../../user/compositor/damage_test.odin), [overlap and resize](../../../../tools/test_floating.py), [window controls](../../../../tools/test_window_controls.py), [switching and layout recovery](../../../../tools/test_tasks.py).
 - **Manual.** [Graphics and display](../../../manual/11-graphics-and-display.md), [The view](../../../manual/12-terminal-and-input.md#127-the-view).
 
 <!-- decision-index -->
@@ -141,6 +145,7 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 - [060 · Activate input after the selected frame](../../decisions.md#060--activate-input-after-the-selected-frame)
 - [061 · Contain repeated view failures](../../decisions.md#061--contain-repeated-view-failures)
 - [065 · Keep window control independent of renderer progress](../../decisions.md#065--keep-window-control-independent-of-renderer-progress)
+- [078 · Require a live storage barrier before guest power changes](../../decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes)
 - [082 · Retry a stopped desktop through the boot devices](../../decisions.md#082--retry-a-stopped-desktop-through-the-boot-devices)
 - [083 · Contain session loss to one terminal](../../decisions.md#083--contain-session-loss-to-one-terminal)
 - [086 · Bound each output to one pending presentation](../../decisions.md#086--bound-each-output-to-one-pending-presentation)
@@ -193,6 +198,9 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 - [164 · Acknowledge host input interruptions independently](../../decisions.md#164--acknowledge-host-input-interruptions-independently)
 - [165 · Warn outside a failed guest display](../../decisions.md#165--warn-outside-a-failed-guest-display)
 - [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
+- [168 · Share window records across terminal and application owners](../../decisions.md#168--share-window-records-across-terminal-and-application-owners)
+- [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
+- [170 · Protect complete RGB24 application images and recovery capacity](../../decisions.md#170--protect-complete-rgb24-application-images-and-recovery-capacity)
 - [HW-08 · Minimum memory](../../hardware-profiles.md#accepted-choices)
 - [HW-10 · Graphics, resolution, memory](../../hardware-profiles.md#accepted-choices)
 - [HW-11 · Graphics API, Vulkan version, surface transport](../../hardware-profiles.md#accepted-choices)
@@ -222,6 +230,19 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 
 **Design**
 
+- [171 · Account for jobs within each application](../../decisions.md#171--account-for-jobs-within-each-application)
+- [172 · Guarantee approved minimums and share spare capacity](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity)
+- [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
+- [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
+- [176 · Share accelerators fairly and bound interactive preference](../../decisions.md#176--share-accelerators-fairly-and-bound-interactive-preference)
+- [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
+- [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
+- [180 · Use an immediate-mode API with selectively retained state](../../decisions.md#180--use-an-immediate-mode-api-with-selectively-retained-state)
+- [181 · Select a replacement before resolving unsaved work](../../decisions.md#181--select-a-replacement-before-resolving-unsaved-work)
+- [184 · Combine exact filename entry with optional browsing](../../decisions.md#184--combine-exact-filename-entry-with-optional-browsing)
+- [185 · Run the system picker independently of the file manager](../../decisions.md#185--run-the-system-picker-independently-of-the-file-manager)
+- [186 · Protect interactive progress during slow operations](../../decisions.md#186--protect-interactive-progress-during-slow-operations)
 - [HW-07 · Unified memory · Design objective](../../hardware-profiles.md#accepted-choices)
 - [HW-15 · Hardware acceleration](../../hardware-profiles.md#accepted-choices)
 

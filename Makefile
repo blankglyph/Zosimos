@@ -88,7 +88,6 @@ index-decisions:
 audit-decisions:
 	python3 tools/decisions.py audit
 
-test-system: check-decisions
 test: check-decisions test-store-v2 test-block test-files image build/fault.elf build/probe.elf build/alternate-probe.elf build/exercise.elf build/spin.elf build/test-init.elf build/events.elf \
       build/recovery-shell.elf build/recovery-init.elf build/stress-init.elf build/quiet-console.elf
 	$(ODIN) test shared/application -collection:os=shared -out:build/application-tests
@@ -270,6 +269,10 @@ build/terminal-demo.elf: $(wildcard user/compositor/*.odin shared/tiling/*.odin)
 
 READER := $(wildcard user/compositor/*.odin shared/tiling/*.odin) $(TERMINAL) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile
 READER_FLAGS := $(ELF) -define:TERMINAL_DEMO=true -define:TERMINAL_READER=true
+ifeq ($(MVP_BUILD),paired)
+# The two terminal sessions and two readers load this image separately.
+READER_FLAGS := $(subst -o:speed,-o:size,$(READER_FLAGS))
+endif
 
 # Opt-in paired scanout. Keep the kit and single-resource serial fixture independent.
 .PHONY: run-virtio-grid test-virtio-grid

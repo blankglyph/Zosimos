@@ -12,17 +12,19 @@ A package manager installs, updates and removes software. It tracks:
 - Where it came from, and who published it.
 - What it needs and what it may access.
 
-An *atomic update* leaves either the old version or the new one after an interruption. *Rollback* lets someone return to an earlier version after a successful update. The current installer retains the previous build, but there is no rollback command yet.
+An *atomic update* leaves either the old version or the new one after an interruption. *Rollback* lets someone return to an earlier version after a successful update. The current installer keeps one previous build. To select it again, you need a copy of its package and a new replacement approval.
 
 ## Intended experience
 
 **Installing an editor.** Open a native package file offline, or search a repository and choose a publisher and build from the terminal. Both paths lead to a managed installation. Losing the file or access to the repository should leave the editor usable and removable. A repository listing an editor with the same name cannot take over an existing copy.
 
+**Undoing an editor update.** After an update breaks export, choose [Restore previous version](../../decisions.md#182--restore-the-previous-application-build-offline) offline. Check both versions and their access, then approve the change. Finish work in any running instance. The next launch uses the restored build. The outgoing version remains available to switch back. A project pinned to a separate installation keeps its selected version.
+
 **Postponing an OS update.** If a new editor version needs a newer OS, the user can keep the current editor and system. They can still shut down normally and reopen their work offline. Even an urgent security notice leaves the choice to the person responsible for the machine.
 
 ## How it works
 
-**The personal installation pipeline** ([local applications guide](../../../guides/local-applications.md)):
+**The personal installation pipeline.** The [local applications guide](../../../guides/local-applications.md) walks through each step separately. The standalone check and stage commands are optional. `install PATH` verifies and stages the selected package itself.
 
 ```mermaid
 flowchart LR
@@ -30,9 +32,9 @@ flowchart LR
         m["app.toml and<br/>a static ELF"] --> b["tools/application.py"] --> pkg["Package file"]
     end
     subgraph GUEST["In Zosimos"]
-        imp["Imported document"] --> chk["Check:<br/>open with appcheck"]
-        chk --> stg["Stage:<br/>private sealed copy"]
-        stg --> ins["Install:<br/>one registration commit"]
+        imp["Imported document"] --> chk["open with appcheck<br/>verify only"]
+        imp --> stg["stage<br/>seal only"]
+        imp --> ins["install<br/>verify, seal and register"]
         ins --> run["Run by name"]
         ins --> rem["Remove:<br/>apps --remove"]
     end
@@ -64,7 +66,15 @@ flowchart TD
     e -->|no| cancel["Cancel: nothing changes"]
 ```
 
-**Failure handling.** Every step reconciles a lost reply by reading state back, never by blind retry. Cleanup refuses to run when it cannot be sure which builds are still in use ([ADR 027](../../decisions.md#027--manage-installations-in-user-space)).
+### Recovery and previous builds
+
+**After an interrupted change**, check `apps` and compare the command, revision and full fingerprint before trying again. A lost reply can leave the outcome unknown. An installation record identifies the selected build. A loose private copy alone cannot restore that record.
+
+**To return to a previous build**, run `install PATH` on the original package, check both fingerprints and approve with `yes` and Enter. The same installation gains a revision. The outgoing build becomes its rollback copy. There is no command to select a private seal directly, so keep your original package files. A failed launch never automatically chooses an older version.
+
+**During cleanup**, an old version may still be running after two replacements, even though neither the active nor the previous entry points to it. The [live build record](../e-programs/22-program-loading.md#installed-command-lifetime) protects that copy across a storage provider restart. A later `apps --prune` can free it after the last process using it exits and all leases end. Cleanup refuses to proceed if it cannot establish the live references.
+
+The current development reader distinguishes a [known newer request from damaged registrations](../../../manual/14-storage.md#recovering-installed-applications). On a healthy volume, a command requiring that newer request stays reserved while unrelated documents remain writable. If two registrations claim the same sealed build, the guest refuses registry access and writes to that volume. The [storage guide](../../../guides/storage.md#recover-documents-when-apps-fails) explains how to recover verified documents.
 
 **Identity.** Four identifiers stay distinct ([ADR 027](../../decisions.md#1--identity)):
 
@@ -87,6 +97,7 @@ flowchart TD
 | [ADR 075](../../decisions.md#075--bind-update-approval-to-the-exact-build) | Replacing a different build needs a fresh `yes`, bound to the exact package fingerprint, revision and installation. `--replace` grants no authority. |
 | [ADR 027 · Bundles and versions](../../decisions.md#3--bundles-and-versions), [placement](../../decisions.md#4--placement-and-relocation) | Immutable self-contained bundles, pins, channels, a retained rollback build, side-by-side installations and relocation. |
 | [ADR 027 · Transactions](../../decisions.md#11a--installation-transactions) | Recovery must expose a complete old or new installation, even across volumes. |
+| [ADR 182](../../decisions.md#182--restore-the-previous-application-build-offline) | Restore a retained version offline within one installation. Verify and approve the switch, keep the outgoing build and protect later edits. Direct restore is pending. |
 | [ADR 122](../../decisions.md#122--keep-system-updates-voluntary) | Offer network updates without forcing installation or restart. Preserve offline recovery. |
 | [Update implications](../../hardware-profiles.md#implications-for-implementation) | Budget space for system and application rollback. Keep the working installation intact on failure. |
 
@@ -105,7 +116,7 @@ flowchart TD
 ## Where to look
 
 - **Source.** [`user/appcheck/`](../../../../user/appcheck/), [`user/appstage/`](../../../../user/appstage/), [`user/appload/`](../../../../user/appload/), [`shared/application/`](../../../../shared/application/), [`shared/store/registration.odin`](../../../../shared/store/registration.odin), [`user/shell/install.odin`](../../../../user/shell/install.odin).
-- **Tests.** [`tools/test_application.py`](../../../../tools/test_application.py).
+- **Tests.** [Local installation](../../../../tools/test_application.py), [live builds and approved rollback](../../../../tools/test_running_builds.py), [readers across versions](../../../../tools/test_registration_versions.py), [damaged records and ownership conflicts](../../../../tools/test_registration_controls.py).
 - **Manual.** [Local applications](../../../manual/18-roadmap-and-limits.md#m6--local-applications), [Installation records](../../../code/storage.md#installation-records).
 
 <!-- decision-index -->
@@ -130,6 +141,8 @@ flowchart TD
 - [149 · Stage essential boot drivers before firmware exit](../../decisions.md#149--stage-essential-boot-drivers-before-firmware-exit)
 - [156 · Recognize a VM disk image by its file and last clean close](../../decisions.md#156--recognize-a-vm-disk-image-by-its-file-and-last-clean-close)
 - [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
+- [168 · Share window records across terminal and application owners](../../decisions.md#168--share-window-records-across-terminal-and-application-owners)
+- [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
 - [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
 
 **Diagnostic**
@@ -140,5 +153,8 @@ flowchart TD
 **Design**
 
 - [122 · Keep system updates voluntary](../../decisions.md#122--keep-system-updates-voluntary)
+- [167 · Use a custom Odin compiler for applications only](../../decisions.md#167--use-a-custom-odin-compiler-for-applications-only)
+- [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
+- [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
 
 <!-- /decision-index -->

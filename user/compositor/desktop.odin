@@ -80,6 +80,7 @@ Grid_Desktop :: struct {
 	offers, sessions: protocol.Stopped_Shells,
 	armed, parked: u8,
 	record: Task_Layout,
+	app: Desktop_App,
 	windows: [protocol.GRID_WINDOWS]Grid_Window,
 }
 
@@ -218,7 +219,7 @@ clear_selection :: proc "contextless" (d: ^Grid_Desktop) {
 	v := &d.windows[i].control
 	v.selection, v.due = 0, 0
 	if !v.replace && !v.repaint { require(rt.set_ready(VIEW_ACTION+u64(i), false) == 0) }
-	d.focused = false
+	d.focused,d.app.active,d.app.panel = false,false,false
 	when FOCUS_TEST { gated = false }
 	clear_focus(d.source)
 }
@@ -251,9 +252,10 @@ request_frame :: proc "contextless" (d: ^Grid_Desktop, i: int, pause := false) {
 // Selection is intent. It may be superseded even while the renderer is
 // busy. Only the compositor knows when the keyboard has been activated.
 select_window :: proc "contextless" (d: ^Grid_Desktop, i: int, transfer := false) {
-	if d.windows[i].state != .Open { return }
+	when abi.OFFLINE_KIT { if i == CLIENT_INDEX { select_app(d,transfer); return } }
+	if i < 0 || i >= len(d.windows) || d.windows[i].state != .Open { return }
 	pause := FOCUS_TEST && d.focused && d.selected == 1 && i == 0
-	if d.focused { clear_selection(d) }
+	if d.focused || d.app.active || d.app.panel { clear_selection(d) }
 	d.selected,d.focused,d.transfer = i,true,transfer
 	d.parked &~= task_bit(i)
 	request_frame(d, i, pause)
@@ -421,7 +423,7 @@ close_window :: proc "contextless" (d: ^Grid_Desktop, extent: protocol.Extent, n
 	if !d.focused && named < 0 { return }
 	i := d.selected if named < 0 else named
 	w := &d.windows[i]
-	background := d.focused && i != d.selected
+	background := d.app.active || d.focused && i != d.selected
 	transfer := d.focused && !background
 	if !background { clear_selection(d) }
 	// Commit the close to the surviving session before retiring the
@@ -478,6 +480,7 @@ close_window :: proc "contextless" (d: ^Grid_Desktop, extent: protocol.Extent, n
 
 boot_desktop :: proc "contextless" () -> ! {
 	d: Grid_Desktop
+	when abi.OFFLINE_KIT { d.app.factory,d.app.file.issuer = rt.handle("windows"),rt.handle("choose-file") }
 	d.windows[0].session, d.windows[0].snapshot = rt.handle("session"), rt.handle("snapshot")
 	d.windows[1].session, d.windows[1].snapshot = rt.handle("session2"), rt.handle("snapshot2")
 	when SERVICE_TEST {
@@ -500,6 +503,7 @@ boot_desktop :: proc "contextless" () -> ! {
 	confirm := rt.handle("restored")
 	ready := restore_scene(&d, extent)
 	clear_focus(d.source)
+	when abi.OFFLINE_KIT { refresh_app(&d,true) }
 	when SERVICE_TEST { scene_faults: int }
 	if ready && rt.program() == "desktop" { select_window(&d, 0) }
 	for {
@@ -526,9 +530,13 @@ boot_desktop :: proc "contextless" () -> ! {
 		}
 		if d.sessions != {} { session_losses(&d, extent) }
 		if confirm <= 0 { arm_sessions(&d, actions) }
-		watches := [6+protocol.GRID_WINDOWS]int{d.scene.completion, input_exit, actions, abi.SELF, d.recovery, 0, 0, 0}
+		watches := [8+protocol.GRID_WINDOWS]int{d.scene.completion, input_exit, actions, abi.SELF, d.recovery, 0, 0, 0, 0, 0}
 		n := 5
-		when abi.OFFLINE_KIT { watches[n] = d.source; n += 1 }
+		when abi.OFFLINE_KIT {
+			watches[n] = d.source; n += 1
+			if d.app.factory > 0 { watches[n] = d.app.factory; n += 1 }
+			if d.app.file.request > 0 { watches[n] = d.app.file.request; n += 1 }
+		}
 		for w in d.windows {
 			if w.completion > 0 { watches[n] = w.completion; n += 1 }
 		}
@@ -572,13 +580,16 @@ boot_desktop :: proc "contextless" () -> ! {
 				restore_scene(&d, extent)
 				// Flush shortcuts from the interval without a visible scene.
 				clear_focus(d.source)
+				when abi.OFFLINE_KIT { refresh_app(&d,true) }
 			} else {
 				clear_selection(&d)
 			}
 			continue
 		}
 		when abi.OFFLINE_KIT {
-			if rt.is_ready(&events,d.source) { read_tasks(&d,extent) }
+			if rt.is_ready(&events,d.source) { read_tasks(&d,extent); read_panel(&d,actions) }
+			if rt.is_ready(&events,d.app.factory) { refresh_app(&d) }
+			if rt.is_ready(&events,d.app.file.request) { complete_choice(&d) }
 		}
 		for &w, i in d.windows {
 			if !rt.is_ready(&events, w.completion) { continue }
@@ -605,7 +616,9 @@ boot_desktop :: proc "contextless" () -> ! {
 		choices := Action_Choices{version=CHOICES_VERSION}
 		rc: int
 		when abi.OFFLINE_KIT {
-			if confirm <= 0 && d.layout.count != 0 {
+			if confirm <= 0 && (d.layout.count != 0 || d.app.shown) {
+				if d.app.shown { choices.ids[CLIENT_INDEX] = d.app.id }
+				if d.app.active { choices.focus = CLIENT_INDEX+1 }
 				for win,i in d.windows {
 					if win.state == .Open && !win.control.replace { choices.ids[i] = win.id }
 				}
@@ -640,9 +653,36 @@ boot_desktop :: proc "contextless" () -> ! {
 		}
 		if confirm > 0 { continue }
 		action := protocol.Shortcut(rc)
-		if d.layout.count == 0 && action != .Open_Terminal { continue }
+		if d.layout.count == 0 && !d.app.shown && action != .Open_Terminal && action != .Applications { continue }
 		w := &d.windows[d.selected]
+		when abi.OFFLINE_KIT {
+			if d.app.file.issuer <= 0 && (action == .Applications || action == .Choose_File || action == .Revoke_File) {
+				// The fixed desktop has no task strip. A refusal there
+				// leaves the terminal and its draft selected.
+				notice := "R" if d.app.state.reason == protocol.NO_ROUTE else "N"
+				if rt.request(d.source,SOURCE,notice) == protocol.NO_SURFACE {
+					desktop_panel(&d,.Notice,failure_label(protocol.NO_SURFACE))
+				}
+				continue
+			}
+		}
 		switch action {
+		case .Applications:
+			when abi.OFFLINE_KIT { cancel_choice(&d.app.file); client_status(&d) }
+		case .Choose_File,.Revoke_File:
+			when abi.OFFLINE_KIT {
+				cancel_choice(&d.app.file)
+				if !d.app.shown || !protocol.window_access(d.app.state.requested,0) {
+					desktop_panel(&d,.Notice,"No open app with file access. Esc back.")
+				} else if action == .Revoke_File {
+					if apply_choice(&d,false) { desktop_panel(&d,.Notice,"File access revoked. Esc back.") }
+					else { desktop_panel(&d,.Notice,"Could not revoke. Close the app.") }
+				} else {
+					settle_file(&d)
+					if d.app.file.offered > 0 { desktop_panel(&d,.Notice,"App still checking file. Esc back.") }
+					else { desktop_panel(&d,.Mode,"@projects   R read   E edit   Esc cancel") }
+				}
+			}
 		case .Minimize:
 			when abi.OFFLINE_KIT { minimize_task(&d) }
 		case .Point_Window:
@@ -656,6 +696,13 @@ boot_desktop :: proc "contextless" () -> ! {
 		case .Toggle_Focus:
 			when abi.OFFLINE_KIT {
 				if choices.block_peer == 1 { continue }
+				if d.app.active {
+					if choices.ids[d.selected] != 0 { select_window(&d,d.selected) }
+					else if choices.ids[1-d.selected] != 0 { select_window(&d,1-d.selected) }
+					else { clear_selection(&d) }
+					continue
+				}
+				if d.app.shown && !d.focused && d.layout.count == 0 { select_app(&d,false); continue }
 				if rt.message().length == 1 {
 					// Other never deactivates the last visible terminal.
 					if d.focused {
@@ -700,16 +747,31 @@ boot_desktop :: proc "contextless" () -> ! {
 		case .Close_Window, .Close_Task:
 			named := -1
 			when abi.OFFLINE_KIT {
+				if action == .Close_Window && d.app.active && rt.message().length == 0 {
+					select_app(&d,false)
+					_ = send_client(&d,.Close)
+					continue
+				}
 				// A menu press names the window that showed the command.
 				m := rt.message()
 				if m.length != 0 || action == .Close_Task {
 					id: Window_Id
 					if m.length != size_of(id) { continue }
 					copy((cast(^[size_of(id)]u8)&id)[:],m.bytes[:m.length])
+					if id != 0 && d.app.id == id && (action == .Close_Task || d.app.active) {
+						// A document owner can ask for confirmation. Bring its
+						// prompt forward before withholding further selections.
+						select_app(&d,false)
+						if send_client(&d,.Close) == 0 && action == .Close_Task {
+							d.app.closing = true
+							refusal.id = 0
+						}
+						continue
+					}
 					for win,i in d.windows {
 						if id != 0 && win.id == id && win.state == .Open && !win.control.replace { named = i }
 					}
-					// Only a strip X can name a background lifetime.
+					// Only a title-bar X can name a background lifetime.
 					if named < 0 || action == .Close_Window && (!d.focused || named != d.selected) { continue }
 				}
 			}
@@ -733,6 +795,18 @@ boot_desktop :: proc "contextless" () -> ! {
 		case .Retry_First, .Retry_Second:
 			retry_shell(&d, 0 if action == .Retry_First else 1)
 		case .Input_Lost:
+			when abi.OFFLINE_KIT {
+				if rt.message().length == 1 && rt.message().bytes[0] == CLIENT_INDEX+1 {
+					if d.app.panel {
+						cancel_choice(&d.app.file)
+						desktop_panel(&d,.Notice,"Input lost. Choice cancelled. Esc back.")
+					} else {
+						_ = send_client(&d,.Lost)
+						clear_selection(&d)
+					}
+					continue
+				}
+			}
 			clear_selection(&d)
 			indicator(&d, '?')
 		case .None: rt.exit(1)

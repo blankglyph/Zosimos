@@ -65,6 +65,9 @@ draw_mask :: proc "contextless" (t: ^Terminal, x, y: int, c: u8, start, width: i
 }
 
 // ☿ is a header graphic independent of the text font.
+TITLE_Y :: (protocol.TITLE_HEIGHT-CELL_H)/2
+CONSOLE_HEADER :: 64
+
 draw_mercury :: proc "contextless" (t: ^Terminal) {
 	mark := [?]string{
 		".##.           .##.",
@@ -106,6 +109,7 @@ draw_mercury :: proc "contextless" (t: ^Terminal) {
 	W :: 19
 	ROWS :: 7
 	#assert(W*ROWS <= protocol.MAX_PIXELS && len(mark)%ROWS == 0)
+	height := CONSOLE_HEADER if t.mode == .Serial else protocol.TITLE_HEIGHT
 	edge: protocol.RGB
 	for &c, i in edge { c = u8((u16(t.ink[0][i])+u16(t.accent[i]))/2) }
 	tile: [ROWS*W]protocol.RGB
@@ -117,11 +121,19 @@ draw_mercury :: proc "contextless" (t: ^Terminal) {
 			case:     color = t.ink[0]
 			}
 		}
-		update(t, t.left+2, (64-len(mark))/2+y, W, ROWS, tile[:])
+		update(t, t.left+2, (height-len(mark))/2+y, W, ROWS, tile[:])
 	}
 }
 
 Input_Mode :: enum { Serial, Focused, Inactive, Interrupted, Waiting, Stopped, Retry_Shell }
+
+BACKGROUND :: protocol.RGB{14,21,32}
+FOREGROUND :: protocol.RGB{224,234,245}
+
+title_background :: proc "contextless" (mode: Input_Mode) -> protocol.RGB {
+	if mode == .Focused { return {19,110,111} }
+	return BACKGROUND
+}
 
 GRID_CHROME_HEIGHT :: 120
 
@@ -137,9 +149,8 @@ set_accent :: proc "contextless" (t: ^Terminal, mode: Input_Mode) {
 }
 
 status_text :: proc "contextless" (mode: Input_Mode) -> string {
-	status := "Serial input"
-	if mode == .Focused { status = "Focused" }
-	if mode == .Inactive { status = "Inactive" }
+	status := ""
+	if mode == .Serial { status = "Serial input" }
 	if mode == .Interrupted { status = "Input lost - Ctrl+]" }
 	if mode == .Waiting { status = "Waiting - Ctrl+]" }
 	if mode == .Stopped { status = "Stopped - Ctrl+]" }
@@ -147,11 +158,29 @@ status_text :: proc "contextless" (mode: Input_Mode) -> string {
 	return status
 }
 
+// The font's ink occupies rows 3..23. Omit the blank padding between
+// two lines so that neither a notice nor a control obscures the other.
+TITLE_SECOND_Y :: protocol.TITLE_HEIGHT-26
+title_text :: proc "contextless" (t: ^Terminal, x, y: int, text: string) {
+	for c, i in text {
+		if y == 0 || y == TITLE_SECOND_Y {
+			if c != ' ' { draw_mask(t, x+i*CELL_W, y, u8(c), 0, CELL_W, 3, 24) }
+		} else { glyph(t, x+i*CELL_W, y, u8(c)) }
+	}
+}
+
+title_y :: proc "contextless" (mode: Input_Mode) -> int {
+	if mode == .Serial { return 19 }
+	return TITLE_Y if status_text(mode) == "" else 0
+}
+
 draw_status :: proc "contextless" (t: ^Terminal, w: int) {
 	status := status_text(t.mode)
-	right := w-t.left-len(status)*CELL_W
-	fill(t, right-21, 28, 7, 7, t.accent)
-	for c, i in status { glyph(t, right+i*CELL_W, 19, u8(c)) }
+	if status == "" { return }
+	x,y := t.left+40+21, TITLE_SECOND_Y
+	if t.mode == .Serial { x,y = w-t.left-len(status)*CELL_W,19 }
+	fill(t, x-21, y+9, 7, 7, t.accent)
+	title_text(t, x, y, status)
 }
 
 // The fixed grid and the scene agree on the exact outer edges of the
@@ -161,25 +190,43 @@ cell_area :: proc "contextless" (extent: protocol.Extent) -> protocol.Rect {
 	columns, rows := dimensions(extent)
 	if columns <= 0 || rows <= 0 { return {} }
 	x, y := columns*CELL_W, rows*CELL_H
-	return {u32((w-x)/2),u32(64+(h-64-y)/2),u32(x),u32(y)}
+	// Keep the text, scroll controls and caret anchored across title changes.
+	return {u32((w-x)/2),u32(GRID_CHROME_HEIGHT-28+(h-GRID_CHROME_HEIGHT-y)/2),u32(x),u32(y)}
 }
 
-prepare_display :: proc "contextless" (t: ^Terminal, extent: protocol.Extent, mode: Input_Mode) {
+// Blend the glyph masks against the surface they will actually cover.
+set_ink :: proc "contextless" (t: ^Terminal, paper: protocol.RGB) {
+	ink := FOREGROUND
+	for &color, i in t.ink {
+		for &channel, k in color {
+			channel = u8((int(paper[k])*(255-i)+int(ink[k])*i)/255)
+		}
+	}
+}
+
+prepare_display :: proc "contextless" (t: ^Terminal, extent: protocol.Extent, mode: Input_Mode, paper := BACKGROUND) {
 	t.extent = extent
 	t.columns, t.rows = dimensions(extent)
 	area := cell_area(extent)
 	t.left, t.top = int(area.x), int(area.y)
-	for &color, i in t.ink {
-		a := u32(i)
-		color = {u8(14+210*a/255), u8(21+213*a/255), u8(32+213*a/255)}
-	}
+	set_ink(t, paper)
 	set_accent(t, mode)
 }
 
 draw_title :: proc "contextless" (t: ^Terminal, flow: bool) {
-	for c, i in ("Zosimos  /  Flow" if flow else "Zosimos  /  Terminal") {
-		glyph(t, t.left+40+i*CELL_W, 19, u8(c))
-	}
+	title_text(t, t.left+40, title_y(t.mode), "Zosimos  /  Flow" if flow else "Zosimos  /  Terminal")
+}
+
+// Standalone views own both the header and the text below it.
+draw_header :: proc "contextless" (t: ^Terminal, flow: bool) {
+	w := int(t.extent[0])
+	paper := title_background(t.mode)
+	if t.mode != .Serial { fill(t, 1, 2, w-2, protocol.TITLE_HEIGHT-3, paper) }
+	if paper != BACKGROUND { set_ink(t, paper) }
+	draw_mercury(t)
+	draw_title(t, flow)
+	draw_status(t, w)
+	if paper != BACKGROUND { set_ink(t, BACKGROUND) }
 }
 
 open_display :: proc "contextless" (t: ^Terminal, extent: protocol.Extent, mode: Input_Mode = .Serial, content_only := false) {
@@ -201,10 +248,9 @@ open_display :: proc "contextless" (t: ^Terminal, extent: protocol.Extent, mode:
 	}
 	flow := t.source != nil && t.source.layout == .Flow
 	if !content_only {
-		fill(t, 0, 63, w, 1, {41, 55, 72})
-		draw_mercury(t)
-		draw_title(t, flow)
-		draw_status(t, w)
+		header := CONSOLE_HEADER if mode == .Serial else protocol.TITLE_HEIGHT
+		fill(t, 0, header-1, w, 1, {41, 55, 72})
+		draw_header(t, flow)
 	}
 	if flow {
 		draw_flow(t)

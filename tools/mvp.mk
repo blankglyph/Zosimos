@@ -127,15 +127,65 @@ test-save-recovery: test-files mvp-paired-programs
 
 # One installation across an interrupted edit, guest reboot and cold moves.
 .PHONY: test-system
-test-system: mvp-paired-image
+# Keep serial verification in the order checked by offline_functional_report.
+# Separate rules can put the prerequisites on the recipe's rule first.
+test-system: check-decisions mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
 	python3 tools/test_system.py
+
+.PHONY: test-start-menu
+test-start-menu: mvp-paired-image
+	python3 -Bu tools/test_start_menu.py
 
 .PHONY: test-tasks
 test-tasks: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
 	python3 -u tools/test_tasks.py
 	python3 -u tools/test_selection.py
+
+# Install the application through the normal guest path beside both terminals.
+.PHONY: test-window-scene
+test-window-scene: mvp-paired-image
+	$(MAKE) local-app APP=examples/field PACKAGE=build/field.pkg
+	python3 -u tools/test_window_scene.py
+
+# One ordinary desktop image, separate packages, serial functional guests.
+# The comparison reader sees a disposable copy only.
+.PHONY: window-packages test-installed-window
+window-packages:
+	$(MAKE) local-app APP=examples/field PACKAGE=build/field.pkg
+	$(MAKE) local-app APP=examples/field APP_DEFINES=-define:FIELD_EDITION=2 PACKAGE=build/field-two.pkg
+	$(MAKE) local-app APP=examples/field APP_DEFINES=-define:FIELD_CHECK_SCOPE=true PACKAGE=build/field-check.pkg
+
+test-installed-window: mvp-paired-image registration-writer window-packages
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	python3 -Bu tools/test_window_app.py
+	python3 -Bu tools/test_window_scene.py
+	python3 -Bu tools/test_window_document.py
+	python3 -Bu tools/test_window_switch.py
+	python3 -Bu tools/test_window_save.py
+	python3 -Bu tools/test_window_input.py
+	python3 -Bu tools/test_window_detach.py
+	python3 -Bu tools/test_window_owners.py
+	python3 -Bu tools/test_window_capacity.py
+	python3 -Bu tools/test_window_recovery.py
+	python3 -Bu tools/test_window_correction.py
+	python3 -Bu tools/test_window_refusal.py
+	python3 -Bu tools/test_window_versions.py --reader build/registration-writer
+	python3 -Bu tools/test_window_document.py --scope
+	python3 -Bu tools/test_window_late.py
+
+.PHONY: test-window-continuity
+test-window-continuity: mvp-paired-image window-packages
+	for case_name in keys64 keys65 split loss recover close transfer exit tide other during destinations; do \
+		python3 -Bu tools/test_window_continuity.py "$$case_name" || exit $$?; \
+	done
+
+.PHONY: test-window-resume
+test-window-resume: mvp-paired-image window-packages
+	for case_name in batch plain interrupt click click-loss switch close full relative after menu; do \
+		python3 -Bu tools/test_window_resume.py "$$case_name" || exit $$?; \
+	done
 
 .PHONY: test-window-controls
 test-window-controls: mvp-paired-image

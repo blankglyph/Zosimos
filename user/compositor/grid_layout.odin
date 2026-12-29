@@ -98,9 +98,9 @@ decode_grid :: proc "contextless" (m: ^abi.Message, extent: protocol.Extent) -> 
 
 // Bounds were validated against the surface before recording damage.
 grid_content :: proc "contextless" (r: protocol.Rect) -> (protocol.Rect, bool) {
-	if r.y >= 64 { return r, true }
-	if r.height <= 64-r.y { return {}, false }
-	return {r.x,64,r.width,r.height-(64-r.y)}, true
+	if r.y >= FRAME_HEADER { return r, true }
+	if r.height <= FRAME_HEADER-r.y { return {}, false }
+	return {r.x,FRAME_HEADER,r.width,r.height-(FRAME_HEADER-r.y)}, true
 }
 
 // Only the surviving desktop can associate the fixed slots with their

@@ -431,7 +431,13 @@ finish_command :: proc "contextless" (command: rt.Command, role: Command_Role) {
 	if cancelled {
 		print("Command cancelled before launch.\r\n")
 	} else if command.child < 0 {
-		print(launch_message(command.child, role))
+		if required := protocol.abi_requirement(command.child); required != 0 && role == .Program {
+			buf: protocol.ABI_Message
+			print(protocol.abi_message(&buf,required,true))
+			print("\r\n")
+		} else {
+			print(launch_message(command.child, role))
+		}
 	} else if rc != 0 || result.kind == .None {
 		print("Status unknown. Check before retrying.\r\n")
 	} else if stopped {

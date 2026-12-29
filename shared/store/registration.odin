@@ -146,7 +146,7 @@ plan_install :: proc "contextless" (v: ^Volume, s: ^Session, h: ^fs.Header, data
 		if p.token == 0 { return abi.NO_SPACE }
 	}
 	s.plan = p
-	if p.id == 0 || p.unchanged { s.kind = .Stage }
+	if p.id == 0 && !protocol.window_request(c.requested) || p.unchanged { s.kind = .Stage }
 	h.volume, h.id, h.revision, h.token = v.device.id, p.id, p.revision, p.token
 	h.offset = p.revision + u64(!p.unchanged) // target revision
 	return 0
@@ -157,12 +157,14 @@ plan_install :: proc "contextless" (v: ^Volume, s: ^Session, h: ^fs.Header, data
 approve_install :: proc "contextless" (v: ^Volume, s: ^Session, h: fs.Header, data: string) -> int {
 	p := &s.plan
 	s.kind = .Metadata
-	if p.token == 0 || p.id == 0 || p.unchanged ||
+	if p.token == 0 || p.id == 0 && !protocol.window_request(p.build.requested) || p.unchanged ||
 	   h != (fs.Header{version=h.version, action=.Approve, volume=v.device.id, id=p.id,
 	                   revision=p.revision, offset=p.revision+1, token=p.token}) ||
 	   data != fs.candidate_bytes(&p.build) { return abi.DENIED }
 	i := lookup(v, p.build.app_id)
-	if i < 0 || v.registrations[i].id != p.id || v.registrations[i].revision != p.revision {
+	if p.id == 0 {
+		if i >= 0 { return fs.CONFLICT }
+	} else if i < 0 || v.registrations[i].id != p.id || v.registrations[i].revision != p.revision {
 		return fs.CONFLICT
 	}
 	if registration_conflict(v, &p.build) { return fs.EXISTS }
@@ -309,7 +311,7 @@ registry_request :: proc "contextless" (v: ^Volume, s: ^Session, h: ^fs.Header, 
 	}
 	if s.kind == .Install && h.action == .Plan {
 		if rc := plan_install(v, s, h, data); rc != 0 { return "", rc }
-		if s.kind == .Stage { return "", 0 }
+		if s.kind == .Stage || s.plan.id == 0 { return "", 0 }
 		return fs.registration_bytes(&v.registrations[lookup(v, s.plan.build.app_id)]), 0
 	}
 	if s.kind == .Install && h.action == .Approve { return "", approve_install(v, s, h^, data) }

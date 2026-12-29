@@ -132,3 +132,40 @@ fresh_session_requires_a_matching_stop_and_a_separate_snapshot :: proc(t: ^testi
 	request.slot, request.version = 0, 0
 	testing.expect(t, !valid_renewal(request, 4, true))
 }
+
+@(test)
+temporary_routes_preserve_return_and_recovery :: proc(t: ^testing.T) {
+	testing.expect(t, can_pause_match(abi.SPARE_POINTER, 42))
+	testing.expect(t, !can_pause_match(abi.SPARE_KEYBOARD, 42))
+	testing.expect(t, !can_pause_match(abi.SPARE_POINTER, 0))
+	// At 28 resident positions a two-handle request fits alone. Losing
+	// pointer releases its control before the consultation spends two.
+	free := abi.HANDLE_COUNT-2-28
+	testing.expect_value(t, free, 2)
+	testing.expect(t, free+1-2 < 2 && free+1 >= 2)
+	for jobs in 0..=2 {
+		for writers in 0..=2 {
+			for scene in ([]bool{false,true}) {
+				for point in ([]bool{false,true}) {
+					need := construction_routes(writers,jobs,scene,point)
+					after := need-1-(2-jobs)-(2-writers)-int(!scene)-int(point)
+					testing.expect_value(t, after, 2)
+					testing.expect(t, need <= GRID_ROUTES+2)
+				}
+			}
+		}
+	}
+}
+
+@(test)
+retry_only_an_unanswered_pointer_consultation :: proc(t: ^testing.T) {
+	for kind in ([]abi.Request_Kind{.Unknown,.Rejected,.Replied,.None}) {
+		result := abi.Request_Result{kind,abi.CANCELLED}
+		testing.expect(t,retry_consultation(abi.SPARE_POINTER,true,false,result) == (kind == .Unknown || kind == .Rejected))
+		testing.expect(t,!retry_consultation(abi.SPARE_KEYBOARD,true,false,result))
+		testing.expect(t,!retry_consultation(abi.SPARE_POINTER,false,false,result))
+		testing.expect(t,!retry_consultation(abi.SPARE_POINTER,true,true,result))
+		result.value = 0
+		testing.expect(t,!retry_consultation(abi.SPARE_POINTER,true,false,result))
+	}
+}

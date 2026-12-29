@@ -9,8 +9,8 @@ import zipfile
 from mvp import ARCHIVE
 from mvp_vm import FUNCTIONAL, select_profile
 from test_cursor import DESKTOP, EW, NS, NW_SE, NE_SW, overlay
-from test_display import terminal_grid
-from desktop_pixels import strip
+from test_display import FOCUSED_TITLE, terminal_grid
+from desktop_pixels import strip, title_icons
 from test_grid import BANNER, PROMPT, editor_caret, editor_rows, move_pointer
 from test_hardware_move import A, profile
 from test_boot import symbols
@@ -37,7 +37,7 @@ MARK = (".##.           .##.", " ##.           .## ", " ###           ### ",
         *("        ###        ",)*2, *("   #############   ",)*3, *("        ###        ",)*4)
 
 
-def redraw(panes, title="Zosimos  /  Terminal", *, slots=None):
+def redraw(panes, title="Zosimos  /  Terminal", *, slots=None, maximized=(), floating=True):
     """Full reference independent of the damage list, renderer job and viewport."""
     frame = bytearray(DESKTOP*(1920*1080))
 
@@ -51,20 +51,22 @@ def redraw(panes, title="Zosimos  /  Terminal", *, slots=None):
         assert all(len(line) <= cols for line in lines)
         margin = (w-cols*13)//2
         accent = bytes((91, 228, 197) if active else (119, 140, 158))
-        edge = bytes((a+b)//2 for a, b in zip(BG, accent))
+        paper = bytes(FOCUSED_TITLE) if active else BG
+        edge = bytes((a+b)//2 for a, b in zip(paper, accent))
+        header = BORDER + paper*(w-2) + BORDER
         body = BORDER + BG*(w-2) + BORDER
         for row in range(h):
-            paint(x, y+row, body)
+            paint(x, y+row, header if row < 47 else body)
         paint(x, y+1, accent*w)
-        paint(x, y+63, bytes((41, 55, 72))*w)
+        paint(x, y+47, bytes((41, 55, 72))*w)
         paint(x, y+h-1, BORDER*w)
         for j, row in enumerate(MARK):
-            paint(x+margin+2, y+14+j, b"".join({"#": accent, ".": edge, " ": BG}[c] for c in row))
-        for j in range(7):
-            paint(x+w-margin-13*(7 if active else 8)-21, y+28+j, accent*7)
+            paint(x+margin+2, y+6+j, b"".join({"#": accent, ".": edge, " ": paper}[c] for c in row))
         label = title[index] if isinstance(title, tuple) else title
         for at, run in terminal_grid(lines, active, caret=caret, area=area, title=label):
             frame[at:at+len(run)] = run
+        if floating:
+            title_icons(frame, area, index in maximized)
     # Older journeys leave the first slot on the left. Tests that
     # cross, coincide or start with only slot two supply explicit IDs.
     if slots is None:
@@ -78,7 +80,7 @@ def redraw(panes, title="Zosimos  /  Terminal", *, slots=None):
 
 
 def check(g, step, panes, pos=None, *, resize=None, text=False, slots=None, title="Zosimos  /  Terminal"):
-    expected = redraw(panes, title, slots=slots)
+    expected = redraw(panes, title, slots=slots, floating=slots != ())
     if pos is not None:
         expected = overlay(expected, *pos, text=text, resize=resize)
     frame = g.verify_pixels(step, [(0, expected)], timeout=6)
@@ -103,20 +105,21 @@ def journey(g):
     g.key("ctrl", "bracket_right")
     before = [(RIGHT, wrap(draft, RIGHT), False, None), (LEFT, left, True, None)]
     check(g, "initial", before)
-    move_pointer(g, 1160, 400)
-    check(g, "grip", before, (1160, 400))
+    # The last row of the shared 48-pixel title still starts a move.
+    move_pointer(g, 1160, 415)
+    check(g, "grip", before, (1160, 415))
     button(g, True)
-    move_pointer(g, 860, 410)
+    move_pointer(g, 860, 425)
     area = (690, 378, 660, 344)
 
     def panes(rect):
         return [(LEFT, left, False, None), (rect, wrap(draft, rect), True, None)]
 
-    check(g, "held", panes(area), (860, 410))
+    check(g, "held", panes(area), (860, 425))
     button(g, False)
     g.type("s")
     draft += "s"
-    check(g, "raised", panes(area), (860, 410))
+    check(g, "raised", panes(area), (860, 425))
     print("PASS inactive title selects, raises and overlaps in one gesture", flush=True)
 
     normal = "Zosimos  /  Terminal"
@@ -460,6 +463,12 @@ def small_guest(folder):
         g.verify("prepared")
         g.key("ctrl", "ret")
         g.verify_pair("pair", 1, left, right)
+        g.key("ctrl", "ret")
+        time.sleep(.3)  # Refusal starts a new input interval with the same pixels.
+        g.key("x")
+        g.verify_pair("third-refused", 1, left, [BANNER, PROMPT+"x"])
+        g.key("backspace")
+        g.verify_pair("both-intact", 1, left, right)
         move_pointer(g, 1647, 531)
         panes = [(LEFT, left, False, None), (RIGHT, right, True, None)]
         check(g, "no-grip", panes, (1647, 531), slots=())
@@ -551,9 +560,9 @@ def covered_press(g, folder, position, *, closing=False):
               " (*(unsigned int*)0x401fe014 == 2 && *(long long*)0x401fe048 == 0x101100001))", "input")
     plan.commands.append("set $ticket = *(long long*)0x401fe020")
     plan.commands.append("dump binary memory question 0x401fe010 0x401fe0a0")
-    plan.stop("grid", "$rdi == 38 && *(long long*)0x401fe000 == 23 && *(long long*)0x401fe008 == 392"
+    plan.stop("grid", "$rdi == 38 && *(long long*)0x401fe000 == 23 && *(long long*)0x401fe008 == 424"
               " && *(long long*)0x401fe018 == $ticket", "scene")
-    plan.commands.append("dump binary memory answer 0x401fe010 0x401fe198")
+    plan.commands.append("dump binary memory answer 0x401fe010 0x401fe1b8")
     with plan.run(folder):
         g.send_key(*(("ctrl", "w") if closing else ("esc",)))
         end = time.monotonic()+5
@@ -567,10 +576,10 @@ def covered_press(g, folder, position, *, closing=False):
         (folder/marker).unlink()
     question, answer = (folder/"question").read_bytes(), (folder/"answer").read_bytes()
     version, count, _, reset, ticket = struct.unpack_from("<4IQ", question)
-    assert version == 8 and count in (1, 2) and reset == 0 and ticket
+    assert version == 10 and count in (1, 2) and reset == 0 and ticket
     assert struct.unpack_from("<IIQ", answer) == (version, count, ticket)
     assert struct.unpack_from("<HHi", question, 40+16*(count-1)) == (1, 0x110, 1)
-    at = 72+48*(count-1)
+    at = 88+48*(count-1)
     x, y, hit = struct.unpack_from("<IIQ", answer, at)
     slot, = struct.unpack_from("<I", answer, at+40)
     print("Uncovered press", ticket, x, y, hit, slot, flush=True)

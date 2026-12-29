@@ -16,3 +16,7 @@ BUFFER_SUBMIT :: 0x425506
 // Private to the measurement image and its bitmap reader.
 PRESENT_TRACE :: BULK && #config(PRESENT_TRACE, false)
 when PRESENT_TRACE { TRACE_FRAME :: 0x425505 }
+
+// Init alone can prepare private RAM for an inert child in bounded
+// steps. This ticket never enters the sender store or grants a loan.
+PRIVATE_INIT :: 0x425508

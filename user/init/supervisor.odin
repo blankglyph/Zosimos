@@ -183,12 +183,14 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 		for session, i in sessions {
 			if session > 0 && shell_outputs[i] > 0 && retry_ready(shells[i], now) { start_shell(&shells[i], i, session) }
 		}
-		watches: [10+len(shells)+len(grid.sessions)+len(providers)]int
+		watches: [12+len(shells)+len(grid.sessions)+len(providers)]int
 		watches[0] = abi.SELF
 		n := 1
 		due := desktop.due
 		if notice_due > 0 && (due == 0 || notice_due < due) { due = notice_due }
 		when abi.OFFLINE_KIT {
+			if render_wait > 0 { watches[n] = render_wait; n += 1 }
+			if installed_window.wait > 0 { watches[n] = installed_window.wait; n += 1 }
 			if matching.request > 0 {
 				watches[n] = matching.request; n += 1
 				if due == 0 || matching.due < due { due = matching.due }
@@ -220,6 +222,10 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 		if due != 0 { events, rc = rt.wait_until(watches[:n], due, roots[:k]) }
 		else { events, rc = rt.wait_events(watches[:n], released=roots[:k]) }
 		if rc != 0 { rt.exit(1) }
+		when abi.OFFLINE_KIT {
+			if rt.is_ready(&events,render_wait) { collect_renderer() }
+			if rt.is_ready(&events,installed_window.wait) { collect_window() }
+		}
 		for &command in commands {
 			if command.loading != nil && rt.is_ready(&events, command.root) { refresh_command(&command) }
 		}
@@ -249,6 +255,7 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 		}
 		collect(&input_service, mask, protocol.INPUT_EXIT)
 		if rt.is_ready(&events, scene_service.wait) {
+			when abi.OFFLINE_KIT { lose_client_scene() }
 			when abi.OFFLINE_KIT { if rt.revoke(protocol.RENDER_ROLE) != 0 { rt.exit(1) } }
 			if rt.revoke(protocol.SCENE_FOCUS) != 0 { rt.exit(1) }
 			when abi.BULK { if rt.revoke(protocol.PROMPT_READY) != 0 { rt.exit(1) } }
@@ -256,6 +263,7 @@ supervise :: proc "contextless" (index: catalog.Index, sessions: []int) -> ! {
 		}
 		collect(&scene_service, mask, protocol.SCENE_EXIT)
 		if rt.is_ready(&events, desktop.wait) {
+			when abi.OFFLINE_KIT { abandon_window_load() }
 			result, status := rt.wait(desktop.wait)
 			if status != 0 || result.kind == .None { rt.exit(1) }
 			when #config(LIMIT_TEST, false) {

@@ -9,7 +9,8 @@ Window_Command :: enum u8 {
 	None, Menu, Move, Resize, Open, Other, Close, Reopen,
 	Left, Right, Up, Down, Fine_Left, Fine_Right, Fine_Up, Fine_Down,
 	Edge, Commit, Cancel, Block,
-	Highlight, Guide, First, Second, Shut_First, Shut_Second, Minimize, Maximize,
+	Highlight, Guide, First, Second, Shut_First, Shut_Second, Minimize, Maximize, Third, Shut_Third,
+	Start, Shut_Down, Dismiss_Start,
 }
 Window_Turn :: struct {
 	ticket, generation: u64,
@@ -126,6 +127,7 @@ window_key :: proc "contextless" (s: ^Input_Service, event: protocol.Key, fresh:
 		window_command(s,.Cancel)
 		return true
 	}
+	if w.mode == .Start { return true }
 	if w.mode == .Menu {
 		cmd := Window_Command.None
 		switch code {
@@ -176,6 +178,9 @@ Window_Menu :: struct {
 	unsettled, empty, changing: bool,
 	tasks: Task_List,
 	tasks_at: u64,
+	start: Start_Mode,
+	start_at: u64,
+	start_pending: bool,
 }
 
 REOPEN_LABEL :: "Ctrl+Enter to reopen a terminal"
@@ -186,16 +191,38 @@ reopen_area :: proc "contextless" (extent: protocol.Extent) -> protocol.Rect {
 	return {(extent[0]-w)/2,(extent[1]-h)/2,w,h}
 }
 
+title_hit :: proc "contextless" (slot: int, size: protocol.Extent, local: Point) -> Window_Command {
+	owner := Window_Owner.Application if slot == CLIENT_INDEX else Window_Owner.Terminal
+	if !frame_fits(owner,size) { return .None }
+	r := title_buttons(size[0],owner)
+	if !point_in(local,r) { return .None }
+	switch (local[0]-r.x)/TITLE_STEP {
+	case 0: return .Minimize
+	case 1: return .Maximize
+	}
+	return .Shut_First if slot == 0 else .Shut_Second if slot == 1 else .Shut_Third
+}
+
 // The mark and title share the exact same margin as the glyphs. These
 // actions are considered only after cursor, stacking and hit validation.
-window_hit :: proc "contextless" (menu: Window_Menu, extent: protocol.Extent, a: ^Point_Answer,
-                                 r: Point_Result, time: u64) -> Window_Command {
+window_hit :: proc "contextless" (menu: Window_Menu, extent: protocol.Extent, a: ^Point_Reply($N),
+                                 r: Point_Result, time: u64, owner := Window_Owner.None) -> Window_Command {
 	if cmd := task_hit(menu,extent,r.pixel,time); cmd != .None { return cmd }
 	if menu.empty && menu.focus == 0 && r.slot == 0 && time > menu.changed_at &&
 	   point_in(r.pixel,reopen_area(extent)) { return .Reopen }
+	i := int(r.slot)-1
+	if i >= 0 && i < N && r.hit.frame {
+		if cmd := title_hit(i,a.sizes[i],r.hit.local); cmd != .None {
+			if menu.tasks.ids[i] != r.hit.window || menu.changing || time <= menu.tasks_at ||
+			   menu.unsettled || time <= menu.changed_at { return .Block }
+			return cmd
+		}
+	}
 	if menu.focus == 0 || int(r.slot) != menu.focus || !r.hit.frame { return .None }
+	// The mark and menu below are laid out on terminal cells.
+	if owner == .Application { return .None }
 	x,y := int(r.hit.local[0]),int(r.hit.local[1])
-	if y < 8 || y >= 56 { return .None }
+	if y < FRAME_EDGE || y >= FRAME_HEADER { return .None }
 	margin := int(term.cell_area(point_size(a,menu.focus-1)).x)
 	if x < margin-8 || x >= margin+40+30*term.CELL_W { return .None }
 	if menu.unsettled || time <= menu.changed_at { return .Block }
@@ -207,7 +234,7 @@ window_hit :: proc "contextless" (menu: Window_Menu, extent: protocol.Extent, a:
 }
 
 press_control :: proc "contextless" (s: ^Input_Service, p: ^Point_Stream, slot: int, at: int,
-                                    r: Point_Result, a: ^Point_Answer) -> bool {
+                                    r: Point_Result, a: ^Point_Answer, targets: []Input_Service = nil) -> bool {
 	cmd := r.command
 	if cmd == .None {
 		// A click outside the menu dismisses it. Selecting a sibling
@@ -222,12 +249,40 @@ press_control :: proc "contextless" (s: ^Input_Service, p: ^Point_Stream, slot: 
 	}
 	if s.lost || s.retry != .None || s.action != .None || s.cycle.pending != 0 ||
 	   !point_grant_current(p,at,s,slot) { return true }
-	if cmd >= .First && cmd <= .Maximize {
+	if cmd >= .First && cmd <= .Shut_Third {
 		if s.reader != nil && s.reader.wait.guarded != 0 { lose_reader_keys(s); return true }
-		if r.slot == 0 { task_press(s,p,cmd) }
+		if r.slot == 0 { task_press(s,p,cmd); return true }
+		i := int(r.slot)-1
+		owner := Window_Owner.Application if i == CLIENT_INDEX else Window_Owner.Terminal
+		if i < 0 || i >= len(targets) || !r.hit.frame || s.tasks.ids[i] != r.hit.window ||
+		   !current_hit(r,a,i,owner) || title_hit(i,a.sizes[i],r.hit.local) != cmd { return true }
+		if cmd == .Shut_First || cmd == .Shut_Second || cmd == .Shut_Third {
+			title_action(s,i,cmd)
+			return true
+		}
+		if s.switch_keys.held || s.adjust.mode != .None && s.adjust.mode != .Menu ||
+		   !point_grant_current(p,at,&targets[i],i) || targets[i].fresh & task_bit(i) != 0 { return true }
+		if s.adjust.mode == .Menu { window_command(s,.Cancel) }
+		if cmd == .Minimize { title_action(s,i,cmd) }
+		// Only the ordinary accepted-frame receipt may authorize a
+		// maximize. It also selects an inactive frame on the same press.
+		if cmd == .Maximize { return false }
 		return true
 	}
 	if s.switch_keys.held { return true }
+	if cmd == .Start || cmd == .Shut_Down || cmd == .Dismiss_Start {
+		if r.slot != 0 || s.reader != nil && s.reader.wait.guarded != 0 { return true }
+		if cmd == .Start && s.adjust.mode == .None {
+			s.adjust.mode = .Start
+			window_command(s,.Start)
+		} else if cmd == .Shut_Down && s.adjust.mode == .Start {
+			window_command(s,.Shut_Down)
+		} else if cmd == .Dismiss_Start {
+			s.adjust.mode = .None
+			window_command(s,.Dismiss_Start)
+		}
+		return true
+	}
 	if cmd == .Reopen {
 		if !s.focused && r.slot == 0 && a.windows == {} { window_command(s,cmd) }
 		return true

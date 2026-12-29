@@ -69,7 +69,7 @@ The CPU is already in 64-bit mode. [The CPU entry code](../../arch/x86_64/cpu.as
 | From `0x41000000` | [CPU objects](../manual/04-memory.md#protected-cpu-objects) for authorized owners and readers on the paired grid or in the object test |
 | From `0x48000000` | [Device mappings](../manual/10-devices-and-drivers.md#102-device-grants) for drivers and storage providers |
 | From `0x50000000` | Only init can read the page-rounded boot archive, at most 4 MiB |
-| From `0x60000000` | Only the display service maps the [Virtio-GPU backing pages](../manual/10-devices-and-drivers.md#104-the-virtio-gpu-grant) or the page-rounded scanout area on [Bochs](../../tools/test_display.py#L118) |
+| From `0x60000000` | Only the display service maps the [Virtio-GPU backing pages](../manual/10-devices-and-drivers.md#104-the-virtio-gpu-grant) or the page-rounded scanout area on [Bochs](../../tools/test_display.py#L120) |
 
 ### How the private buffer is shared between operations
 

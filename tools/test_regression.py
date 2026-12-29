@@ -3,6 +3,7 @@ import contextlib
 import errno
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -142,7 +143,7 @@ class ReportingTests(unittest.TestCase):
 
 class OfflineFunctionalReportTests(unittest.TestCase):
     # The standalone reader requires the unsilenced build, including the nested
-    # package recipe. These are transcript lines only. Never invoke Make here.
+    # package recipe. Keep this fixture independent of the Make dry run.
     preamble = (
         "python3 tools/decisions.py check\n"
         "python3 tools/test_decisions.py\n"
@@ -186,6 +187,32 @@ class OfflineFunctionalReportTests(unittest.TestCase):
         lines = self.log.splitlines()
         for case in result["cases"]:
             self.assertEqual(lines[case["line"]-1], "PASS "+case["observed"])
+
+    def test_documented_recipe_order(self):
+        # Inspect the real graph. Only recursive Make invocations run under -n.
+        # Do not inherit a parent build's target overrides or jobserver.
+        env = {name: os.environ[name] for name in ("PATH", "HOME") if name in os.environ}
+        plan = subprocess.run(
+            ["make", "-n", "-j1", "test-system", "test-offline-functional", "test-retirement"],
+            cwd=Path(__file__).resolve().parents[1], env=env, check=True,
+            stdout=subprocess.PIPE, text=True)
+        def commands(text):
+            return [line for line in text.splitlines() if line.startswith(("make ", "python3 "))]
+        self.assertEqual(commands(plan.stdout), commands(self.log))
+
+    def test_each_required_recipe_once_in_order(self):
+        lines = self.log.splitlines(keepends=True)
+        positions = [i for i, line in enumerate(lines) if line.startswith(("make ", "python3 "))]
+        for i in positions:
+            for copies in (0, 2):
+                with self.subTest(recipe=lines[i], copies=copies):
+                    changed = "".join(lines[:i]+[lines[i]]*copies+lines[i+1:])
+                    self.assertTrue(functional.check(changed, 0)["errors"])
+        for i, j in zip(positions, positions[1:]):
+            with self.subTest(before=lines[i], after=lines[j]):
+                reordered = lines.copy()
+                reordered[i], reordered[j] = reordered[j], reordered[i]
+                self.assertTrue(functional.check("".join(reordered), 0)["errors"])
 
     def test_registration_growth(self):
         # Check against the common plan independently of suites(). A new

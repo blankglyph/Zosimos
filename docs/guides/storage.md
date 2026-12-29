@@ -85,6 +85,21 @@ Repeat it for `@home`, `@documents`, `@downloads` and `@archive`. Installed apps
 
 Keep workspaces on ext4, XFS or Btrfs. On other file systems a kit still gets its own identity, but its disk stays offline. On FAT, a power cut during the first start can mean unpacking the ZIP again.
 
+### Recover documents when `apps` fails
+
+If `apps` lists **Needs newer Zosimos**, the current development guest can still save documents and run supported commands on a healthy volume. Use a version that understands that build to manage installations again. Keep the package files and the matching launcher with your backup.
+
+If `apps` reports **damaged volume**, or the current offline verifier reports `conflicting build ownership`, preserve the workspace. Two installations may claim the same package as a current or previous build. **Avoid pruning with an older guest.** It can discard a genuine rollback package on a disk with this conflict. The [current recovery checks](../manual/14-storage.md#recovering-installed-applications) refuse writes on the affected volume.
+
+1. Use `storage` to identify the affected collections. Save open drafts to a separate writable disk if available. Anything in `@temporary` will disappear when the guest stops.
+2. After shutting down, keep a copy of the entire workspace. Use the [export command](#workspace-files-and-recovery) on intact documents or folders. If a folder contains a damaged file, export its healthy files individually. For example, to recover just `@projects/note` from a stopped source workspace, use an unused destination name.
+
+   ```sh
+   python3 tools/storage.py --folder .zosimos-mvp-paired export @projects/note ./recovered-note
+   ```
+
+3. Check the exported contents before restoring a known good workspace or importing the files into a fresh one. Exports contain ordinary documents only. Keep the original disk until you have verified your work and reinstalled any missing applications.
+
 ### Serial storage
 
 For persistent serial diagnostics, `make storage-init` provisions the default directory once. It refuses to overwrite existing images. The serial shell lacks guest power controls. With the default `make storage-run`, Ctrl+C can interrupt the launcher and leave the workspace marked in use.
@@ -150,7 +165,7 @@ make run-display GRID_FOLDER=../zosimos-grid-converted
 
 Use this folder from now on, also with `--folder` for imports and exports. For a serial workspace replace `zosimos-grid` with `zosimos-data` throughout, check each `volume-N.img` in step 5 and start it with `make storage-run STORAGE_FOLDER=../zosimos-data-converted`. The graphical setup accepts one disk.
 
-**What the copy keeps.** All collections and preferences, documents with their revisions, installed apps with their previous build, and private builds. An app still runs if it was built for [the current native ABI](abi-migration.md). Each disk grows by two 4 KiB blocks, up to 64 MiB. The copy is a workspace of its own. Later changes in one don’t reach the other.
+**What the copy keeps.** All collections and preferences, documents with their revisions, installed apps with their previous build, and private builds. Running an app requires [a matching native ABI](abi-migration.md) and supported [package requests](../manual/14-storage.md#recovering-installed-applications). Each disk grows by two 4 KiB blocks, up to 64 MiB. The copy is a workspace of its own. Later changes in one don’t reach the other.
 
 ### If the conversion fails
 
@@ -244,7 +259,7 @@ If another terminal renames your project, `pwd` shows its current name. Relative
 - `open NAME with files` passes one read-only document to the bundled reader. Use [`open NAME with appcheck`](local-applications.md#check-a-package-in-the-guest) to validate a local package. A path used as an ordinary application argument conveys no access.
 - `info NAME` shows identity, revision and byte length. `write NAME "text"` replaces the document in one save. Wait for `durable` on a data volume. `volatile` means the contents disappear if that provider stops.
 - `copy SOURCE DEST` creates a new document or tree. A trailing slash selects an existing directory and keeps the original name. Copies stream one file at a time and refuse to overwrite. A failed staging write leaves no placeholder for that document. A tree can still be partially copied. Inspect the destination after a stop or an uncertain result.
-- `move OLD NEW` moves a document between folders on the same volume in one step. It keeps the document ID. An editor that already has the document open will save to the new location. The target name must be free. If the result is uncertain, check both paths with `ls` and `info` before retrying. See [recovery tests](../../tools/test_grid.py#L2467).
+- `move OLD NEW` moves a document between folders on the same volume in one step. It keeps the document ID. An editor that already has the document open will save to the new location. The target name must be free. If the result is uncertain, check both paths with `ls` and `info` before retrying. See [recovery tests](../../tools/test_grid.py#L2509).
 - Across volumes, `move` copies and verifies the document, then keeps the source. Inspect the destination and its durability before using `remove OLD`. A directory can be renamed within its parent. Use `copy` or offline migration to transfer a tree. `remove` accepts files and empty directories.
 - If a save reports an uncertain outcome, reopen the file and check `info` and the contents before another write. A disconnected session must be reopened with fresh authority.
 

@@ -110,14 +110,14 @@ selective_grid_matches_full_pixels_and_reduces_calls :: proc(t: ^testing.T) {
 	copy(m.bytes[:], banner)
 	term.session_request(&doc, &input, &m)
 	check_grid(t, &g, .Focused)
-	testing.expect(t, g.paints == 143 && g.screen.calls == 1376)
+	testing.expect(t, g.paints == 122 && g.screen.calls == 1376)
 	for offset in ([2]int{1,0}) {
 		testing.expect(t, protocol.encode_line(&m, []u8{'e'}, offset))
 		term.session_request(&doc, &input, &m)
 		check_grid(t, &g, .Focused)
 	}
-	// M1's caret-left case drew all 146 rectangles and 1,376 spans.
-	testing.expectf(t, g.full_paints == 146 && g.paints == 3 && g.screen.calls == 5,
+	// Moving the caret still needs only three paints and five display spans.
+	testing.expectf(t, g.full_paints == 125 && g.paints == 3 && g.screen.calls == 5,
 	                "full=%d selective=%d display=%d", g.full_paints, g.paints, g.screen.calls)
 	check_grid(t, &g, .Focused)
 	testing.expect(t, g.paints == 0 && g.screen.calls == 0)
@@ -198,8 +198,8 @@ grid_body_matches_full_composition :: proc(t: ^testing.T) {
 			}
 		}
 		for damage in ([]protocol.Rect{
-			{0,0,w,h}, {0,0,w,64}, {9,59,337,21}, {1,67,165,7},
-			{1,67,166,8}, {2,70,26,28}, {w-1,64,1,h-64}, {w-1,h-1,1,1},
+			{0,0,w,h}, {0,0,w,48}, {9,43,337,21}, {1,67,165,7},
+			{1,67,166,8}, {2,70,26,28}, {w-1,48,1,h-48}, {w-1,h-1,1,1},
 		}) {
 			for &p in pixels[n:] { p = {1,2,3} }
 			actual.calls, reference.calls = 0, 0

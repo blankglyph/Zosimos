@@ -22,7 +22,8 @@ personal_builds_have_one_product_owner :: proc(t: ^testing.T) {
 	initial, device := m.stable, v.device
 	root := Session{kind=.Registry_Root}
 	live := fs.Live_Builds{version=fs.VERSION, volume=device.id}
-	for mask in ([]u32{protocol.OUTPUT_REQUEST, protocol.QUALIFIED_OUTPUT}) {
+	for mask in ([]u32{protocol.OUTPUT_REQUEST, protocol.QUALIFIED_OUTPUT, protocol.WINDOW_REQUEST,
+	                  protocol.WINDOW_READ, protocol.WINDOW_EDIT}) {
 		for label in ([]string{"disjoint", "active-active", "active-rollback", "rollback-active", "rollback-rollback"}) {
 			m.stable, m.cache = initial, initial
 			testing.expect_value(t, mount(&v, device), 0)
@@ -98,7 +99,53 @@ qualified_request_is_exact :: proc(t: ^testing.T) {
 }
 
 @(test)
+approve_the_first_window_and_its_exact_action :: proc(t: ^testing.T) {
+	when protocol.WINDOW_WRITER {
+		v: Volume
+		m := new(Medium)
+		defer free(m)
+		fixture(t,&v,m)
+		build := candidate("window")
+		build.requested = protocol.WINDOW_EDIT
+		before := m.step
+		for i in 0..<4 {
+			s := Session{kind=.Install}
+			h := fs.Header{version=fs.VERSION,action=.Plan}
+			raw, rc := request(&v,&s,&h,fs.candidate_bytes(&build))
+			testing.expect(t,rc == 0 && raw == "" && s.kind == .Install && fs.valid_plan(h))
+			if i == 0 {
+				testing.expect(t,ready(&v,&s,"window") != 0)
+				release(&v,&s)
+				continue
+			}
+			h.action = .Approve
+			offer := build
+			if i == 1 { offer.requested = protocol.WINDOW_READ }
+			if i == 2 { h.token += 1 }
+			_,rc = request(&v,&s,&h,fs.candidate_bytes(&offer))
+			testing.expect(t,m.step == before && v.leases == {} && v.pinned == {})
+			if i < 3 {
+				testing.expect(t, rc == abi.DENIED && s.kind == .Metadata)
+				release(&v,&s)
+				continue
+			}
+			testing.expect(t,rc == 0 && s.kind == .Stage)
+			testing.expect_value(t, ready(&v,&s,"window"), 0)
+			testing.expect_value(t, commit_install(&v,&s), 0)
+			testing.expect(t,v.registrations[0].build == build)
+		}
+	}
+}
+
+@(test)
 qualified_registration_and_maintenance :: proc(t: ^testing.T) {
+	for mask in ([]u32{protocol.QUALIFIED_OUTPUT, protocol.WINDOW_REQUEST, protocol.WINDOW_READ, protocol.WINDOW_EDIT}) {
+		check_registration_maintenance(t, mask)
+	}
+}
+
+check_registration_maintenance :: proc(t: ^testing.T, mask: u32) {
+	supported := protocol.executable_request(mask)
 	v: Volume
 	m := new(Medium)
 	defer free(m)
@@ -110,7 +157,7 @@ qualified_registration_and_maintenance :: proc(t: ^testing.T) {
 	// Publish the same inert fixture in both modes, even in the reader
 	// that cannot create this registration through the install service.
 	r := install_fixture(t, &v, "active")
-	r.build.requested = protocol.QUALIFIED_OUTPUT
+	r.build.requested = mask
 	device, initial := v.device, m.stable
 	loader := Session{kind=.Load_Root}
 	root := Session{kind=.Registry_Root}
@@ -139,7 +186,7 @@ qualified_registration_and_maintenance :: proc(t: ^testing.T) {
 			continue
 		}
 		testing.expect(t, status == 0 && !v.registry_bad && !v.read_only &&
-		               v.newer_app == !protocol.QUALIFIED_WRITER)
+		               v.newer_app == !supported)
 		h := fs.Header{action=.Lookup, volume=device.id}
 		raw, rc := request(&v, &inventory, &h, string(r.build.app_id[:]))
 		testing.expect(t, rc == 0 && raw == fs.registration_bytes(&r))
@@ -147,8 +194,9 @@ qualified_registration_and_maintenance :: proc(t: ^testing.T) {
 			reg := item
 			key := string(reg.build.command[:reg.build.length])
 			selected_doc, result := select_command(&v, &loader, {action=.Select_Command}, key)
-			if reg.id == r.id && !protocol.QUALIFIED_WRITER {
-				testing.expect(t, result == fs.NEWER_APP && selected_doc == {} && v.leases == {})
+			if reg.id == r.id && !supported {
+				reason := fs.RECORDED_WINDOW if protocol.window_request(mask) else fs.NEWER_APP
+				testing.expect(t, result == reason && selected_doc == {} && v.leases == {})
 				continue
 			}
 			testing.expect(t, result == 0 && !selected_doc.write && selected_doc.id == reg.active)
@@ -157,9 +205,9 @@ qualified_registration_and_maintenance :: proc(t: ^testing.T) {
 			testing.expect(t, rc == 0 && raw == fs.registration_bytes(&reg))
 			release(&v, &selected_doc)
 		}
-		reserved := fs.EXISTS if protocol.QUALIFIED_WRITER else fs.NEWER_APP
+		reserved := fs.EXISTS if supported else fs.NEWER_APP
 		testing.expect_value(t, prepare_install(&v, &s, candidate("third", "greet", 3)), reserved)
-		when !protocol.QUALIFIED_WRITER {
+		if !supported {
 			testing.expect_value(t, prepare_install(&v, &s, candidate("replacement"), true), fs.NEWER_APP)
 			uninstaller := Session{kind=.Uninstall_Root}
 			_, rc = prepare_registry(&v, &uninstaller, {action=.Prepare_Uninstall}, "")
@@ -182,8 +230,8 @@ qualified_registration_and_maintenance :: proc(t: ^testing.T) {
 	               r.installation == old.installation && r.rollback == old.active &&
 	               r.previous == old.build.digest && seal_matches(&v, r.rollback, r.previous) &&
 	               seal_matches(&v, r.active, r.build.digest))
-	testing.expect_value(t, by_id(&v.files, expired.active) < 0, protocol.QUALIFIED_WRITER)
-	when protocol.QUALIFIED_WRITER {
+	testing.expect_value(t, by_id(&v.files, expired.active) < 0, supported)
+	if supported {
 		restored := install_fixture(t, &v, "old")
 		testing.expect(t, restored.installation == r.installation && restored.active == old.active &&
 		               restored.rollback == r.active && restored.previous == r.build.digest)

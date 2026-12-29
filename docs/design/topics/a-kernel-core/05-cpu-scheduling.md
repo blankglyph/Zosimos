@@ -63,6 +63,14 @@ gantt
     deadline fires, makes the repeat :i1, 36, 37
 ```
 
+## Intended scheduling policy
+
+[ADR 173](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference) gives eligible users, applications and jobs fair shares at each level after [approved commitments](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity). Count actual CPU time. An editor handling a keystroke may use some of its share earlier while builds continue. Bound the preference across the system and within each group. An application cannot get extra CPU time by starting workers, repeatedly waking up or switching focus.
+
+The current single-CPU implementation still uses round robin. Compare visible response and completed background work against ordinary fair sharing before relying on a benefit from earlier dispatch.
+
+For multicore execution, [ADR 174](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity) favors a previously used core when it can run the task promptly. The scheduler can move work to another eligible processor. Sum execution across all CPUs and preserve balances across migration.
+
 ## Design decisions
 
 | Record | Choice |
@@ -74,12 +82,15 @@ gantt
 | [ADR 049](../../decisions.md#049--charge-system-calls-to-the-calling-task) | Charge system call work to the caller and exclude interrupt handling. |
 | [ADR 053](../../decisions.md#053--bound-direct-handoffs-during-synchronous-calls) | Tune turn length by hardware profile and bound direct handoffs across a whole synchronous call chain. |
 | [ADR 057](../../decisions.md#057--accept-the-oldest-eligible-call-first) | Handoff eligibility follows the same oldest-call-first order a server uses to accept calls. |
+| [ADR 173](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference) | Charge bounded early service for trusted interactions to the ordinary fair share. |
+| [ADR 174](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity) | Balance work automatically and use soft affinity where it helps. |
+| [ADR 178](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately) | Protect approved stages with enforced budgets and intervals. Qualify end-to-end timing separately. |
 | [HW-01](../../hardware-profiles.md#accepted-choices) | Design for multicore systems. |
 
 ## Missing and open
 
 - **Multicore.** Running on several CPUs needs per-CPU kernel stacks, locking and TLB invalidation first ([ADR 004](../../decisions.md#004--allocate-at-launch-and-take-turns)).
-- **Not decided.** Priority classes, priority donation through IPC, CPU affinity and real-time guarantees. [ADR 047](../../decisions.md#047--allow-one-early-rotation-per-quantum) leaves priority classes and scheduler replacement out of scope.
+- **Open choices.** Exact dispatch rules, preference limits, identifying a trusted response across services, user priorities, explicit CPU placement controls and the admission algorithm for [timed service](../../../manual/05-tasks-scheduling-interrupts.md#timing-guarantees). [ADR 047](../../decisions.md#047--allow-one-early-rotation-per-quantum) still governs prototype deadline wakeups.
 - **Audio.** [ADR 143](../../decisions.md#143--protect-time-sensitive-audio-with-bounded-cpu-reservations) tentatively proposes CPU reservations for demanding audio paths. The scheduling algorithm and timing bounds remain open.
 - **Tuning.** Shorter Q35 turns cost more timer interrupts under load ([ADR 053](../../decisions.md#053--bound-direct-handoffs-during-synchronous-calls)).
 
@@ -122,6 +133,15 @@ gantt
 
 **Design**
 
+- [171 · Account for jobs within each application](../../decisions.md#171--account-for-jobs-within-each-application)
+- [172 · Guarantee approved minimums and share spare capacity](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity)
+- [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
+- [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
+- [176 · Share accelerators fairly and bound interactive preference](../../decisions.md#176--share-accelerators-fairly-and-bound-interactive-preference)
+- [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
+- [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
+- [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
 - [HW-15 · Hardware acceleration](../../hardware-profiles.md#accepted-choices)
 
 **Tentative**

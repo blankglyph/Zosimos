@@ -8,7 +8,7 @@ import "os:render"
 @(test)
 stationary_press_waits_for_the_new_shape :: proc(t: ^testing.T) {
 	surfaces := []Surface{{area={630,368,660,344},visible=true}}
-	scene := Pointer_Scene{surfaces=surfaces,windows={ids={1,0}},header=64,layouts={1,0}}
+	scene := Pointer_Scene{surfaces=surfaces,windows={ids={1,0,{}}},header=48,layouts={1,0,{}}}
 	arrow := protocol.Cursor_Update{protocol.CURSOR_ARROW,{1020,505}}
 	text := protocol.Cursor_Update{protocol.CURSOR_TEXT,arrow.pixel}
 	c := Scene_Point{last=arrow,shown=arrow}
@@ -34,7 +34,7 @@ native_shapes_keep_the_hit_pixel :: proc(t: ^testing.T) {
 	m, ok := render.cursor_map(extent, 100)
 	if !testing.expect(t, ok) { return }
 	stack := []Surface{{area={0,0,960,1080},visible=true}, {area={960,0,960,1080},visible=true}}
-	scene := Pointer_Scene{surfaces=stack,layouts={1,1}}
+	scene := Pointer_Scene{surfaces=stack,layouts={1,1,{}}}
 	left, right := bind_window(&scene.windows, 0), bind_window(&scene.windows, 1)
 
 	// Independent anchors and black stroke endpoints distinguish the two diagonals.

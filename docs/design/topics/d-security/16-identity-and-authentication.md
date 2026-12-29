@@ -55,6 +55,7 @@ No identity decision exists. These records already set boundaries:
 **Partial**
 
 - [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
+- [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
 
 **Tentative**
 

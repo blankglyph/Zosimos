@@ -75,6 +75,12 @@ stateDiagram-v2
 
 **Moving data between tasks.** Ordinary programs share no memory. Data moves only through messages the kernel copies between private buffer pages. The one exception is the fixed 4 KiB exchange page between a storage driver and its filesystem provider.
 
+## Intended memory policy
+
+[ADR 175](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement) separates three requests. Reserving a range keeps addresses available. Committing memory secures backing for the contents. Approved residency keeps specified memory in RAM for the agreed period. Applications can grow and return memory after launch. Paging is optional and must preserve committed contents.
+
+An application may release an idle cache entry for discard. The OS can then reclaim it even if the application stalls. Checking that an entry survived and protecting it for use must happen together. If discard won the race, the caller gets a miss. A device still reading a buffer prevents reclamation. See [pressure and refusal](../e-programs/25-resource-limits-and-accounting.md#memory-pressure).
+
 ## Design decisions
 
 | Record | Choice |
@@ -82,6 +88,7 @@ stateDiagram-v2
 | [ADR 002](../../decisions.md#002--one-reproducible-machine-shape) | Shared supervisor mappings with page zero unmapped and independently placed kernel backing. |
 | [ADR 004](../../decisions.md#004--allocate-at-launch-and-take-turns) | Eager zeroed 4 KiB frames. W^X page permissions, enforced on aliases. A guarded 64 KiB stack. |
 | [ADR 039](../../decisions.md#039--allocate-private-memory-separately-at-launch) | An authorized process can receive a bounded private region at launch, separate from its image. |
+| [ADR 175](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement) | Back commitments, allow approved residency and reclaim idle caches by agreement. |
 | [HW-07, HW-08](../../hardware-profiles.md#capacity-targets) | Support unified, discrete and hybrid memory. Use checked 64-bit physical addresses and discontiguous memory. Target an 8 GiB desktop without mandatory swap. |
 | [Shared buffers](../../hardware-profiles.md#implications-for-implementation) | Grant CPU and device mappings independently, charge physical bytes once and require completion before reuse. |
 
@@ -89,7 +96,7 @@ stateDiagram-v2
 
 - **Paging.** No demand paging, swap or copy-on-write process memory.
 - **Sharing.** No memory-mapped files or general shared memory between processes.
-- **Growth.** Private memory cannot grow after launch, and applications have no heap ([manual 8.12](../../../manual/08-native-runtime-and-apps.md#812-what-the-platform-does-for-you-and-what-it-does-not-yet)).
+- **Growth.** Private memory cannot yet grow after launch, and applications have no heap ([manual 8.12](../../../manual/08-native-runtime-and-apps.md#812-what-the-platform-does-for-you-and-what-it-does-not-yet)). Commitment, residency and cache operations remain unimplemented.
 - **Capacity.** The direct map spans one 512 GiB slot. Table and stack backing need low frames. No NUMA awareness.
 
 ## Related topics
@@ -133,6 +140,8 @@ stateDiagram-v2
 - [152 · Size frame stacks by admitted memory](../../decisions.md#152--size-frame-stacks-by-admitted-memory)
 - [153 · Map managed RAM through a sparse supervisor region](../../decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region)
 - [154 · Limit device addresses to verified paths](../../decisions.md#154--limit-device-addresses-to-verified-paths)
+- [168 · Share window records across terminal and application owners](../../decisions.md#168--share-window-records-across-terminal-and-application-owners)
+- [170 · Protect complete RGB24 application images and recovery capacity](../../decisions.md#170--protect-complete-rgb24-application-images-and-recovery-capacity)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
 - [HW-08 · Minimum memory](../../hardware-profiles.md#accepted-choices)
 - [HW-10 · Graphics, resolution, memory](../../hardware-profiles.md#accepted-choices)
@@ -140,6 +149,17 @@ stateDiagram-v2
 
 **Design**
 
+- [171 · Account for jobs within each application](../../decisions.md#171--account-for-jobs-within-each-application)
+- [172 · Guarantee approved minimums and share spare capacity](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity)
+- [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
+- [176 · Share accelerators fairly and bound interactive preference](../../decisions.md#176--share-accelerators-fairly-and-bound-interactive-preference)
+- [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
+- [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
+- [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
+- [186 · Protect interactive progress during slow operations](../../decisions.md#186--protect-interactive-progress-during-slow-operations)
+- [187 · Recover recording segments independently of the selected edit](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit)
+- [188 · Pursue atomic incremental file revisions](../../decisions.md#188--pursue-atomic-incremental-file-revisions)
 - [HW-07 · Unified memory · Design objective](../../hardware-profiles.md#accepted-choices)
 
 **Tentative**

@@ -139,7 +139,11 @@ refresh :: proc "contextless" (w: ^Window, snapshot: int, focus: u64 = 0) -> int
 	return repaint(&w.display, w.view, w.mode, w.method, &w.shown, focus)
 }
 
-window_state: Window
+// Neither role returns. Their private zero-filled scratch can occupy
+// the same offset in the two separate address spaces.
+when abi.OFFLINE_KIT {
+	window_state: struct #raw_union { view: Window, session: Session }
+} else { window_state: struct { view: Window } }
 
 terminal_view :: proc "contextless" () -> ! {
 	snapshot := rt.handle("snapshot")
@@ -153,7 +157,7 @@ terminal_view :: proc "contextless" () -> ! {
 		require(rt.request(snapshot, SCREEN_READ, "bad") == abi.INVALID)
 	}
 	when !BOOT_GRID { register(false) }
-	w := &window_state
+	w := &window_state.view
 	w.method = PAINT
 	when BOOT_GRID {
 		if rt.program() == "reader2" { w.method += 1 }

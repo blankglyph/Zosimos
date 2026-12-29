@@ -47,6 +47,7 @@ select_input :: proc "contextless" (g: ^Input_Group, target: int, generation: u6
 // Match the complete kernel-checked method before decoding the payload.
 input_method :: proc "contextless" (g: ^Input_Group, op: u64) -> (^Input_Service, u64) {
 	for &s, i in g.targets {
+		if i == CLIENT_INDEX { break }
 		route := protocol.input_route(i)
 		switch op {
 		case route.read:   return &s, protocol.INPUT_READ
@@ -94,7 +95,7 @@ Input_Service :: struct {
 	switch_other: bool,
 	slot: int,
 	tasks: Task_List,
-	closing: [protocol.GRID_WINDOWS]Window_Id,
+	closing: [FLOATING_LIMIT]Window_Id,
 	gesture: Window_Switch,
 	generation: u64,
 	suspended: u64, // Only the active interval interrupted by this choice.
@@ -104,6 +105,8 @@ Input_Service :: struct {
 	bytes: [64]u8,
 	head, count: int,
 	repeating: u16,
+	staged: u8, // Client keys still awaiting pickup in this generation.
+	staged_click: bool,
 	due: int,
 }
 
@@ -176,6 +179,7 @@ drop_text :: proc "contextless" (s: ^Input_Service) {
 	s.cycle = {}
 	s.switch_keys, s.switch_other, s.gesture = {},false,{}
 	s.head, s.count, s.repeating, s.due = 0, 0, 0, 0
+	s.staged,s.staged_click = 0,false
 }
 
 // Walk only a bounded, validated snapshot. Examine releases as well so
@@ -237,10 +241,33 @@ start_target :: proc "contextless" (s: ^Input_Service, generation: u64, recover:
 	return true
 }
 
+current_client_input :: proc "contextless" (s: ^Input_Service, generation: u64) -> bool {
+	return generation != 0 && generation == s.generation && s.active && s.focused && !s.lost && !s.paused
+}
+
+// Only the input owner can settle the exact ordered prefix. A later
+// activation (even of the same window) cannot authorize an old copy.
+claim_client_input :: proc "contextless" (s: ^Input_Service, generation: u64, count: u8, click: bool) -> bool {
+	if count == 0 && !click || !current_client_input(s,generation) ||
+	   count != s.staged || click != s.staged_click { return false }
+	s.staged,s.staged_click = 0,false
+	return true
+}
+
+// The scene advertises its actual free suffix. Retain an equal debit
+// here until the same generation's pickup, including the last key.
+stage_client_keys :: proc "contextless" (s: ^Input_Service, dst: []u8) -> int {
+	if !s.active || !s.focused || s.lost || s.paused { return 0 }
+	n := min(len(dst),len(s.bytes)-int(s.staged),s.count)
+	for i in 0..<n { dst[i] = u8(read_input(s,s.generation)) }
+	s.staged += u8(n)
+	return n
+}
+
 queue_input :: proc "contextless" (s: ^Input_Service, key: u8, repeat: bool) {
 	// Leave headroom for physical taps. A lost intentional action cancels
 	// pending Enter as well as repeats and requires deliberate refocus.
-	if repeat && s.count >= len(s.bytes)/2 { return }
+	if repeat && s.count+int(s.staged) >= len(s.bytes)/2 { return }
 	if s.count == len(s.bytes) {
 		cancel_input(s)
 		s.lost = true
@@ -331,6 +358,15 @@ input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report,
 	key := translate(&s.keys, event)
 	if event.value == 0 && s.repeating == event.code { s.due, s.repeating = 0, 0 }
 	if stream != nil && window_key(s,event,fresh,now,stream) { return }
+	when abi.OFFLINE_KIT {
+		if fresh && event.code >= 61 && event.code <= 63 && s.action == .None {
+			// A fixed terminal has no task strip or application panel.
+			// Its trusted notice never transfers or interrupts the reader.
+			if s.tasks.ids != {} || s.reader == nil { cancel_input(s) }
+			s.action = .Applications if event.code == 63 else (.Choose_File if event.code == 62 else .Revoke_File)
+			return
+		}
+	}
 	if page && s.action == .None && s.active {
 		s.repeating, s.due = 0, 0
 		reader_key(s,SCROLL_BACK if event.code == 104 else SCROLL_FORWARD,false,now)
@@ -367,6 +403,12 @@ input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report,
 		cancel_input(s)
 		s.action = .Fresh_First if key == 0xf1 else .Fresh_Second
 		return
+	}
+	when abi.OFFLINE_KIT {
+		// The confirmed application is not a terminal reader. An
+		// unavailable view command must not suspend that input interval.
+		if s.slot == CLIENT_INDEX && (key == 0x14 ||
+		   key == 0x0e && s.tasks.ids[0] != 0 && s.tasks.ids[1] != 0) { return }
 	}
 	// Keep navigation available even after a shell exhausts its retries.
 	if key == 0x1d || key == 0x14 || key == 0x0e || key == 0x17 {

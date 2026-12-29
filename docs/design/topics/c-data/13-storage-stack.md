@@ -68,6 +68,10 @@ For example, a grant starting at block 3 and spanning 90 blocks maps relative bl
 
 **Limits.** The issuer itself can still make a mistake. Use independently verified protection below it when available. Require it when the profile must tolerate issuer faults, including after reset. The [current block service](../../../../user/block/range.odin) checks a trusted boot record for one selected data device and child. It cannot establish boot origin, validate a partition map or safely revoke live hardware access. The boot image remains separate and read-only.
 
+## Intended scheduling policy
+
+[ADR 177](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies) preserves [kernel receive order](../../decisions.md#057--accept-the-oldest-eligible-call-first). Once a service owns independent work, it can choose what to issue next. Charge jobs for their use of the shared storage path and limit work already sent to the device. Allow bounded earlier service for an immediate operation and its prerequisites. Keep authorization, transaction order and individual completion results intact across any batching.
+
 ## Design decisions
 
 | Record | Choice |
@@ -77,10 +81,13 @@ For example, a grant starting at block 3 and spanning 90 blocks maps relative bl
 | [ADR 126](../../decisions.md#126--bind-storage-to-the-selected-installation) | Establish which storage belongs to the selected installation before resolving bindings. The Q35 host still supplies the pairing. |
 | [ADR 146](../../decisions.md#146--protect-boot-storage-at-command-submission) | Enforce range and operation rights in the isolated service that constructs the final hardware command. |
 | [ADR 147](../../decisions.md#147--preserve-the-origin-of-the-opened-boot-volume) | Carry observations from the opened boot volume through firmware exit. Resolve a candidate independently of any grant. |
+| [ADR 177](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies) | Share storage fairly and advance urgent dependencies without bypassing required writes or flushes. |
 | [HW-09](../../hardware-profiles.md#accepted-choices) | Target 32 GiB available for a desktop. Support one HDD, SATA SSD or NVMe SSD and configurable mixed-drive placement. |
 | [Storage implications](../../hardware-profiles.md#implications-for-implementation) | Use GPT on PCs, 64-bit block addresses and 4 KiB filesystem blocks. Support 512e and native 4 KiB sectors. Require reliable flush. Plan for multiple outstanding requests in production. |
 
 ## Missing and open
+
+- **Concurrent requests.** [Sharing a busy drive](../../../manual/14-storage.md#sharing-a-busy-drive) requires bounded queues, separate completion and buffer records, and accounting across providers. Device-specific limits remain open.
 
 - **Partitions.** The [resolver diagnostic](../../../../user/origin/main.odin) checks the firmware partition node. The [block driver](../../../../user/block/layout.odin) separately checks data ranges against a live GUID partition table (GPT) when a test supplies a partition grant. Connecting that check to the selected boot installation and safely sharing a boot and data drive remain open.
 
@@ -101,6 +108,7 @@ For example, a grant starting at block 3 and spanning 90 blocks maps relative bl
 
 **Live**
 
+- [057 · Accept the oldest eligible call first](../../decisions.md#057--accept-the-oldest-eligible-call-first)
 - [074 · Recover the latest committed metadata](../../decisions.md#074--recover-the-latest-committed-metadata)
 - [076 · Verify document blocks before use](../../decisions.md#076--verify-document-blocks-before-use)
 - [078 · Require a live storage barrier before guest power changes](../../decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes)
@@ -131,5 +139,12 @@ For example, a grant starting at block 3 and spanning 90 blocks maps relative bl
 **Design**
 
 - [026 · Index complete object records by ID](../../decisions.md#026--index-complete-object-records-by-id)
+- [172 · Guarantee approved minimums and share spare capacity](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
+- [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
+- [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
+- [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
+- [187 · Recover recording segments independently of the selected edit](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit)
+- [188 · Pursue atomic incremental file revisions](../../decisions.md#188--pursue-atomic-incremental-file-revisions)
 
 <!-- /decision-index -->

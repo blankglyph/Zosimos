@@ -13,13 +13,13 @@ when abi.BULK {
 		request: int,
 		cursor_after: int, // Absolute retry deadline for a refused paint.
 		committing, sampled: bool,
-		frames: [WINDOWS]Frame_Output,
-		previous: [WINDOWS]Grid_Caret,
-		cues: [WINDOWS]term.Input_Mode, // Serial means no pending grid cue.
-		submitted: [WINDOWS]Retained_Cue,
-		revoked, retry, confirm: [WINDOWS]bool,
-		failed_focus: [WINDOWS]u64,
-		prompt_route: [WINDOWS]u64,
+		frames: [SCENE_SLOTS]Frame_Output,
+		previous: [SCENE_SLOTS]Grid_Caret,
+		cues: [SCENE_SLOTS]term.Input_Mode, // Serial means no pending grid cue.
+		submitted: [SCENE_SLOTS]Retained_Cue,
+		revoked, retry, confirm: [SCENE_SLOTS]bool,
+		failed_focus: [SCENE_SLOTS]u64,
+		prompt_route: [SCENE_SLOTS]u64,
 		prompt_confirmed: bool,
 		received, retained, staged: int,
 	}
@@ -83,6 +83,7 @@ when abi.BULK {
 		q.request, q.committing, q.sampled = 0, false, false
 		when abi.OFFLINE_KIT {
 			controls_presented()
+			if scene_app.retry && !floating.windows[CLIENT_INDEX].parked { scene_app.retry = false; notify_client() }
 			if scene_point.flight != {} {
 				scene_point.shown, scene_point.flight = scene_point.flight, {}
 			}
@@ -159,10 +160,15 @@ when abi.BULK {
 			batch.cursor = scene_point.pending
 			scene_point.flight, scene_point.pending = batch.cursor, {}
 		}
-		for &w, i in batch.windows {
+		// Terminal adapters update retained cues whether the output
+		// uses fixed damage or a floating scene. Encode only fixed work.
+		for i in 0..<len(q.frames) {
 			s, f := &surfaces[i], &frames[i]
 			participates := q.frames[i].frame != nil
 			mode := q.cues[i]
+			when abi.OFFLINE_KIT {
+				if !floating.windows[i].parked || mode != .Serial { unpack_parked(i,s) }
+			}
 			q.cues[i] = .Serial
 			if !s.visible || (!participates && mode == .Serial) { continue }
 			previous := f.caret
@@ -179,6 +185,7 @@ when abi.BULK {
 					continue
 				}
 			}
+			header := false
 			was_focused := indicators[i] == .Focused
 			when abi.OFFLINE_KIT {
 				if (mode == .Focused || mode == .Retry_Shell) && f.focus_request != 0 && f.published != 0 {
@@ -191,17 +198,19 @@ when abi.BULK {
 				header_target = s
 				draw_indicator(screen, i, s, f.caret, mode, true)
 				header_target = nil
-				w.header = 1
+				header = true
 			}
 			when abi.OFFLINE_KIT {
 				if floating.factory > 0 {
 					floating.dirty = true
 					// Selecting raises. A later image of the old selection
 					// cannot cover a title already accepted by its press.
-					if indicators[i] == .Focused && (!was_focused || q.submitted[i].selection != 0) { floating.front = i }
+					if indicators[i] == .Focused && (!was_focused || q.submitted[i].selection != 0) { raise_window(&floating.members.order,i) }
 					continue
 				}
 			}
+			w := &batch.windows[i]
+			if header { w.header = 1 }
 			if was_focused && previous.version != 0 && (previous != f.caret || indicators[i] != .Focused) {
 				record_damage(&d, {0,0,WIDTH,HEIGHT}, caret_area({}, previous))
 			}
@@ -252,7 +261,9 @@ when abi.BULK {
 				if advance_composition(screen,result) {
 					confirm_placements(surfaces)
 					complete_batch(screen,k,surfaces,frames)
+					confirm_client(&surfaces[CLIENT_INDEX],&frames[CLIENT_INDEX])
 					confirm_tasks(k,surfaces)
+					client_focus(k)
 				}
 				return
 			}

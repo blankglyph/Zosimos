@@ -35,7 +35,9 @@ when abi.OFFLINE_KIT {
 			if a != (Point_Answer{version=POINT_VERSION,revision=a.revision}) { return abi.INVALID }
 			return 0 if take_window_turn(s,a.revision) else abi.CANCELLED
 		}
-		if a != (Point_Answer{version=POINT_VERSION}) { return abi.INVALID }
+		if a.count > PANEL_ROOM || a != (Point_Answer{version=POINT_VERSION,count=a.count}) { return abi.INVALID }
+		if g.selected == CLIENT_INDEX && s.active && s.count != 0 && !points.reset &&
+		   a.count != 0 && s.staged < CLIENT_ROOM { return collect_keys(s,m,a.count) }
 		if s.adjust.turn.count != 0 && !points.reset {
 			if points.ticket == max(u64) { return abi.NO_SPACE }
 			points.ticket += 1
@@ -67,11 +69,21 @@ when abi.OFFLINE_KIT {
 	}
 
 	published_scene :: proc "contextless" (windows: ^Grid_Windows, surfaces: []Surface, frames: []Copy_Frame) -> Pointer_Scene {
-		scene := Pointer_Scene{surfaces=surfaces, windows=windows^, header=64}
-		scene.floating,scene.front = floating.factory > 0,floating.front
-		scene.reordering = scene.floating && (floating.shown_front != floating.front ||
-		                  floating.step != .Idle && floating.submitted_front != floating.shown_front)
+		scene := Pointer_Scene{surfaces=surfaces, windows=windows^, header=FRAME_HEADER}
+		scene.floating,scene.order = floating.factory > 0,floating.shown_order
+		if scene.floating { scene.popup = start_popup(floating.extent,start_menu.shown) }
+		scene.next = floating.submitted_order if floating.step != .Idle else floating.members.order
+		scene.later = floating.members.order
+		scene.reordering = scene.floating && (scene.order != scene.next || scene.next != scene.later)
 		for &id, i in scene.windows.ids {
+			scene.owners[i] = .Terminal
+			if i == CLIENT_INDEX {
+				scene.owners[i] = .Application
+				if scene_app.turn.correction || scene_app.turn.withdrawn {
+					scene.disputed[4*i+2],scene.disputed[4*i+3] = surfaces[i].area,scene_app.previous.area
+					if scene_app.turn.correction { scene.disputed[4*i+3] = scene_app.disputed }
+				}
+			}
 			if frames[i].published == 0 || output_queue.revoked[i] || stopped_shells[i] {
 				id = 0
 			} else if scene.floating {
@@ -86,7 +98,9 @@ when abi.OFFLINE_KIT {
 				if g.active != {} {
 					scene.disputed[4*i],scene.disputed[4*i+1] = outer_grid(g.confirmed),outer_grid(g.active.area)
 				}
-				scene.disputed[4*i+2],scene.disputed[4*i+3] = w.outline,w.shown_outline
+				if i != CLIENT_INDEX || !(scene_app.turn.correction || scene_app.turn.withdrawn) {
+					scene.disputed[4*i+2],scene.disputed[4*i+3] = w.outline,w.shown_outline
+				}
 			} else { scene.layouts[i] = u64(id) }
 		}
 		return scene
@@ -95,8 +109,12 @@ when abi.OFFLINE_KIT {
 	scene_points :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, extent: protocol.Extent,
 	                                   surfaces: []Surface, frames: []Copy_Frame, closing: bool) {
 		answer := Point_Answer{version=POINT_VERSION}
+		if panel.armed { answer.count = PANEL_ROOM }
+		else if scene_app.event.active != 0 { answer.count = CLIENT_ROOM-u32(scene_app.event.count) }
 		if point_call(&answer) != 0 { return }
+		answer.count = 0
 		m := rt.message()
+		if m.length == size_of(Client_Keys) { deliver_keys(k,m); return }
 		if m.length == size_of(Window_Turn) {
 			turn: Window_Turn
 			copy((cast(^[size_of(turn)]u8)&turn)[:],m.bytes[:m.length])
@@ -118,12 +136,15 @@ when abi.OFFLINE_KIT {
 		                    unsettled=c.shown != c.cue || c.flight != c.shown}
 		if scene.floating {
 			menu.tasks,menu.tasks_at = active_tasks(),strip.changed_at
-			menu.changing = closing || requested_parking() != strip.shown.parked || menu.tasks != strip.sent || menu.focus != strip.shown_focus ||
+			menu.start,menu.start_at = start_menu.shown,start_menu.changed_at
+			menu.start_pending = start_menu.shown != start_menu.mode || start_menu.shown != start_menu.flight
+			if panel.request.mode != .None || panel.shown != 0 { menu.start = .Disabled }
+			menu.changing = closing || scene_app.turn.correction || scene_app.turn.withdrawn || requested_parking() != strip.shown.parked || menu.tasks != strip.sent || menu.focus != strip.shown_focus ||
 			                floating.step != .Idle && (strip.flight_focus != strip.shown_focus ||
 			                strip.flight.frames != strip.shown.frames ||
 			                strip.flight.parked != strip.shown.parked)
 		}
-		if surfaces[0].area == {} && surfaces[1].area == {} {
+		if surfaces[0].area == {} && surfaces[1].area == {} && surfaces[CLIENT_INDEX].area == {} {
 			menu.empty = true
 			menu.changed_at = max(menu.changed_at,scene_point.confirmed_at[0],scene_point.confirmed_at[1])
 		}
@@ -138,6 +159,7 @@ when abi.OFFLINE_KIT {
 			copy((cast(^[size_of(receipt)]u8)&receipt)[:],m.bytes[:m.length])
 			if receipt.ticket != q.ticket { withdraw_grab(&q); return }
 			live_frame_samples(&q,&answer,receipt)
+			client_samples(k,&answer,receipt)
 		}
 		if q.cue != scene_cue {
 			scene_cue = q.cue
@@ -151,29 +173,33 @@ when abi.OFFLINE_KIT {
 	// At most one question turn before checking receiver and output again.
 	wait_scene :: proc "contextless" (screen: int, k: ^Keyboard, windows: ^Grid_Windows, extent: protocol.Extent,
 	                                 surfaces: []Surface, frames: []Copy_Frame, due := 0, closing := false) -> rt.Events {
-		watch := [4]int{abi.SELF,screen,0,0}
+		watch := [5]int{abi.SELF,screen,0,0,0}
 		// During close we already hold CONTROL. Do not poll for another call.
 		first := int(closing)
 		n := 2
 		if output_queue.request > 0 { watch[n] = output_queue.request; n += 1 }
 		if scene_focus > 0 { watch[n] = scene_focus; n += 1 }
+		if start_menu.wait > 0 { watch[n] = start_menu.wait; n += 1 }
 		ev: rt.Events
 		rc: int
 		if due > 0 { ev, rc = rt.wait_until(watch[first:n],due) }
 		else { ev, rc = rt.wait_events(watch[first:n]) }
 		require(rc == 0 && !rt.is_closed(&ev,screen))
+		if start_menu.wait > 0 && rt.is_ready(&ev,start_menu.wait) { finish_shutdown() }
 		if rt.is_closed(&ev,scene_focus) {
+			dismiss_start()
 			stop_adjustment()
 			if floating.factory > 0 { withdraw_grab() }
 			rt.close(scene_focus)
 			scene_focus = 0
 			strip.sent,strip.highlight = {},0
+			dismiss_panel()
 			flight_cue = {}
 			scene_cue = {state=.Unavailable}
 			for s, i in surfaces {
 				if s.visible && output_queue.cues[i] == .Serial { output_queue.cues[i] = indicators[i] }
 			}
-			scene_point = {confirmed_at=scene_point.confirmed_at,vacated=scene_point.vacated,pending={shape=protocol.CURSOR_HIDE},
+			scene_point = {confirmed_at=scene_point.confirmed_at,vacated=scene_point.vacated,earlier=scene_point.earlier,pending={shape=protocol.CURSOR_HIDE},
 			               flight=scene_point.flight,shown=scene_point.shown}
 		} else if rt.is_ready(&ev,scene_focus) {
 			scene_points(k,windows,extent,surfaces,frames,closing)

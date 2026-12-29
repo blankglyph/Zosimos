@@ -23,6 +23,15 @@ build_for :: proc "contextless" (table: ^Build_Table, id: u64) -> ^Build_Use {
 	return nil
 }
 
+// A live terminal lease covers its own opportunity until that command
+// ends. An absent record, including a built-in command, still needs one.
+room_for_window :: proc "contextless" (table: ^Build_Table, terminals: []Command_Record) -> bool {
+	free := 0
+	for b in table { free += int(b.id == 0) }
+	for t in terminals { free -= int(build_for(table,t.row.id) == nil) }
+	return free > 0
+}
+
 reserve_build :: proc "contextless" (table: ^Build_Table, id, volume: u64) -> int {
 	// An unreadable boot record leaves no home binding. Freeing a slot cannot help.
 	if volume == 0 { return fs.OFFLINE }

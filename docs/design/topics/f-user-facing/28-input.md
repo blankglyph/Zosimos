@@ -6,7 +6,7 @@
 
 ## Overview
 
-Which window gets a keystroke when the pointer rests over another one? On the paired desktop you can type in the left terminal and turn the wheel over the right to read earlier output. The left terminal keeps the keyboard. Click the right terminal once to select it, wait for **Focused**, then type there.
+Which window gets a keystroke when the pointer rests over another one? On the paired desktop you can type in the left terminal and turn the wheel over the right to read earlier output. The left terminal keeps the keyboard. Click the right terminal once to select it, wait for the text cursor, then type there.
 
 Input routing answers three different questions. The compositor knows which window is under the pointer. Keyboard focus determines where typing goes. Within that terminal, only the current foreground program can read the resulting bytes. A drag can stay with its original control even when the pointer crosses another window.
 
@@ -52,19 +52,19 @@ The arrows show **information flow**. Each driver checks its device and owns a s
 
 ### Pointer input
 
-**One point for drawing and targeting.** The [scene controller](../../../../user/compositor/live_point.odin) collects pending reports and [projects each position](../../../../user/compositor/point_stream.odin) to a pixel. That pixel is the arrow tip or the center of the I-beam. The [display service](../../../../user/display/scanout_pair.odin) repairs the old position and overlays a clipped [system shape](../../../../shared/render/cursor_shapes.odin). A cursor update can travel without a new terminal image. The scene refuses a new press or wheel step if the cursor position, shape or window placement is uncertain.
+**One point for drawing and targeting.** The [scene controller](../../../../user/compositor/live_point.odin) collects pending reports and [projects each position](../../../../user/compositor/point_stream.odin) to a pixel. That pixel is the arrow tip or the center of the I-beam or resize cursor. The [display service](../../../../user/display/scanout_pair.odin) repairs the old position and overlays a clipped [system shape](../../../../shared/render/cursor_shapes.odin). A cursor update can travel without a new terminal image. The scene refuses a new press or wheel step if the cursor position, shape or window placement is uncertain.
 
-**Hover.** The I-beam marks the [text cells](../../../../shared/terminal/display.odin) of either published terminal. It can change back to an arrow when a terminal moves away under a stationary pointer. Hover leaves keyboard focus and the caret alone. The header shows which terminal accepts typing. The fixed borders and corners keep the arrow. The private [output batch](../../../../shared/protocol/bulk.odin) carries a shape number and a hotspot. The display owns all masks and rejects an unknown shape or batch version.
+**Hover.** The I-beam marks the [text cells](../../../../shared/terminal/display.odin) of either published terminal. It can change back to an arrow when a terminal moves away under a stationary pointer. Hover leaves keyboard focus and the caret alone. The header shows which terminal accepts typing. On floating windows, the [edges and corners](../../../../user/compositor/edges.odin) show horizontal, vertical or diagonal resize cursors. Fixed windows keep the arrow there. The private [output batch](../../../../shared/protocol/bulk.odin) carries a shape number and a hotspot. The display owns all masks and rejects an unknown shape or batch version.
 
-**Selection.** Hover leaves focus alone. An inactive window consumes the entire first primary click, even over a scroll arrow. The desktop requests the live window by identity. Closing a window retires its identity even if the session survives. Once the window has a complete image, the scene can update its header and caret from retained content. Only display acceptance of the current selection can activate typing. A cursor update alone cannot do that. While the target is uncertain, dependent keys wait. Confirming the same active reader releases them in order. A switch discards the old interval's Enter.
+**Selection.** The first click on an inactive terminal’s text or scroll control only selects that terminal. A drag on its exposed title or resize grip can [select, raise and adjust it](../../../guides/desktop.md#move-and-resize) in one gesture. The desktop requests the live window by identity. Closing a window retires its identity even if the session survives. Once the window has a complete image, the scene can update its header and caret from retained content. Only display acceptance of the current selection can activate typing. A cursor update alone cannot do that. While the target is uncertain, dependent keys wait. Confirming the same active reader releases them in order. A switch discards the old interval's Enter.
 
-**Window control.** The [focused title menu](../../../../user/compositor/window_keys.odin) accepts the pointer only after display confirmation. Open it with Ctrl+Space or F6. F7 and F8 start keyboard movement and resize. The input service handles repeat, fine steps and cancellation even when no tablet is attached. The [scene](../../../../user/compositor/window_controls.odin) owns the rectangle and trusted cue. The application receives none of the intercepted keys. On the floating desktop the [switcher](../../../../user/compositor/tasks.odin) freezes window lifetimes on left Alt+Tab. The strip shares the confirmed selection path. Ctrl+Space followed by N, X or H minimizes, changes maximum size or toggles the guide.
+**Window control.** The [focused title menu](../../../../user/compositor/window_keys.odin) accepts the pointer only after display confirmation. Open it with Ctrl+Space or F6. F7 and F8 start keyboard movement and resize. The input service handles repeat, fine steps and cancellation even when no tablet is attached. The [scene](../../../../user/compositor/window_controls.odin) owns the rectangle and trusted cue. The application receives none of the intercepted keys. On the floating desktop the [switcher](../../../../user/compositor/tasks.odin) freezes window lifetimes on left Alt+Tab. The whole taskbar entry shares the confirmed selection path. Each exposed [title button](../../../../user/compositor/edges.odin) acts on its own window. Ctrl+Space followed by N, X or H minimizes, changes maximum size or toggles the guide.
 
 **Scroll without switching.** With no buttons held, a wheel step over eligible terminal content moves only that terminal's history. The scroll grant exposes no keys or modifiers. A refused step never falls back to the keyboard target. Shift+Page Up and Shift+Page Down scroll the focused terminal. [Earlier rows](../../../manual/12-terminal-and-input.md#123-the-sessions-text-model) appear above a separator when there is room. The live command and caret have priority. Scrolling leaves shell command recall alone.
 
 **A held gesture.** In the focused terminal, click a [right-margin arrow](../../../../user/compositor/scroll_control.odin) to step, double-click it to reach that end, or drag the thumb. Moving off the arrow and returning starts a new click sequence. Crossing the other terminal keeps the original owner. Escape ends a drag and leaves the rows already reached in place. Losing tracking, leaving the guest window or losing the target cancels the gesture. A late release cannot click a replacement control. Independent typing survives pointer cancellation. After an ordinary cancellation, release held buttons, move back and begin a fresh gesture. Uncertain typing during a selection can still trigger the loss warning.
 
-**Paired checks.** The [two-terminal check](../../../../tools/test_system.py) verifies [both shapes and every pixel restored](../../../../tools/test_cursor.py) after movement. It checks that scrolling, switching, dragging and Escape work during a save, then reopens the file after restart. [Separate checks](../../../../tools/test_input_reuse.py) cover a window closing and returning while an old press or copied release is pending.
+**Paired checks.** The [two-terminal check](../../../../tools/test_system.py) verifies [all six cursor shapes and the pixels restored after movement](../../../../tools/test_cursor.py). It checks that scrolling, switching, dragging and Escape work during a save, then reopens the file after restart. [Separate checks](../../../../tools/test_input_reuse.py) cover a window closing and returning while an old press or copied release is pending.
 
 **Aiming and simulation.** Suppose a player moves one unit before a simulation step and three after. Reversing those amounts gives the same final aim but a different aim at that step. The [event queue](../../../../user/compositor/event_queue.odin) can combine compatible adjacent motion. A [component test](../../../../user/compositor/event_queue_test.odin) checks aim at a button press. A simulation tick supplies no such event. [Game developers](../e-programs/24-application-platform.md#game-developers) still need a way to request bounded timestamped detail and detect its loss. Returning to play must require deliberate recapture without firing. Raw motion needs a verified source and separate authority.
 
@@ -73,7 +73,7 @@ The arrows show **information flow**. Each driver checks its device and owns a s
 Init watches the drivers. The normal kit provides a dormant spare for each configured input device. A missed read alone cannot authorize a switch. Replacement requires confirmed driver exit, quarantine of the old resources and a fresh match for the distinct spare.
 
 - **Pointer.** After a stalled read, the service can try once to resynchronize with the same driver. Release held buttons. Only after **F11 resume pointer** or **F11 spare pointer** appears, press and release F11 once. Move again before clicking. No old drag resumes. **Pointer offline** leaves independent keyboard use and saving available.
-- **Keyboard.** After a stall the original keyboard may answer a separate check. Only a confirmed persistent failure with protected recovery resources allows init to stop the primary. If the driver exits and a standby is eligible, init settles any pending pointer inquiry, posts the warning and collects the old desktop before requesting a fresh match. Press and release F12 only when the [recovery screen](../../../manual/12-terminal-and-input.md#full-screen-recovery-messages) invites it. In keyboard-only QEMU GTK, wait for the second prompt and press F11 to confirm. After redraw, reopen a terminal with Ctrl+Enter if necessary, then press Ctrl+] and wait for **Focused**. Surviving sessions keep their drafts. Without a usable keyboard, work can remain inaccessible.
+- **Keyboard.** After a stall the original keyboard may answer a separate check. Only a confirmed persistent failure with protected recovery resources allows init to stop the primary. If the driver exits and a standby is eligible, init settles any pending pointer inquiry, posts the warning and collects the old desktop before requesting a fresh match. Press and release F12 only when the [recovery screen](../../../manual/12-terminal-and-input.md#full-screen-recovery-messages) invites it. In keyboard-only QEMU GTK, wait for the second prompt and press F11 to confirm. After redraw, reopen a terminal with Ctrl+Enter if necessary, then press Ctrl+] and wait for the text cursor. Surviving sessions keep their drafts. Without a usable keyboard, work can remain inaccessible.
 - **Services.** A replacement input service rebinds surviving terminals. A replacement scene acquires fresh focus authority. Use Ctrl+] to refocus after [reconstruction](../../../manual/12-terminal-and-input.md#128-recovery).
 - **Display.** If the paired display driver exits after the first confirmed prompt, the last picture can be stale. Input stops. If the host reports **Display stopped**, ignore any visible recovery prompt. A save can still be running.
 
@@ -134,6 +134,7 @@ Init watches the drivers. The normal kit provides a dormant spare for each confi
 - [060 · Activate input after the selected frame](../../decisions.md#060--activate-input-after-the-selected-frame)
 - [065 · Keep window control independent of renderer progress](../../decisions.md#065--keep-window-control-independent-of-renderer-progress)
 - [072 · Keep the editor responsive during publication](../../decisions.md#072--keep-the-editor-responsive-during-publication)
+- [078 · Require a live storage barrier before guest power changes](../../decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes)
 - [082 · Retry a stopped desktop through the boot devices](../../decisions.md#082--retry-a-stopped-desktop-through-the-boot-devices)
 - [086 · Bound each output to one pending presentation](../../decisions.md#086--bound-each-output-to-one-pending-presentation)
 - [090 · Keep output staging and commit asynchronous](../../decisions.md#090--keep-output-staging-and-commit-asynchronous)
@@ -153,6 +154,7 @@ Init watches the drivers. The normal kit provides a dormant spare for each confi
 - [104 · Ship one paired kit with two host windows](../../decisions.md#104--ship-one-paired-kit-with-two-host-windows)
 - [105 · Select windows by lifetime](../../decisions.md#105--select-windows-by-lifetime)
 - [108 · Move retained images and adapt resize work](../../decisions.md#108--move-retained-images-and-adapt-resize-work)
+- [111 · Close a window independently of its process](../../decisions.md#111--close-a-window-independently-of-its-process)
 - [112 · Share desktop capacity and protect essential operations](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations)
 - [113 · Keep partially visible windows reachable](../../decisions.md#113--keep-partially-visible-windows-reachable)
 - [114 · Adapt resize feedback while waiting for content](../../decisions.md#114--adapt-resize-feedback-while-waiting-for-content)
@@ -171,6 +173,9 @@ Init watches the drivers. The normal kit provides a dormant spare for each confi
 - [164 · Acknowledge host input interruptions independently](../../decisions.md#164--acknowledge-host-input-interruptions-independently)
 - [165 · Warn outside a failed guest display](../../decisions.md#165--warn-outside-a-failed-guest-display)
 - [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
+- [168 · Share window records across terminal and application owners](../../decisions.md#168--share-window-records-across-terminal-and-application-owners)
+- [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
+- [170 · Protect complete RGB24 application images and recovery capacity](../../decisions.md#170--protect-complete-rgb24-application-images-and-recovery-capacity)
 - [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
 
 **Diagnostic**
@@ -182,6 +187,23 @@ Init watches the drivers. The normal kit provides a dormant spare for each confi
 - [120 · Switch across displayed workspaces](../../decisions.md#120--switch-across-displayed-workspaces)
 - [121 · Maximize one tile and offer monocle separately](../../decisions.md#121--maximize-one-tile-and-offer-monocle-separately)
 - [123 · Preserve the place of a minimized tile](../../decisions.md#123--preserve-the-place-of-a-minimized-tile)
+
+**Design**
+
+- [172 · Guarantee approved minimums and share spare capacity](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity)
+- [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
+- [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
+- [176 · Share accelerators fairly and bound interactive preference](../../decisions.md#176--share-accelerators-fairly-and-bound-interactive-preference)
+- [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
+- [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
+- [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
+- [180 · Use an immediate-mode API with selectively retained state](../../decisions.md#180--use-an-immediate-mode-api-with-selectively-retained-state)
+- [181 · Select a replacement before resolving unsaved work](../../decisions.md#181--select-a-replacement-before-resolving-unsaved-work)
+- [183 · Keep the terminal editor open on Save](../../decisions.md#183--keep-the-terminal-editor-open-on-save)
+- [184 · Combine exact filename entry with optional browsing](../../decisions.md#184--combine-exact-filename-entry-with-optional-browsing)
+- [185 · Run the system picker independently of the file manager](../../decisions.md#185--run-the-system-picker-independently-of-the-file-manager)
+- [186 · Protect interactive progress during slow operations](../../decisions.md#186--protect-interactive-progress-during-slow-operations)
 
 **Tentative**
 

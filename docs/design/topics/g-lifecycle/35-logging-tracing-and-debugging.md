@@ -86,6 +86,7 @@ flowchart LR
 - [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
 - [089 · Verify presentation by displayed content](../../decisions.md#089--verify-presentation-by-displayed-content)
 - [155 · Preserve independent evidence for each regression case](../../decisions.md#155--preserve-independent-evidence-for-each-regression-case)
+- [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
 
 **Diagnostic**
 
@@ -94,6 +95,17 @@ flowchart LR
 - [097 · Trace the installed workload on the host](../../decisions.md#097--trace-the-installed-workload-on-the-host)
 - [098 · Evaluate a separate host presenter](../../decisions.md#098--evaluate-a-separate-host-presenter)
 - [099 · Screen host Vulkan before interactive qualification](../../decisions.md#099--screen-host-vulkan-before-interactive-qualification)
+
+**Design**
+
+- [167 · Use a custom Odin compiler for applications only](../../decisions.md#167--use-a-custom-odin-compiler-for-applications-only)
+- [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
+- [176 · Share accelerators fairly and bound interactive preference](../../decisions.md#176--share-accelerators-fairly-and-bound-interactive-preference)
+- [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
+- [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
+- [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
+- [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
+- [187 · Recover recording segments independently of the selected edit](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit)
 
 **Tentative**
 

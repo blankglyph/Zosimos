@@ -41,7 +41,39 @@ You can [build and check a local package](../guides/local-applications.md) indep
 
 The generic rule compiles and links `build/NAME.elf`. The image builder stores it under a private key and adds the selector `NAME` to the application index. Init resolves the exact selector. The shell launches it with **only** its own output delegated as `os.output`. See the [lab guide](../guides/lab.md#bundled-commands) for a worked example.
 
-You can also [install an independent package](../guides/local-applications.md#install-and-check-a-build) under [ADR 027](../design/decisions.md#durable-personal-registration). The guest preserves its registration across a cold restart. [Run the installed command](../guides/local-applications.md#run-an-installed-command) in either main terminal. An update affects future launches. Existing processes keep their original builds.
+### Installed commands
+
+[Install an independent package](../guides/local-applications.md#install-and-check-a-build) on the persistent graphical system. Its registration survives a cold restart. [Run it by name](../guides/local-applications.md#run-an-installed-command) in either main terminal. The shell tries personal commands after its own commands and the boot index. Restricted workspace shells cannot launch them.
+
+An installed v1 command gets its selector, arguments and **only one external grant**, `os.output`. A path in an argument grants no document access. The bundled reader action below and the [planned graphical editor](18-roadmap-and-limits.md#release-exercise) have different requirements.
+
+Try `greet --wait` in one terminal. In the other, `ps` shows the running job. Closing the first terminal's view leaves the job alive. To end it, return to that terminal and press **Ctrl+C**, or use `stop ID` in the other one. An update or uninstall changes future launches. The [loader and init](../design/topics/e-programs/22-program-loading.md#installed-command-lifetime) keep the running build until that task exits.
+
+**Compatibility.** [ADR 169](../design/decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately) keeps one exact native ABI, currently 22. A private OS change should leave the installed command usable. NAPP v1 retains output only. The experimental [NAPP v2 example](../../examples/field/app.toml) requests window interface v1. Opening a selected document requires a separate declaration and grant. The encoding remains provisional. The planned [immediate-mode UI library](18-roadmap-and-limits.md#native-controls-for-notepad) sits above this interface and runs inside the application.
+
+For the current command target, the [build recipe](../../tools/application.mk) fixes freestanding AMD64 System V, baseline x86-64 with SSE2, static code, no red zone, no CRT, TLS, automatic entry point or default allocator. The [linker script](../../arch/x86_64/user.ld) starts at 0x40000000 with separate executable, read-only and writable segments. Export a C-convention `user_main` taking no arguments and leaving through the [native exit call](../../shared/native/native.odin). Link the [system call stub](../../arch/x86_64/syscall.asm) and [copy routine](../../arch/x86_64/memcpy.asm). Use the versioned startup record and named grants below. Only x87 and SSE state are [preserved](05-tasks-scheduling-interrupts.md). Do not target AVX or host-specific extensions. The future [compiler](../design/decisions.md#167--use-a-custom-odin-compiler-for-applications-only) must preserve this published boundary independently of its internal runtime.
+
+A package that declares another ABI is refused before approval. On launch, “Needs ABI” means the loader checked the whole registered package and confirmed the same selection at the end. Choose a matching build. A failed verification or a change of selection calls for checking the installation first. No implicit rollback or permission change occurs.
+
+### Installed window applications
+
+The [Field walkthrough](../guides/local-applications.md#open-field-beside-two-terminals) uses the same official host compiler, startup record and linker layout. Build the application separately with `make local-app APP=examples/field`. It never enters the boot catalog. The desktop admits one instance with one main window while keeping both terminal command slots.
+
+The provisional NAPP v2 header keeps the 296-byte layout. Use 1–32 visible ASCII bytes without spaces for the command so that the trusted prompt can show its entire name. Only these complete declarations are accepted.
+
+| Manifest capabilities in order | Request | Selected object |
+|---|---|---|
+| `os.window.v1` | `0x00010002` | None |
+| `os.window.v1`, `os.document.read` | `0x00010006` | Read |
+| `os.window.v1`, `os.document.edit` | `0x0001000e` | Read or edit |
+
+[Startup](../../examples/field/main.odin) checks one external grant, `os.window.v1`. The [runtime](../../shared/native/window.odin) checks the exact request and instance on connection. Neither the raw devices nor a directory, shell, terminal, other window or display is granted. On a replacement scene reconnect through that original link, discard stale events and grants, and submit a complete fresh image. The user must select the window again.
+
+Use `rt.next_window` for the [current offer and ordered input](../../shared/protocol/window_events.odin). Process the caret click at its indicated key position. Respect focus loss and interruption. If a save or another blocking operation pauses dispatch, call `rt.resume_window_input` before using any remaining keys or click. This optional window v1 operation checks the last delivered batch on the same stream, including the close serial and the input owner’s current generation. A refusal or unsupported request ends the batch. A later focus on the same window cannot renew it. Never replay missing keys or retry an uncertain save. Paint every row into the [protected writer](11-graphics-and-display.md#116-memory-budget). Pass byte offset, stride and exclusive bound to `rt.submit_window`. A successful return releases this loan. Only the `presented` sequence confirms a switch. A later `settled` value can include a withdrawn image. Answer a pending close on the same instance, epoch and sequence. Exit the task after accepting it.
+
+After the first event, a window v1 client with selected file access can call `rt.enable_previews`. On success, use `rt.inspect_file` for a new document serial. The [preview](../../shared/protocol/window_document.odin) reports the approved identity, mode and length. It contains the whole file only up to 256 bytes. Validate it against the current draft and pending close. Call `rt.decline_file` to keep the previous binding, or commit with `rt.selected_file`. Pass a Boolean pointer as the second argument of `rt.enable_previews` to learn whether pickup checks the selection. On the paired system the provider publishes a level for each selected method. It clears a stale level before acknowledging a move or replacement. After reserving the reply and copying the proposed handle, the scene accepts at a successful zero-time check of that exact level. No storage call delays the scene. A refusal leaves the current grant alone. A later change affects the new document, and its next save can report a conflict. An older preview service may require a metadata check only after it has released the original. Handle explicit revocation separately. Without this extension, approval can end the old grant before pickup.
+
+On trusted selection, `rt.selected_file` returns the announced file and mode for this instance. Check its identity and revision before reading or replacing. Treat revocation, a changed file or scene loss as loss of authority. [Field](../../examples/field/selected.odin) shows the guarded save and error paths. A reader that can only preserve the registration may still save unrelated documents, while refusing launch and registry maintenance.
 
 ## 8.3 Startup data
 
@@ -67,6 +99,10 @@ For a valid label, `NOT_FOUND` means the grant was absent and `CLOSED` means the
 | `os.document.read.v1` | Caller, for a declared read action | Read the selected document |
 | `os.input` | Init, to the serial shell | READ bytes from the console |
 | `os.launcher` | Init, to the shell | LAUNCH programs from the application index |
+| `os.prepare.v1` | Init, to a persistent graphical main shell | Prepare an installed command using the current foreground ticket |
+| `os.stage.v1` | Init, to a persistent main shell | Obtain a private staging session on the home volume |
+| `os.install.v1` | Init, to a persistent main shell | Request an installation, inventory or cleanup grant |
+| `os.uninstall.v1` | Init, to a persistent main shell | Request removal of a personal installation |
 | `os.collections` | Init, to the shell when storage exists | RESOLVE a standard collection name to a root collection |
 | `os.shell.start` | Init, to the supervised graphical shell | Exchange for a private [foreground controller](../code/abi.md#graphical-terminal-io) |
 | `os.terminal.edit` | Diagnostic terminal only | TERMINAL_EDIT (erase the previous grapheme) |
@@ -161,16 +197,16 @@ A parent hosting a child's output must answer writes while the child runs. Use t
 
 | Procedure | Purpose |
 |---|---|
-| `fs.open(parent, action, name = "", write = false)` | Open a child session (document, directory, cursor, manager, metadata) on a collection. Returns a handle. |
-| `fs.list(parent, prefix, suffix, directories, guard)` | Open a [paged directory cursor](../code/storage.md#protocol) with optional literal filters. Close it after use. |
-| `fs.next_entry(&entries, guard)` | Start with `entries := fs.Listing{cursor=cursor}`. Returns name, directory flag and status. NOT_FOUND marks the end. |
-| `fs.stat(h)` | Name, type, identity, revision and size. |
-| `fs.rpc(h, header, data = "", handle = false)` | One raw storage request. Checks the endpoint's contract first. Returned bytes borrow the IPC page until the next call. |
-| `fs.replace(doc, revision, data, token = 0)` | Begin, write in 456-byte chunks and commit a complete replacement. |
+| `fs.open(parent, action, key = "", write = false, guard = 0)` | Open a child session (document, directory, cursor, manager, metadata) on a collection. Returns a handle. |
+| `fs.list(parent, prefix = "", suffix = "", directories = false, guard = 0)` | Open a [paged directory cursor](../code/storage.md#protocol) with optional literal filters. Close it after use. |
+| `fs.next_entry(&entries, guard = 0)` | Start with `entries := fs.Listing{cursor=cursor}`. Returns name, directory flag and status. NOT_FOUND marks the end. |
+| `fs.stat(h)` | Returns the header and status. To get the name too, use `fs.rpc(h, {action=.Stat})`. |
+| `fs.rpc(h, header, data = "", handle = false, guard = 0)` | One raw storage request. Checks the endpoint's contract first. Returned bytes borrow the IPC page until the next call. |
+| `fs.replace(doc, revision, data, token = 0, guard = 0)` | Begin, write in 456-byte chunks and commit a complete replacement. |
 | `fs.start_replace(doc, revision, data, token = 0)` | Start the same transaction with a waitable request. Keep the document open and the bytes immutable until completion. |
 | `fs.advance_replace(&tx)` | After readiness, collect one reply and submit the next part. Wait on the new `tx.request` while positive. At zero read `tx.status` and, on success, `tx.info`. |
 | `fs.reopen(parent, volume, id, write = false)` | Reopen a durable document by identity under a granted parent. |
-| `fs.capabilities(collection)` | Transport, volume ID, free and total blocks, feature bits. |
+| `fs.capabilities(parent, guard = 0)` | Transport, volume ID, free and total blocks, feature bits. |
 | `fs.valid_name(name)`, `fs.error_text(rc)` | Name rules and human-readable errors. |
 
 ## 8.6 Writing and reading text
@@ -290,14 +326,15 @@ Before the blocking RECEIVE, the real code waits on both `abi.SELF` and the chil
 
 ## 8.10 Using storage
 
-A command that receives a document as `object` can read and replace it without any other storage authority:
+A bundled command given a writable document as `object` can read and replace that document without access to its parent. A [declared reader](#opening-a-selected-document) receives read-only access. An installed command gets no document grant.
 
 ```odin
 doc := rt.handle("object")
 h, rc := fs.stat(doc)
 if rc != 0 { rt.exit(rc) }
 _, bytes, status := fs.rpc(doc, {action = .Read, offset = 0, revision = h.revision})
-// bytes borrow the IPC page: copy them before the next call.
+if status != 0 { rt.exit(status) }
+// Copy any bytes you need before the next call reuses the IPC page.
 saved, result := fs.replace(doc, h.revision, "new contents")
 switch result {
 case 0:            // saved.revision is the new revision; saved.durable says whether it survives power loss
@@ -326,3 +363,9 @@ See [Storage](14-storage.md) for sessions, revisions, tokens and recovery.
 | Keep the draft safe when a view or compositor restarts | Request only output for the first personal command format |
 
 The shell passes an explicitly selected document through the [declared read action](../code/abi.md#opening-a-document). The [package checker](../../user/appcheck/main.odin) uses that action to validate an imported build without access to its parent directory. An [installed command](../design/decisions.md#installed-command-execution) gets no document grant.
+
+### Resource requests and adaptation
+
+The [planned resource interface](../design/decisions.md#179--negotiate-complete-resource-configurations-for-each-job) lets ordinary programs run without a budget declaration. A program with specific needs can offer one complete configuration or several in preference order. A compiler could accept any worker count from one to sixteen. A game with two texture sets could offer high and standard detail, both requiring the same audio service. A target frame rate remains a preference unless the system explicitly guarantees it.
+
+A preview reserves nothing. At activation, check the confirmed mode, allocation and guarantees. If neither texture set fits, the game can explain the limiting resource and keep the current level playable while safe. The game must respect the player's choices when adapting. This interface is unimplemented.

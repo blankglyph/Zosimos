@@ -7,6 +7,7 @@ import tempfile
 import time
 import zipfile
 
+from desktop_pixels import start_button
 from mvp import ARCHIVE
 from mvp_vm import FUNCTIONAL, flags, select_profile
 from test_boot import memory, symbols, tasks
@@ -33,7 +34,7 @@ CLOSE_CASES = ("still-menu", "still-drag", "delayed-menu", "delayed-drag", "outg
 def expect(g, step, panes, pos=None, *, item=None, text=False, slots=None):
     """Include every pixel of the selected menu item and the stationary pointer."""
     if not panes:
-        frame = empty_desktop()
+        frame = start_button(empty_desktop())
     elif item is None:
         check(g, step, panes, pos, text=text, slots=slots)
         return
@@ -43,7 +44,7 @@ def expect(g, step, panes, pos=None, *, item=None, text=False, slots=None):
         assert active
         x += (w-(w-80)//13*13)//2+40+78*item
         for row in range(3):
-            at = 3*((y+49+row)*1920+x)
+            at = 3*((y+40+row)*1920+x)
             frame[at:at+195] = bytes((91, 228, 197))*65
     if pos:
         frame = overlay(frame, *pos, text=text)
@@ -141,7 +142,7 @@ def close_survivor(folder, g, menu, delayed, lines, outgoing):
     expect(g, "alone" if menu else "vacant", pane, pos, slots=slots)
     if delayed:
         version, count, absolute, reset, ticket = header
-        assert held and version == 8 and 0 < count <= 6 and absolute == 1 and reset == 0 and ticket
+        assert held and version == 10 and 0 < count <= 6 and absolute == 1 and reset == 0 and ticket
     if menu:
         # This press belongs to the surviving window. One click opens one
         # menu. One Escape must return to the focused command line.

@@ -16,6 +16,13 @@ from bundle import BUILD
 HEADER = struct.Struct("<8sII16sQB255s")
 MAGIC = b"NAPP\x01\0\0\0"
 OUTPUT = 1
+WINDOW_MAGIC = b"NAPP\x02\0\0\0"
+DECLARATIONS = (
+    (["os.output"], MAGIC, OUTPUT),
+    (["os.window.v1"], WINDOW_MAGIC, 0x10002),
+    (["os.window.v1", "os.document.read"], WINDOW_MAGIC, 0x10006),
+    (["os.window.v1", "os.document.edit"], WINDOW_MAGIC, 0x1000E),
+)
 
 
 def package(manifest, executable):
@@ -29,12 +36,17 @@ def package(manifest, executable):
     command = manifest["command"].encode()
     if not 1 <= len(command) <= 255 or b"\0" in command:
         raise ValueError("command must contain 1 to 255 UTF-8 bytes without NUL")
-    if manifest["capabilities"] != ["os.output"]:
-        raise ValueError("only the os.output capability is supported")
+    for capabilities, magic, request in DECLARATIONS:
+        if manifest["capabilities"] == capabilities:
+            break
+    else:
+        raise ValueError("use os.output alone or os.window.v1 with at most one document action")
+    if magic == WINDOW_MAGIC and (len(command)>32 or any(b<33 or b>126 for b in command)):
+        raise ValueError("window command needs 1-32 visible ASCII characters")
     abi = manifest["abi"]
     if type(abi) is not int or not 0 < abi < 2**32:
         raise ValueError("abi must be a positive 32-bit integer")
-    return HEADER.pack(MAGIC, abi, OUTPUT, identity.bytes, len(executable),
+    return HEADER.pack(magic, abi, request, identity.bytes, len(executable),
                        len(command), command) + executable
 
 

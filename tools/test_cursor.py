@@ -2,6 +2,7 @@
 import unittest
 from unittest.mock import patch
 
+from desktop_pixels import start_button
 import test_grid as grid
 
 # Row lengths through the stem, then the five cut-out rows. Black ink is
@@ -72,7 +73,7 @@ def reopen_cursor(g, move, click, present=None):
     g.type("echo kept")
     g.lines[-1] += "echo kept"
     active = g.verify("reopen-draft")
-    empty = grid.empty_desktop()
+    empty = start_button(grid.empty_desktop())
     g.key("ctrl", "w")
     check("hidden", empty)
     g.key("ctrl", "ret")

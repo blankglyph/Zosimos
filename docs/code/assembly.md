@@ -14,7 +14,7 @@ The assembly files connect three calling conventions in this project. UEFI passe
 - [`flush_page`](../../arch/x86_64/cpu.asm#L113) · [Walkthrough](memory.md#flush_page)
 - [`fault_address`](../../arch/x86_64/cpu.asm#L116) · [Walkthrough](tasks.md#fault_address)
 - [`idle`](../../arch/x86_64/cpu.asm#L119) · [Walkthrough](tasks.md#idle)
-- [`resume`](../../arch/x86_64/cpu.asm#L194) · [Walkthrough](tasks.md#resume)
+- [`resume`](../../arch/x86_64/cpu.asm#L196) · [Walkthrough](tasks.md#resume)
 
 ### [`_start`](../../arch/x86_64/cpu.asm#L6)
 
@@ -49,7 +49,7 @@ isr%+vector:
 %endrep
 ```
 
-**[Lines 148–168](../../arch/x86_64/cpu.asm#L148-L168)** check for timer, serial and device interrupts (32, 36 and 48–53). The saved CS at `rsp+24` distinguishes a ring 0 interrupt during idle or the boot timer probe from an interrupt in user space. For ring 0, clearing IF in the saved flags prevents a second interrupt from overwriting the vector. `pop rax` returns that vector to the caller. After skipping the error word, `iretq` resumes the interrupted kernel code.
+**[Lines 148–170](../../arch/x86_64/cpu.asm#L148-L170)** check for timer, host notice, serial and device interrupts (32, 35, 36 and 48–55). The saved CS at `rsp+24` distinguishes a ring 0 interrupt during idle or the boot timer probe from an interrupt in user space. For ring 0, clearing IF in the saved flags prevents a second interrupt from overwriting the vector. `pop rax` returns that vector to the caller. After skipping the error word, `iretq` resumes the interrupted kernel code.
 
 ```nasm
 trap_entry:
@@ -58,11 +58,13 @@ trap_entry:
     ; Return the vector so device interrupts never advance scheduler time.
     cmp qword [rsp], 32
     je .check_idle
+    cmp qword [rsp], 35
+    je .check_idle
     cmp qword [rsp], 36
     je .check_idle
     cmp qword [rsp], 48
     jb .save
-    cmp qword [rsp], 53
+    cmp qword [rsp], 55
     ja .save
 .check_idle:
     test byte [rsp+24], 3
@@ -75,7 +77,7 @@ trap_entry:
     iretq
 ```
 
-**[Lines 169–191](../../arch/x86_64/cpu.asm#L169-L191)** push 15 registers in reverse `Frame` field order. Save the frame pointer in `RDI` before aligning `RSP` down to 16 bytes and reserving 512 bytes for `fxsave64`. `RSI` points to that second snapshot. `trap` takes both arguments and never returns. `ud2` would signal an unexpected return.
+**[Lines 171–193](../../arch/x86_64/cpu.asm#L171-L193)** push 15 registers in reverse `Frame` field order. Save the frame pointer in `RDI` before aligning `RSP` down to 16 bytes and reserving 512 bytes for `fxsave64`. `RSI` points to that second snapshot. `trap` takes both arguments and never returns. `ud2` would signal an unexpected return.
 
 ```nasm
 .save:
@@ -109,8 +111,8 @@ trap_entry:
 | --- | --- |
 | [`setup_cpu.cs_loaded`](../../arch/x86_64/cpu.asm#L61) | Far return destination after loading the GDT. Execution now uses selector 8 for kernel code. The following instructions reload data selectors and load the task register. |
 | [`setup_cpu.gate`](../../arch/x86_64/cpu.asm#L75) | One iteration reads an ISR address with `lodsq`, splits it across the gate's offset fields and advances 16 bytes. The loop fills all 256 IDT entries before the user-callable and double-fault overrides. |
-| [`trap_entry.save`](../../arch/x86_64/cpu.asm#L169) | Saves general registers in the reverse of `Frame`'s memory order. Keep RDI pointing at the frame while aligning the stack and reserving 512 bytes for the x87/SSE snapshot passed in RSI. |
-| [`resume.mapped`](../../arch/x86_64/cpu.asm#L199) | Both address-space paths meet here. Restore floating-point state, point RSP at the selected frame, pop its integer registers and skip the vector and error before `iretq`. |
+| [`trap_entry.save`](../../arch/x86_64/cpu.asm#L171) | Saves general registers in the reverse of `Frame`'s memory order. Keep RDI pointing at the frame while aligning the stack and reserving 512 bytes for the x87/SSE snapshot passed in RSI. |
+| [`resume.mapped`](../../arch/x86_64/cpu.asm#L201) | Both address-space paths meet here. Restore floating-point state, point RSP at the selected frame, pop its integer registers and skip the vector and error before `iretq`. |
 
 ### Tables and stacks
 
@@ -157,16 +159,16 @@ emergency_top:
 | --- | --- |
 | [`stack`](../../arch/x86_64/cpu.asm#L35) | Page-aligned 64 KiB kernel stack in BSS. The boot path and later ring 3 entries use it at different times on this single CPU. |
 | [`stack_top`](../../arch/x86_64/cpu.asm#L36) | Address just above the stack allocation. Both `_start` and TSS.RSP0 use it because the x86 stack grows toward lower addresses. |
-| [`vectors`](../../arch/x86_64/cpu.asm#L221) | Array of 256 handler addresses built by NASM repetition. `setup_cpu.gate` reads one address per interrupt vector to construct the IDT. |
-| [`gdtr`](../../arch/x86_64/cpu.asm#L227) | Operand for `lgdt`. The first word is the table size minus one, followed by the eight-byte address of `gdt`. |
-| [`idtr`](../../arch/x86_64/cpu.asm#L229) | Operand for `lidt`. The limit 4,095 includes the last byte of 256 gates of 16 bytes each. The following address points to `idt`. |
-| [`gdt`](../../arch/x86_64/cpu.asm#L234) | Segment descriptors for the null entry, kernel code and data, user data and code, followed by the TSS descriptor. The selectors in `prepare` refer to this order. |
-| [`tss_desc`](../../arch/x86_64/cpu.asm#L237) | Two consecutive eight-byte slots describe the 64-bit task state segment. `setup_cpu` patches the split base address before `ltr` selects it at `0x28`. |
-| [`gdt_end`](../../arch/x86_64/cpu.asm#L238) | Marks the first byte beyond the GDT so `gdtr` can compute the inclusive size limit at assembly time. |
-| [`tss`](../../arch/x86_64/cpu.asm#L242) | The 104-byte task state segment holds the kernel stack pointer for privilege changes and IST1 for double faults. Task registers are saved separately in `Task`. |
-| [`idt`](../../arch/x86_64/cpu.asm#L244) | Space for the interrupt descriptor table. Each of its 256 gates records a handler address, code selector, stack choice and access flags. |
-| [`emergency`](../../arch/x86_64/cpu.asm#L245) | Dedicated 16 KiB stack used through IST1 for a double fault, so the handler can start with a fresh stack. |
-| [`emergency_top`](../../arch/x86_64/cpu.asm#L246) | First address past the emergency stack. `setup_cpu` writes it at TSS offset 36 for IST1, selected by the vector 8 gate. |
+| [`vectors`](../../arch/x86_64/cpu.asm#L223) | Array of 256 handler addresses built by NASM repetition. `setup_cpu.gate` reads one address per interrupt vector to construct the IDT. |
+| [`gdtr`](../../arch/x86_64/cpu.asm#L229) | Operand for `lgdt`. The first word is the table size minus one, followed by the eight-byte address of `gdt`. |
+| [`idtr`](../../arch/x86_64/cpu.asm#L231) | Operand for `lidt`. The limit 4,095 includes the last byte of 256 gates of 16 bytes each. The following address points to `idt`. |
+| [`gdt`](../../arch/x86_64/cpu.asm#L236) | Segment descriptors for the null entry, kernel code and data, user data and code, followed by the TSS descriptor. The selectors in `prepare` refer to this order. |
+| [`tss_desc`](../../arch/x86_64/cpu.asm#L239) | Two consecutive eight-byte slots describe the 64-bit task state segment. `setup_cpu` patches the split base address before `ltr` selects it at `0x28`. |
+| [`gdt_end`](../../arch/x86_64/cpu.asm#L240) | Marks the first byte beyond the GDT so `gdtr` can compute the inclusive size limit at assembly time. |
+| [`tss`](../../arch/x86_64/cpu.asm#L244) | The 104-byte task state segment holds the kernel stack pointer for privilege changes and IST1 for double faults. Task registers are saved separately in `Task`. |
+| [`idt`](../../arch/x86_64/cpu.asm#L246) | Space for the interrupt descriptor table. Each of its 256 gates records a handler address, code selector, stack choice and access flags. |
+| [`emergency`](../../arch/x86_64/cpu.asm#L247) | Dedicated 16 KiB stack used through IST1 for a double fault, so the handler can start with a fresh stack. |
+| [`emergency_top`](../../arch/x86_64/cpu.asm#L248) | First address past the emergency stack. `setup_cpu` writes it at TSS offset 36 for IST1, selected by the vector 8 gate. |
 
 ## [arch/x86_64/syscall.asm](../../arch/x86_64/syscall.asm)
 

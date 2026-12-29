@@ -5,9 +5,9 @@ import rt "os:native"
 import "os:protocol"
 import fs "os:storage"
 
-power_step :: proc "contextless" (control: int, step: u8) -> int {
+power_step :: proc "contextless" (control: int, step: u8, menu := false) -> int {
 	m := rt.message()
-	m^ = {op=protocol.POWER_METHOD, length=2}
+	m^ = {op=protocol.SHUTDOWN_STEP if menu else protocol.POWER_METHOD, length=2}
 	m.bytes[0], m.bytes[1] = protocol.POWER_VERSION, step
 	return rt.invoke(abi.SYS_CALL, control, 0, abi.REPLY_HANDLE)
 }
@@ -51,20 +51,20 @@ end_check :: proc "contextless" (c: ^Power_Check) {
 	c^ = {}
 }
 
-hold_storage :: proc "contextless" (control: int, c: ^Power_Check) -> (Power_Stop, int) {
+hold_storage :: proc "contextless" (control: int, c: ^Power_Check, menu := false) -> (Power_Stop, int) {
 	// Discover the temporary service before taking any holds, so status
 	// output cannot block other terminals' storage. Drain in slot order.
-	c.provider = power_step(control, protocol.TEMPORARY_SLOT)
+	c.provider = power_step(control, protocol.TEMPORARY_SLOT, menu)
 	retired := c.provider == protocol.TEMPORARY_RETIRED
 	if retired {
-		print("@temporary unavailable. Checking storage.\r\n")
+		if !menu { print("@temporary unavailable. Checking storage.\r\n") }
 	} else {
-		print("Checking jobs and flushing storage...\r\n")
+		if !menu { print("Checking jobs and flushing storage...\r\n") }
 		if c.provider <= 0 { return temporary_stop(c.provider), c.provider }
 	}
 	deadline := rt.monotonic_ns()+8_000_000_000
 	for &hold, i in c.holds[:protocol.TEMPORARY_SLOT] {
-		endpoint := power_step(control, u8(i))
+		endpoint := power_step(control, u8(i), menu)
 		if endpoint == protocol.STORAGE_UNUSED { c.unused = true; continue }
 		if endpoint == abi.NOT_FOUND { continue }
 		if endpoint <= 0 { return .Refused, endpoint }
@@ -103,20 +103,22 @@ same_work :: proc "contextless" (asked, now: ^Power_Check) -> bool {
 // Ask between two complete checks and hold nothing while the person decides.
 // A yes counts only for the files it was given for. The second check keeps
 // them still until init, which checks everything again, changes the power.
-change_power :: proc "contextless" (control: int, name: string) -> (Power_Stop, int) {
+change_power :: proc "contextless" (control: int, name: string, menu := false) -> (Power_Stop, int) {
 	restart := name == "reboot"
 	asked, now: Power_Check
 	defer end_check(&asked)
 	defer end_check(&now)
-	if stop, rc := hold_storage(control, &now); stop != .Refused || rc != 0 { return stop, rc }
+	if stop, rc := hold_storage(control, &now, menu); stop != .Refused || rc != 0 { return stop, rc }
 	if now.unused && now.temporary.entries != 0 {
+		// A menu click never answers a separate temporary-file question.
+		if menu { return .Unasked, 0 }
 		release_holds(&now)
 		if stop, rc := confirm_loss(name, restart); stop != .Refused || rc != 0 { return stop, rc }
 		asked, now = now, {}
-		if stop, rc := hold_storage(control, &now); stop != .Refused || rc != 0 { return stop, rc }
+		if stop, rc := hold_storage(control, &now, menu); stop != .Refused || rc != 0 { return stop, rc }
 		if !same_work(&asked, &now) { return .Changed, 0 }
 	}
-	return .Refused, power_step(control, protocol.REBOOT if restart else protocol.SHUTDOWN)
+	return .Refused, power_step(control, protocol.REBOOT if restart else protocol.SHUTDOWN, menu)
 }
 
 // The question is a command of its own, so Ctrl+C and a stop from the other
@@ -152,6 +154,7 @@ power_command :: proc "contextless" (words: []string) {
 	case .Refused:
 	}
 	switch rc {
+	case protocol.WINDOW_BUSY: print("Close the app first. F5 for status.\r\n")
 	case protocol.DRAFT_BLOCKED: print("Recover or discard the draft first.\r\n")
 	case abi.BUSY: print("Busy. Finish other commands first.\r\n")
 	case fs.RESTART_LIMIT: print("Storage restart limit. System still on.\r\n")
@@ -160,5 +163,24 @@ power_command :: proc "contextless" (words: []string) {
 	case abi.CLOSED, fs.OFFLINE: print("Storage unavailable. Check and retry.\r\n")
 	case abi.NO_SPACE: print("Free resources and try again.\r\n")
 	case: print("Power request failed. System still on.\r\n")
+	}
+}
+
+when abi.OFFLINE_KIT {
+	// No terminal, reader or namespace is needed. Every return path has
+	// already released its holds before the scene receives the refusal.
+	menu_shutdown :: proc "contextless" (control: int) -> protocol.Shutdown_Error {
+		stop, rc := change_power(control, "shutdown", menu=true)
+		if stop == .Unasked { return .Temporary }
+		if stop == .Unreadable { return .Storage }
+		switch rc {
+		case protocol.WINDOW_BUSY: return .Application
+		case protocol.DRAFT_BLOCKED: return .Draft
+		case abi.BUSY: return .Busy
+		case fs.RESTART_LIMIT, fs.IO, abi.CLOSED, fs.OFFLINE: return .Storage
+		case abi.CANCELLED: return .Timeout
+		case abi.NO_SPACE: return .Capacity
+		}
+		return .Failed
 	}
 }

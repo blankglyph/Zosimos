@@ -19,11 +19,28 @@ from mvp_vm import boot_channel
 from test import recorded_drive
 from test_mvp import extract_kit, report_kit
 from test_hardware_move import A, B, profile, verify_machine
-from test_display import configure_q35, monitor, terminal_grid
+from test_display import FOCUSED_TITLE, configure_q35, monitor, terminal_grid
 from test_cursor import native_pixels, reopen_cursor
 from test_grid import (Grid, BANNER, PROMPT, check_save_as, editor_caret, editor_rows, move_pointer, picker_rows,
                        pointer_tip, slow_data_disk)
 from volume import Volume, append, create
+
+
+def check_terminal_focus(frame, active):
+    # The same frame that passed both caret and draft checks must have
+    # clear space below the title buttons and beside both task names.
+    for i, x in enumerate((270, 990)):
+        paper = bytes(FOCUSED_TITLE if i == active else (14, 21, 32))
+        for y in range(368+32, 368+47):
+            start = (1920*y+x+660-44-125)*3
+            assert frame[start:start+125*3] == paper*125, (i, y)
+        for row, color in ((47, (41, 55, 72)), (48, (14, 21, 32))):
+            start = (1920*(368+row)+x+1)*3
+            assert frame[start:start+658*3] == bytes(color)*658, (i, row)
+        task = bytes((104, 221, 207) if i == active else (44, 60, 80))
+        for y in range(1052, 1080):
+            start = (1920*y+590+376*i+15*13)*3
+            assert frame[start:start+7*13*3] == task*91, (i, y)
 
 
 def edit_with_blocked_sibling(g):
@@ -43,14 +60,14 @@ def edit_with_blocked_sibling(g):
     g.type("greet --wait\n")
     right[-1] += "greet --wait"
     right.extend(["Waiting. Press Ctrl+C to stop.", ""])
-    g.verify_pair("blocked", 1, left, right)
+    check_terminal_focus(g.verify_pair("blocked", 1, left, right), 1)
     point_at(g, "busy-hover", 1100, 505, text=True)
     g.key("ctrl", "bracket_right")
     # Keyboard focus and the editor caret move independently of hover.
     active = terminal_grid(left, True, caret=editor_caret(left), area=(270, 368, 660, 344))
     g.verify_pixels("busy-switch", active + pointer_tip(1100, 505, text=True))
     point_at(g, "clear-sibling", 300, 270)
-    g.verify_pair("return", 0, left, right)
+    check_terminal_focus(g.verify_pair("return", 0, left, right), 0)
     observed = {}
     for attempt in ("cancel", "collision", "save"):
         report_phase(attempt+" while sibling blocked")
@@ -66,10 +83,12 @@ def edit_with_blocked_sibling(g):
         else:
             g.type("copy.txt\n")
             left[-2:] = ["Save As > copy.txt", "saved revision 1 (durable)", PROMPT]
-        observed[attempt] = sha256(g.verify_pair(attempt, 0, left, right)).digest()
+        frame = g.verify_pair(attempt, 0, left, right)
+        check_terminal_focus(frame, 0)
+        observed[attempt] = sha256(frame).digest()
         print("PASS", attempt, "while sibling blocked", flush=True)
     g.key("ctrl", "bracket_right")
-    g.verify_pair("resume", 1, left, right)
+    check_terminal_focus(g.verify_pair("resume", 1, left, right), 1)
     g.key("ctrl", "c")
     right[-1:] = ["Command stopped. Check for changes.", PROMPT]
     g.verify_pair("stop", 1, left, right)
@@ -451,7 +470,7 @@ def run(*, slow=False):
     # Keep this journey discoverable from the rules behind its assertions.
     entries, areas, _ = load()
     direct, _ = lookup(entries, areas, ["tools/test_system.py"])
-    expected = {"025", "027", "044", "071", "126", "160", "HW-16"}
+    expected = {"025", "027", "044", "065", "071", "126", "160", "HW-16"}
     assert expected <= direct, f"Missing system scenario links: {sorted(expected - direct)}"
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp, zipfile.ZipFile(ARCHIVE) as kit:
         folder = Path(tmp)

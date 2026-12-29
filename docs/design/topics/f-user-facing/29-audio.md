@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [F · User-facing](README.md) · Previous: [28 · Input](28-input.md) · Next: [30 · Accessibility and internationalization](30-accessibility-and-internationalization.md)
 
-**Status: Tentative.** Nine audio choices remain open to revision. The hardware abstraction is still under discussion. Nothing runs yet.
+**Status: Tentative.** Nine audio service choices and hardware abstraction remain under discussion. The [recording recovery design](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit) is accepted. Nothing runs yet.
 
 ## Topic guide
 
@@ -93,6 +93,8 @@ The proposal lets a music player buffer ahead while a live guitar effect and the
 
 At 48 kHz, 64 frames span about 1.33 ms. That interval describes the audio in one block. The delay between playing a note and hearing it back also depends on capture, processing, scheduling and output. A CPU reservation alone cannot guarantee that delay. The [current scheduler](../a-kernel-core/05-cpu-scheduling.md) remains best effort.
 
+The [system-wide timing policy](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately) allows a reservation for a particular stage, such as the mixer. A maximum delay from guitar input to headphone output needs separate qualification of the entire path. The audio implementation and its scheduling choices remain tentative.
+
 ### Moving audio samples
 
 Suppose a game sends audio to headphones and a recorder. If the recorder stops reading, the proposed design limits how much audio it can hold. The headphones keep playing. When the recorder falls behind far enough to lose samples, it receives a gap report.
@@ -129,6 +131,8 @@ These are the first nine audio discussions in order. Their ADR numbers come from
 - [ADR 144 · Buffer transport](../../decisions.md#144--use-one-audio-buffer-lifecycle-across-transports) proposes one buffer lifecycle with bounded copies as the baseline.
 - [ADR 145 · Clock synchronization](../../decisions.md#145--relate-independent-audio-clocks-to-a-common-timeline) proposes relating independent audio clocks to monotonic time and correcting drift selectively.
 
+[ADR 187 · Recording recovery](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit) separately selects immutable segments and an atomic project index. See [Keeping a recording](29-audio/production.md#keeping-a-recording).
+
 ## Missing and open
 
 Drivers, mixing, routing, capture and application support are all unimplemented. Audio is [outside the released system](../../../manual/18-roadmap-and-limits.md#186-outside-the-release-scope) and the v0.2.0 milestone.
@@ -150,6 +154,20 @@ The [clock](../../../../kernel/clock.odin), [driver resource checks](../../../..
 
 - [138 · Coordinate resets across affected owners](../../decisions.md#138--coordinate-resets-across-affected-owners)
 - [142 · Reserve device resources before activation](../../decisions.md#142--reserve-device-resources-before-activation)
+
+**Design**
+
+- [171 · Account for jobs within each application](../../decisions.md#171--account-for-jobs-within-each-application)
+- [172 · Guarantee approved minimums and share spare capacity](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity)
+- [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
+- [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
+- [176 · Share accelerators fairly and bound interactive preference](../../decisions.md#176--share-accelerators-fairly-and-bound-interactive-preference)
+- [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
+- [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
+- [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
+- [187 · Recover recording segments independently of the selected edit](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit)
+- [188 · Pursue atomic incremental file revisions](../../decisions.md#188--pursue-atomic-incremental-file-revisions)
 
 **Tentative**
 

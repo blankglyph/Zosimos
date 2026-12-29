@@ -158,8 +158,7 @@ when abi.OFFLINE_KIT {
 		// A completed reply wins the cancellation race. The consultation
 		// itself cannot grant access. Only an undelivered answer may be
 		// requested again once the new desktop confirms readiness.
-		if pause && !expired && q.role == abi.SPARE_POINTER && result.value == abi.CANCELLED &&
-		   (result.kind == .Rejected || result.kind == .Unknown) {
+		if retry_consultation(q.role,pause,expired,result) {
 			spare_point.pending = !spare_point.spent
 			return
 		}

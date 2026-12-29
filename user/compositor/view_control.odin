@@ -1,11 +1,13 @@
 package compositor
 
 import "os:abi"
+import "os:protocol"
 
 // Separate methods per slot. The desktop revokes both before reusing a
 // slot. One binding and one selection can be current for a given view.
 VIEW_BIND :: 70
 VIEW_ACTION :: 72
+#assert(VIEW_BIND+protocol.GRID_WINDOWS <= VIEW_ACTION)
 VIEW_VERSION :: 1
 View_Action :: enum u8 { Bind, Select, Replace, Repaint }
 View_Message :: struct #packed {

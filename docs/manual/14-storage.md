@@ -36,6 +36,12 @@ flowchart TB
 
 A provider fault is contained in its process. Two RAM providers and up to three disk providers run the same code in separate address spaces.
 
+### Sharing a busy drive
+
+In the [accepted design](../design/decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies), a project copy can use spare storage bandwidth. When an editor saves a document, the storage service can advance the writes and flushes needed for that save within a bounded part of the editor's share. A stream of saves must still leave the copy making progress. The limits apply even if the two jobs use different volumes on the same drive.
+
+The service can change the order of independent operations it has accepted. It must preserve the [publication sequence](#146-saving-durability-and-recovery). If the final flush stalls, the editor can keep accepting input. A missing reply leaves the outcome uncertain until [reconciliation](#147-lost-replies-and-commit-tokens). The current [block driver](10-devices-and-drivers.md#1010-block-drivers) processes one command at a time. Fair scheduling of concurrent storage requests remains unimplemented.
+
 ## 14.2 The namespace
 
 - **Standard collections.** `@home`, `@documents`, `@projects`, `@downloads` and `@archive` live on the persistent volumes (or the shared RAM provider), each bound to a volume by ID. `@temporary` always lives in a separate RAM provider and is empty after every boot.
@@ -109,11 +115,12 @@ Storage-specific status codes:
 | −23 | `IO` | Device failure |
 | −24 | `WRONG_TYPE` | Document where a directory was expected, or the reverse |
 | −25 | `OFFLINE` | The volume is unavailable |
-| −26 | `CORRUPT` | The object's data failed its checksum |
+| −26 | `CORRUPT` | Verification failed, for example a bad document checksum or conflicting build ownership |
 | −27 | `UNCERTAIN` | Publication started but its outcome is unknown |
 | −28 | `AT_ROOT` | The requested parent would be above the granted root |
 | −29 | `MOVE_UNCERTAIN` | The client cannot confirm a move. Inspect both names before retrying. |
 | −30 | `RESTART_LIMIT` | The [provider](../../user/init/storage.odin#L36) has exhausted its restart attempts. |
+| −31 | `NEWER_APP` | The reader can preserve a [registered build](#recovering-installed-applications) but cannot run it or change installations on that volume. |
 
 ## 14.4 Sessions
 
@@ -188,6 +195,18 @@ The provider then checks document contents, the SHA-256 of each [private seal](.
 **Failure during publication.** If any write or flush in the publication sequence fails, the provider marks the volume offline and returns UNCERTAIN, then exits so that init restarts it with a fresh mount. Only a fresh mount may allocate again.
 
 The [publication tests](../../shared/store/volume_test.odin) exercise 26 interruption points and a clean run per model for two-page document writes, including reordered persistence and torn writes. A first save recovers absence or the complete new document. For a replacement, the tests reopen the original object after remount and check that its contents, revision and commit token agree. They also check that an uncertain provider refuses requests until remount and that a stale retry cannot write again. Separate [metadata recovery tests](../../shared/store/recovery_test.odin) cover damaged pages and conflicting commitments.
+
+### Recovering installed applications
+
+In the current development source the [guest](../../shared/store/registration.odin) and [offline verifier](../../tools/volume.py) check the active and previous builds of each installation. A *seal* is a private, immutable copy of a package. Two processes can use the same seal, but two different applications cannot claim it, even if both records give its correct digest.
+
+| What the reader finds | What remains available |
+|---|---|
+| Valid installations with supported requests | Ordinary document and app operations. Cleanup keeps registered builds, leases and [live uses](../code/storage.md#installed-command-selection). |
+| A valid registration with the recognized newer output request | `apps` lists the command as `Needs newer Zosimos`. The name stays reserved. Supported commands and document saves still work. Running that build, installing, removing or pruning on this volume returns `NEWER_APP`. |
+| An unrecognized request, damaged private data or overlapping build ownership | Registry access and volume writes stop. The guest can still read verified documents. [Export intact files](../guides/storage.md#recover-documents-when-apps-fails) before restoring a backup. |
+
+The [comparison writer](../../tools/test_registration_versions.py) exercises one additional [request encoding](../../shared/protocol/package.odin) with the same output grant. This test does not establish compatibility with arbitrary package or volume versions. An ownership conflict takes precedence even when the newer request is recognized. The [recovery checks](../../tools/test_registration_controls.py) compare the entire disk across a cold boot.
 
 ## 14.7 Lost replies and commit tokens
 
@@ -394,5 +413,6 @@ The v1 format is deliberately simple. The accepted v2 design removes its limits 
 | [022 · Extents](../design/decisions.md#022--store-extents-inline-and-grow-into-a-tree) | Keep a short list of extents inline in the object record. When it overflows, promote it to a B+ tree keyed by logical block, published copy-on-write. | Inline codec implemented |
 | [023 · Records](../design/decisions.md#023--encode-inline-v2-object-records) | A fixed 192-byte record: a 64-byte header (ID, parent, revision, size or child count, content checksum, commit token, kind, payload tag, flags, used bytes, optional modification time) and a 128-byte payload. Files hold up to five 24-byte extents (logical start, physical start, block count). Directories pack entries of a child ID, a name length and the exact name in strict byte order, up to 119 bytes of name. Larger directories promote to a per-directory B+ tree. | Host codec and tests |
 | [026 · Object table](../design/decisions.md#026--index-complete-object-records-by-id) | One copy-on-write B+ tree per volume, keyed by object ID, whose leaves store complete records. IDs are monotonic, never recycled, and the next ID is published atomically with the root. | Design only |
+| [188 · Incremental revisions](../design/decisions.md#188--pursue-atomic-incremental-file-revisions) | Reuse unchanged extents and publish changes atomically. Allow recovery of verified ranges with explicit gaps. | Long-term direction |
 
 A successful record decode is a local check only. A future volume reader must still verify root membership, ID uniqueness, parent relationships, cycles, allocation ownership and tree references before mounting. Inline file contents, extent demotion and v1-to-v2 conversion are open. Filesystem v2 is post-MVP.

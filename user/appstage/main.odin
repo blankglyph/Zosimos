@@ -15,6 +15,8 @@ write :: proc "contextless" (text: string) {
 	if _, rc := rt.write(text); rc != 0 { rt.exit(1) }
 }
 
+declaration: protocol.ABI_Message
+
 UNCERTAIN :: "Seal uncertain. Stage same build to check."
 
 stage_issue :: proc "contextless" (rc: int) -> string {
@@ -33,7 +35,7 @@ stage_package :: proc "contextless" (doc, supplied, installer: int) -> string {
 	// Validate before reserving space. Never reopen a user-supplied path
 	// or rely on the result of a previous appcheck invocation.
 	info: fs.Header
-	manifest, digest, issue := app.check_document(doc, read, &info)
+	manifest, digest, issue := app.check_document(doc, read, &info, &declaration)
 	if issue != "" { return issue }
 	stage := supplied
 	plan: fs.Header
@@ -41,14 +43,18 @@ stage_package :: proc "contextless" (doc, supplied, installer: int) -> string {
 	                  requested=manifest.requested, length=manifest.length, command=manifest.command}
 	if installer > 0 {
 		stage = ask_shell(installer, .Plan, fs.candidate_bytes(&c))
-		if stage == abi.CANCELLED { write("Update cancelled.\r\n"); return "" }
+		if stage == abi.CANCELLED {
+			if protocol.window_request(c.requested) { write("Installation cancelled.\r\n") }
+			else { write("Update cancelled.\r\n") }
+			return ""
+		}
 		if stage <= 0 { return install_issue(stage) }
 		h, extra, ok := fs.decode(rt.message())
 		if !ok || h.action != .Plan || extra != "" || !fs.valid_plan(h) { return app.INVALID_REPLY }
 		plan = h
 		// A confirmation can take arbitrarily long. Recheck the original
 		// grant before reserving space, even for a previously sealed build.
-		if plan.id != 0 && plan.offset != plan.revision {
+		if plan.offset != plan.revision && (plan.id != 0 || protocol.window_request(c.requested)) {
 			if problem := app.confirm_document(doc, read, info); problem != "" { return problem }
 		}
 	}
@@ -88,7 +94,7 @@ stage_package :: proc "contextless" (doc, supplied, installer: int) -> string {
 			if installer > 0 {
 				if result.volume != plan.volume { return app.INVALID_REPLY }
 				// A replacement may have changed again during seal readback.
-				if plan.id != 0 && plan.offset != plan.revision {
+				if plan.offset != plan.revision && (plan.id != 0 || protocol.window_request(c.requested)) {
 					if problem := app.confirm_document(doc, read, info); problem != "" { return problem }
 				}
 				return publish(installer, stage, plan, result.id, &c)

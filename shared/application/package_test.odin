@@ -5,6 +5,7 @@ import "core:testing"
 import "core:crypto/sha2"
 import "os:abi"
 import "os:image"
+import "os:protocol"
 import "os:sha256"
 import fs "os:storage"
 
@@ -164,5 +165,81 @@ document_requires_one_read_only_revision_through_final_stat :: proc(t: ^testing.
 		if fault == .Writable || fault == .Missing_Volume || fault == .Oversized {
 			testing.expect_value(t, src.reads, 0)
 		}
+	}
+}
+
+@(test)
+window_declarations_are_closed_and_versioned :: proc(t: ^testing.T) {
+	f: Fixture
+	raw := fixture(&f)
+	for request in ([]u32{0,1,protocol.QUALIFIED_OUTPUT,2,0x10002,0x10003,0x10006,0x1000a,0x1000e,0x20002,0x8001000e}) {
+		f.header.requested = request
+		for version: u8 = 1; version <= 3; version += 1 {
+			f.header.magic[4] = version
+			buf: protocol.ABI_Message
+			h, layout, issue := parse(raw,&buf)
+			allowed := version == 1 && (request == 1 || request == protocol.QUALIFIED_OUTPUT && protocol.QUALIFIED_WRITER) ||
+			           version == 2 && protocol.WINDOW_WRITER && (request == 0x10002 || request == 0x10006 || request == 0x1000e)
+			if allowed {
+				testing.expect(t, issue == "" && layout != {} && h == f.header)
+			} else {
+				testing.expect(t, issue != "" && layout == {} && h == {})
+			}
+			if version == 2 && request == 0x20002 && protocol.WINDOW_WRITER {
+				testing.expect(t, issue == "Declares window v2.\r\nChoose a build for window v1.")
+			}
+		}
+	}
+}
+
+@(test)
+window_selector_is_fully_displayable :: proc(t: ^testing.T) {
+	f: Fixture
+	raw := fixture(&f)
+	for name in ([]string{"abc","12345678901234567890123456789012","123456789012345678901234567890123","a b","a\n","é"}) {
+		for version: u8 = 1; version <= 2; version += 1 {
+			f.header.command = {}
+			f.header.length = u8(copy(f.header.command[:],transmute([]u8)name))
+			f.header.magic[4] = version
+			f.header.requested = OUTPUT if version == 1 else protocol.WINDOW_REQUEST
+			buf: protocol.ABI_Message
+			_,_,issue := parse(raw,&buf)
+			allowed := version == 1 || protocol.WINDOW_WRITER && (name == "abc" || len(name) == 32)
+			testing.expect(t,(issue == "") == allowed)
+		}
+	}
+}
+
+@(test)
+exact_version_and_diagnostic_only_scan :: proc(t: ^testing.T) {
+	for n in ([]u32{0,21,22,23,max(u32)}) {
+		f: Fixture
+		raw := fixture(&f)
+		f.header.native_abi = n
+		buf: protocol.ABI_Message
+		h,layout,issue := parse(raw,&buf)
+		if n == abi.VERSION {
+			testing.expect(t,h == f.header && layout != {} && issue == "")
+			continue
+		}
+		testing.expect(t,h == {} && layout == {} && issue != "")
+		if n == 0 { testing.expect(t,issue == BAD_ABI); continue }
+		testing.expect(t,issue[:13] == "Declares ABI ")
+		s := begin(u64(len(raw)))
+		s.expected = n
+		feed(&s,raw)
+		checked,digest,err := finish(&s)
+		testing.expect(t,err == "" && checked == f.header && digest == reference_hash(raw))
+		rc := protocol.abi_status(n)
+		testing.expect(t,rc < 0 && protocol.abi_requirement(rc) == n)
+		if n == 23 {
+			testing.expect(t,protocol.abi_message(&buf,n,true) == "Needs ABI 23.\r\nChoose a build for ABI 22.")
+		}
+		f.header.requested |= 2
+		_,_,denied := parse(raw,&buf)
+		testing.expect(t,denied == "Only os.output is allowed for this package.")
+	}
+	for code in ([]int{min(int),-2*protocol.ABI_TAG,-protocol.ABI_TAG,-protocol.ABI_TAG-22,abi.DENIED,0,max(int)}) {
+		testing.expect(t,protocol.abi_requirement(code) == 0)
 	}
 }

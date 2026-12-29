@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [F · User-facing](README.md) · Previous: [25 · Resource limits and accounting](../e-programs/25-resource-limits-and-accounting.md) · Next: [27 · Graphics stack](27-graphics-stack.md)
 
-**Status: Implemented** for the v0.1.0 scope: two supervised graphical terminals and a serial console. The current paired grid adds [scrollback](../../../manual/12-terminal-and-input.md#123-the-sessions-text-model). Live resizing and background jobs remain open.
+**Status: Implemented** for the v0.1.0 scope: two supervised graphical terminals and a serial console. The current paired desktop adds [scrollback](../../../manual/12-terminal-and-input.md#123-the-sessions-text-model) and [resizable floating terminals](../../../guides/desktop.md). Background jobs remain open.
 
 ## Overview
 
@@ -94,6 +94,10 @@ flowchart LR
 
 **Snapshots.** The session numbers each committed change. A view fetches a complete snapshot, redraws only what changed against what it last presented and rebuilds fully after any replacement ([ADR 036](../../decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions)).
 
+**Resizing and history.** The paired grid starts at 44 columns and eight rows. The session keeps up to 64 rows in total. Scrolling exposes earlier output above a separator while keeping the active command visible. A wheel step can move the other terminal’s viewport without changing the keyboard target.
+
+The [scene](../../../../user/compositor/composition.odin) uses a separate size grant to propose a change. The [session](../../../../user/compositor/session_size.odin) previews it on a copy. It [rewraps soft lines](../../../../shared/terminal/reflow.odin), preserves hard breaks and checks that the current prompt and the full line edit can still fit. The session applies the size to the latest text after display confirmation. If reflow would lose retained text, the previous grid stays in use. A launch without space for the larger surfaces can still use the fixed grid.
+
 **Shell features.** Command recall, Tab completion for commands, help topics and paths, command-specific help and failure messages that suggest a next step ([ADR 019](../../decisions.md#019--define-native-tools-by-their-actions)). Paths start from named bindings such as `@projects` ([14 · File systems](../c-data/14-file-systems.md)).
 
 **Serial console.** On serial boots an essential [console](../../../../user/console/main.odin) drives COM1 and serves the same READ and WRITE operations to one shell.
@@ -109,13 +113,14 @@ flowchart LR
 | [ADR 028](../../decisions.md#028--separate-each-terminal-session-from-its-view) | Each terminal session is a service independent of the window that shows it. |
 | [ADR 029](../../decisions.md#029--separate-terminal-text-from-interactive-operations), [ADR 030](../../decisions.md#030--support-grid-and-flowing-terminal-sessions) | Plain text is separate from editing authority. Grid layout is the default. Flow layout is optional. |
 | [ADR 033](../../decisions.md#033--give-each-terminal-one-foreground-job-at-a-time) | One foreground job per terminal, with fresh grants on every activation. |
+| [ADR 183](../../decisions.md#183--keep-the-terminal-editor-open-on-save) | Keep editing after Save or Save As. Offer Save and quit from the quit prompt. The implementation still exits on success without later edits. |
 | [ADR 036](../../decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions), [ADR 038](../../decisions.md#038--let-the-session-control-grid-resizing) | Versioned snapshots and selective redraw. Only the session commits a grid size change. |
 | [ADR 062](../../decisions.md#062--scope-terminal-output-to-the-command), [ADR 063](../../decisions.md#063--limit-process-control-to-authorized-commands), [ADR 064](../../decisions.md#064--control-foreground-work-from-preparation-through-completion) | Scope output to each command. `ps`, `stop` and Ctrl+C reach only authorized commands, including during preparation. |
 | [ADR 069](../../decisions.md#069--keep-the-working-directory-by-grant), [ADR 073](../../decisions.md#073--page-directory-listings-with-optional-literal-filters) | The working directory is a live grant. Path completion uses paged, filtered listings. |
 
 ## Missing and open
 
-- **Display.** Live resizing and incremental snapshots. Each terminal is a fixed 44 × 8 grid.
+- **Display.** Incremental snapshot transfer and a general resize notification for applications. The built-in editor keeps a 44-column editing area even in a wider terminal.
 - **Editing.** General editing regions and rich text updates.
 - **Jobs.** Commands for background and suspended jobs.
 - **Compatibility.** A VT adapter for programs that expect escape sequences.
@@ -127,7 +132,7 @@ flowchart LR
 ## Where to look
 
 - **Source.** [`user/shell/`](../../../../user/shell/), [`user/compositor/terminal_session.odin`](../../../../user/compositor/terminal_session.odin), [`shared/terminal/`](../../../../shared/terminal/), [`user/console/main.odin`](../../../../user/console/main.odin).
-- **Tests.** [`tools/test_grid.py`](../../../../tools/test_grid.py), [`tools/test_terminal_session.py`](../../../../tools/test_terminal_session.py).
+- **Tests.** [`tools/test_grid.py`](../../../../tools/test_grid.py), [`tools/test_terminal_session.py`](../../../../tools/test_terminal_session.py), [floating windows](../../../../tools/test_floating.py), [keyboard adjustment and refusal](../../../../tools/test_window_controls.py), [switching and recovery](../../../../tools/test_tasks.py).
 - **Manual.** [Terminal and input](../../../manual/12-terminal-and-input.md), [Shell and commands](../../../manual/13-shell-and-commands.md).
 
 <!-- decision-index -->
@@ -189,9 +194,22 @@ flowchart LR
 - [163 · Keep the live command visible during scrollback](../../decisions.md#163--keep-the-live-command-visible-during-scrollback)
 - [164 · Acknowledge host input interruptions independently](../../decisions.md#164--acknowledge-host-input-interruptions-independently)
 - [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
+- [168 · Share window records across terminal and application owners](../../decisions.md#168--share-window-records-across-terminal-and-application-owners)
+- [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
+- [170 · Protect complete RGB24 application images and recovery capacity](../../decisions.md#170--protect-complete-rgb24-application-images-and-recovery-capacity)
 
 **Diagnostic**
 
 - [032 · Keep text layout native and the shaper replaceable](../../decisions.md#032--keep-text-layout-native-and-the-shaper-replaceable)
+
+**Design**
+
+- [171 · Account for jobs within each application](../../decisions.md#171--account-for-jobs-within-each-application)
+- [172 · Guarantee approved minimums and share spare capacity](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity)
+- [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
+- [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
+- [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
+- [183 · Keep the terminal editor open on Save](../../decisions.md#183--keep-the-terminal-editor-open-on-save)
 
 <!-- /decision-index -->

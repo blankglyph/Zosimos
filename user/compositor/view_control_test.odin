@@ -43,12 +43,12 @@ views_reject_stale_bindings_and_superseded_acknowledgements :: proc(t: ^testing.
 
 @(test)
 renderer_damage_excludes_the_header :: proc(t: ^testing.T) {
-	_, visible := grid_content({0,0,660,64})
+	_, visible := grid_content({0,0,660,48})
 	testing.expect(t, !visible)
-	body, ok := grid_content({10,63,50,5})
-	testing.expect(t, ok && body == {10,64,50,4})
+	body, ok := grid_content({10,47,50,5})
+	testing.expect(t, ok && body == {10,48,50,4})
 	full, all := grid_content({0,0,660,344})
-	testing.expect(t, all && full == {0,64,660,280})
+	testing.expect(t, all && full == {0,48,660,296})
 }
 
 @(test)

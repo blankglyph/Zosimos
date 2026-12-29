@@ -8,6 +8,7 @@ import time
 import zipfile
 
 from test_display import terminal_grid
+from desktop_pixels import title_point
 from test_grid import pointer_tip
 from test_tasks import (A, ARCHIVE, BUILD, FUNCTIONAL, LEFT, RIGHT, Schedule, button,
                         drafts, extract_kit, machine, move_pointer, profile, report_kit,
@@ -17,7 +18,7 @@ from test_window_controls import MENU
 POINTS = {"strip": (1030, 1062), "body": (1140, 445), "menu": (610, 400)}
 NAMED = ("switch", *POINTS)
 RELATIVE = ("cycle", "other")
-CONTROL = ("observed", "detached", "once", "fresh", "ready", "repeat")
+CONTROL = ("observed", "detached", "once", "fresh", "ready", "repeat", "twice", "right-twice")
 CASES = ("close-only", "detached", "held",
          *(f"{way}-{when}" for way in NAMED for when in ("waiting", "close", "ready")),
          *(f"{way}-{when}" for way in RELATIVE for when in ("waiting", "ready")),
@@ -81,8 +82,12 @@ def schedule(folder, case, way, close, ready):
 
 def continued(folder, g, trace, order, lines, show):
     """Hold the physical modifier across the first confirmed selection."""
-    observed = order in ("observed", "repeat")
+    twice = order in ("twice", "right-twice")
+    modifier = "ctrl_r" if order == "right-twice" else "ctrl"
+    observed = twice or order in ("observed", "repeat")
     later = order in ("ready", "repeat")
+    if twice:
+        order = "repeat"  # same two pickup probes, release before rebind
     plan = schedule(folder, "control-"+order if observed else "detached", "cycle", False, False)
     (trace/"debug").symlink_to(folder/"debug")
     try:
@@ -93,12 +98,12 @@ def continued(folder, g, trace, order, lines, show):
                 finish()
                 print("Detached before either focus gesture")
             g.verify_pair("waiting", None, *lines, waiting=1)
-            g.edge(True, "ctrl")
+            g.edge(True, modifier)
             g.key("bracket_right")
-            g.verify_pair("left", 0, *lines, waiting=1)
+            left = g.verify_pair("left", 0, *lines, waiting=1)
             if order == "fresh":
-                g.edge(False, "ctrl")
-                g.edge(True, "ctrl")
+                g.edge(False, modifier)
+                g.edge(True, modifier)
             if order not in ("once", "ready"):
                 g.key("bracket_right")
             if observed:
@@ -110,9 +115,12 @@ def continued(folder, g, trace, order, lines, show):
                     marker = trace/(tag+".state")
                     wait(marker)
                     assert struct.unpack("<Q", marker.read_bytes()) == (6,)
-                    print("Collected during replacement", tag)
+                    if twice:
+                        assert not (trace/"rebind").exists()
+                        assert g.verify_pair("left-"+tag, 0, *lines, waiting=1) == left
+                    print("Collected during replacement", modifier, tag)
             if not later:
-                g.edge(False, "ctrl")
+                g.edge(False, modifier)
             if not observed:
                 # With the observer gone, also sample the waiting pair
                 # after the device has had a chance to process the tap.
@@ -125,7 +133,7 @@ def continued(folder, g, trace, order, lines, show):
     before = show("resumed", 0)
     if later:
         g.key("bracket_right")
-        g.edge(False, "ctrl")
+        g.edge(False, modifier)
         before = show("selected", 1)
     edits(g, lines, show, before, later)
 
@@ -136,7 +144,7 @@ def exercise(folder, g, case):
     close = case in ("close-only", "held") or when == "close"
     trace = Path(tempfile.mkdtemp(prefix=f"selection-{case}-", dir=BUILD))
     lines = drafts(g)
-    aim = 1308, 1062
+    aim = title_point(RIGHT, 2)
 
     def show(step, focus):
         return scene(g, step, lines, (LEFT, RIGHT), focus, cursor=aim)

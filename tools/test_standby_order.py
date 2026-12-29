@@ -64,6 +64,8 @@ def recover(g, folder, images, link, case):
         sibling(read, kernel)
         table = Counter(name for name, _ in tasks(read, kernel))
         assert table["block"] == table["persistent"] == 3, table
+        # Reserving both foreground commands leaves this layout on the fixed pair.
+        assert table["renderer"] == 0, table
         print(case, stage, "two terminals, greet waiting, three controllers", flush=True)
 
     left, right = blocked_pair(g)
@@ -79,7 +81,7 @@ def recover(g, folder, images, link, case):
             assert (folder/"delayed").is_file()
             button(g, False)
         else:
-            headers(g, "invite", "F11 spare pointer", left, right, 0)
+            headers(g, "invite", "F11 spare pointer", left, right, 0, fixed=True)
             g.key("f11")
             g.verify_pair("accepted", 0, left, right)
             spare = input_resources(g, folder, kernel, 3)
@@ -132,11 +134,11 @@ def recover(g, folder, images, link, case):
     g.verify_pixels("cancelled", prompt)
     g.key("f12")
     title = "F11 spare pointer" if case == "pending" else "Zosimos  /  Terminal"
-    headers(g, "unfocused", title, left, right, None)
+    headers(g, "unfocused", title, left, right, None, fixed=True)
     link.cancel(3)
     g.type("bad\n")
     g.key("ctrl", "bracket_right")
-    headers(g, "deliberate", title, left, right, 0)
+    headers(g, "deliberate", title, left, right, 0, fixed=True)
     together("original resumed" if case == "delay" else "keyboard replaced")
     assert input_resources(g, folder, kernel, 11, retired=replaced_pointer) == pointer
     if case == "pending":

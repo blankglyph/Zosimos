@@ -46,7 +46,7 @@ decode_keys :: proc "contextless" (m: ^abi.Message, snapshot: bool, batch: ^Key_
 // The scene selects a one-based target (zero clears focus). Each reader
 // gets methods for its own slot. No reader message carries a window ID.
 INPUT_FOCUS :: 23  // compositor after hit testing
-FOCUS_VERSION :: 2
+FOCUS_VERSION :: 3
 // Only an already presented retry indicator can arm this shortcut.
 Focus :: struct #packed { version, target, retry: u8 }
 
@@ -54,8 +54,8 @@ Focus :: struct #packed { version, target, retry: u8 }
 Prompt_Route :: struct #packed { version, target: u8, generation: u64 }
 
 valid_focus :: proc "contextless" (f: Focus) -> bool {
-	return f.version == FOCUS_VERSION && f.target <= GRID_WINDOWS &&
-	       f.retry <= 1 && (f.retry == 0 || f.target != 0)
+	return f.version == FOCUS_VERSION && int(f.target) <= GRID_WINDOWS+int(abi.OFFLINE_KIT) &&
+	       f.retry <= 1 && (f.retry == 0 || f.target != 0 && f.target <= GRID_WINDOWS)
 }
 INPUT_ACTION :: 24 // desktop commands, never text
 INPUT_READ :: 25   // terminal, with the current generation
@@ -76,7 +76,7 @@ SESSION_INPUT_VERSION :: 1
 // reader state in the reply instead of calling back into the issuer.
 SESSION_INPUT_FRESH :: 2
 
-Shortcut :: enum int { None, Toggle_Focus, Replace_View, Input_Lost, Open_Terminal, Close_Window, Retry_First, Retry_Second, Fresh_First, Fresh_Second, Point_Window, Minimize, Close_Task }
+Shortcut :: enum int { None, Toggle_Focus, Replace_View, Input_Lost, Open_Terminal, Close_Window, Retry_First, Retry_Second, Fresh_First, Fresh_Second, Point_Window, Minimize, Close_Task, Applications, Choose_File, Revoke_File }
 Input_Status :: struct {
 	generation: u64,
 	active, lost, cancel: u32,

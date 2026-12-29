@@ -22,7 +22,7 @@ ROOT = struct.Struct(f"<{7+BANK}Q")
 REGISTRATION = struct.Struct("<8s7Q16s32sBBB5s16s32sIIB255s")
 # Mirror shared/storage/registration.odin. Offline tools only preserve these
 # exact requests. Neither the inventory nor a successful import grants launch.
-PRESERVABLE_REQUESTS = (1, 0x40000001)
+PRESERVABLE_REQUESTS = (1, 0x40000001, 0x10002, 0x10006, 0x1000E)
 
 
 class Registration(NamedTuple):

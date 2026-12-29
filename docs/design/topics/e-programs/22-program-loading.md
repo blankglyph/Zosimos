@@ -53,29 +53,43 @@ flowchart TD
     e -->|no| err
 ```
 
-**Installed commands.** The loader worker leases the selected build from the storage provider and checks the package. It sends init a bounded page plan and fragments. Init hashes the same bytes it maps, checks the complete digest, manifest, ABI and layout against the selected build, and starts the child only once everything matches. The running process keeps its exact build even if the user updates the command meanwhile ([ADR 027](../../decisions.md#installed-command-execution)).
+### Installed command lifetime
+
+The [shell](../../../../user/shell/operation.odin) keeps one foreground ticket through preparation and launch. [Init](../../../../user/init/loading.odin) starts a private worker and gives it access to build selection and a single mapping route. The [worker](../../../../user/appload/main.odin) leases the selected build, reads its layout and hashes the same bytes it uses to construct page fragments. It checks the complete digest, manifest, ABI and layout. Init independently validates the page plan, permissions, entry point and fragment order. The child stays stopped while these checks run.
 
 ```mermaid
 sequenceDiagram
     participant Sh as Shell
+    participant I as Init
     participant W as appload worker
     participant P as Home provider
-    participant I as Init
     participant C as Installed command
-    Sh->>W: start a private loader for "greet"
+    Sh->>I: prepare "greet" with the foreground ticket
+    I->>W: start a private loader
     W->>P: select and lease the current build
-    P-->>W: registration and sealed bytes
-    W->>W: check the package
-    W->>I: page plan and fragments
-    I->>I: hash the mapped bytes, check digest, manifest, ABI and layout
+    P-->>W: registration and access to sealed bytes
+    W->>I: send the plan, volume, seal and digest
+    I->>I: validate the plan and record the build
+    W->>I: stream page fragments while hashing the package
+    W->>W: verify the complete package against the registration
     W->>P: confirm the registration is unchanged
+    P-->>W: same revision and build
+    W->>I: mark the image ready
+    W-->>Sh: exit successfully
+    Sh->>I: launch with the same ticket
     I->>C: start with only os.output
     Note over C: keeps this exact build until it exits
 ```
 
-The diagram is simplified. The shell's foreground ticket covers the whole sequence, so Ctrl+C can abort the unstarted child.
+**If the selection changes**, a replacement before the worker's final check invalidates the attempt. A later update affects the next launch. Ctrl+C can cancel preparation and discard the unfinished image. Only the matching ticket can [start the child](../../../../user/init/main.odin).
 
-**Startup data.** Arguments and grant names arrive in the read-only startup page. The runtime builds argument views there without a heap or cross-process pointers ([ADR 008](../../decisions.md#008--separate-the-executable-name-from-arguments)).
+**While a build is in use**, the current development source tracks it by launch ID in [init](../../../../user/init/builds.odin). The record overlaps the worker's lease and survives a view closing or the storage provider restarting. Two processes using one build release it independently. Init keeps each record until a confirmed abort or task exit. If the provider cannot establish which builds are live, it refuses [cleanup](../../../code/storage.md#installed-command-selection).
+
+The table holds four records. Only two graphical shells can launch personal commands, with [one foreground command each](../../decisions.md#066--protect-one-foreground-command-per-terminal).
+
+### Startup data
+
+Arguments and grant names arrive in the read-only startup page. The runtime builds argument views there without a heap or cross-process pointers ([ADR 008](../../decisions.md#008--separate-the-executable-name-from-arguments)).
 
 ## Design decisions
 
@@ -90,7 +104,7 @@ The diagram is simplified. The shell's foreground ticket covers the whole sequen
 ## Missing and open
 
 - **Linking.** No dynamic linking or shared libraries. [ADR 027](../../decisions.md#3--bundles-and-versions) plans bundles that carry their own private libraries.
-- **Images.** No position-independent images. Images are limited to 2 MiB.
+- **Images.** No position-independent images. The 2 MiB user region also holds the stack, guard, message buffer and startup page, leaving [2,019,328 bytes for the image](../../../manual/08-native-runtime-and-apps.md#81-anatomy-of-a-program).
 
 ## Related topics
 
@@ -99,6 +113,7 @@ The diagram is simplified. The shell's foreground ticket covers the whole sequen
 ## Where to look
 
 - **Source.** [`shared/image/image.odin`](../../../../shared/image/image.odin), [`loader/main.odin`](../../../../loader/main.odin), [`user/init/main.odin`](../../../../user/init/main.odin), [`user/init/loading.odin`](../../../../user/init/loading.odin), [`user/appload/main.odin`](../../../../user/appload/main.odin).
+- **Tests.** [Preparation, replacement, removal and exit](../../../../tools/test_running_builds.py), [build table and capacity](../../../../user/init/builds_test.odin).
 - **Manual.** [ELF acceptance rules](../../../manual/03-boot.md#33-elf-acceptance-rules), [The launch protocol](../../../manual/09-init-and-supervision.md#95-the-launch-protocol), [The application index](../../../manual/09-init-and-supervision.md#96-the-application-index).
 
 <!-- decision-index -->
@@ -125,7 +140,19 @@ The diagram is simplified. The shell's foreground ticket covers the whole sequen
 - [067 · Bind declared actions to caller-selected resources](../../decisions.md#067--bind-declared-actions-to-caller-selected-resources)
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
 - [150 · Separate kernel virtual addresses from boot placement](../../decisions.md#150--separate-kernel-virtual-addresses-from-boot-placement)
+- [168 · Share window records across terminal and application owners](../../decisions.md#168--share-window-records-across-terminal-and-application-owners)
+- [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
+- [170 · Protect complete RGB24 application images and recovery capacity](../../decisions.md#170--protect-complete-rgb24-application-images-and-recovery-capacity)
 - [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
 - [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
+
+**Design**
+
+- [167 · Use a custom Odin compiler for applications only](../../decisions.md#167--use-a-custom-odin-compiler-for-applications-only)
+- [171 · Account for jobs within each application](../../decisions.md#171--account-for-jobs-within-each-application)
+- [172 · Guarantee approved minimums and share spare capacity](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
+- [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
+- [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
 
 <!-- /decision-index -->

@@ -1,6 +1,6 @@
 # 1 · Introduction
 
-Zosimos is an experimental operating system for 64-bit x86 machines. Its first release runs a keyboard-driven desktop in QEMU. The system starts with its own UEFI loader and is written in [Odin](https://odin-lang.org/) with assembly for low-level operations. Its symbol is ☿ (Mercury). The shell prompt is `zosimos>`.
+Zosimos is an experimental operating system for 64-bit x86 machines. Its first release runs a keyboard-driven desktop in QEMU. The current paired Q35 build adds [floating windows and pointer input](../guides/desktop.md). The system starts with its own UEFI loader and is written in [Odin](https://odin-lang.org/) with assembly for low-level operations. Its symbol is ☿ (Mercury). The shell prompt is `zosimos>`.
 
 A **microkernel** keeps a small set of operations in the privileged part of the system. In Zosimos these include changing memory mappings, scheduling tasks and checking permissions. The launcher, filesystems, terminal and device drivers run as separate programs in user space. They communicate by sending messages through the kernel.
 
@@ -20,11 +20,13 @@ That division matters when something stops. If a terminal window fails, another 
 | Save documents durably and [check uncertain saves](14-storage.md#147-lost-replies-and-commit-tokens) | Q35 grid on Virtio block storage, serial storage on Virtio, SATA or NVMe | Implemented |
 | Open a workspace shell limited to selected directories | Both | Implemented |
 | [Two supervised grid shells](12-terminal-and-input.md#122-wiring-on-the-normal-graphical-boot) with Ctrl+Enter and Ctrl+] | Q35 grid | Implemented |
+| Move, resize, overlap and switch between two terminals. Retrieve minimized windows from the task strip. | Paired Q35 with [floating windows](../guides/desktop.md) | Implemented |
+| Click to focus and scroll through earlier output with the live prompt still visible | Paired Q35 with the Vulkan or Zosimos GTK presenter | Implemented |
 | Two terminal sessions (grid and flowing text), view detachment, UTF-8 output | Q35 terminal diagnostic image | Diagnostic |
 | [Recover both terminals after compositor or input failure](12-terminal-and-input.md#128-recovery) | Q35 grid with faults injected in a test image | Implemented |
 | [Paired Virtio-GPU 2D display](11-graphics-and-display.md#paired-scanout) | Q35 release guest with Vulkan or GTK on the host | Implemented |
 | HarfBuzz text shaping in the terminal view | Optional shaped-terminal image | Diagnostic |
-| [Exclusive keyboard delivery](../../tools/test_grid.py#L2939) with two line editors | Q35 routing diagnostic | Diagnostic |
+| [Exclusive keyboard delivery](../../tools/test_grid.py#L2981) with two line editors | Q35 routing diagnostic | Diagnostic |
 | [Personal installation, execution and uninstall](../guides/local-applications.md#uninstall-a-personal-app) | Persistent Q35 grid | Implemented |
 | [Shutdown and reboot](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes) | Main graphical shells on Q35 | Implemented |
 
@@ -34,7 +36,7 @@ The [project policy](../design/decisions.md#project-policy) sets the direction:
 
 - **Design for the intended operating system from the outset.** Each decision is compared against the long-term system, a multicore desktop on modern hardware, not just the current prototype.
 - **Limit implementation to the current milestone.** A prototype limit, such as 32 tasks or one CPU, is recorded as a limit, not mistaken for a permanent rule.
-- **Put the end user first** while preserving correctness, isolation, security and data integrity. Consider responsiveness and resource use from the outset. See the [design priorities](../design/decisions.md#design-priorities).
+- **Put the end user first** while preserving correctness, isolation, security and data integrity. Consider responsiveness and resource use from the outset. Apply the [design priorities](../design/decisions.md#design-priorities) to all [nine stakeholder groups](../design/decisions.md#stakeholders) in every subsystem.
 - **Kernel mechanisms only where privilege is required.** The kernel enforces memory protection, scheduling, authority and device ownership. Everything else is policy in user space.
 - **Small dependencies.** A convention earns its place through compiler support, interoperability or a concrete use case. Native resources are defined by operations and explicit grants. A file interface or a networked display model is never a prerequisite for an unrelated service.
 - **Foreign compatibility stays optional and isolated.** Any future Linux, POSIX or Windows support must run in a separate environment and must not shape native boot, storage or desktop design.
@@ -99,6 +101,8 @@ flowchart TB
         I2["init"]
         D2["display<br/>paired Virtio-GPU 2D"]
         KB["keyboard<br/>virtio-input driver"]
+        PT["optional tablet driver"]
+        RW["floating desktop renderer"]
         DS["desktop supervisor"]
         CO["compositor (scene)"]
         TS["terminal session"]
@@ -107,11 +111,14 @@ flowchart TB
         F2["home and temporary providers"]
         F2 -- "BLOCK (home only)" --> B2["block driver"]
         INPUT["input service"] -- "KEY_EVENT, KEY_RESET" --> KB
-        DS -- "focus point" --> CO
+        INPUT -- "POINTER_READ" --> PT
+        DS -- "window actions" --> CO
         CO -- "INPUT_FOCUS" --> INPUT
         DS -- "INPUT_ACTION" --> INPUT
         TS -- "INPUT_READ, INPUT_STATUS" --> INPUT
         TV -- "PAINT" --> CO
+        CO -- "COMPOSE" --> RW
+        RW -- "STAGE_PIXELS" --> D2
         CO -- "PRESENT" --> D2
         TV -- "SCREEN_READ" --> TS
         S2 -- "READ / WRITE / LINE_EDIT" --> TS
@@ -120,7 +127,7 @@ flowchart TB
     end
 ```
 
-On a **serial boot** the console service owns COM1, and the shell talks to it. On the **graphical boot** COM1 is not used by user space. A terminal session holds the shell's text, a view renders snapshots of it into a window, the compositor publishes the window to the display service, and the session reads translated keys from the input service. The compositor selects the target and the desktop receives named actions. The paired VM has no serial fallback. If the screen stays blank, check the [host launcher’s startup report](../guides/getting-started.md#if-the-desktop-never-appears). See [Init and supervision](09-init-and-supervision.md#94-boot-sequence).
+On a **serial boot** the console service owns COM1, and the shell talks to it. On the **graphical boot** COM1 is not used by user space. A terminal session holds the shell's text, a view renders snapshots of it into a window, the compositor publishes the window to the display service, and the session reads translated keys from the input service. The compositor selects the target and the desktop receives named actions. On the [floating path](../code/desktop.md), a separate renderer combines retained images. Only the compositor can switch the display to the staged image. If the larger buffers cannot be reserved, the paired guest can start with fixed-size terminals. The paired VM has no serial fallback. If the screen stays blank, check the [host launcher’s startup report](../guides/getting-started.md#if-the-desktop-never-appears). See [Init and supervision](09-init-and-supervision.md#94-boot-sequence).
 
 ## 1.5 Repository map
 

@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [E · Running programs](README.md) · Previous: [23 · System libraries and ABI](23-system-libraries-and-abi.md) · Next: [25 · Resource limits and accounting](25-resource-limits-and-accounting.md)
 
-**Status: Partial.** Terminal applications can open a user-selected document, edit it and save it. No interface exists yet for third-party graphical applications.
+**Status: Partial.** Terminal applications can open a user-selected document, edit it and save it. An installed example uses the experimental window interface on paired Q35. The native UI library is planned.
 
 ## Overview
 
@@ -64,13 +64,17 @@ sequenceDiagram
     P-->>Ed: published as a new document at revision 1
 ```
 
-**Packaging.** A local application is built on the host from an [`app.toml`](../../../../examples/greet/app.toml) manifest into package format v1: a 296-byte header followed by one static ELF. The header holds the application UUID, ABI, requested capabilities and one command name. See [34 · Software installation](../g-lifecycle/34-software-installation-and-updates.md) and the [local applications guide](../../../guides/local-applications.md).
+**Packaging.** A local application is built on the host from an `app.toml` manifest. The [package](../../../../shared/application/package.odin) includes a 296-byte header followed by one static ELF. The header holds the application UUID, ABI, requested capabilities and one command name. Compare the [v1 command](../../../../examples/greet/app.toml) and [v2 window client](../../../../examples/field/app.toml). See [34 · Software installation](../g-lifecycle/34-software-installation-and-updates.md) and the [local applications guide](../../../guides/local-applications.md).
 
-**Graphical direction.** The accepted design defines windows, surfaces, buffer access, presentation and completion in native terms. Ordinary apps would not need Vulkan ([HW-11](../../hardware-profiles.md#graphics-api-and-vulkan-baseline)). Essential desktop services stay the same when the user changes desktop shells ([HW-14](../../hardware-profiles.md#display-server-and-compositor)). The [terminal grid and separate diagnostics](../f-user-facing/27-graphics-stack.md#window-management) exercise parts of this design. Installed apps still have no graphical interface.
+**Application development.** [ADR 167](../../decisions.md#167--use-a-custom-odin-compiler-for-applications-only) selects a custom compiler written in Odin to build applications on Zosimos. The official compiler continues to build the OS and supplies the reference for compatible application builds. [On-device compilation](../../../manual/18-roadmap-and-limits.md#188-odin-application-development) remains open.
+
+**Graphical applications.** [Field](../../../../examples/field/main.odin) uses the [native window interface](../../../../shared/native/window.odin) directly. It waits for events, draws its own content and answers close requests. The compositor supplies the title bar and window controls. Ordinary applications can use software rendering ([HW-11](../../hardware-profiles.md#graphics-api-and-vulkan-baseline)). Essential desktop services stay the same when the user changes desktop shells ([HW-14](../../hardware-profiles.md#display-server-and-compositor)).
+
+**Native UI library · planned.** Applications can opt into an immediate-mode API. They describe the controls needed on each update and keep their own data. The library remembers selected details such as which control has focus and how far the user scrolled. A button and a shortcut can use the same action. Repeating layout or drawing cannot invoke that action again. The [first controls](../../../manual/18-roadmap-and-limits.md#native-controls-for-notepad) serve the installed Notepad.
 
 ## Game developers
 
-**An independent developer cannot yet ship an interactive game through the installed application path.** A developer can build and install an [output-only command](../../../guides/local-applications.md). Both the [package reader](../../../../shared/application/package.odin#L28) and [launcher](../../../../user/init/main.odin#L587-L591) enforce that limit. Even a small game that draws its own pixels and reads one key needs permissions that path cannot grant.
+**Game input remains unqualified.** A custom renderer can use the window interface without adopting the toolkit. The experimental [event format](../../../../shared/protocol/window_events.odin) carries keys and a click. A game that needs continuous aiming and reliable button releases across a focus change still needs more input support.
 
 Use this example when applying the [design priorities](../../decisions.md#design-priorities). A developer changes a level, runs it from an editor and exports a build. A player aims while the next area loads and the game saves a checkpoint. The player switches windows while holding fire, then returns. What does each person need to know if the game briefly freezes?
 
@@ -104,17 +108,24 @@ These questions guide reviews across subsystems. The [v0.2.0 application exercis
 | [ADR 071](../../decisions.md#071--let-the-shell-authorize-save-as), [ADR 072](../../decisions.md#072--keep-the-editor-responsive-during-publication) | The launching shell authorizes Save As. Editors stay responsive while saving. |
 | [ADR 027](../../decisions.md#027--manage-installations-in-user-space) | One way to find, run, update, relocate and remove software, with stable application and installation identities. |
 | [ADR 052](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations) | Applications can wait for a slow operation and for input together. |
+| [ADR 186](../../decisions.md#186--protect-interactive-progress-during-slow-operations) | Plan for visible typing and cancellation during a save even when spare requests run out. Custom event loops receive the same guarantee. |
+| [ADR 179](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job) | Applications can describe complete acceptable modes for a job and receive the actual choice or a reason for refusal. |
+| [ADR 180](../../decisions.md#180--use-an-immediate-mode-api-with-selectively-retained-state) | Describe controls on demand. Selectively retain interaction state inside the application. Keep the window interface available independently. |
+| [ADR 181](../../decisions.md#181--select-a-replacement-before-resolving-unsaved-work) | Choose a replacement before asking about unsaved edits. Retain the current draft and valid access through validation. |
+| [ADR 184](../../decisions.md#184--combine-exact-filename-entry-with-optional-browsing) | Allow exact filename entry and optional browsing. Let users inspect the complete selection while keeping directory contents private from the requesting app. |
+| [ADR 185](../../decisions.md#185--run-the-system-picker-independently-of-the-file-manager) | Request a document through a trusted picker independent of the file manager. Share browsing code without sharing grants. Whether users can choose a different picker is open. |
 | [HW-11](../../hardware-profiles.md#graphics-api-and-vulkan-baseline) | Define windows, surfaces, buffer access, presentation and completion in native terms. |
 | [HW-14](../../hardware-profiles.md#display-server-and-compositor) | Essential desktop services, including capture, use common native interfaces that do not change with the desktop shell. |
 | [HW-15](../../hardware-profiles.md#hardware-acceleration) | Applications and services can use a library for GPU computation without a window or display access. Start with Vulkan compute. |
 
 ## Missing and open
 
-- **Graphical apps.** No native window or toolkit API for applications.
+- **Graphical apps.** Complete the native controls and verify drag selection, scrolling, close cancellation and edits during a delayed save in the installed editor.
 - **Compute.** No GPU compute backend or acceleration library yet.
+- **Resource requests.** The native library and service interfaces for job requirements, adaptation and pressure feedback remain unimplemented.
 - **Desktop services.** No clipboard, notifications or desktop search.
 - **Associations.** No file associations beyond declared actions.
-- **Installed apps.** Installed commands support output only, with no document actions ([ADR 067](../../decisions.md#067--bind-declared-actions-to-caller-selected-resources)).
+- **Installed apps.** Keep output-only commands separate from the [window client's document grant](../../../../tools/test_window_document.py). The complete [release exercise](../../../manual/18-roadmap-and-limits.md#release-exercise) remains open.
 
 ## Related topics
 
@@ -164,6 +175,9 @@ These questions guide reviews across subsystems. The [v0.2.0 application exercis
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
 - [163 · Keep the live command visible during scrollback](../../decisions.md#163--keep-the-live-command-visible-during-scrollback)
 - [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
+- [168 · Share window records across terminal and application owners](../../decisions.md#168--share-window-records-across-terminal-and-application-owners)
+- [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
+- [170 · Protect complete RGB24 application images and recovery capacity](../../decisions.md#170--protect-complete-rgb24-application-images-and-recovery-capacity)
 - [HW-11 · Graphics API, Vulkan version, surface transport](../../hardware-profiles.md#accepted-choices)
 - [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
 
@@ -175,6 +189,25 @@ These questions guide reviews across subsystems. The [v0.2.0 application exercis
 
 **Design**
 
+- [167 · Use a custom Odin compiler for applications only](../../decisions.md#167--use-a-custom-odin-compiler-for-applications-only)
+- [171 · Account for jobs within each application](../../decisions.md#171--account-for-jobs-within-each-application)
+- [172 · Guarantee approved minimums and share spare capacity](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity)
+- [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
+- [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
+- [176 · Share accelerators fairly and bound interactive preference](../../decisions.md#176--share-accelerators-fairly-and-bound-interactive-preference)
+- [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
+- [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
+- [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
+- [180 · Use an immediate-mode API with selectively retained state](../../decisions.md#180--use-an-immediate-mode-api-with-selectively-retained-state)
+- [181 · Select a replacement before resolving unsaved work](../../decisions.md#181--select-a-replacement-before-resolving-unsaved-work)
+- [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
+- [183 · Keep the terminal editor open on Save](../../decisions.md#183--keep-the-terminal-editor-open-on-save)
+- [184 · Combine exact filename entry with optional browsing](../../decisions.md#184--combine-exact-filename-entry-with-optional-browsing)
+- [185 · Run the system picker independently of the file manager](../../decisions.md#185--run-the-system-picker-independently-of-the-file-manager)
+- [186 · Protect interactive progress during slow operations](../../decisions.md#186--protect-interactive-progress-during-slow-operations)
+- [187 · Recover recording segments independently of the selected edit](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit)
+- [188 · Pursue atomic incremental file revisions](../../decisions.md#188--pursue-atomic-incremental-file-revisions)
 - [HW-06 · Mobile support](../../hardware-profiles.md#accepted-choices)
 - [HW-15 · Hardware acceleration](../../hardware-profiles.md#accepted-choices)
 

@@ -81,6 +81,12 @@ power_protocol_rejects_incompatible_requests :: proc(t: ^testing.T) {
 	m.bytes[1] = protocol.REBOOT
 	testing.expect(t, valid_power_step(&m, 0))
 	testing.expect(t, !valid_power_step(&m, 1))
+	m.op = protocol.SHUTDOWN_STEP
+	testing.expect(t, !valid_power_step(&m, 0))
+	for step in 0..=protocol.SHUTDOWN {
+		m.bytes[1] = u8(step)
+		testing.expect(t, valid_power_step(&m, 0))
+	}
 	m.bytes[1] = protocol.REBOOT+1
 	testing.expect(t, !valid_power_step(&m, 0))
 }

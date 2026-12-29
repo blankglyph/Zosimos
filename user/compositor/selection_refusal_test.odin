@@ -12,7 +12,7 @@ selection_interruption_preserves_inactivity :: proc(t: ^testing.T) {
 		route_start(t,&f)
 		s := &f.services[0]
 		s.active = active
-		publish_tasks(f.group.targets,{ids={11,12}})
+		publish_tasks(f.group.targets,{ids={11,12,0}})
 		task_press(s,&f.stream,.Second)
 		testing.expect(t,s.action == .Point_Window && !s.active)
 		cancel_point_selection(s)
@@ -26,7 +26,7 @@ named_choices_retain_only_uncertainty :: proc(t: ^testing.T) {
 		f: Route_Trial
 		route_start(t,&f)
 		s := &f.services[0]
-		publish_tasks(f.group.targets,{ids={11,12}})
+		publish_tasks(f.group.targets,{ids={11,12,0}})
 		reader_key(s,13,false,1)
 		testing.expect(t,unsettled_typing(s.reader))
 		if keyboard {
@@ -59,7 +59,7 @@ begin_cycle :: proc(t: ^testing.T, f: ^Route_Trial, ctrl: u16, queued := false) 
 }
 
 blocked_peer :: proc() -> Action_Choices {
-	return {version=CHOICES_VERSION,focus=1,block_peer=1,ids={11,0}}
+	return {version=CHOICES_VERSION,focus=1,block_peer=1,ids={11,0,{}}}
 }
 
 @(test)
@@ -119,7 +119,7 @@ queued_ctrl_steps_cross_clear_confirmation_and_refusal_in_order :: proc(t: ^test
 		route_key(t,&f,27,1)
 		route_key(t,&f,27,0)
 		step := next_shortcut(s)
-		testing.expect(t,step == .Toggle_Focus && !resume_refused(g,{version=CHOICES_VERSION,focus=1,ids={11,12}},step,0))
+		testing.expect(t,step == .Toggle_Focus && !resume_refused(g,{version=CHOICES_VERSION,focus=1,ids={11,12,{}}},step,0))
 		testing.expect(t,!s.active && s.suspended == 0 && !resume_refused(g,blocked_peer(),step,0))
 		testing.expect(t,finish_focus_reset(g,0,9,false,&m))
 		route_key(t,&f,ctrl,0)

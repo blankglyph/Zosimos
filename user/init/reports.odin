@@ -26,6 +26,11 @@ collect :: proc "contextless" (service: ^Monitor, events: int, op: u64) {
 		if logs[0].queued != len(logs[0].messages) { rt.exit(1) }
 	}
 	wait := service.wait
+	when abi.OFFLINE_KIT {
+		if op == protocol.SCENE_EXIT && client_grid {
+			wait = rt.invoke(abi.SYS_MAKE_WAIT, wait)
+		}
+	}
 	if op == protocol.INPUT_EXIT && grid.input > 0 {
 		when abi.OFFLINE_KIT { if rt.revoke(protocol.POINT_SPARE) != 0 { rt.exit(1) } }
 		wait = rt.invoke(abi.SYS_MAKE_WAIT, grid.input)
@@ -112,7 +117,8 @@ service_request :: proc "contextless" (m: ^abi.Message, count: int) -> int {
 GRID_ROUTES :: 2*protocol.GRID_WINDOWS + 1 + 2
 
 room_for_routes :: proc "contextless" (count: int) -> bool {
-	slots: [GRID_ROUTES]int
+	slots: [GRID_ROUTES+2]int
+	if count < 1 || count > len(slots) { return false }
 	defer { for h in slots { if h > 0 { rt.close(h) } } }
 	for &h in slots[:count] {
 		for {
@@ -125,8 +131,53 @@ room_for_routes :: proc "contextless" (count: int) -> bool {
 	return true
 }
 
+// The supervisor has accepted one request. No other factory dispatch
+// can spend these slots before this one returns. A pointer consultation
+// is the only live two-handle loan. The keyboard match runs after Drain.
+can_pause_match :: proc "contextless" (role, request: int) -> bool {
+	return request > 0 && role == abi.SPARE_POINTER
+}
+
+// Consultation has no side effect. Only a cancelled, unanswered
+// consultation is eligible for a fresh try. Never retry a late reply.
+retry_consultation :: proc "contextless" (role: int, pause, expired: bool, result: abi.Request_Result) -> bool {
+	return pause && !expired && role == abi.SPARE_POINTER && result.value == abi.CANCELLED &&
+	       (result.kind == .Rejected || result.kind == .Unknown)
+}
+
+secure_routes :: proc "contextless" (count: int) -> bool {
+	if room_for_routes(count) { return true }
+	when abi.OFFLINE_KIT {
+		if can_pause_match(matching.role,matching.request) {
+			// COLLECT can write a winning reply into our current IPC page.
+			saved := rt.message()^
+			finish_match(nil)
+			rt.message()^ = saved
+			return room_for_routes(count)
+		}
+	}
+	return false
+}
+
+// Reconstruct the minimum at each persistent ordinary acquisition.
+// A missing session or scene must still be able to recreate its root.
+// Once the optional child exists the next admission sees its real slot.
+construction_routes :: proc "contextless" (outputs, commands_in_use: int, scene, pointer_due: bool) -> int {
+	return 1 + 2 + 2*protocol.GRID_WINDOWS-outputs-commands_in_use + int(!scene) + int(pointer_due)
+}
+
+when abi.OFFLINE_KIT {
+	secure_construction :: proc "contextless" () -> bool {
+		outputs, jobs := 0,0
+		for h in shell_outputs { outputs += int(h > 0) }
+		for c in commands { jobs += int(c.row.id != 0) }
+		point := grid.pointer == 0 && !spare_point.spent && has_standby(abi.SPARE_POINTER)
+		return secure_routes(construction_routes(outputs,jobs,grid.scene > 0,point))
+	}
+}
+
 start_monitored :: proc "contextless" (service: ^Monitor, scene: bool, id: u64) -> int {
-	if !room_for_routes(2 if scene else 1) { return abi.NO_SPACE }
+	if !secure_routes(2 if scene else 1) { return abi.NO_SPACE }
 	child: int
 	if scene {
 		when #config(MEMORY_TEST, false) { pressure_scene(id) }
@@ -140,7 +191,11 @@ start_monitored :: proc "contextless" (service: ^Monitor, scene: bool, id: u64) 
 	}
 	// No intervening receive. Even if the caller disappears before the
 	// reply, the next desktop inherits the new root and the new monitor.
-	wait := rt.invoke(abi.SYS_MAKE_WAIT, child) if scene else child
+	// As for input, retain the exact service control until collection.
+	// Only a bound launch can obtain a content endpoint from it.
+	control := !scene
+	when abi.OFFLINE_KIT { control = control || client_grid }
+	wait := child if control else rt.invoke(abi.SYS_MAKE_WAIT, child)
 	service.pending = {}
 	monitor(service, wait)
 	op: u64 = protocol.SCENE_EXIT if scene else protocol.INPUT_EXIT

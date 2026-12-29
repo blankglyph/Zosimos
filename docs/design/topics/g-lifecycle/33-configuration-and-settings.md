@@ -97,6 +97,7 @@ No settings-service decision exists. These records already set boundaries:
 **Design**
 
 - [122 · Keep system updates voluntary](../../decisions.md#122--keep-system-updates-voluntary)
+- [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
 
 **Tentative**
 

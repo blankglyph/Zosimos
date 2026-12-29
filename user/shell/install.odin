@@ -1,6 +1,7 @@
 package shell
 
 import "os:abi"
+import "os:protocol"
 import rt "os:native"
 import fs "os:storage"
 
@@ -16,8 +17,8 @@ install_session :: proc "contextless" (guard: int, action: fs.Action, selector :
 	return fs.open(root, action, guard=guard)
 }
 
-// Only a changed installation needs an interactive decision. The original
-// proposal is immutable across IPC, which reuses the caller's message page.
+// First window publication and every changed installation need approval.
+// The proposal is immutable across IPC, which reuses the message page.
 plan_build :: proc "contextless" (child, guard: int, c: ^fs.Candidate) -> (int, fs.Header) {
 	stage := install_session(guard, .Prepare_Install, string(c.command[:c.length]))
 	if stage <= 0 { return stage, {} }
@@ -26,9 +27,11 @@ plan_build :: proc "contextless" (child, guard: int, c: ^fs.Candidate) -> (int, 
 	plan, data, rc := fs.rpc(stage, {action=.Plan}, fs.candidate_bytes(c), guard=guard)
 	if rc != 0 { return rc, {} }
 	if !fs.valid_plan(plan) { return abi.INVALID, {} }
-	if plan.id != 0 && plan.revision != plan.offset {
+	if plan.revision != plan.offset && (plan.id != 0 || protocol.window_request(c.requested)) {
 		old: fs.Registration
-		if !fs.decode_registration(data, &old) || old.volume != plan.volume || old.id != plan.id ||
+		if plan.id == 0 {
+			if data != "" { return abi.INVALID, {} }
+		} else if !fs.decode_registration(data, &old) || old.volume != plan.volume || old.id != plan.id ||
 		   old.revision != plan.revision || old.build.app_id != c.app_id || old.build == c^ {
 			return abi.INVALID, {}
 		}

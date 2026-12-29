@@ -6,7 +6,8 @@ import "os:abi"
 import "os:protocol"
 
 recipe :: proc() -> protocol.Load_Plan {
-	p := protocol.Load_Plan{version=protocol.LOAD_VERSION, action=protocol.LOAD_PLAN, volume=37, seal=6}
+	p := protocol.Load_Plan{version=protocol.LOAD_VERSION, action=protocol.LOAD_PLAN, volume=37, seal=6,
+	                       requested=protocol.OUTPUT_REQUEST}
 	p.layout.entry = abi.USER_BASE+3
 	p.layout.count = 2
 	p.layout.segments[0] = {abi.USER_BASE, 0, 512, 512, abi.R|abi.X}
@@ -18,6 +19,12 @@ recipe :: proc() -> protocol.Load_Plan {
 only_bounded_recipes_enter_construction :: proc(t: ^testing.T) {
 	p := recipe()
 	testing.expect(t, valid_plan(&p, 37) && !valid_plan(&p, 38))
+	testing.expect(t, !valid_plan(&p,37,true))
+	for request in ([]u32{0, 3, 0x10003, 0x1000a, 0x20002, 0x10002, 0x10006, 0x1000e}) {
+		p.requested = request
+		testing.expect(t, !valid_plan(&p,37))
+		testing.expect_value(t, valid_plan(&p,37,true), protocol.executable_request(request))
+	}
 	for i in 0..<12 {
 		p = recipe()
 		s := &p.layout.segments[0]

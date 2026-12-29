@@ -70,7 +70,7 @@ only_a_delivered_drag_can_cross_the_viewport :: proc(t: ^testing.T) {
 	b := p.binding
 	testing.expect(t, cross_viewport(&p, &box, false, {b,7}))
 	testing.expect(t, cross_viewport(&p, &box, true, {b,7}))
-	scene := Pointer_Scene{surfaces=[]Surface{{area={0,0,10,10},visible=true}},layouts={3,0}}
+	scene := Pointer_Scene{surfaces=[]Surface{{area={0,0,10,10},visible=true}},layouts={3,0,{}}}
 	bind_window(&scene.windows,0)
 	testing.expect(t, boundary_release(&p, &box, b, 7, &scene, nil))
 	testing.expect(t, !boundary_release(&p, &box, b, 7, nil, nil))
@@ -94,7 +94,7 @@ host_loss_invalidates_both_streams_and_suppresses_inherited_holds :: proc(t: ^te
 		testing.expect(t, !boundary_release(&p, &box, fresh, 0, nil, nil))
 		testing.expect(t, boundary_press(&p, &box, fresh, 2, {window=1,mapping=5}, 1) == .Deliver)
 		testing.expect(t, !boundary_release(&p, &box, fresh, 1, nil, nil))
-		scene := Pointer_Scene{surfaces=[]Surface{{area={0,0,10,10},visible=true}},layouts={5,0}}
+		scene := Pointer_Scene{surfaces=[]Surface{{area={0,0,10,10},visible=true}},layouts={5,0,{}}}
 		bind_window(&scene.windows,0)
 		testing.expect(t, boundary_release(&p, &box, fresh, 2, &scene, nil))
 	}
@@ -147,7 +147,7 @@ copied_press_preserves_text_anchor_across_confirmed_reflow :: proc(t: ^testing.T
 @(test)
 pending_reflow_suppresses_disputed_content_but_preserves_trusted_header :: proc(t: ^testing.T) {
 	stack := []Surface{{area={0,0,400,300},visible=true}}
-	scene := Pointer_Scene{surfaces=stack, header=10, layouts={3,0}}
+	scene := Pointer_Scene{surfaces=stack, header=10, layouts={3,0,{}}}
 	owner := bind_window(&scene.windows, 0)
 	pending := scene
 	testing.expect(t, pointer_hit(&scene,&pending,{50,40}).window == owner)
@@ -189,7 +189,7 @@ captured_aim_is_independent_of_content_reflow :: proc(t: ^testing.T) {
 
 @(test)
 stationary_release_during_reflow_revokes_copied_press :: proc(t: ^testing.T) {
-	scene := Pointer_Scene{surfaces=[]Surface{{area={0,0,400,300},visible=true}},layouts={3,0}}
+	scene := Pointer_Scene{surfaces=[]Surface{{area={0,0,400,300},visible=true}},layouts={3,0,{}}}
 	id := bind_window(&scene.windows,0)
 	pending := scene
 	pending.layouts[0] = 4

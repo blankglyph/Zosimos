@@ -336,6 +336,9 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 			return grant_copy(child, b, resolve(task, c))
 		case abi.SYS_START:
 			if d != 0 && task != &tasks[0] { return abi.DENIED }
+			when abi.BULK || abi.OBJECT_TEST {
+				if private_image.owner == &child.space && (private_image.pending != 0 || d != 0) { return abi.BUSY }
+			}
 			when abi.BULK { if preparing(&bulk_store, &child.space) { return abi.BUSY } }
 			when abi.OBJECT_TEST { if preparing(&probe_store, &child.space) { return abi.BUSY } }
 			start := cast(^abi.Startup)uintptr(buffer(task))
@@ -369,6 +372,9 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 		if a == 0 { return task.preemptions }
 		if cap.kind == .Frame_Stats { return free_count }
 		return abi.DENIED
+	}
+	when abi.BULK || abi.OBJECT_TEST {
+		if f.rax == abi.PRIVATE_INIT { return stage_private(task, cap, b, c) }
 	}
 	when abi.PRESENT_TRACE {
 		if f.rax == abi.TRACE_FRAME {

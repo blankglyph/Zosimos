@@ -11,6 +11,7 @@ import time
 
 import regression_frames as frames
 from bundle import make_image
+from desktop_pixels import label as header_text
 from fixture_io import scratch
 from mvp_vm import FUNCTIONAL, cpu_flags
 from test import BUILD, boot
@@ -79,9 +80,8 @@ def capture(execute, name, width, height, *, first=True):
     return pixels
 
 
-def mercury_pixels(width, left, top, accent):
+def mercury_pixels(width, left, top, accent, background=bytes((14, 21, 32))):
     # Sample the horns, hollow ring, crossbar and stem of ☿.
-    background = bytes((14, 21, 32))
     yield ((top + 16) * width + left + 3) * 3, accent * 3 + background * 11 + accent * 3
     yield ((top + 30) * width + left + 2) * 3, accent * 3 + background * 13 + accent * 3
     yield ((top + 43) * width + left + 5) * 3, accent * 13
@@ -311,14 +311,18 @@ def check_scene_recovery():
         step(b"A", "focused", scene_pixels(initial[0], ord("z"), ord("A")))
 
 
-def terminal_grid(lines, focused, *, flow=False, caret=None, lost=False, waiting=False, stopped=False, area=(630, 368, 660, 344), title=None):
+FOCUSED_TITLE = (19, 110, 111)
+
+
+def terminal_grid(lines, focused, *, flow=False, caret=None, lost=False, waiting=False, stopped=False, area=(630, 368, 660, 344), title=None, standalone=False, historical=False):
     # Build the expected grid independently, including all unused cells,
-    # the cursor and the focus label. No guest transcript supplies the text.
+    # the cursor and the title bar. No guest transcript supplies the text.
     font = Path("user/console/ascii.bin").read_bytes()
     ink = [bytes((14 + 210*a//255, 21 + 213*a//255, 32 + 213*a//255)) for a in range(256)]
     accent = bytes((91, 228, 197) if focused else (119, 140, 158))
     if lost or waiting or stopped and focused:
         accent = bytes((255, 180, 72))
+    paper = bytes(FOCUSED_TITLE) if focused and not (historical or lost or waiting or stopped) else ink[0]
     x, y, width, height = area
     columns, rows = (width-80)//13, (height-120)//28
     margin = (width-columns*13)//2
@@ -379,8 +383,17 @@ def terminal_grid(lines, focused, *, flow=False, caret=None, lost=False, waiting
                 pixels[3*at:3*at+6] = accent*2
             expected.append((((top+scan)*1920+x+44)*3, pixels))
 
+    compact = (lost or waiting or stopped) and not historical
+    title_top = y + (19 if historical else 0 if compact else 10)
+
+    def header_at(left, top, text):
+        for scan, pixels in enumerate(header_text(text, paper, ink[255])):
+            if compact and not 3 <= scan < 24:
+                continue
+            expected.append((((top+scan)*1920+left)*3, pixels))
+
     if flow:
-        line_at(x+84, y+19, "Zosimos  /  Flow")
+        header_at(x+84, title_top, "Zosimos  /  Flow")
     for row in range(rows):
         text = lines[row] if row < len(lines) else ""
         if flow:
@@ -388,15 +401,25 @@ def terminal_grid(lines, focused, *, flow=False, caret=None, lost=False, waiting
             continue
         cells = list(text) + [" "] * (columns-len(text))
         line_at(x+margin, top+row*28, cells, focused and not stopped and row == caret[0])
-    label = "Waiting - Ctrl+]" if waiting else "Input lost - Ctrl+]" if lost else "Focused" if focused else "Inactive"
+    label = "Waiting - Ctrl+]" if waiting else "Input lost - Ctrl+]" if lost else ""
+    if historical:
+        label = "Focused" if focused else "Inactive"
     if stopped:
-        line_at(x+margin+40, y+19, "Zosimos  /  Terminal")
+        header_at(x+margin+40, title_top, "Zosimos  /  Terminal")
         label = "Retry with Ctrl+R" if focused else "Stopped - Ctrl+]"
     if title is not None:
-        line_at(x+margin+40, y+19, title.ljust(20))
-    line_at(x+width-margin-13*len(label), y+19, label)
+        header_at(x+margin+40, title_top, title.ljust(20))
+    if historical:
+        header_at(x+width-margin-13*len(label), y+(19 if standalone else 34), label)
+    elif label:
+        header_at(x+margin+61, y+22, label)
+    elif standalone:
+        # The whole former status area, including its dot, is now clear.
+        for scan in range(10, 38):
+            expected.append((((y+scan)*1920+x+width-margin-125)*3, paper*125))
     expected.append(((y*1920+x)*3, accent*width))
-    expected.extend(mercury_pixels(1920, x+margin, y, accent))
+    expected.append((((y+2)*1920+x+1)*3, paper*(width-2)))
+    expected.extend(mercury_pixels(1920, x+margin, y if historical else y-8, accent, paper))
     return expected
 
 
@@ -413,7 +436,7 @@ def check_terminal():
                 serial.process.stdin.flush()
             if marker:
                 serial.expect(f"terminal {marker}\r\n")
-            expected = terminal_grid(lines, focused)
+            expected = terminal_grid(lines, focused, standalone=True)
             deadline = time.monotonic() + 10
             while True:
                 pixels = capture(execute, f"terminal-{name}", 1920, 1080, first=False)

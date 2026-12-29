@@ -75,6 +75,9 @@ begin_command :: proc "contextless" (m: ^abi.Message, count: int) -> int {
 	record := &commands[slot]
 	if record.row.id != 0 { return abi.BUSY }
 	if last_command == max(u64) { return abi.NO_SPACE }
+	when abi.OFFLINE_KIT {
+		if matching.request > 0 && !secure_routes(2) { return abi.NO_SPACE }
+	}
 	root := rt.mint_endpoint(protocol.EXECUTE_FIRST+slot, true)
 	if root < 0 { return root }
 	ticket := rt.duplicate(root)

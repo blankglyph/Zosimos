@@ -34,6 +34,11 @@ reset_focus :: proc "contextless" (g: ^Input_Group, reset, target: int, retry :=
 		cancel_input(s)
 		return abi.CLOSED
 	}
+	when abi.OFFLINE_KIT {
+		// On deselection only, the live scene takes custody of a client
+		// interruption. Do not poison the next panel or a later instance.
+		if target == 0 && g.selected == CLIENT_INDEX { s.lost = false }
+	}
 	return 0
 }
 
@@ -66,10 +71,21 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 				list: Task_List
 				copy((cast(^[size_of(list)]u8)&list)[:],m.bytes[:m.length])
 				m^ = {}
-				if list.ids[0] != 0 && list.ids[0] == list.ids[1] ||
-				   list.recent != 0 && list.recent != list.ids[0] && list.recent != list.ids[1] { return abi.INVALID }
+				if !valid_list(list,len(g.targets)) { return abi.INVALID }
 				publish_tasks(g.targets,list)
 				return 0
+			}
+			if offers == 0 && m.length == size_of(Client_Receipt) && g.scene > 0 {
+				a: Client_Receipt
+				copy((cast(^[size_of(a)]u8)&a)[:],m.bytes[:m.length])
+				m^ = {}
+				if a.version != POINT_VERSION || a.click > 1 || g.selected != CLIENT_INDEX { return abi.DENIED }
+				// An empty receipt checks an already delivered batch. Do
+				// not debit any keys or click staged during the pause.
+				if a.count == 0 && a.click == 0 {
+					return 0 if current_client_input(&g.targets[CLIENT_INDEX],a.generation) else abi.CANCELLED
+				}
+				return 0 if claim_client_input(&g.targets[CLIENT_INDEX],a.generation,a.count,a.click == 1) else abi.CANCELLED
 			}
 			if offers == 0 && m.length == size_of(Point_Answer) { return point_exchange(g,m) }
 		}
@@ -141,8 +157,8 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 		when abi.OFFLINE_KIT {
 			if length != size_of(choices) || g.desktop <= 0 { return abi.INVALID }
 			copy((cast(^[size_of(choices)]u8)&choices)[:],m.bytes[:length])
-			if choices.version != CHOICES_VERSION || choices.focus > protocol.GRID_WINDOWS ||
-			   choices.block_peer > 1 || choices.ids[0] != 0 && choices.ids[0] == choices.ids[1] { return abi.INVALID }
+			if choices.version != CHOICES_VERSION || int(choices.focus) > len(g.targets) ||
+			   choices.block_peer > 1 || !valid_list({ids=choices.ids},len(g.targets)) { return abi.INVALID }
 		} else {
 			if length != 0 { return abi.INVALID }
 		}
@@ -150,6 +166,7 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 		if action == .None { return abi.WOULD_BLOCK }
 		when abi.OFFLINE_KIT {
 			settle_choice(g,choices,action,reset)
+			if action == .Input_Lost && g.selected == CLIENT_INDEX { m.length,m.bytes[0] = 1,CLIENT_INDEX+1 }
 			if action == .Toggle_Focus && current.peer_only {
 				current.peer_only = false
 				m.length,m.bytes[0] = 1,1
@@ -230,10 +247,13 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 // the observed change and a last data read clears data readiness immediately.
 publish_input :: proc "contextless" (g: ^Input_Group) {
 	when abi.OFFLINE_KIT {
-		ready := point_ready(&points) || g.targets[g.selected].adjust.turn.count != 0
+		s := &g.targets[g.selected]
+		ready := g.selected == CLIENT_INDEX && s.active && s.count != 0 && s.staged < len(s.bytes) ||
+		         point_ready(&points) || s.adjust.turn.count != 0
 		require(rt.set_ready(protocol.INPUT_FOCUS,g.scene > 0 && g.desktop > 0 && ready) == 0)
 	}
 	for &s, i in g.targets {
+		if i == CLIENT_INDEX { break }
 		route := protocol.input_route(i)
 		require(rt.set_ready(route.status, s.changed) == 0)
 		ready := reader_pending(s.reader) if s.reader != nil else s.count > 0
@@ -261,10 +281,11 @@ reconnect_reader :: proc "contextless" (bind, slot: int, s: ^Input_Service) {
 boot_input :: proc "contextless" () -> ! {
 	device, reset := rt.handle(protocol.KEYBOARD), rt.handle("reset")
 	require(device > 0 && reset > 0 && rt.handle(protocol.LAUNCHER) == abi.NOT_FOUND)
-	targets: [WINDOWS]Input_Service
+	targets: [SCENE_SLOTS]Input_Service
 	for &s in targets { s = Input_Service{generation=1, changed=true, paused=true} }
 	when abi.OFFLINE_KIT {
 		for &s, i in targets {
+			if i == CLIENT_INDEX { s.paused = false; continue }
 			s.reader = &role_state.readers[i]
 			s.reader.order = &reader_order
 		}

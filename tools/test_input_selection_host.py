@@ -72,7 +72,7 @@ class TraceChecks(unittest.TestCase):
         self.assertEqual(check()["after"], 47)
         for file, offset, code, value in (
             ("escape", 8, "H", 28), ("cancel.stream", 16, "Q", 0),
-            ("cancel.stream", 137, "B", 0),
+            ("cancel.stream", 145, "B", 0),
             ("cancel.reader", 11, "B", 1), ("cancel.reader", 8021, "B", 1),
             ("cancel.order", 0, "Q", 48), ("result.stream", 48, "Q", 12),
             ("result.order", 0, "Q", 48), ("ready", 0, "Q", 1),
@@ -129,9 +129,9 @@ class TraceChecks(unittest.TestCase):
     def test_single_faults_cannot_pass_as_missed_schedules(self):
         for case, name, pos, kind, value in (
             ("other", "answer", 8, "Q", 99),       # old ticket
-            ("other", "answer", 72, "I", 300),     # wrong aim
-            ("other", "answer", 80, "Q", 11),      # different window
-            ("other", "answer", 104, "Q", 13),     # changed mapping
+            ("other", "answer", 88, "I", 300),     # wrong aim
+            ("other", "answer", 96, "Q", 11),      # different window
+            ("other", "answer", 120, "Q", 13),     # changed mapping
             ("other", "key", 0, "Q", 2),           # stale generation
             ("other", "key", 8, "H", 30),          # different physical key
             ("other", "held.reader", 160, "H", 97),  # wrong translated byte
@@ -183,7 +183,7 @@ class TraceChecks(unittest.TestCase):
             self.assertFalse(any((p/"debug").is_symlink() for p in traces))
 
     def test_ambiguous_aim_and_unplanned_revocation(self):
-        with self.change("other", "answer", 80, "Q", 0), self.change("other", "answer", 112, "I", 0):
+        with self.change("other", "answer", 96, "Q", 0), self.change("other", "answer", 128, "I", 0):
             with self.assertRaises(journey.Inconclusive):
                 journey.verify_order(self.root/"other", "other")
         with self.assertRaises(journey.Inconclusive):

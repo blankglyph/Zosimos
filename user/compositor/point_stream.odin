@@ -7,7 +7,7 @@ import term "os:terminal"
 
 // Private to the service and the live scene. One outstanding collection.
 // Each reply refers to the same ordered prefix, never to a later position.
-POINT_VERSION :: 8
+POINT_VERSION :: 10
 // 0 relative, 1 tablet range, 2 display-pixel scale on the same tablet.
 POINT_CONSOLE :: 2
 POINT_TURN :: 6
@@ -29,6 +29,8 @@ Point_Question :: struct {
 Point_Receipt :: struct {
 	ticket: u64,
 	frames: u32, // Only individually accepted primary frame presses.
+	clicks: u32,
+	generation: u64, // Only for the admitted client click.
 }
 Point_Result :: struct {
 	pixel: Point,
@@ -36,17 +38,19 @@ Point_Result :: struct {
 	slot: u32, // one based
 	command: Window_Command,
 }
-Point_Answer :: struct {
+Point_Reply :: struct($N: int) {
 	version, count: u32,
 	ticket, revision: u64,
 	shown: Pointer_Cue,
-	origins: [protocol.GRID_WINDOWS]Point,
-	windows: [protocol.GRID_WINDOWS]Window_Id,
+	origins: [N]Point,
+	windows: [N]Window_Id,
 	results: [POINT_TURN]Point_Result,
-	sizes: [protocol.GRID_WINDOWS]protocol.Extent,
-	mappings: [protocol.GRID_WINDOWS]u64,
+	sizes: [N]protocol.Extent,
+	mappings: [N]u64,
 }
-#assert(size_of(Point_Question) == 144 && size_of(Point_Answer) == 392)
+Point_Answer :: Point_Reply(FLOATING_LIMIT)
+#assert(size_of(Point_Reply(FLOATING_LIMIT)) == 424 && size_of(Point_Reply(FLOATING_LIMIT)) <= len(abi.Payload))
+#assert(size_of(Point_Question) == 144 && size_of(Point_Answer) == 424)
 #assert(size_of(Point_Question) <= size_of(abi.Payload))
 #assert(size_of(Point_Answer) <= size_of(abi.Payload))
 
@@ -55,7 +59,7 @@ Point_Answer :: struct {
 Point_Stream :: struct {
 	recovery: Point_Recovery,
 	samples: [64]Point_Sample,
-	epochs: [64][protocol.GRID_WINDOWS]u64,
+	epochs: [64][FLOATING_LIMIT]u64,
 	scroll: [64]u8, // Per-report opt-in mask at receipt.
 	buttons: [3]bool,
 	primary: bool, // At the tail, including unresolved reports.
@@ -65,7 +69,7 @@ Point_Stream :: struct {
 	absolute, announced, reset, window: bool,
 	capture: enum u8 { Free, Armed, Active },
 	selection: Window_Id,
-	generations: [protocol.GRID_WINDOWS]u64,
+	generations: [FLOATING_LIMIT]u64,
 	frame_down: bool, // At the last accepted prefix.
 	escape_before: [64]bool,
 	escape_tail: bool,
@@ -243,23 +247,41 @@ point_grant_current :: proc "contextless" (p: ^Point_Stream, at: int, s: ^Input_
 // Paired-kit hit data must refer to the same live window and inverse
 // transform. A frame hit has no client layout. A content hit uses the
 // session size serial in the floating profile.
-point_layout :: proc "contextless" (reply: ^Point_Answer, slot: int) -> u64 {
+point_layout :: proc "contextless" (reply: ^Point_Reply($N), slot: int) -> u64 {
 	return reply.mappings[slot] if reply.sizes[slot] != {} else u64(reply.windows[slot])
 }
 
-point_size :: proc "contextless" (reply: ^Point_Answer, slot: int) -> protocol.Extent {
+point_size :: proc "contextless" (reply: ^Point_Reply($N), slot: int) -> protocol.Extent {
 	return reply.sizes[slot] if reply.sizes[slot] != {} else protocol.GRID_DEFAULT
 }
 
-current_hit :: proc "contextless" (result: Point_Result, reply: ^Point_Answer, slot: int) -> bool {
+// The receiver names the owner from its own record. A reply that used
+// another kind's frame then disagrees about size, controls or content.
+current_hit :: proc "contextless" (result: Point_Result, reply: ^Point_Reply($N), slot: int,
+                                   owner := Window_Owner.Terminal) -> bool {
 	hit := result.hit
 	size := point_size(reply,slot)
-	if !protocol.grid_fits(size) || hit.window != reply.windows[slot] ||
+	if !frame_fits(owner,size) || hit.window != reply.windows[slot] ||
 	   hit.mapping != (0 if hit.frame else point_layout(reply,slot)) { return false }
-	frame := hit.local[1] < 64 || reply.sizes[slot] != {} && edge_cursor(hit.local,size) != protocol.CURSOR_ARROW
+	shape := frame_shape(owner)
+	frame := hit.local[1] < shape.header || reply.sizes[slot] != {} && edge_cursor(hit.local,size,shape.edge) != protocol.CURSOR_ARROW
 	local := local_pixel(result.pixel,reply.origins[slot])
 	return local[0] == i64(hit.local[0]) && local[1] == i64(hit.local[1]) &&
 	       hit.local[0] < size[0] && hit.local[1] < size[1] && hit.frame == frame
+}
+
+// Match one result to the receiver's own window record. The caller routes
+// by the owner and endpoint returned here. A slot number never indexes a
+// terminal table, and a valid hit by itself authorizes no delivery.
+bound_hit :: proc "contextless" (set: ^Window_Set, result: Point_Result, reply: ^Point_Reply($N)) -> (Window_Binding,bool) {
+	slot := int(result.slot)-1
+	if slot < 0 || slot >= N || slot >= len(set.records) { return {},false }
+	key := set.records[slot]
+	// Both owners can now have identical bounds and title hits. Check the
+	// binding against the paired input route independently of geometry.
+	if (slot == CLIENT_INDEX) != (key.owner == .Application) { return {},false }
+	if key.id == 0 || key.id != result.hit.window || !current_hit(result,reply,slot,key.owner) { return {},false }
+	return key,true
 }
 
 finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^Point_Answer, now: int,
@@ -288,7 +310,7 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 				if s.reader != nil && s.reader.wait.guarded != 0 { lose_reader_keys(s) }
 				continue
 			}
-			if e.value == 1 && press_control(s,p,g.selected,at,result,reply) { continue }
+			if e.value == 1 && press_control(s,p,g.selected,at,result,reply,g.targets) { continue }
 			// The scene owns the front frame. A new reader in its terminal, or
 			// an Escape after this press, does not make the press invalid.
 			if e.value == 1 && s.focused && !s.lost && s.action == .None && s.cycle.pending == 0 &&
@@ -347,7 +369,7 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 			continue
 		}
 		if task_closing(s,result.hit.window) || !point_grant_current(p,at,target,slot) || target.fresh & (1<<uint(slot)) != 0 ||
-		   target.reader != nil && !current_hit(result,reply,slot) {
+		   (target.reader != nil || slot == CLIENT_INDEX) && !current_hit(result,reply,slot,.Application if slot == CLIENT_INDEX else .Terminal) {
 			// Refused stale ownership is not evidence that intervening
 			// typing was intended for the still-visible old foreground.
 			if guarded { lose_reader_keys(s) }
@@ -357,11 +379,24 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 			p.frame_down = true
 			if receipt != nil { receipt.frames |= u32(1)<<uint(i) }
 		}
+		if slot == CLIENT_INDEX && slot == g.selected && s.active && s.focused && !s.lost &&
+		   e.kind == 1 && e.code == protocol.POINTER_LEFT && e.value == 1 && !result.hit.frame && receipt != nil {
+			// A second click or a click after a full packet and queued
+			// suffix cannot be represented by the one ordered click slot.
+			if s.staged_click || s.staged == len(s.bytes) && s.count != 0 {
+				lose_reader_keys(s)
+				receipt.clicks = 0
+			} else {
+				s.staged_click = true
+				receipt.generation = s.generation
+				receipt.clicks |= u32(1)<<uint(i)
+			}
+		}
 		if target.reader != nil {
 			route := Pointer_Route{reply.windows[slot],target.generation}
 			size := point_size(reply,slot)
 			if p.scroll[at] & (1<<uint(slot)) != 0 && target.reader.scroll &&
-			   scroll_allowed(result.hit,route,{0,64,size[0],size[1]-64}) {
+			   scroll_allowed(result.hit,route,{0,FRAME_HEADER,size[0],size[1]-FRAME_HEADER}) {
 				if wheel {
 					reader_wheel(target,result.hit.mapping,sample.time_ns,i32(e.value))
 				}
@@ -390,25 +425,65 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 
 // Only the controller projects the fractional position. Use the same
 // projected pixel for drawing and for every decision in this report.
-Scene_Point :: struct {
+Scene_Cursor :: struct($N: int) {
 	// A retained window can move without changing its reader or identity.
 	// Only reports received after its current placement was confirmed
 	// can initiate actions there. Ordinary repaint leaves this unchanged.
-	confirmed_at: [protocol.GRID_WINDOWS]u64,
+	confirmed_at: [N]u64,
 	// Where each window was shown until then. An earlier press there was
 	// meant for it, even if a different window is exposed there now.
-	vacated: [protocol.GRID_WINDOWS]protocol.Rect,
+	vacated: [N]protocol.Rect,
+	earlier: [N]Past_Place, // Kept by retire_place across quick switches.
 	logical: render.Cursor_Point,
 	axes: [2]i64,
 	known: [2]bool,
 	last, pending, flight, shown: protocol.Cursor_Update,
 }
+Scene_Point :: Scene_Cursor(FLOATING_LIMIT)
+Past_Place :: struct { area: protocol.Rect, until: u64 }
+
+// Call once a switch has replaced the picture at `before`. A report can
+// wait for POINT_LIMIT_NS, long enough for a second switch to overtake it.
+// Keep the previous place with its own cutoff, so a press aimed there is
+// refused and one that already saw the change is not. If a third switch
+// lands as soon, combine the two oldest places and refuse a little more.
+retire_place :: proc "contextless" (c: ^Scene_Cursor($N), slot: int, before: protocol.Rect, now: u64) {
+	recent :: proc "contextless" (at, now: u64) -> bool { return now-at < POINT_LIMIT_NS }
+	last := Past_Place{c.vacated[slot],min(c.confirmed_at[slot],now)}
+	old := &c.earlier[slot]
+	if last.area != {} && recent(last.until,now) {
+		if old.area != {} && recent(old.until,now) {
+			a,b := old.area,last.area
+			x,y := min(a.x,b.x),min(a.y,b.y)
+			last.area = {x,y,max(a.x+a.width,b.x+b.width)-x,max(a.y+a.height,b.y+b.height)-y}
+		}
+		old^ = last
+	}
+	c.vacated[slot],c.confirmed_at[slot] = before,now
+}
+
+// Several raises can share one switch. Every window that moved ahead of
+// another needs fresh input, not only the one now in front. A raise leaves
+// no place behind, so windows it did not pass keep their earlier presses.
+retire_order :: proc "contextless" (c: ^Scene_Cursor($N), old, new: Window_Order, now: u64) {
+	for slot in 0..<N {
+		for other in 0..<N {
+			if order_rank(old,other) < order_rank(old,slot) && order_rank(new,slot) < order_rank(new,other) {
+				retire_place(c,slot,{},now)
+				break
+			}
+		}
+	}
+}
 
 // Hover follows confirmed placement, independently of keyboard focus.
-hover_point :: proc "contextless" (c: ^Scene_Point, pixel: Point, hit: Pointer_Hit, size: protocol.Extent = {}) {
+// Only a terminal's cells take the text cursor. Other content has no say.
+hover_point :: proc "contextless" (c: ^Scene_Cursor($N), pixel: Point, hit: Pointer_Hit, size: protocol.Extent = {},
+                                   owner := Window_Owner.None) {
 	next := protocol.Cursor_Update{protocol.CURSOR_ARROW,pixel}
-	if hit.window != 0 && hit.frame && size != {} { next.shape = edge_cursor(hit.local,size) }
-	if hit.window != 0 && !hit.frame && hit.mapping != 0 {
+	edge := u32(FRAME_EDGE) if owner == .None else frame_shape(owner).edge
+	if hit.window != 0 && hit.frame && size != {} { next.shape = edge_cursor(hit.local,size,edge) }
+	if hit.window != 0 && owner != .Application && !hit.frame && hit.mapping != 0 {
 		r := term.cell_area(size if size != {} else protocol.GRID_DEFAULT)
 		x,y := hit.local[0],hit.local[1]
 		if x >= r.x && x < r.x+r.width && y >= r.y && y < r.y+r.height { next.shape = protocol.CURSOR_TEXT }
@@ -416,8 +491,8 @@ hover_point :: proc "contextless" (c: ^Scene_Point, pixel: Point, hit: Pointer_H
 	if next != c.last { c.last, c.pending = next, next }
 }
 
-move_point :: proc "contextless" (c: ^Scene_Point, mapping: render.Cursor_Map, mode: u32, e: protocol.Pointer_Change,
-                                  scene: ^Pointer_Scene = nil) -> (Pointer_Hit, bool) {
+move_point :: proc "contextless" (c: ^Scene_Cursor($N), mapping: render.Cursor_Map, mode: u32, e: protocol.Pointer_Change,
+                                  scene: ^Hit_Scene(N) = nil) -> (Pointer_Hit, bool) {
 	absolute := mode != 0
 	if !protocol.valid_change(absolute,e) { return {},false }
 	pixel := c.last.pixel
@@ -454,13 +529,13 @@ move_point :: proc "contextless" (c: ^Scene_Point, mapping: render.Cursor_Map, m
 	} else if c.last.shape <= protocol.CURSOR_HIDE {
 		return {},true
 	}
-	hit := pointer_hit(scene,nil,pixel)
+	hit := grid_hit(scene,pixel)
 	scene_hover(c,scene,pixel,hit)
 	return hit,true
 }
 
-resolve_points :: proc "contextless" (c: ^Scene_Point, extent: protocol.Extent, scene: ^Pointer_Scene, revision: u64,
-                                     q: ^Point_Question, answer: ^Point_Answer, menu: Window_Menu = {}) -> bool {
+resolve_points :: proc "contextless" (c: ^Scene_Cursor($N), extent: protocol.Extent, scene: ^Hit_Scene(N), revision: u64,
+                                     q: ^Point_Question, answer: ^Point_Reply(N), menu: Window_Menu = {}) -> bool {
 	if q.version != POINT_VERSION || q.ticket == 0 || q.count > POINT_TURN || q.absolute > POINT_CONSOLE ||
 	   q.reset > 1 || q.reset == 0 && q.count == 0 && q.escapes == 0 ||
 	   q.escapes >> (q.count+1) != 0 || revision == 0 { return false }
@@ -468,7 +543,7 @@ resolve_points :: proc "contextless" (c: ^Scene_Point, extent: protocol.Extent, 
 	if !ok { return false }
 	next := c^
 	if q.reset != 0 {
-		next = {confirmed_at=c.confirmed_at,vacated=c.vacated,flight=c.flight,shown=c.shown}
+		next = {confirmed_at=c.confirmed_at,vacated=c.vacated,earlier=c.earlier,flight=c.flight,shown=c.shown}
 		if c.last.shape > protocol.CURSOR_HIDE || c.shown.shape > protocol.CURSOR_HIDE || c.flight.shape > protocol.CURSOR_HIDE {
 			next.last, next.pending = {shape=protocol.CURSOR_HIDE}, {shape=protocol.CURSOR_HIDE}
 		}
@@ -496,12 +571,22 @@ resolve_points :: proc "contextless" (c: ^Scene_Point, extent: protocol.Extent, 
 		action := sample.change.kind == 1 && sample.change.value == 1 ||
 		          sample.change.kind == 2 && sample.change.code == protocol.POINTER_WHEEL
 		if action && (next.last != next.shown || next.flight != {} && next.flight != next.last) { continue }
+		// A start-menu press belongs to the desktop, even over an exposed
+		// window. Dismissing it must not activate the underlying control.
 		if action && scene.floating {
-			blocked := scene.reordering && len(scene.surfaces) == 2 &&
-			           point_in(r.pixel,scene.surfaces[0].area) && point_in(r.pixel,scene.surfaces[1].area)
-			for a in scene.disputed { if point_in(r.pixel,a) { blocked = true; break } }
+			if cmd := start_hit(menu,extent,r.pixel,sample.time_ns); cmd != .None {
+				if sample.change.kind == 1 && sample.change.code == protocol.POINTER_LEFT { r.command = cmd }
+				continue
+			}
+			blocked := reorder_doubt(scene,r.pixel)
+			for a, i in scene.disputed {
+				if point_in(r.pixel,a) && !hidden_behind(scene,hit.window,i/4) { blocked = true; break }
+			}
 			for a, slot in next.vacated {
+				if hidden_behind(scene,hit.window,slot) { continue }
 				if sample.time_ns <= next.confirmed_at[slot] && point_in(r.pixel,a) { blocked = true }
+				old := next.earlier[slot]
+				if sample.time_ns <= old.until && point_in(r.pixel,old.area) { blocked = true }
 			}
 			if blocked { continue }
 		}
@@ -517,7 +602,8 @@ resolve_points :: proc "contextless" (c: ^Scene_Point, extent: protocol.Extent, 
 			}
 		}
 		if sample.change.kind == 1 && sample.change.code == protocol.POINTER_LEFT && sample.change.value == 1 {
-			r.command = window_hit(menu,extent,answer,r^,sample.time_ns)
+			owner := scene.owners[r.slot-1] if r.slot != 0 else Window_Owner.None
+			r.command = window_hit(menu,extent,answer,r^,sample.time_ns,owner)
 		}
 	}
 	c^ = next

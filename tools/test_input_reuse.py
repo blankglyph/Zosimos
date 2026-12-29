@@ -46,7 +46,7 @@ def owners(read, kernel):
         assert 0 < index < 32 and 0 <= slot < 32
         kind, task = struct.unpack_from("<Q8xQ", factory, slot*40)
         shell = name in ("shell-A", "shell-B")
-        assert task == tasks+index*3424 and kind == (7 if shell or name in ("scene", "desktop") else 5)
+        assert task == tasks+index*3424 and kind == (7 if shell or name == "desktop" else 5)
         assert factory[slot*40+9] == int(shell)  # Only the shell waits retain stop permission.
         generation, = struct.unpack_from("<Q", factory, 1280+8*slot)
         label = read(task+3088, 32).rstrip(b"\0").decode()
@@ -101,7 +101,7 @@ class Witness(Schedule):
 
     def state(self, name):
         self.dump(name+".order", self.order, 8)
-        self.dump(name+".stream", self.points+2152, 152)
+        self.dump(name+".stream", self.points+2664, 160)
         self.dump(name+".reader", self.reader, 8064)
 
     def edge(self, name, down, late=False):
@@ -111,22 +111,22 @@ class Witness(Schedule):
         self.dump(name+".q", PAYLOAD, 144)
         self.state(name+"-issued")
         self.commands.append(f"set $ticket = {word(PAYLOAD+16)}")
-        self.stop("grid", f"$rdi == 38 && {word(MESSAGE)} == 23 && {word(MESSAGE+8)} == 392 && "
+        self.stop("grid", f"$rdi == 38 && {word(MESSAGE)} == 23 && {word(MESSAGE+8)} == 424 && "
                   f"{word(PAYLOAD+8)} == $ticket", "scene")
-        self.dump(name+".a", PAYLOAD, 392)
+        self.dump(name+".a", PAYLOAD, 424)
         if late:
             self.delay(.200)
             return
         # point_exchange clears the message and replies only after publishing
         # all levels. An expiry/reset cannot substitute for this accepted answer.
-        self.stop("grid", f"$rdi == 4 && {word(MESSAGE)} == 0 && {word(self.points+2168)} == 0 && "
-                  f"{word(self.points+2176)} == $ticket", "input")
+        self.stop("grid", f"$rdi == 4 && {word(MESSAGE)} == 0 && {word(self.points+2680)} == 0 && "
+                  f"{word(self.points+2688)} == $ticket", "input")
         self.value(name+".rc", "$rsi")
         self.state(name+"-done")
 
     def packet(self, name, count, owner="terminal"):
         size = 8+52*count
-        self.stop("grid", f"$rdi == 17 && $rsi == 2 && $rdx == 0 && {word(MESSAGE)} == 32 && "
+        self.stop("grid-view", f"$rdi == 17 && $rsi == 2 && $rdx == 0 && {word(MESSAGE)} == 32 && "
                   f"{word(MESSAGE+8)} == {size} && *(unsigned int*){PAYLOAD+4:#x} == {count}", owner)
         self.dump(name, PAYLOAD, size)
         self.value(name+".task", word(self.images["kernel"]["kernel::current"]))
@@ -135,7 +135,7 @@ class Witness(Schedule):
         self.edge("old", True, case == "late")
         if case == "copied":
             # Pause B's actual read, then its second per-event grant check.
-            self.stop("grid", f"$rdi == 2 && {word(MESSAGE)} == 32 && {word(MESSAGE+8)} == 32", "terminal")
+            self.stop("grid-view", f"$rdi == 2 && {word(MESSAGE)} == 32 && {word(MESSAGE+8)} == 32", "terminal")
             self.delay(.400)
             self.edge("early", False)
             self.commands.append("shell touch released")
@@ -155,7 +155,7 @@ class Witness(Schedule):
                 # The terminal has left the per-event loop after the press.
                 current = word(self.images["kernel"]["kernel::current"])
                 self.commands.append(f"set $recipient = {current}")
-                self.stop("grid", f"$rdi == 17 && $rsi > 2 && {current} == $recipient", "terminal")
+                self.stop("grid-view", f"$rdi == 17 && $rsi > 2 && {current} == $recipient", "terminal")
                 self.commands.append("shell touch pressed")
 
         if case != "renew":
@@ -165,7 +165,7 @@ class Witness(Schedule):
             if case in ("late", "copied"):
                 self.value("sleeping", "*(long long*)($task+728)")
             if case == "late":
-                self.stop("grid", f"$rdi == 4 && (long long)$rsi == -12 && {word(self.points+2176)} == $ticket", "input")
+                self.stop("grid", f"$rdi == 4 && (long long)$rsi == -12 && {word(self.points+2688)} == $ticket", "input")
                 self.value("late.rc", "$rsi")
                 self.state("expired")
         # PAINT + 1 in the shipped experiment.odin (freestanding only).
@@ -249,7 +249,7 @@ def number(path):
 
 
 def state(folder, name):
-    stream = raw(folder/(name+".stream"), 152)
+    stream = raw(folder/(name+".stream"), 160)
     head, count, issued, ticket, due = struct.unpack_from("<5Q", stream)
     selection, _, keys = struct.unpack_from("<3Q", stream, 48)
     assert selection == 0 and keys > 0
@@ -265,19 +265,19 @@ def verify_edge(folder, name, down, *, late=False):
     q = raw(folder/(name+".q"), 144)
     version, count, mode, reset, ticket = struct.unpack_from("<4IQ", q)
     kind, code, value, received = struct.unpack_from("<HHIQ", q, 40)
-    assert (version, count, mode, reset) == (8, 1, 1, 0) and ticket and received
+    assert (version, count, mode, reset) == (10, 1, 1, 0) and ticket and received
     assert (kind, code, value) == (1, 0x110, int(down))
     before = state(folder, name+"-issued")
     assert (before["count"], before["issued"], before["ticket"], before["due"]) == (
         1, 1, ticket, received+100_000_000)
     if down:
         assert before["reader"][8017] == before["head"]+1
-    a = raw(folder/(name+".a"), 392)
+    a = raw(folder/(name+".a"), 424)
     version, count, reply, revision = struct.unpack_from("<IIQQ", a)
-    assert (version, count, reply) == (8, 1, ticket) and revision
-    ax, ay, bx, by, left, right = struct.unpack_from("<4I2Q", a, 40)
+    assert (version, count, reply) == (10, 1, ticket) and revision
+    ax, ay, bx, by, left, right = struct.unpack_from("<4I8x2Q", a, 40)
     assert (ax, ay, bx, by) == (270, 368, 990, 368) and left and right and left != right
-    x, y, hit, lx, ly, frame, mapping, slot = struct.unpack_from("<IIQII?7xQI", a, 72)
+    x, y, hit, lx, ly, frame, mapping, slot = struct.unpack_from("<IIQII?7xQI", a, 88)
     require(hit or slot, "aim not confirmed at "+name)
     assert (x, y, lx, ly, frame) == (906 if late else 1626, 476, 636, 108, False)
     assert slot == (1 if late else 2) and hit == mapping == (left if late else right)
@@ -496,7 +496,7 @@ def run_reuse(folder):
     folder = folder.resolve()
     boot = folder/"boot.img"
     digest = sha256(boot.read_bytes()).digest()
-    images = {name: symbols(folder, name) for name in ("kernel", "grid")}
+    images = {name: symbols(folder, name) for name in ("kernel", "grid", "grid-view")}
     for case, title in CASES.items():
         report_phase("target reuse "+case)
         name = "reuse-"+case

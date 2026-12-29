@@ -22,8 +22,9 @@ Each lands in a kernel handler through a table of entry points. The handler save
 |---|---|
 | 0–31 | CPU exceptions |
 | 32 | Scheduler timer: PIT on PC, local APIC on Q35 |
+| 35 | [Host window notices](../../../../kernel/host_notice.odin) through IRQ3 on paired Q35 |
 | 36 | COM1 through the PIC |
-| 48–53 | MSI or MSI-X from the assignable PCI device slots (Q35) |
+| 48–55 | MSI or MSI-X from the [Q35 device roles](../../../manual/appendix-a-reference-tables.md#interrupt-vectors), including standby input |
 | 128 | System call |
 
 **Common path.** Each vector stub pushes an error code and the vector number, then jumps to `trap_entry`. That saves the general registers and the x87/SSE state and calls [`trap`](../../../../kernel/task.odin) ([manual 5.6](../../../manual/05-tasks-scheduling-interrupts.md#56-traps-and-interrupts)):
@@ -44,7 +45,7 @@ flowchart TD
     Q1 -->|"yes: woke from idle"| IDLE["Return the vector<br/>to the idle loop"]
     Q1 -->|"no: user code"| Q2{"Which vector?"}
     Q2 -->|"32: timer"| TM["Check deadlines<br/>and CPU allowance"]
-    Q2 -->|"36, 48–53: device"| DV["Mark the interrupt pending,<br/>acknowledge the controller"]
+    Q2 -->|"35, 36, 48–55: device"| DV["Mark the interrupt pending,<br/>acknowledge the controller"]
     Q2 -->|"128: system call"| SC["Run the call,<br/>put the result in RAX"]
     Q2 -->|"other: exception"| FT["End the task<br/>with a fault record"]
     TM --> DIS["Dispatch the next task"]
@@ -64,7 +65,7 @@ sequenceDiagram
     participant Drv as Driver task
     Drv->>K: WAIT_ANY on its Device_IRQ and its request endpoint
     Note over Drv: blocked
-    Dev->>K: MSI interrupt on vector 48–53
+    Dev->>K: MSI or MSI-X interrupt on vector 48–55
     K->>K: mark pending, acknowledge the APIC
     K-->>Drv: wake: interrupt ready
     Drv->>Dev: read status registers, finish the request
@@ -117,10 +118,14 @@ sequenceDiagram
 - [162 · Retire a persistently unresponsive primary keyboard driver](../../decisions.md#162--retire-a-persistently-unresponsive-primary-keyboard-driver)
 - [164 · Acknowledge host input interruptions independently](../../decisions.md#164--acknowledge-host-input-interruptions-independently)
 - [165 · Warn outside a failed guest display](../../decisions.md#165--warn-outside-a-failed-guest-display)
+- [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
 
 **Design**
 
+- [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
+- [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)
+- [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
 - [HW-05 · Platform](../../hardware-profiles.md#accepted-choices)
 
 <!-- /decision-index -->

@@ -4,11 +4,11 @@ Start at `efi_main` for the order of events. The loader has two jobs before it g
 
 ## [loader/main.odin](../../loader/main.odin)
 
-### [`efi_main`](../../loader/main.odin#L79)
+### [`efi_main`](../../loader/main.odin#L80)
 
 Opens the UEFI application’s own volume. [Early allocations](../../loader/main.odin) include separate input, archive, handoff, descriptor and table buffers. Each successful allocation has a matching return on failure.
 
-[`read_set`](../../loader/main.odin#L50-L73) checks the ELF against the destination range and the archive against its CRC32. In the [paired build](../../tools/bundle.py) the kernel and archive must also match the two digests in the EFI image. The loader validates essential service executables before accepting the set. Both attempts use the same volume and staging pages. Only after verification does the loader parse init and copy the kernel segments.
+[`read_set`](../../loader/main.odin#L51-L74) checks the ELF against the destination range and the archive against its CRC32. In the [paired build](../../tools/bundle.py) the kernel and archive must also match the two digests in the EFI image. The loader validates essential service executables before accepting the set. Both attempts use the same volume and staging pages. Only after verification does the loader parse init and copy the kernel segments.
 
 ```odin
 capture_origin(bs, source, &b.origin)
@@ -37,15 +37,17 @@ if !image.parse(init_base, init_size, abi.USER_BASE, abi.IMAGE_LIMIT, &b.init) {
 
 The [GOP lookup](../../loader/graphics.odin) copies the first available protocol's active linear mode before the final memory map. See [display discovery](../manual/03-boot.md#36-display-discovery) for accepted layouts and headless behavior.
 
-[Lines 131–156](../../loader/main.odin#L131-L156) take the final memory map. Each attempt resets its capacity before requesting a fresh key. The ACPI reader uses the existing firmware mappings without allocating or calling firmware. A stale key causes a retry, up to three attempts total.
+On the paired path, an [early memory map](../../loader/main.odin#L106-L118) estimates the number of transition table pages. The loader records the size of that allocation in [`Boot.table_pages`](../../shared/abi/abi.odin#L36).
 
-After a successful exit, `enter_kernel` jumps to the ELF entry with `b`, the populated `abi.Boot` record.
+[Lines 145–169](../../loader/main.odin#L145-L169) take the final memory map. Each attempt resets its capacity before requesting a fresh key. The ACPI reader uses the existing firmware mappings without allocating or calling firmware. A stale key causes a retry, up to three attempts total.
 
-### [`reserve`](../../loader/main.odin#L34)
+After a successful exit, the GPU grid checks [processor features and control state](../../loader/entry.asm#L69-L97) before switching page tables. Failure here reports the CPU stage and halts because firmware services have ended. On success, [`enter_kernel`](#enter_kernel) jumps to the ELF entry with the supervisor address of the populated `abi.Boot` record.
+
+### [`reserve`](../../loader/main.odin#L35)
 
 Asks UEFI for a contiguous block below the 256 MiB early placement limit. Returns its physical base, or zero on allocation failure.
 
-On **[lines 34–39](../../loader/main.odin#L34-L39)**, `address` starts as the highest permitted byte. Allocation mode `1` lets firmware replace it with a suitable base. Type `2` keeps this loader data out of the kernel's free list. Integer division in `(bytes+4095)/4096` rounds a partial page up. For example, 4,097 bytes require two pages.
+On **[lines 35–40](../../loader/main.odin#L35-L40)**, `address` starts as the highest permitted byte. Allocation mode `1` lets firmware replace it with a suitable base. Type `2` keeps this loader data out of the kernel's free list. Integer division in `(bytes+4095)/4096` rounds a partial page up. For example, 4,097 bytes require two pages.
 
 ```odin
 reserve :: proc "contextless" (bs: ^Boot_Services, bytes: u64) -> u64 {
@@ -56,7 +58,7 @@ reserve :: proc "contextless" (bs: ^Boot_Services, bytes: u64) -> u64 {
 }
 ```
 
-### [`fail`](../../loader/main.odin#L22)
+### [`fail`](../../loader/main.odin#L23)
 
 Prints `loader: `, the supplied reason and a serial line ending. The return value `0x8000_0000_0000_0001` has the x64 UEFI error bit set and code 1. Each `return fail(...)` in `efi_main` both records the specific cause on COM1 and ends that boot attempt.
 
@@ -70,7 +72,7 @@ fail :: proc "contextless" (reason: string, stage: abi.Boot_Stage = .Load_Failed
 }
 ```
 
-### [`log`](../../loader/main.odin#L19)
+### [`log`](../../loader/main.odin#L20)
 
 Sends the bytes of an early boot message to `putc`. `transmute([]u8)s` views the existing string as bytes without allocating a copy. The caller supplies any `\r\n`. This path can report a failure even if the boot volume never opened.
 
@@ -94,11 +96,13 @@ putc:
 
 [Assembly implementation](../../loader/entry.asm#L14)
 
-### [`enter_kernel`](../../loader/main.odin#L16)
+### [`enter_kernel`](../../loader/main.odin#L17)
 
 Transfers control from the Win64 loader to the System V kernel entry. This call never returns.
 
-The [entry stub](../../loader/entry.asm) masks interrupts and clears the direction flag. RDX carries the handoff’s supervisor pointer, which becomes RDI. The stub preserves the linked entry in R9 while enabling NX and write protection and clearing inherited global translations. The aligned jump page maps at the same address across `mov cr3, r8`. The following `jmp r9` needs no access to the old stack. The kernel’s `_start` installs its linked stack before calling Odin.
+The [entry stub](../../loader/entry.asm#L33-L66) masks interrupts and clears the direction flag. It moves the linked entry from RCX to R10 and the handoff pointer from RDX to RDI, then enables NX and write protection and clears inherited global translations.
+
+On the paired build, R9 selects one of two fixed jump sites. [`jump_site`](../../loader/placement.odin#L97) chooses a page outside the kernel's linked ranges. Only that page needs an identity mapping across `mov cr3, r8`. The following `jmp r10` needs no access to the old stack. The kernel’s [`_start`](assembly.md#_start) installs its linked stack before calling Odin.
 
 ## [loader/uefi.odin](../../loader/uefi.odin)
 
@@ -269,9 +273,9 @@ System_Table :: struct {
 ### Routines called from Odin
 
 - [`putc`](../../loader/entry.asm#L14) · [Walkthrough](loader.md#putc)
-- [`enter_kernel`](../../loader/entry.asm#L26) · [Walkthrough](loader.md#enter_kernel)
+- [`enter_kernel`](../../loader/entry.asm#L33) · [Walkthrough](loader.md#enter_kernel)
 
-### [`_fltused`](../../loader/entry.asm#L79)
+### [`_fltused`](../../loader/entry.asm#L102)
 
 Supplies a Win64 linker symbol that LLVM can reference when emitting floating-point code. `dd 0` reserves a four-byte value in the data section. Execution reaches the kernel through `enter_kernel`.
 

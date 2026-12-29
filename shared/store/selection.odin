@@ -16,7 +16,10 @@ select_command :: proc "contextless" (v: ^Volume, root: ^Session, h: fs.Header, 
 	if catalog.protected(key) { return {}, abi.NOT_FOUND }
 	for &r in v.registrations {
 		if r.id == 0 || string(r.build.command[:r.build.length]) != key { continue }
-		if !protocol.executable_request(r.build.requested) { return {}, fs.NEWER_APP }
+		if !protocol.executable_request(r.build.requested) {
+			if protocol.window_request(r.build.requested) { return {}, fs.RECORDED_WINDOW }
+			return {}, fs.NEWER_APP
+		}
 		if !seal_matches(v, r.active, r.build.digest) { return {}, fs.CORRUPT }
 		i := by_id(&v.files, r.active)
 		v.leases[i] += 1

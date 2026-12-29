@@ -3,6 +3,7 @@ package appcheck
 import "core:fmt"
 import "core:os"
 import "os:application"
+import "os:protocol"
 
 main :: proc() {
 	if len(os.args) != 2 {
@@ -15,10 +16,11 @@ main :: proc() {
 		os.exit(1)
 	}
 	defer delete(bytes)
-	h, _, issue := application.parse(bytes)
+	buf: protocol.ABI_Message
+	h, _, issue := application.parse(bytes,&buf)
 	if issue != "" {
 		fmt.eprintln(issue)
 		os.exit(1)
 	}
-	fmt.printf("ABI %d, %d executable bytes, os.output only\n", h.native_abi, h.executable_size)
+	fmt.printf("ABI %d, %d executable bytes, %s\n", h.native_abi, h.executable_size, protocol.request_text(h.requested))
 }

@@ -55,11 +55,11 @@ renew_session :: proc "contextless" (m: ^abi.Message, count: int) -> int {
 	if request.snapshot == 1 {
 		return rt.invoke(abi.SYS_CONTROL_ENDPOINT, grid.sessions[i], protocol.SCREEN_READ)
 	}
-	if grid.input <= 0 || !room_for_routes(2) || session_attempts[i] == max(u64) {
+	if grid.input <= 0 || !secure_routes(2) || session_attempts[i] == max(u64) {
 		offer_session(i)
 		return abi.NO_SPACE
 	}
-	child := launch_role("grid", "fresh-terminal", .Terminal, SESSION_KEY+i, i)
+	child := launch_role(SESSION_IMAGE, "fresh-terminal", .Terminal, SESSION_KEY+i, i)
 	if child <= 0 {
 		offer_session(i)
 		return child

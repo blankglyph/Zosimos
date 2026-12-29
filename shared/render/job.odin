@@ -134,3 +134,13 @@ bind_layers :: proc "contextless" (job: ^Job, sources: []Source, dst: []protocol
 	}
 	return true
 }
+
+// Check before indexing the packet. Source bindings themselves are
+// checked separately when the worker acquires the immutable reads.
+append_layer :: proc "contextless" (job: ^Job, layer: Layer) -> bool {
+	if job.count >= len(job.layers) || layer.source >= len(job.id.reads) { return false }
+	job.layers[job.count] = layer
+	job.count += 1
+	return true
+}
+#assert(size_of(Job) == 504)

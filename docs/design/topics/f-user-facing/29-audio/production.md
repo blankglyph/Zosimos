@@ -2,7 +2,7 @@
 
 [Topic 29 · Audio](../29-audio.md) · [Hardware](hardware.md) · [MIDI](midi.md) · [Latency](latency.md)
 
-**Open questions.** These examples explore the [tentative audio decisions](../29-audio.md#design-decisions). The refinements below remain unselected.
+**Open questions.** These examples explore the [tentative audio decisions](../29-audio.md#design-decisions). The workflow questions remain open. [Recording recovery](#keeping-a-recording) has an accepted design.
 
 ## One session from rehearsal to export
 
@@ -23,4 +23,6 @@ The shared graph could connect applications and devices while the DAW manages it
 
 Losing the headphone feed, missing input samples and failing to save data are separate failures. A recorder needs to distinguish samples received, gaps by channel and time, and audio known to be durable. What survives a full disk, a crash or an uncertain write? How can a project be reopened on another machine with missing plugins or different channel assignments?
 
-The [existing storage model](../../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) covers complete replacements. Long-running multitrack capture and recovery remain open. Releasing an [audio buffer](../29-audio.md#moving-audio-samples) alone cannot establish that a take was saved.
+**Accepted design, implementation pending.** [ADR 187](../../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit) keeps immutable segments with channel, timing and gap information. A single atomic index identifies the selected edit. If power fails while recording a new solo, reopen the verified edit and offer any additional verified audio separately. Releasing an [audio buffer](../29-audio.md#moving-audio-samples) alone cannot establish that a take was saved.
+
+[Incremental file revisions](../../../decisions.md#188--pursue-atomic-incremental-file-revisions) could eventually hold the project in one document if healthy segments remain independently recoverable.

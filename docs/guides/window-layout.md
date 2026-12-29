@@ -2,7 +2,7 @@
 
 A layout policy takes a list of windows, their size limits and the space available on a display. It proposes a position and size for each visible window. The controller checks the proposal before using it. A policy can therefore change how windows share the screen without controlling who receives input.
 
-The [Odin preview](../../examples/window-layout) runs on the host and uses the same geometry rules as the controller diagnostic. The current graphical guest still has a fixed two-terminal layout.
+The [Odin preview](../../examples/window-layout) runs on the host and uses the same geometry rules as the controller diagnostic. The [current paired desktop](desktop.md) runs two floating terminals and falls back to a fixed grid if it lacks room for the larger images. The published v0.1.0 kit has fixed windows. Neither guest reads the preview configuration.
 
 ## Preview a configuration
 
@@ -77,6 +77,6 @@ The preview exits with 0 for a valid result, 1 for a rejected proposal and 2 for
 
 ## Scope
 
-This JSON file configures the host preview only. The Odin types describe in-process geometry and contain borrowed slices. They are unsuitable for sending directly between processes. The guest exercises the built-in policy on a separate scene. Installing a custom window manager into the live desktop is future work.
+This JSON file configures the host preview only. The Odin types describe in-process geometry and contain borrowed slices. They are unsuitable for sending directly between processes. A [guest diagnostic](../../user/compositor/layout_recovery_probe.odin) exercises the built-in policy on a separate scene. Installing a custom window manager into the live desktop is future work.
 
 [Layout policy and authority](../design/decisions.md#116--make-tiling-policy-replaceable) explains how user settings, independently installed layouts and full shell replacements fit together.

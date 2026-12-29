@@ -54,7 +54,7 @@ probe_reflow :: proc "contextless" (route: Pointer_Route) -> bool {
 	   {.Move,e.generation,e.time_ns,e.point,1,0},probe_text_hit,probe_text_live,&endpoint) != .Drag_Start ||
 	   r.held.item != 86 || endpoint != 67 { return false }
 	surface := [1]Surface{{area={0,0,320,300},visible=true}}
-	scene := Pointer_Scene{surfaces=surface[:],layouts={9,0}}
+	scene := Pointer_Scene{surfaces=surface[:],layouts={9,0,0}}
 	scene.windows.ids[0] = route.window
 	if !confirm_reflow(&host,&box,host.binding,9) ||
 	   !gesture.confirm_layout(&history,pointer_status(&box),{32,120}) ||

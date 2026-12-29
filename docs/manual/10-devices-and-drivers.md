@@ -42,8 +42,8 @@ The paired build uses logical roles independent of physical addresses. Roles 5�
 | 5, 6, 7 | 0 | Modern virtio-blk (`1af4:1042`, BAR4), Intel ICH9 AHCI (`8086:2922`, BAR5) or QEMU NVMe (`1b36:0010`, BAR0) | Storage driver grant |
 | 5, 6, 7 | control of that slot's driver | — | Exchange page only, for the filesystem provider of that volume |
 | 8 | 0 | Modern Virtio-GPU (`1af4:1050`, class display) | [Virtio-GPU grant](#104-the-virtio-gpu-grant) |
-| 9 | 0 | Modern virtio-input (`1af4:1052`, class `0900`, 16 KiB BAR4) | Keyboard driver grant, no exchange page |
-| 11 | 0 | Modern virtio-input (`1af4:1052`, class `0902` or `0980`, 16 KiB BAR4) | Pointer driver grant, no exchange page |
+| 9 or paired standby 2 | 0 | Modern virtio-input (`1af4:1052`, class `0900`, 16 KiB BAR4) | Keyboard driver grant, no exchange page |
+| 11 or paired standby 3 | 0 | Modern virtio-input (`1af4:1052`, class `0902` or `0980`, 16 KiB BAR4) | Pointer driver grant, no exchange page |
 
 **Admission.** The [kernel](../../kernel/device.odin) checks the unreserved frame budget and launch headroom before sizing a BAR. Input requires ten frames for the grant, including eight DMA pages. Storage also needs an exchange page. The GPU adds its backing and page tables. MSI-X adds one supervisor page table. A reserved interrupt handle cannot be taken by a later grant. On the single active CPU the budget check and allocation run without an intervening allocator. [Paired display admission](../../kernel/paired_budget.odin) holds 11 frames for a pending keyboard and 11 for **each** pending disk candidate in polling mode. An additional available frame permits a disk’s interrupt mode. The hold expires after ten seconds, survives a coordinator replacement without renewal and confers no authority. Consumption, refusal or final admission releases the corresponding hold. It covers hardware frames only. Init [holds the launch frames separately](09-init-and-supervision.md#paired-startup-capacity) before the display attaches.
 
@@ -91,6 +91,8 @@ The backing and DMA pages are never returned to the allocator, and init never re
 
 ## 10.5 Interrupts
 
+**Host window notices.** The paired launcher can connect a separate [notice link](../../kernel/host_notice.odin) at `0x2f8` on IRQ3 (vector 35). It lets the input service acknowledge host focus loss even when ordinary device queues are busy. The keyboard driver can take over during recovery. See [private grants and routing](07-system-call-reference.md#private-build-extensions).
+
 **COM1.** The console receives an Interrupt capability (`os.com1_irq`). The kernel sets a pending flag when IRQ4 arrives. The console observes it with WAIT_ANY and clears it with REARM_SERIAL, which also unmasks IRQ4 at the PIC. Closing the capability masks IRQ4 again.
 
 **MSI and MSI-X (Q35 only).** Input and paired graphics require an interrupt. Storage has an approved polling mode when no route is available, including on PC. A malformed or unsafe interrupt layout fails attachment even for polling.
@@ -115,7 +117,7 @@ The [block driver](../../user/block/main.odin) allows one retry per Virtio read.
 
 The [console](../../user/console/main.odin) drives the 16550 UART at `0x3f8`. It is essential on serial boots.
 
-**When COM1 is absent.** The [paired launcher](../../tools/mvp_vm.py) disables serial hardware. If [graphical startup fails](03-boot.md#310-interrupt-controllers-and-timers), init can still start the serial console. On Q35 under TCG, reads from the empty port can return `0xff` for both status and data. The console sees the receive-ready bit and supplies a byte on every read. The [shell](../../user/shell/main.odin) rejects the first such byte and discards input until a line ending. With an endless stream of `0xff`, the two tasks keep the guest busy without a serial interrupt or a completed command.
+**When COM1 is absent.** The [paired launcher](../../tools/mvp_vm.py) disconnects the serial console. On a paired startup refusal the [kernel](../../kernel/boot_status.odin) checks that the UART scratch register retains two different values and restores its original byte. If the check fails, [init](../../user/init/main.odin) keeps supervising storage without starting a console or shell. Check the [launcher report](../guides/getting-started.md#if-the-desktop-never-appears) for the cause. The private window link cannot accept shell commands.
 
 With a working UART, a line ending lets the shell report the error and accept the next command. The [serial test](../../tools/test.py) checks that neither part of a line containing raw `0xff` bytes executes and that the next line works.
 
@@ -156,17 +158,17 @@ The block driver has its own equivalent in [`user/block/virtio.odin`](../../user
 
 ## 10.9 Keyboard driver
 
-The [keyboard driver](../../user/keyboard/main.odin) owns the Q35 `virtio-keyboard-pci` at `00:09.0`.
+The [keyboard driver](../../user/keyboard/main.odin) owns one Q35 `virtio-keyboard-pci` device. The default primary sits at `00:09.0`.
 
 - **Setup.** Requires its MSI-X interrupt, queue 0 with 64 descriptors (32 for the approved short keyboard build), and an input device whose EV_KEY bitmap includes Enter, A and Space. Each descriptor points at one 8-byte event buffer in DMA page 3.
 - **Events.** It reads completed events in order, reposts their buffers and keeps the first key event (type EV_KEY with value 0 release, 1 press or 2 repeat). Further events stay in the device ring until the consumer reads.
 - **Protocol.** Init checks KEY_READY (21) and the [active keyboard grant](#driver-supervision) at startup. An empty KEY_EVENT (20) request returns a packed 12-byte report containing the generation and Linux key code and value, or WOULD_BLOCK. The [expiry request](../code/abi.md#messages-and-services) sends byte `0x01` for one snapshot of the prefetched key plus completed events, at most 65 keys under one generation (33 on the short build). KEY_RESET (22) discards the prefetched event and completed ring entries visible at the boundary, then returns the next generation.
 
-On the paired desktop, init attempts to start the primary tablet after essential admission. The dormant tablet and keyboard are on separate marked root ports. The [keyboard hold](07-system-call-reference.md) then protects eight new low DMA pages, a grant page and two page tables if all eleven pages fit. The existing reservation protects the launch slot, control and image across exit. No standby driver starts at boot. On confirmed loss, init asks the live coordinator about just that role. Interrupts 54 and 55 belong to the standby keyboard and pointer respectively. Grants, DMA buffers and interrupt routes from a retired device stay out of use. See [input recovery](12-terminal-and-input.md#128-recovery).
+On the paired desktop, Vulkan and Zosimos GTK provide a [primary tablet and a spare](../../tools/mvp_vm.py). QEMU GTK omits both. Init attempts to start the primary tablet after essential admission. The dormant tablet and keyboard are on separate marked root ports. The [keyboard hold](07-system-call-reference.md) then protects eight new low DMA pages, a grant page and two page tables if all eleven pages fit. The existing reservation protects the launch slot, control and image across exit. No standby driver starts at boot. On confirmed loss, init asks the live coordinator about just that role. Interrupts 54 and 55 belong to the standby keyboard and pointer respectively. Grants, DMA buffers and interrupt routes from a retired device stay out of use. See [input recovery](12-terminal-and-input.md#128-recovery).
 
 On the desktop only the input service holds KEY_EVENT and KEY_RESET. No window receives the device or a raw keyboard grant.
 
-The [pointer diagnostic](16-testing.md#virtual-pointer) adds a [second driver](../../user/pointer/main.odin) for a tablet or mouse at `00:0b.0`. Both drivers use the [same queue implementation](../../shared/virtio/input.odin). Each owns a distinct device mapping, DMA buffers and interrupt notification. The keyboard uses vector 51, the paired GPU retains 52 and the pointer uses 53. The pointer checks the advertised axes and primary button, then offers complete reports to an observer with separate read grants for each device.
+On the normal pointing path the [tablet driver](../../user/pointer/main.odin) sends complete reports to the [input service](../../user/compositor/device_input.odin). The scene checks hits against the displayed windows. The [pointer diagnostic](16-testing.md#virtual-pointer) instead uses an observer and a tablet or mouse at `00:0b.0`. Both drivers use the [same queue implementation](../../shared/virtio/input.odin). Each owns a distinct device mapping, DMA buffers and interrupt notification. The keyboard uses vector 51, the paired GPU retains 52 and the pointer uses 53. The pointer checks the advertised axes and primary button, then offers complete reports to an observer with separate read grants for each device.
 
 ## 10.10 Block drivers
 
@@ -202,9 +204,9 @@ Normal images continue to grant the whole of each separately provisioned data de
 
 Any AHCI or NVMe error, or a virtio failure after two resets, takes that drive’s volumes out of service until reboot. The driver withdraws their methods and continues with its other drives if the failed one has provably let go of the data page. Otherwise, or if nothing is left to serve, it exits.
 
-The driver publishes readiness for `BLOCK` when a submitted request completes. The [provider](../../user/filesystem/disk.odin) waits for readiness with a five-second relative timeout, then collects the result. This timeout covers only the readiness wait. It cannot interrupt a synchronous call to the driver.
+The driver publishes readiness for `BLOCK` when a submitted request completes. On Q35 the [provider](../../user/filesystem/disk.odin) uses [one seven-second deadline](../design/decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) for submission, readiness and collection together. It collects a matching reply if the reply won the race with cancellation. The mount handshake has the same limit and the entire mount has a fifteen-second ceiling.
 
-There is one outstanding request per volume. A timeout leaves the command in the [driver](../../user/block/main.odin). If it completes later, the driver holds the result and refuses new submissions with BUSY until collection or reconnect. This can also block a flush during [shutdown](14-storage.md#149-failure-behaviour).
+There is one outstanding request per volume. If ownership is unresolved at timeout, the provider takes the volume offline and stops using its exchange page. An accepted command can still complete. The [driver](../../user/block/main.odin) holds the result and refuses new submissions with BUSY until collection or reconnect. An offline provider cannot grant the [shutdown barrier](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes).
 
 ## 10.11 Display service
 

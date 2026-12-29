@@ -18,7 +18,7 @@ def check_session():
                 serial.expect(marker + "\r\n")
 
         def verify(name, lines, focused, *, flow=False):
-            expected = terminal_grid(lines, focused, flow=flow)
+            expected = terminal_grid(lines, focused, flow=flow, standalone=True)
             deadline = time.monotonic() + 10
             while True:
                 pixels = capture(execute, "session-" + name, 1920, 1080, first=False)

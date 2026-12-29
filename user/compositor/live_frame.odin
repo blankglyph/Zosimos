@@ -25,6 +25,9 @@ when abi.OFFLINE_KIT {
 		ws.work,ws.metrics,ws.applied,ws.visibility = work,metrics,.Floating,.Visible
 		ws.count = 1
 		ws.members[0] = {window=g.window,minimum=inner_limit(protocol.GRID_MIN),maximum=inner_limit(protocol.GRID_MAX)}
+		if i == CLIENT_INDEX {
+			ws.members[0].minimum,ws.members[0].maximum = inner_limit({648,436}),inner_limit({968,628})
+		}
 		s := &live_drag.scene
 		s.extent,s.work,s.workspace,s.metrics = g.extent,work,ws.id,metrics
 		s.layout.generation,s.layout.revision,s.layout.count = ws.scene,ws.base,1
@@ -63,10 +66,15 @@ when abi.OFFLINE_KIT {
 				slot := int(hit.slot)-1
 				if slot < 0 || slot >= len(floating.windows) { continue }
 				g := &floating.windows[slot].geometry
+				if hit.command == .Maximize {
+					if g.window == hit.hit.window { change_maximum(slot) }
+					continue
+				}
 				if floating.windows[slot].normal != {} || floating.windows[slot].toggle || g.window != hit.hit.window || g.active != {} || g.desired != g.confirmed { continue }
 				prime_frame(slot,g)
-				if floating.front != slot {
-					floating.front,floating.dirty = slot,true
+				if int(floating.members.order[0]) != slot {
+					raise_window(&floating.members.order,slot)
+					floating.dirty = true
 				}
 			}
 			g := &floating.windows[live_drag.slot].geometry
@@ -95,7 +103,14 @@ when abi.OFFLINE_KIT {
 				if preview != {} && g.final { resize_notice(i,.Waiting) }
 				else if w.notice == .Waiting { resize_notice(i,.None) }
 			}
-			if g.revoked && g.pending == {} { refuse_resize(&w) }
+			if i == CLIENT_INDEX {
+				if scene_app.turn.pending != {} || scene_app.turn.correction { continue }
+				if g.revoked && g.pending == {} {
+					if g.active.resize { _ = offer_client(scene_app.turn.confirmed.size) }
+					w.toggle = false
+					_ = reject_geometry(g,g.active)
+				}
+			} else if g.revoked && g.pending == {} { refuse_resize(&w) }
 			change,ok := next_geometry(g,{g.last_offer+1,true,true})
 			if !ok { continue }
 			resize_notice(i,.None)
@@ -104,6 +119,14 @@ when abi.OFFLINE_KIT {
 				// It takes effect when it joins an image. A withdrawal
 				// before then leaves the shown placement alone.
 				floating.dirty = true
+				continue
+			}
+			if i == CLIENT_INDEX {
+				if !fits_client(a,g.extent) || !offer_client(client_extent(a)) {
+					w.toggle = false
+					_ = reject_geometry(g,change)
+					resize_notice(i,.Capacity)
+				}
 				continue
 			}
 			req := protocol.Grid_Size{op=.Offer,serial=w.size.serial,extent={a.width,a.height}}
@@ -137,9 +160,9 @@ when abi.OFFLINE_KIT {
 	PLACEMENT_PENDING :: max(u64)
 
 	confirm_placements :: proc "contextless" (surfaces: []Surface) {
-		if floating.shown_front != floating.submitted_front {
-			floating.shown_front = floating.submitted_front
-			scene_point.confirmed_at[floating.shown_front] = u64(rt.monotonic_ns())
+		if floating.shown_order != floating.submitted_order {
+			retire_order(&scene_point,floating.shown_order,floating.submitted_order,u64(rt.monotonic_ns()))
+			floating.shown_order = floating.submitted_order
 		}
 		for &w,i in floating.windows {
 			if scene_point.confirmed_at[i] == PLACEMENT_PENDING {
@@ -150,11 +173,22 @@ when abi.OFFLINE_KIT {
 			if g.pending == {} { continue }
 			require(g.pending.frame == floating.job.id.output)
 			before := g.confirmed
+			if i == CLIENT_INDEX && w.painting != {} {
+				// The user reversed a proposal or escaped a drag while the
+				// switch was in flight. The candidate was really shown, but
+				// cannot commit a new transform or become a checkpoint.
+				if g.final && g.desired != g.active.area { scene_app.turn.withdrawn = true }
+				if scene_app.turn.withdrawn {
+					require(finish_geometry(g,g.pending,false))
+					continue
+				}
+			}
 			require(floating.remaps < max(u64)/2)
 			w.mapping = max(u64)-floating.remaps
 			floating.remaps += 1
 			require(finish_geometry(g,g.pending,true))
-			if w.painting != {} {
+			if i == CLIENT_INDEX { w.painting = {} }
+			else if w.painting != {} {
 				request := w.painting
 				request.op = .Apply
 				w.painting = {}
@@ -165,8 +199,7 @@ when abi.OFFLINE_KIT {
 					_ = grid_size_call(&w,{op=.Cancel,serial=w.size.serial})
 				}
 			}
-			scene_point.vacated[i] = outer_grid(before)
-			scene_point.confirmed_at[i] = u64(rt.monotonic_ns())
+			retire_place(&scene_point,i,outer_grid(before),u64(rt.monotonic_ns()))
 		}
 	}
 }

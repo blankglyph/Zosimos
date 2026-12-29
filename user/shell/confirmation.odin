@@ -116,12 +116,35 @@ confirm_update :: proc "contextless" (child, stage: int, old: ^fs.Registration, 
 	defer close_prompt(&p)
 	before, after: [4*255]u8
 	a, b := escaped_name(&old.build, &before), escaped_name(c, &after)
-	if rc := review_name(&p, "Old", a); rc != 0 { return rc }
+	if old.id != 0 {
+		if rc := review_name(&p, "Old", a); rc != 0 { return rc }
+	}
 	if rc := review_name(&p, "New", b); rc != 0 { return rc }
-	review_build("Old", a, old.build.digest)
+	window := protocol.window_request(c.requested)
+	if old.id != 0 { review_build("Old", a, old.build.digest) }
 	review_build("New", b, c.digest)
-	// Both candidates have passed the output-only rights check.
-	print("Rev "); print_number(old.revision); print(" Both use os.output\r\n")
+	if !window && !protocol.window_request(old.build.requested) {
+		print("Rev "); print_number(old.revision); print(" Both use os.output\r\n")
+	} else {
+		if old.id != 0 {
+			print("Revision "); print_number(old.revision); print("\r\n")
+			print("Space to review access, Esc to cancel")
+			if rc := prompt_input(&p); rc != 0 { return rc }
+			key, rc := prompt_key(&p)
+			print("\r\n")
+			if rc != 0 { return rc }
+			if key != ' ' { return abi.CANCELLED }
+			print("Old "); print(protocol.request_text(old.build.requested)); print("\r\n")
+		}
+		print("New "); print(protocol.request_text(c.requested)); print("\r\n")
+		if window {
+			print("Older systems may block app changes\r\nor all disk writes. Keep this OS.\r\n")
+		}
+		if old.id == 0 {
+			print("Install? Type yes + Enter or Esc> ")
+			return prompt_yes(&p)
+		}
+	}
 	print("Replace? Type yes + Enter or Esc> ")
 	return prompt_yes(&p)
 }

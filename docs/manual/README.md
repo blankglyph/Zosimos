@@ -2,7 +2,7 @@
 
 Zosimos runs its kernel in privileged mode and its services in user mode. The [system overview](01-introduction.md#13-design-in-one-page) shows how they divide the work. Each chapter describes a subsystem, the interfaces other components rely on and the limits of the current implementation.
 
-This manual follows **the source tree and native ABI 22**. The [published v0.1.0 kit](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) predates changes to boot, memory placement and disk recognition. Its banner also says `v0.1`. Use the [startup guide](../guides/getting-started.md) for release and source instructions and [the image table](02-build-and-run.md#25-images-and-how-to-run-them) to identify the configuration a section describes.
+This manual follows **the source tree and native ABI 22**. The [published v0.1.0 kit](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) predates changes to boot, memory placement, disk recognition and the floating desktop. Its banner also says `v0.1`. Use the [startup guide](../guides/getting-started.md) for release and source instructions and [the image table](02-build-and-run.md#25-images-and-how-to-run-them) to identify the configuration a section describes.
 
 ## How to read it
 
@@ -10,6 +10,7 @@ This manual follows **the source tree and native ABI 22**. The [published v0.1.0
 |---|---|
 | Understand what Zosimos is and what runs today | [1 · Introduction](01-introduction.md) |
 | Build and boot it | [2 · Building and running](02-build-and-run.md) |
+| Work with two terminals using the mouse or keyboard | [Floating desktop guide](../guides/desktop.md) and [terminal controls](12-terminal-and-input.md#keymap-and-shortcuts) |
 | Follow the machine from power-on to the first process | [3 · Boot](03-boot.md), then [4 · Memory](04-memory.md) and [5 · Tasks](05-tasks-scheduling-interrupts.md) |
 | Understand what access a process has | [Names and authority](../guides/capabilities.md), then [6 · Capabilities and IPC](06-capabilities-and-ipc.md) |
 | Look up a kernel operation and its required authority | [7 · System calls](07-system-call-reference.md) |
@@ -33,8 +34,8 @@ This manual follows **the source tree and native ABI 22**. The [published v0.1.0
 8. [Native runtime and applications](08-native-runtime-and-apps.md) — program anatomy, the `os:native` library, launching, I/O, services and the developer workflow.
 9. [Init and supervision](09-init-and-supervision.md) — boot roles, the launch protocol, the application index, shell supervision and recovery.
 10. [Devices and drivers](10-devices-and-drivers.md) — device grants, PCI checks, DMA, interrupts and every user-space driver.
-11. [Graphics and display](11-graphics-and-display.md) — the display protocol and service, console mirroring, the compositor and the graphics direction.
-12. [Terminal and input](12-terminal-and-input.md) — terminal sessions and views, the text model, the terminal protocol, snapshots, the keyboard path and recovery.
+11. [Graphics and display](11-graphics-and-display.md) — the display protocol and service, console mirroring, the compositor, floating windows and the renderer.
+12. [Terminal and input](12-terminal-and-input.md) — terminal sessions and views, the text model, the terminal protocol, snapshots, scrollback, keyboard and pointer input, and recovery.
 13. [Shell and commands](13-shell-and-commands.md) — line editing, quoting, commands, paths, workspaces and the file utility.
 14. [Storage](14-storage.md) — the namespace, providers, the storage protocol, the v1 disk format, durability, placement and the v2 design.
 15. [Security model](15-security-model.md) — trusted base, authority flow, enforced boundaries and known gaps.

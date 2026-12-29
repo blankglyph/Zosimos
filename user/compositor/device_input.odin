@@ -6,12 +6,7 @@ import rt "os:native"
 import "os:protocol"
 
 when abi.OFFLINE_KIT {
-	// Input and terminal are mutually exclusive, non-returning entry
-	// points in separate processes. Charge the larger scratch once.
-	role_state: struct #raw_union {
-		readers: [WINDOWS]Reader,
-		session: Session,
-	}
+	role_state: struct { readers: [WINDOWS]Reader }
 	reader_order: Event_Order
 	// A port is watched for new work only while no read is pending.
 	// Waiting for a person has no timeout. Once submitted the exact request
@@ -59,7 +54,9 @@ when abi.OFFLINE_KIT {
 			revoke_points(g,true)
 			return
 		}
-		unconfirmed := unsettled_typing(s.reader) || signal&protocol.HOST_UNSENT != 0
+		unconfirmed := signal&protocol.HOST_UNSENT != 0
+		if s.reader != nil { unconfirmed = unconfirmed || unsettled_typing(s.reader) }
+		else { unconfirmed = unconfirmed || s.count != 0 || s.staged != 0 || s.staged_click }
 		map_at_loss := s.keys
 		// Retire the entire suffix before pointer cancellation can make a
 		// waiting history command eligible. Do not wait for a receipt.

@@ -164,6 +164,8 @@ After an uncertain `write`, use `read NAME` and `info NAME` to check the content
 
 ## 13.8 The editor
 
+**Current builds.** The instructions below describe the running editor. The accepted [Save and quit design](../design/decisions.md#183--keep-the-terminal-editor-open-on-save) will keep Save and Save As open and offer Save and quit after Ctrl+Q. That change is pending.
+
 `edit NAME` opens the selected document at the start of line 1. A new name stays private until you save. Discarding the draft leaves it absent. On the grid, five numbered lines follow the caret. The marker before the line number identifies the active line. A `<` before the text or `>` at the right edge means that some text is out of view.
 
 | Key | Action |

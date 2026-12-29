@@ -4,6 +4,7 @@ package compositor
 import "os:abi"
 import "os:protocol"
 import "os:render"
+import term "os:terminal"
 import rt "os:native"
 
 when abi.OFFLINE_KIT {
@@ -26,8 +27,9 @@ when abi.OFFLINE_KIT {
 		epoch, serial, remaps: u64,
 		storage: []protocol.RGB,
 		extent: protocol.Extent,
-		windows: [protocol.GRID_WINDOWS]Live_Window,
-		front, submitted_front, shown_front: int,
+		windows: [FLOATING_LIMIT]Live_Window,
+		members: Window_Set,
+		submitted_order, shown_order: Window_Order,
 		dirty: bool,
 		step: Compose_Step,
 		job: render.Job,
@@ -55,8 +57,12 @@ when abi.OFFLINE_KIT {
 		require(w.geometry.pending == {})
 		if w.session > 0 {
 			if w.geometry.active.resize { refuse_resize(w) }
+			if w.geometry.window != 0 {
+				require(detach_window(&floating.members,i,{w.geometry.window,.Terminal,w.session}))
+			}
 			rt.close(w.session)
 		}
+		erase_parked(i)
 		w^ = {}
 	}
 
@@ -84,6 +90,7 @@ when abi.OFFLINE_KIT {
 		w.home = home if same && home != {} else a
 		g,ok := start_geometry(id,u64(id),work,inner_grid(a))
 		if !ok { return false }
+		if !attach_window(&floating.members,i,{id,.Terminal,w.session}) { return false }
 		s.area,w.geometry,w.mapping = a,g,u64(id)
 		return true
 	}
@@ -94,6 +101,12 @@ when abi.OFFLINE_KIT {
 		if lease <= 0 { return false }
 		defer rt.close(lease)
 		h := rt.request(floating.factory,protocol.RENDER_ROLE,"",lease)
+		if h == abi.BUSY {
+			// The old controller can die before its last reader. Only
+			// init's collection frees the unique renderer reservation.
+			if rt.wait_any([]int{floating.factory},5000) <= 0 { return false }
+			h = rt.request(floating.factory,protocol.RENDER_ROLE,"",lease)
+		}
 		if h <= 0 { return false }
 		m := rt.message()
 		epoch: u64
@@ -120,32 +133,45 @@ when abi.OFFLINE_KIT {
 		floating.serial += 1
 		job.id = {scene=floating.epoch,revision=floating.serial,output={floating.epoch,2,floating.serial}}
 		job.id.reads[0] = floating.serial
-		require(render.valid_layout(job,[]int{protocol.SCENE_PIXELS},protocol.FINAL_PIXELS))
+		require(render.valid_layout(job,[]int{len(floating.storage)},protocol.FINAL_PIXELS))
 		stage_placements(job.id.output)
+		arm_client(job.id.output)
 		control_output(screen,.Arm)
 	}
 
 	begin_composition :: proc "contextless" (screen: int, surfaces: []Surface, frames: []Copy_Frame, cursor: protocol.Cursor_Update) {
 		if floating.worker <= 0 { require(new_worker()) }
+		before_client_loan(&surfaces[CLIENT_INDEX])
 		floating.job = {version=render.VERSION,extent=floating.extent}
 		floating.cursor = cursor if cursor != {} else scene_point.shown
 		floating.dirty, floating.retried = false,false
 		job := &floating.job
 		solid :: protocol.GRID_CAPACITY*protocol.GRID_WINDOWS
-		floating.submitted_front = floating.front
+		floating.submitted_order = floating.members.order
 		for &w,i in floating.windows {
 			g := &w.geometry
 			if g.active != {} && !g.active.resize && !g.revoked { surfaces[i].area = outer_grid(g.active.area) }
 		}
+		prepare_loan(surfaces)
 		for &p in floating.storage[solid:][:36] { p = {91,228,197} }
-		for i in ([2]int{1-floating.front,floating.front}) {
+		for rank := len(floating.members.order)-1; rank >= 0; rank -= 1 {
+			i := int(floating.members.order[rank])
+			if i >= len(surfaces) { continue }
 			s := &surfaces[i]
 			if !s.visible || floating.windows[i].parked { continue }
-			job.layers[job.count] = {area=s.area,offset=u32(i*protocol.GRID_CAPACITY)}
-			job.count += 1
+			if i == CLIENT_INDEX {
+				client_header(s^)
+				require(render.append_layer(job,{area=s.area,offset=protocol.CLIENT_SLOT}))
+				continue
+			}
+			// A failure panel occupies the retired view's rectangle without
+			// a terminal frame or any actionable title.
+			if frames[i].caret.version != 0 && floating.windows[i].geometry.window != 0 {
+				draw_title_buttons(i,s.area,s.pixels,term.FOREGROUND,term.title_background(indicators[i]))
+			}
+			require(render.append_layer(job,{area=s.area,offset=u32(i*protocol.GRID_CAPACITY)}))
 			if indicators[i] == .Focused && frames[i].caret.version != 0 {
-				job.layers[job.count] = {area=caret_area(s.area,frames[i].caret),offset=solid}
-				job.count += 1
+				require(render.append_layer(job,{area=caret_area(s.area,frames[i].caret),offset=solid}))
 			}
 		}
 		// The draft and caret remain at their real size while the client
@@ -154,13 +180,11 @@ when abi.OFFLINE_KIT {
 			if w.parked { continue }
 			r := w.outline
 			if r == {} { continue }
+			edges,ok := outline_edges(r,floating.extent)
+			require(ok)
 			for &p in floating.storage[solid+36:][:max(r.width,r.height)] { p = {255,180,72} }
-			for edge in ([4]protocol.Rect{
-				{r.x,r.y,r.width,1}, {r.x,r.y+r.height-1,r.width,1},
-				{r.x,r.y,1,r.height}, {r.x+r.width-1,r.y,1,r.height},
-			}) {
-				job.layers[job.count] = {area=edge,offset=solid+36}
-				job.count += 1
+			for edge in edges {
+				require(render.append_layer(job,{area=edge,offset=solid+36}))
 			}
 		}
 		stage_tasks(surfaces)
@@ -207,6 +231,7 @@ when abi.OFFLINE_KIT {
 		copy((cast(^[size_of(p)]u8)&p)[:],m.bytes[:m.length])
 		i := int(m.op-PAINT)
 		w := &floating.windows[i]
+		if !owns_window(&floating.members,i,{w.geometry.window,.Terminal,w.session}) { return abi.DENIED,0 }
 		if p.size.serial != w.size.serial || p.size.snapshot == 0 || p.size.op != .Check {
 			return abi.CANCELLED,0
 		}
@@ -248,6 +273,7 @@ when abi.OFFLINE_KIT {
 		p.body.damage.count = n
 		output_queue.confirm[i] = p.body.base == 0 || p.body.selection != 0
 		output_queue.prompt_route[i] = p.body.prompt_route
+		unpack_parked(i,s)
 		retain_bulk(out,f,s,&p.body,src)
 		if resize { output_queue.cues[i] = indicators[i] }
 		return 0,f.sequence

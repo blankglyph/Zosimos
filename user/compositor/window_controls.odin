@@ -45,8 +45,13 @@ when abi.OFFLINE_KIT {
 	}
 
 	apply_window_turn :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, turn: ^Window_Turn) {
-		if turn.count > 0 && turn.generation != 0 {
+		if turn.count > 0 && turn.count <= len(turn.commands) && turn.generation != 0 {
 			cmd := turn.commands[0]
+			if cmd == .Cancel || cmd == .Highlight { dismiss_start() }
+			if cmd == .Start || cmd == .Shut_Down || cmd == .Dismiss_Start {
+				for action in turn.commands[:turn.count] { start_action(action) }
+				return
+			}
 			if cmd == .Highlight || cmd == .Cancel {
 				if strip.highlight != turn.highlight {
 					strip.highlight = turn.highlight
@@ -104,7 +109,7 @@ when abi.OFFLINE_KIT {
 	}
 
 	title_run :: proc "contextless" (t: ^term.Terminal, column, y: int, text: string) {
-		for ch,x in text { term.glyph(t,t.left+40+(column+x)*term.CELL_W,y,u8(ch)) }
+		term.title_text(t,t.left+40+column*term.CELL_W,y,text)
 	}
 
 	// A refused step leaves the adjustment armed. Always draw its current
@@ -115,22 +120,20 @@ when abi.OFFLINE_KIT {
 		hint := "   Tab edge  Enter Esc"
 		if notice == .Capacity { hint = "  Too large  Arrows/Esc" }
 		if notice == .Text { hint = "  Text will not fit  Esc" }
-		// The retry status leaves 22 cells at minimum width.
-		if t.mode == .Retry_Shell {
-			hint = ""
-			if notice == .Capacity || notice == .Text {
-				label = label[len("Size "):]
-				hint = "  Too large" if notice == .Capacity else "  Text will not fit"
-			}
-		}
-		y := 19
+		y := term.title_y(t.mode)
+		column := 0
 		if warning != "" {
-			// Two 28-pixel lines fit between the header borders.
-			title_run(t,0,4,warning)
-			y = 33
+			title_run(t,0,0,warning)
+			if t.mode == .Retry_Shell {
+				// The second line already holds the retry instruction.
+				column = len(warning)+1
+				label,hint = label[len("Size "):],""
+				if notice == .Capacity { hint = " too large" }
+				if notice == .Text { hint = " text limit" }
+			} else { y = term.TITLE_SECOND_Y }
 		}
-		title_run(t,0,y,label)
-		title_run(t,len(label),y,hint)
+		title_run(t,column,y,label)
+		title_run(t,column+len(label),y,hint)
 	}
 
 	// The same header coordinates are used for drawing and targeting.
@@ -151,13 +154,12 @@ when abi.OFFLINE_KIT {
 				short = choices[c.item]
 			} else if c.refused { short = "Fixed" }
 			if !warning { return short }
-			if t.mode == .Retry_Shell { return title }
-			title_run(t,len(title)+2,19,short)
+			title_run(t,len(title)+2,term.title_y(t.mode),short)
 			return title
 		}
 		if c.refused { return "Cannot adjust  Esc to leave" }
 		if c.mode == .Menu {
-			term.fill(t,t.left+40+int(c.item)*6*term.CELL_W,49,5*term.CELL_W,3,t.accent)
+			term.fill(t,t.left+40+int(c.item)*6*term.CELL_W,term.TITLE_Y+term.CELL_H+2,5*term.CELL_W,3,t.accent)
 			return "Move  Size  Open  Other Close"
 		}
 		return "Move   Arrows  Enter OK  Esc"

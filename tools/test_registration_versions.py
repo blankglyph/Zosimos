@@ -13,7 +13,9 @@ from fixture_io import copy_image
 from mvp import ARCHIVE
 from mvp_vm import FUNCTIONAL, select_profile
 from provision import settle
+import test_registration_abi
 from test_registration_controls import check_controls, check_ownership
+from test_registration_intake import check_intake
 from storage import exclusive, prepare, GRID_APPS
 from test_application import (CHECKING, FAILED, INSTALLED, RECOVERED, UPDATED,
                               inventory, review_lines, sealed, update_app, variant)
@@ -130,6 +132,8 @@ def compare(folder, root):
     assert reg.digest == sha256(plain).digest() and reg.previous == sha256(first).digest()
     assert before[b"other"].digest == sha256(other).digest()
     print("PASS approved ordinary update and independent command on one registered volume", flush=True)
+    check_intake(folder, visit, normal, plain, reg, root)
+    test_registration_abi.exercise(folder, visit, normal, plain, reg)
     check_ownership(folder, visit, "ordinary", normal)
 
     previous = digest(disk)

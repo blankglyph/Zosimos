@@ -155,9 +155,10 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 		// Only withdrawing a background window may retain live focus.
 		if !takeover && floating.factory > 0 && keyboard.target != 0 {
 			i := keyboard.target-1
-			keep = areas[i] != {} && areas[1-i] == {} && surfaces[1-i].area != {}
+			keep = i == CLIENT_INDEX || areas[i] != {} && areas[1-i] == {} && surfaces[1-i].area != {}
 		}
 		if takeover && floating.factory > 0 {
+			withdraw_file()
 			strip.recovery = strip.shown
 			strip.shown,strip.highlight = {},0
 		}
@@ -191,6 +192,7 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 		clear := true
 		when abi.OFFLINE_KIT {
 			if floating.factory > 0 && !takeover {
+				if scene_app.event.presented != 0 { clear,floating.dirty = false,true }
 				for s,j in surfaces {
 					if s.visible && areas[j] != {} { clear = false; floating.dirty = true }
 				}
@@ -211,7 +213,9 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 			require(retire_surface(&front, &frames[i]))
 		}
 	}
-	if empty && !takeover && areas != {} { reopen_hint(screen, extent, visible=false) }
+	client_visible := false
+	when abi.OFFLINE_KIT { client_visible = scene_app.event.presented != 0 }
+	if empty && !takeover && areas != {} && !client_visible { reopen_hint(screen, extent, visible=false) }
 	for area, i in areas {
 		if area == {} || surfaces[i].area == area { continue }
 		if surfaces[i].area == {} {
@@ -241,14 +245,14 @@ grid_control :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows, pai
 		}
 	}
 	when abi.OFFLINE_KIT {
-		if floating.factory > 0 && (areas == {} || takeover) {
+		if floating.factory > 0 && !client_visible && (areas == {} || takeover) {
 			r := protocol.Rect{0,extent[1]-56,extent[0],56}
 			require(submit(screen,protocol.PRESENT,r,BACKGROUND) == 0)
 			strip.shown = {}
 			send_tasks()
-			if areas == {} { strip = {} }
+			if areas == {} { strip = {}; floating.dirty = true }
 		}
 	}
-	if areas == {} { reopen_hint(screen, extent, visible=true) }
+	if areas == {} && !client_visible { reopen_hint(screen, extent, visible=true) }
 	return source
 }

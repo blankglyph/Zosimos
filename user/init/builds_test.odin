@@ -61,3 +61,22 @@ independent_build_limit_preserves_every_use :: proc(t: ^testing.T) {
 	testing.expect(t, success && remaining.seals[0] == 0 && remaining.digests[0] == {})
 	testing.expect(t, remaining.seals[2] == full[0].seal && remaining.digests[2] == full[0].digest)
 }
+
+@(test)
+third_build_preserves_each_terminal_opportunity :: proc(t: ^testing.T) {
+	table: Build_Table
+	terms: [2]Command_Record
+	for i in 1..=3 { testing.expect_value(t,reserve_build(&table,u64(i),5),0) }
+	testing.expect(t,!room_for_window(&table,terms[:]))
+	terms[0].row.id = 2
+	terms[1].row.id = 7
+	testing.expect(t,!room_for_window(&table,terms[:]))
+	terms[1].row.id = 3
+	testing.expect(t,room_for_window(&table,terms[:]))
+	testing.expect_value(t,reserve_build(&table,4,5),0)
+	testing.expect(t,!room_for_window(&table,terms[:]))
+	abort_build(&table,2)
+	testing.expect(t,!room_for_window(&table,terms[:]))
+	abort_build(&table,1)
+	testing.expect(t,room_for_window(&table,terms[:]))
+}

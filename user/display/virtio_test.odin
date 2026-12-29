@@ -14,10 +14,10 @@ two_window_batch_validates_every_region_before_staging :: proc(t: ^testing.T) {
 	testing.expect(t, !decode_batch(&batch, d, &bodies))
 	for &win, i in batch.windows {
 		win.area = {u32(i)*w,0,w,h}
-		win.count, win.body[0] = 1, {0,64,2,1}
+		win.count, win.body[0] = 1, {0,48,2,1}
 	}
 	left, right := &batch.windows[0], &batch.windows[1]
-	left.header, right.caret = 1, {1,64,1,1}
+	left.header, right.caret = 1, {1,48,1,1}
 	for bad in ([4]protocol.Rect{{w-1,0,w,h},{max(u32),0,w,h},{w,0,w,h+1},{w,1,w,h}}) {
 		right.area = bad
 		testing.expect(t, !decode_batch(&batch, d, &bodies))
@@ -25,9 +25,9 @@ two_window_batch_validates_every_region_before_staging :: proc(t: ^testing.T) {
 	right.area = {w,0,w,h}
 	right.count = len(right.body)+1
 	testing.expect(t, !decode_batch(&batch, d, &bodies))
-	right.count, right.body[0][1] = 1, 63
+	right.count, right.body[0][1] = 1, 47
 	testing.expect(t, !decode_batch(&batch, d, &bodies))
-	right.body[0][1], right.caret.width = 64, max(u32)
+	right.body[0][1], right.caret.width = 48, max(u32)
 	testing.expect(t, !decode_batch(&batch, d, &bodies))
 	right.caret.width = 1
 	testing.expect(t, decode_batch(&batch, d, &bodies))
@@ -35,17 +35,17 @@ two_window_batch_validates_every_region_before_staging :: proc(t: ^testing.T) {
 	src := new([protocol.GRID_WINDOWS][protocol.WINDOW_PIXELS]protocol.RGB)
 	defer free(src)
 	src[0][0], src[1][0] = {1,2,3}, {4,5,6}
-	src[0][64*w], src[1][64*w] = {7,8,9}, {10,11,12}
+	src[0][48*w], src[1][48*w] = {7,8,9}, {10,11,12}
 	pixels := make([]u32, d.height*d.stride)
 	defer delete(pixels)
 	screen := Scanout{d,pixels}
-	pair := Scanout_Pair{repair={0,64,1,1}, hidden=1}
+	pair := Scanout_Pair{repair={0,48,1,1}, hidden=1}
 	testing.expect(t, stage_batch(&pair, &screen, &batch, &bodies, src))
-	y := 64*d.stride
+	y := 48*d.stride
 	testing.expect(t, pixels[0] == 0x010203 && pixels[w] == 0)
 	testing.expect(t, pixels[y] == 0x070809 && pixels[y+w] == 0x0a0b0c)
 	testing.expect(t, pixels[y+w+1] == pixel(d.format, {91,228,197}) && pixels[y+2*w] == 0)
-	testing.expect(t, pair.hidden == 1 && pair.changed == {0,0,w+2,65})
+	testing.expect(t, pair.hidden == 1 && pair.changed == {0,0,w+2,49})
 }
 
 @(test)
@@ -54,7 +54,7 @@ bulk_body_cannot_overwrite_trusted_header :: proc(t: ^testing.T) {
 	p := protocol.Bulk_Output{version=protocol.BULK_VERSION, area={1,1,w,h}}
 	p.damage.count = 1
 	d := abi.Display_Layout{w+1,h+1,w+2,abi.BGRX}
-	p.damage.rects[0] = {0,63,1,2}
+	p.damage.rects[0] = {0,47,1,2}
 	testing.expect(t, !valid_output(&p, d))
 	p.damage.rects[0] = {w-1,h-1,1,1}
 	p.slot = protocol.GRID_WINDOWS

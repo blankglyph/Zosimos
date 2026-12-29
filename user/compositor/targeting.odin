@@ -4,16 +4,21 @@ import "os:protocol"
 
 // Borrow the grid's geometry for one controller decision. Keep the
 // window names with that scene. A slot can be reused in the next layout.
-Pointer_Scene :: struct {
+Hit_Scene :: struct($N: int) {
 	surfaces: []Surface,
-	windows: Grid_Windows,
-	header: u32,
+	windows: Window_Names(N),
+	owners: [N]Window_Owner, // From the same records as the names.
+	header: u32, // The fixed pair's uniform header. Unused where an owner is named.
 	floating, reordering: bool,
-	front: int,
+	popup: protocol.Rect, // The confirmed Start menu covers any window beneath it.
+	order: Window_Order,
+	later: Window_Order,
+	next: Window_Order, // Beyond a pair, the order of the outstanding switch.
 	parked: u8,
-	disputed: [4*protocol.GRID_WINDOWS]protocol.Rect,
-	layouts: [protocol.GRID_WINDOWS]u64, // Content interpretation, independent of repaint.
+	disputed: [4*N]protocol.Rect, // Four for each slot.
+	layouts: [N]u64, // Content interpretation, independent of repaint.
 }
+Pointer_Scene :: Hit_Scene(FLOATING_LIMIT)
 
 Pointer_Hit :: struct {
 	window: Window_Id,
@@ -24,24 +29,61 @@ Pointer_Hit :: struct {
 
 // For this unscaled grid translation is the entire inverse transform.
 // An occluding surface without a live binding still blocks the one below.
-grid_hit :: proc "contextless" (scene: ^Pointer_Scene, pixel: Point) -> Pointer_Hit {
-	if scene == nil { return {} }
+grid_hit :: proc "contextless" (scene: ^Hit_Scene($N), pixel: Point) -> Pointer_Hit {
+	if scene == nil || point_in(pixel,scene.popup) { return {} }
 	slot := hit_test(scene.surfaces, pixel[0], pixel[1])-1
-	if scene.floating && scene.front >= 0 && scene.front < len(scene.surfaces) {
-		slot = -1
-		for i in ([2]int{scene.front,1-scene.front}) {
-			s := scene.surfaces[i]
-			if scene.parked & task_bit(i) == 0 && s.visible && point_in(pixel,s.area) { slot = i; break }
-		}
-	}
+	if scene.floating { slot = top_hit(scene.order,scene.surfaces,scene.parked,pixel) }
 	if slot < 0 || slot >= len(scene.windows.ids) { return {} }
 	id := scene.windows.ids[slot]
 	if id == 0 { return {} }
+	shape := Frame_Shape{scene.header,FRAME_EDGE}
+	if owner := scene.owners[slot]; owner != .None { shape = frame_shape(owner) }
+	else {
+		// A shared title height does not identify the owner or its grips.
+		when N > protocol.GRID_WINDOWS { if slot >= protocol.GRID_WINDOWS || len(scene.surfaces) > protocol.GRID_WINDOWS { return {} } }
+	}
 	r := scene.surfaces[slot].area
 	local := Point{pixel[0]-r.x, pixel[1]-r.y}
-	if local[1] < scene.header || scene.floating && edge_cursor(local,{r.width,r.height}) != protocol.CURSOR_ARROW { return {id, local, true, 0} }
+	if local[1] < shape.header || scene.floating && edge_cursor(local,{r.width,r.height},shape.edge) != protocol.CURSOR_ARROW { return {id, local, true, 0} }
 	if scene.layouts[slot] == 0 { return {} }
 	return {id, local, false, scene.layouts[slot]}
+}
+
+// Would the outstanding order show a different window here? The pair has
+// no record of that order, so its whole overlap stays in doubt. With more
+// windows, peers that merely overlap each other keep their input.
+reorder_doubt :: proc "contextless" (scene: ^Hit_Scene($N), pixel: Point) -> bool {
+	if !scene.reordering { return false }
+	when N > protocol.GRID_WINDOWS {
+		shown := top_hit(scene.order,scene.surfaces,scene.parked,pixel)
+		return shown != top_hit(scene.next,scene.surfaces,scene.parked,pixel) ||
+		       scene.later != {} && shown != top_hit(scene.later,scene.surfaces,scene.parked,pixel)
+	} else {
+		return len(scene.surfaces) == 2 && point_in(pixel,scene.surfaces[0].area) && point_in(pixel,scene.surfaces[1].area)
+	}
+}
+
+order_rank :: proc "contextless" (order: Window_Order, slot: int) -> int {
+	for s,i in order { if int(s) == slot { return i } }
+	return len(order)
+}
+
+// The window hit is in front of this slot and will stay there, so nothing
+// the slot did or is about to do could have been visible at the pixel. A
+// window that only just came forward is refused by its own cutoff instead.
+// The pair's order can run ahead of the screen and never answers yes.
+hidden_behind :: proc "contextless" (scene: ^Hit_Scene($N), hit: Window_Id, slot: int) -> bool {
+	when N > protocol.GRID_WINDOWS {
+		if hit == 0 { return false }
+		for id,i in scene.windows.ids {
+			if id == hit {
+				return order_rank(scene.order,i) < order_rank(scene.order,slot) &&
+				       (!scene.reordering || order_rank(scene.next,i) < order_rank(scene.next,slot) &&
+				       (scene.later == {} || order_rank(scene.later,i) < order_rank(scene.later,slot)))
+			}
+		}
+	}
+	return false
 }
 
 // A nil confirmed scene means unavailable. A nil pending scene means no
@@ -97,7 +139,7 @@ scroll_allowed :: proc "contextless" (hit: Pointer_Hit, scroll: Pointer_Route, r
 
 // A held press follows the original live window, even outside its bounds.
 // For a translating grid a changed origin requires a new confirmed mapping.
-held_origin :: proc "contextless" (scene: ^Pointer_Scene, owner: Window_Id) -> (Point, u64) {
+held_origin :: proc "contextless" (scene: ^Hit_Scene($N), owner: Window_Id) -> (Point, u64) {
 	if scene == nil || owner == 0 { return {}, 0 }
 	for id, i in scene.windows.ids {
 		if id != owner || i >= len(scene.surfaces) { continue }

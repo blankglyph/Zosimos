@@ -6,7 +6,7 @@
 
 ## Overview
 
-Booting gets a machine from power-on to a usable system. Firmware initializes the hardware and loads a bootloader. The bootloader loads the kernel and describes the machine to it. The kernel sets up the CPU and memory, then starts the first user process, which starts everything else. On Q35, the shell waits for storage. Init rechecks foreground jobs, retained drafts and provider readiness before the platform power change.
+Booting gets a machine from power-on to a usable system. Firmware initializes the hardware and loads a bootloader. The bootloader loads the kernel and describes the machine to it. The kernel sets up the CPU and memory, then starts the first user process, which starts everything else. At shutdown or reboot, the graphical shell waits for storage. Init rechecks foreground jobs, retained drafts and provider readiness before the platform power change.
 
 Each stage trusts the one before it. A secure design limits what each stage parses and passes on, so a later stage depends on as little as possible.
 
@@ -55,18 +55,20 @@ sequenceDiagram
 
 **Kernel.** The kernel installs its GDT, task state segment and interrupt table, and enables NX and write protection. It then builds the frame allocator and page tables and creates init in task slot 0 with three bootstrap capabilities: `FACTORY`, `PORT` and `FRAME_STATS`. Init is *essential*, so its failure halts the machine. On Q35 the kernel calibrates a local APIC timer to replace the PIT, then enters the scheduler.
 
-**Init.** Init validates the application index, starts the display service and chooses a path ([manual 9.4](../../../manual/09-init-and-supervision.md#94-boot-sequence)):
+**Init.** Init validates the application index. The paired kit starts temporary storage, checks the selected devices and reserves essential capacity before attaching the display. See the [boot sequence](../../../manual/09-init-and-supervision.md#94-boot-sequence).
 
-- **Graphical path.** Taken when the display is at least 660 × 344, the grid programs are present and the keyboard answers. Init starts storage, the input service, two terminal sessions and the desktop supervisor, then supervises both shells. COM1 is not needed.
-- **Serial path.** Otherwise init starts the essential serial console, then storage, then supervises one shell.
+- **Graphical path.** The grid needs a display of at least 660 × 344, its boot programs and a keyboard that answers with an active grant. Init starts the input service, two terminal sessions and the desktop supervisor, then supervises both shells. COM1 is unnecessary.
+- **Serial path.** Serial profiles use an essential console and one supervised shell. After a paired startup refusal, init requires a [verified UART](../../../manual/10-devices-and-drivers.md#107-serial-console) to reach this path. The normal paired launcher disconnects COM1, so init continues supervising storage without an interactive shell.
 
 ```mermaid
 flowchart TD
     A["Check the ABI version,<br/>validate the application index"] -->|invalid| X["Init exits:<br/>the system halts"]
-    A --> D["Start the display service"]
+    A --> D["Check startup requirements<br/>and try the display"]
     D --> Q{"Display at least 660 × 344,<br/>grid programs present,<br/>keyboard answers?"}
     Q -->|yes| G["Graphical path:<br/>storage, input service,<br/>two terminal sessions,<br/>desktop, two shells"]
-    Q -->|no| S["Serial path:<br/>essential console,<br/>storage, one shell"]
+    Q -->|no| P{"Paired build without<br/>a verified console?"}
+    P -->|yes| N["Supervise storage<br/>without a shell"]
+    P -->|no| S["Serial path:<br/>essential console,<br/>storage, one shell"]
     G --> L["Supervision loop<br/>for the rest of the boot"]
     S --> L
 ```
@@ -134,9 +136,14 @@ The separate Virtio-GPU console uses the serial path. The [paired Virtio-GPU ima
 - [156 · Recognize a VM disk image by its file and last clean close](../../decisions.md#156--recognize-a-vm-disk-image-by-its-file-and-last-clean-close)
 - [160 · Identify standby input by a dedicated Q35 port](../../decisions.md#160--identify-standby-input-by-a-dedicated-q35-port)
 - [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
+- [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
 - [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
 - [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
 - [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
+
+**Design**
+
+- [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)
 
 <!-- /decision-index -->

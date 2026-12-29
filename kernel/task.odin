@@ -81,6 +81,9 @@ prepare :: proc "contextless" (task: ^Task, entry: u64, start: ^abi.Startup, cri
 	if pte & (PRESENT|NX) != PRESENT { return abi.BAD_IMAGE }
 	if rc := check_private(table(task.space.user_pd), pages, available_frames(&task.space)); rc != 0 { return rc }
 	start.private_pages = pages
+	when abi.BULK || abi.OBJECT_TEST {
+		if private_image.owner == &task.space { start.private_pages = u64(private_image.pages) }
+	}
 	start.display = {}
 	if task == pci_claim.slots[abi.BOOT_DISPLAY_SLOT].driver {
 		fb := boot_display

@@ -195,7 +195,7 @@ only_the_exact_retained_output_can_activate_once :: proc(t: ^testing.T) {
 @(test)
 targeting_preserves_press_before_reversal_and_never_guesses_unseen_aim :: proc(t: ^testing.T) {
 	surfaces := []Surface{{area={0,0,10,10},visible=true},{area={10,0,10,10},visible=true}}
-	scene := Pointer_Scene{surfaces=surfaces,windows={ids={1,2}},layouts={7,8}}
+	scene := Pointer_Scene{surfaces=surfaces,windows={ids={1,2,{}}},layouts={7,8,{}}}
 	q := Point_Question{version=POINT_VERSION,absolute=1,count=4,ticket=1}
 	q.samples[0] = {{3,0,32767},21}
 	q.samples[1] = {{3,1,32767},21}

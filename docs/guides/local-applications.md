@@ -29,6 +29,30 @@ make run-display
 
 In the guest, run `ls @downloads` and `info @downloads/greet.pkg`. You can copy the file or move it. The command stays unavailable until installation. The importer holds the workspace lock and refuses an occupied name. For a second build use a new destination such as `@downloads/greet2.pkg`.
 
+## Open Field beside two terminals
+
+[Field](../../examples/field/) is a small, independently installed graphical example for the **paired source build**. Use a disposable workspace. Keep a compatible OS and a backup. Older software may block changes to applications or the whole disk after a window package is registered.
+
+Create the paired workspace once with `make run-mvp`. Type `shutdown` in the guest and wait for the launcher to exit. From the source directory, run
+
+```sh
+make local-app APP=examples/field
+python3 tools/storage.py --folder .zosimos-mvp-paired import build/field.pkg @downloads/field.pkg
+make run-mvp
+```
+
+1. In a main terminal, run `install @downloads/field.pkg`. Check both halves of the host fingerprint, the request for window v1 and the ability to edit a selected file. Approve with `yes` and **Enter**. You can still withhold access to any particular file.
+2. Create a small file with `write @projects/tide hello`. Leave an unfinished command in each terminal. Press **F5**, wait for **Open app**, type `field` and press **Enter**. Check the displayed name. **Enter** opens the window and **Esc** cancels. Running `field` as a shell command tells you to use the desktop.
+3. Choose the application on the task strip or press **F5**, then **Enter**. Wait for focus before typing. The [window controls](desktop.md#find-a-window) work on all three windows. A first click on inactive content selects it. Click again to place the caret.
+4. Before editing, press **F4**. Choose **R** for read or **E** for edit. Enter `tide` and review the name and mode. **Esc** cancels. **Enter** authorizes Field to check that file. Field handles up to 256 bytes of plain ASCII text with line breaks. **Ctrl+S** saves to the selected editable revision. Wait for **Saved (durable)**.
+5. If you have unsaved changes, Field refuses to switch, even if you pick the same name. Press **Ctrl+S** to save to the original editable file, then choose again. **Esc** dismisses the message. Field also keeps the original if the new text is too large or unsupported. If someone renames the proposed file before Field accepts it, **File changed. Choose again** leaves the original selected. Check the name before trying again. A successful switch ends access to the first file. Save before switching on older kits or with older packages that lack this check.
+6. **F3** revokes access immediately. Save first. A changed destination or missing write access can leave a draft without a writable file. Copy out any text you need before discarding it. Check the destination after an unconfirmed save.
+7. Close with **Ctrl+W**. If the text changed or closing interrupted queued typing, choose **Esc** to stay or **Y** to discard it. If the application stops responding, **F5**, **X**, then **Y** stops that instance and loses unsaved changes. Close the application before shutdown. Reopen with **F5** to start a fresh instance.
+
+While saving, keep Field selected if you want it to receive further typing. Changing focus cancels unread keys, including any still waiting in Field after a save. A pending click can also be cancelled. If the title says **Input lost. Waiting for app**, stop typing. Wait for **Input lost. F5 then Enter**, release held keys, press **F5** then **Enter**, and wait for focus. Check the text before retyping. Applied edits survive. The save covers only the text submitted with **Ctrl+S**.
+
+If the desktop reports a memory or connection limit, the two terminal slots remain available. A fixed desktop cannot open Field. An update changes the next launch. To try a second build use `make local-app APP=examples/field APP_DEFINES=-define:FIELD_EDITION=2 PACKAGE=build/field-two.pkg`, import it under a new name and follow the [update steps](#install-and-check-a-build). The open window still reads **One** until you close it. The replacement reads **Two**. Reinstall the exact first package with approval to return to **One**.
+
 ## Check a package in the guest
 
 From the graphical terminal, run

@@ -1,6 +1,6 @@
 # ☿ Zosimos
 
-Zosimos is an experimental x86-64 operating system built around a small **microkernel**. It boots through its own UEFI loader and runs a keyboard-driven graphical desktop with two terminals, a text editor and installable commands. The supported environment is a trusted QEMU virtual machine on Linux.
+Zosimos is an experimental x86-64 operating system built around a small **microkernel**. It boots through its own UEFI loader. The current [graphical desktop](docs/guides/desktop.md) has two floating terminals, a terminal text editor and installable commands. You can move, resize and switch windows with the mouse or keyboard. The supported environment is a trusted QEMU virtual machine on Linux.
 
 The kernel controls memory, CPU time and access to resources. Separate programs run the shell, draw windows, handle the keyboard and store files. When you enter `echo hello`, the shell starts a new process and gives it permission to write to your terminal. Reading the next keystroke requires a different permission. See [how a command runs](docs/guides/architecture.md) and [how capabilities work](docs/guides/capabilities.md).
 
@@ -8,15 +8,16 @@ The kernel controls memory, CPU time and access to resources. Separate programs 
 
 ## Try the prototype
 
-**Published release.** The [v0.1.0 kit](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) runs without a compiler. Follow the [download, verification and startup instructions](docs/guides/getting-started.md#start-from-the-image-kit). The editor runs inside a terminal. A standalone graphical Notepad is a [v0.2.0 goal](docs/manual/18-roadmap-and-limits.md#187-v020-windowing-desktop).
+**Published release.** The [v0.1.0 kit](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) runs without a compiler. Follow the [download, verification and startup instructions](docs/guides/getting-started.md#start-from-the-image-kit). The release has fixed-size terminals and keyboard controls. The editor runs inside a terminal. A standalone graphical Notepad is a [v0.2.0 goal](docs/manual/18-roadmap-and-limits.md#187-v020-windowing-desktop).
 
 **From source.** Install the [Linux build tools](docs/manual/02-build-and-run.md#21-toolchain), QEMU and combined x64 OVMF firmware. Run one of the following commands from the repository root. The first build compiles the OS and the example application separately.
 
 | Command | Where to type | Storage |
 |---|---|---|
 | `make run-mvp` | Vulkan window on X11, with KVM | Persistent |
-| `make run-mvp FRONTEND=gtk` | QEMU GTK window, with KVM | Same workspace |
-| `make run-mvp ACCEL=tcg` | QEMU GTK window, software emulation | Same workspace |
+| `make run-mvp FRONTEND=gtk` | Zosimos GTK window, with KVM | Same workspace |
+| `make run-mvp ACCEL=tcg` | Zosimos GTK window, software emulation | Same workspace |
+| `make run-mvp ACCEL=tcg FRONTEND=qemu-gtk` | QEMU’s own GTK window, keyboard only | Same workspace |
 | `make run` | Host terminal, software emulation | RAM only |
 
 The graphical commands use the same Q35 guest. [Window requirements](docs/guides/getting-started.md#choose-a-window) vary. Use `shutdown` in the guest and wait for QEMU to exit before switching windows. If firmware detection fails, pass `OVMF=/path/to/OVMF.fd` to Make.
@@ -44,7 +45,7 @@ Backspace and Delete erase the last character. Enter submits the line. Ctrl+C in
 
 ## See the shell on screen
 
-Wait for **Focused** and `zosimos>` before typing in the guest window. Each shell has its own current directory, command history and foreground job. The [terminal session](docs/manual/12-terminal-and-input.md) holds the text independently of the window showing it.
+Wait for the text cursor at `zosimos>` before typing in the guest window. On a [current paired desktop](docs/guides/desktop.md), click a window to focus it, drag its title bar to move it or drag an edge or corner to resize it. Scroll over the text to read earlier output without changing focus. Each shell has its own current directory, command history and foreground job. The [terminal session](docs/manual/12-terminal-and-input.md) holds the text independently of the window showing it.
 
 | Action | Keys or command |
 |---|---|
@@ -53,12 +54,17 @@ Wait for **Focused** and `zosimos>` before typing in the guest window. Each shel
 | Open or reopen a terminal | Ctrl+Enter |
 | Switch focus or resume input after recovery | Ctrl+] |
 | Close the focused view and keep its session running | Ctrl+W |
-| Open the window menu in a current source build | Ctrl+Space or F6 |
-| Switch or retrieve a floating terminal | Alt+Tab, Alt+Shift+Tab to reverse, Escape to cancel |
-| Minimize, maximize or restore a floating terminal | Ctrl+Space then N or X. H shows the keys. |
-| Move or resize in a current source build | F7 or F8, arrows, Enter to finish or Escape to cancel |
 | Stop the focused command | Ctrl+C inside the guest |
 | Restart or power off | `reboot` or `shutdown` in a main shell |
+
+Current source builds add these controls when the floating desktop is available.
+
+| Action | Keys |
+|---|---|
+| Open the window menu | Ctrl+Space or F6 |
+| Switch or retrieve a floating terminal | Alt+Tab, Alt+Shift+Tab to reverse, Escape to cancel |
+| Minimize, maximize or restore a floating terminal | Ctrl+Space then N or X. H shows the keys. |
+| Move or resize | F7 or F8, arrows, Enter to finish or Escape to cancel |
 
 See the [keyboard reference](docs/guides/getting-started.md#keyboard-reference), [startup messages](docs/guides/getting-started.md#if-the-desktop-never-appears) and [recovery controls](docs/guides/getting-started.md#recovery). The [other VM profiles](docs/manual/02-build-and-run.md#25-images-and-how-to-run-them) include a Bochs grid, a mirrored serial console and separate display and terminal diagnostics. Their storage and shortcuts differ.
 
@@ -70,7 +76,7 @@ An interrupted save can reach disk before the editor receives a reply. [Check th
 
 ## Build a local application
 
-`make local-app` builds [greet](examples/greet/main.odin) as `build/greet.pkg` independently of the OS. A new graphical workspace already contains a copy in Downloads. `install @downloads/greet.pkg` registers it, `greet` runs it and `apps` lists installed builds. [Package verification, import, updates and removal](docs/guides/local-applications.md) are separate from editing documents.
+`make local-app` builds [greet](examples/greet/main.odin) as `build/greet.pkg` independently of the OS. A new `make run-mvp` workspace already contains a copy in Downloads. `install @downloads/greet.pkg` registers it, `greet` runs it and `apps` lists installed builds. [Package verification, import, updates and removal](docs/guides/local-applications.md) are separate from editing documents.
 
 ## Native interface
 
@@ -84,6 +90,7 @@ Run targets in sequence because they share build products. The [testing manual](
 |---|---|
 | `make test` | Host checks and PC serial boots. [Logs and debugging](docs/guides/lab.md) |
 | `make test-system` | Two terminals, an interrupted Save As, reboot and a round trip between Virtio and NVMe |
+| `make test-floating`, `make test-window-controls`, `make test-tasks` | Overlap and resize, keyboard controls, switching and recovery on the paired desktop |
 | `make test-mvp` | Two passes through the [graphical acceptance test](docs/manual/18-roadmap-and-limits.md#185-acceptance-test) on disposable disks |
 | `make mvp-image` | Build a new distributable kit at `build/zosimos-mvp.zip` |
 | `make clean` | Remove `build/` and keep the default persistent workspaces |

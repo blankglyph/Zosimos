@@ -45,6 +45,11 @@ Shell_Retry :: struct #packed {
 // ask init to verify all current providers before a platform transition.
 POWER :: "os.power"
 POWER_METHOD :: 0x504f_5752
+// The floating scene can start only the fixed shutdown helper. Its wait
+// reports a refusal. The scene never holds storage or provider grants.
+MENU_SHUTDOWN :: 0x504f_574d
+SHUTDOWN_STEP :: 0x504f_5753
+Shutdown_Error :: enum u8 { Failed, Busy, Draft, Application, Storage, Temporary, Capacity, Timeout }
 POWER_VERSION :: 3
 POWER_SLOTS :: 4
 TEMPORARY_SLOT :: POWER_SLOTS-1

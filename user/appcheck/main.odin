@@ -44,11 +44,14 @@ user_main :: proc "c" () -> ! {
 		label := string(grant.bytes[:grant.length])
 		if label != protocol.READ_DOCUMENT && label != protocol.OUTPUT { rt.exit(1) }
 	}
-	h, digest, issue := app.check_document(doc, read)
+	declaration: protocol.ABI_Message
+	h, digest, issue := app.check_document(doc, read, buf=&declaration)
 	if issue != "" { reject(issue) }
 	write("Package valid. No installation made.\r\n")
 	show_command(string(h.command[:h.length]))
-	write("Requests os.output only.\r\nPackage SHA-256\r\n")
+	write("Requests ")
+	write(protocol.request_text(h.requested))
+	write(".\r\nPackage SHA-256\r\n")
 	key := sha256.hex(digest)
 	write(string(key[:32]))
 	write("\r\n")

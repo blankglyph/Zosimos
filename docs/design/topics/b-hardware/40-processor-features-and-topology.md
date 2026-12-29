@@ -46,6 +46,8 @@ The diagram shows the accepted rule. Today only the NX check exists.
 
 **Topology.** The loader counts enabled processors in the ACPI MADT. The kernel does not use the count and schedules only the processor that booted.
 
+**Planned placement.** [ADR 174](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity) uses verified topology and core capabilities to guide automatic placement. Prefer locality where measured benefits justify it. A hardware thread sharing a physical core may have less capacity than an independent core. Check every candidate processor's eligibility and preserve all enabled state when moving a task.
+
 **Side channels.** Every address space contains the kernel's [sparse direct map](../../../manual/04-memory.md#42-the-kernels-view) of managed RAM, marked supervisor-only. That blocks ordinary access from programs. On processors affected by Meltdown, speculative execution can still leak data through such mappings. Some of those processors meet x86-64-v3. Linux addresses this with [page table isolation](https://docs.kernel.org/arch/x86/pti.html), and documents [other processor vulnerabilities](https://docs.kernel.org/admin-guide/hw-vuln/index.html) separately. Zosimos neither detects nor mitigates any of them.
 
 ### What a design must decide
@@ -55,7 +57,7 @@ These questions are open. No decision has been recorded.
 - **Meltdown.** Separate the kernel's page tables, map less memory into each program, or exclude affected processors? The answer affects kernel placement, how the kernel reaches physical memory and the use of PCID.
 - **Other side channels.** Which attacks are in scope between two programs, and between a program and the kernel? What work is acceptable on each switch or kernel entry?
 - **Hardware threads.** May two programs that do not trust each other share a core at the same time?
-- **Different core speeds.** How does the scheduler treat fast and efficient cores? What can an application learn or request?
+- **Different core speeds.** How should the scheduler measure capacity and energy costs on a particular machine? What can an application learn or request?
 - **Timer requirement.** Does every processor meant for production offer the TSC-deadline timer, including both physical graphics references? If not, should production allow the validated one-shot timer that development already allows?
 - **Detection.** Do the checks belong in the loader, the kernel or both? How does the user learn which requirement failed?
 - **Extended state.** The state size varies by processor and enabled feature. Who pays for each task's save area, and are large optional components granted on request?
@@ -68,6 +70,7 @@ These questions are open. No decision has been recorded.
 | Record | Choice |
 |---|---|
 | [ADR 004](../../decisions.md#004--allocate-at-launch-and-take-turns) | Keep CPU execution state local to each processor. Prototype on two active CPUs when a contract depends on concurrent ordering or one CPU cannot keep up. |
+| [ADR 174](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity) | Use automatic placement with soft affinity on eligible processors. |
 | [HW-01](../../hardware-profiles.md#accepted-choices) | Define hardware by discoverable capabilities and design for multicore systems. |
 | [HW-02](../../hardware-profiles.md#accepted-choices) | Use x86-64-v3 for native applications. Add faster paths only when the processor and OS support their state. |
 | [HW-04](../../hardware-profiles.md#processor-and-platform-requirements) | Follow the production and development requirement table. Processor protection is mandatory in both. |
@@ -118,6 +121,10 @@ These questions are open. No decision has been recorded.
 
 **Design**
 
+- [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
+- [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
+- [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
 - [HW-05 · Platform](../../hardware-profiles.md#accepted-choices)
 - [HW-06 · Mobile support](../../hardware-profiles.md#accepted-choices)
 

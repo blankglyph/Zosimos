@@ -1,6 +1,7 @@
 package application
 
 import "os:abi"
+import "os:protocol"
 import fs "os:storage"
 
 // One already-selected document. No path, parent, launcher or write grant.
@@ -19,7 +20,7 @@ read_issue :: proc "contextless" (rc: int) -> string {
 	return INVALID_REPLY
 }
 
-check_document :: proc "contextless" (doc: int, query: Query, selected: ^fs.Header = nil) -> (Header, [32]u8, string) {
+check_document :: proc "contextless" (doc: int, query: Query, selected: ^fs.Header = nil, buf: ^protocol.ABI_Message = nil) -> (Header, [32]u8, string) {
 	info, _, rc := query(doc, {action=.Stat})
 	if rc != 0 { return {}, {}, read_issue(rc) }
 	if info.writable != 0 || info.directory != 0 { return {}, {}, "Select one read-only document." }
@@ -31,7 +32,7 @@ check_document :: proc "contextless" (doc: int, query: Query, selected: ^fs.Head
 	for s.hash.bytes < info.length {
 		chunk, issue := document_chunk(doc, query, info, s.hash.bytes)
 		if issue != "" { return {}, {}, issue }
-		if issue := feed(&s, transmute([]u8)chunk); issue != "" { return {}, {}, issue }
+		if issue := feed(&s, transmute([]u8)chunk); issue != "" { return {}, {}, intake_error(&s,buf) }
 	}
 	if issue := confirm_document(doc, query, info); issue != "" { return {}, {}, issue }
 	h, digest, issue := finish(&s)

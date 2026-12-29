@@ -78,8 +78,9 @@ prepare_application :: proc "contextless" (prepare: int, name: string) -> int {
 		rc = result.exit_code
 	}
 	if rt.invoke(abi.SYS_ENDPOINT_INFO, operation.ticket) == abi.CLOSED { return abi.CLOSED }
+	if worker > 0 && protocol.abi_requirement(rc) != 0 { return rc }
 	switch rc {
-	case 0, abi.NOT_FOUND, abi.NO_SPACE, abi.BUSY, fs.NEWER_APP: return rc
+	case 0, abi.DENIED, abi.NOT_FOUND, abi.NO_SPACE, abi.BUSY, fs.NEWER_APP, fs.RECORDED_WINDOW, protocol.LOAD_DESKTOP: return rc
 	case fs.CONFLICT: return protocol.LOAD_CHANGED
 	case fs.IO, fs.OFFLINE, abi.CLOSED: return protocol.LOAD_OFFLINE
 	}

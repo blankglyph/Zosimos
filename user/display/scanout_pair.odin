@@ -72,7 +72,7 @@ valid_window :: proc "contextless" (a: protocol.Rect, d: abi.Display_Layout) -> 
 valid_output :: proc "contextless" (p: ^protocol.Bulk_Output, d: abi.Display_Layout) -> bool {
 	if p.version != protocol.BULK_VERSION || p.slot >= protocol.GRID_WINDOWS || !valid_window(p.area, d) ||
 	   p.damage.count == 0 || !protocol.valid_regions(&p.damage, false) { return false }
-	for r in p.damage.rects[:p.damage.count] { if r.y < 64 { return false } }
+	for r in p.damage.rects[:p.damage.count] { if r.y < protocol.TITLE_HEIGHT { return false } }
 	return true
 }
 
@@ -97,7 +97,7 @@ decode_batch :: proc "contextless" (batch: ^protocol.Output_Batch, d: abi.Displa
 		right = w.area.x+w.area.width
 		if w.caret != {} {
 			c := w.caret
-			if c.y < 64 || c.x >= w.area.width || c.y >= w.area.height ||
+			if c.y < protocol.TITLE_HEIGHT || c.x >= w.area.width || c.y >= w.area.height ||
 			   c.width == 0 || c.height == 0 || c.width > w.area.width-c.x || c.height > w.area.height-c.y { return false }
 		} else if w.header == 0 && w.count == 0 { return false }
 		p := &bodies[i]
@@ -166,7 +166,7 @@ stage_batch :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout, batch: ^pro
 		p := &bodies[i]
 		if !stage_output(pair, s, p, src[i][:]) { return false }
 		if w.header != 0 {
-			p.damage.count, p.damage.rects[0] = 1, {0,0,w.area.width,64}
+			p.damage.count, p.damage.rects[0] = 1, {0,0,w.area.width,protocol.TITLE_HEIGHT}
 			if !stage_output(pair, s, p, src[i][:]) { return false }
 		}
 		if w.caret != {} {

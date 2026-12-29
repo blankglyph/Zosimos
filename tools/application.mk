@@ -7,9 +7,11 @@ build/appcheck: $(wildcard tools/appcheck/*.odin shared/sha256/*.odin shared/app
 
 .PHONY: local-app test-local-app
 local-app: export APP_COMPILER := $(ODIN) build
-local-app: export APP_FLAGS := $(filter-out -debug,$(ELF)) -source-code-locations:filename
-local-app: export APP_LINK := $(LINK_ELF) -s -T arch/x86_64/user.ld $(USER_OBJECTS)
-local-app: build/appcheck $(USER_OBJECTS)
+local-app: export APP_FLAGS := -collection:os=shared -no-entry-point -no-crt -no-rtti -no-thread-local \
+	-disable-red-zone -default-to-nil-allocator -o:speed -use-single-module -build-mode:obj \
+	-target:freestanding_amd64_sysv -microarch:x86-64 -reloc-mode:static -source-code-locations:filename $(APP_DEFINES)
+local-app: export APP_LINK := ld.lld -nostdlib -static --wrap=memcpy -s -T arch/x86_64/user.ld build/syscall.o build/memcpy.o
+local-app: build/appcheck build/syscall.o build/memcpy.o
 	python3 tools/application.py "$(APP)" "$(PACKAGE)"
 
 test-local-app: image build/block.elf build/appcheck build/operation-filesystem.elf build/test-filesystem.elf $(USER_OBJECTS)

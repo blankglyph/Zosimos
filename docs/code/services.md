@@ -6,40 +6,40 @@ Init chooses the terminal before starting the supervised shell. On the paired Q3
 
 [Init](../../user/init/main.odin) checks for the grid roles, a display large enough for a 660 × 344 window and a working keyboard. On the paired kit, [role 9](../manual/10-devices-and-drivers.md#102-device-grants) identifies the selected keyboard even when its PCI address changes. The driver must answer KEY_READY and hold an active grant. The kit disconnects COM1, so it needs the graphical devices for interaction.
 
-On the grid path init starts the dedicated input service, creates two terminal sessions and starts the desktop supervisor. Init holds each session’s control handle and gives it a separate diagnostic reader. The [supervision loop](#supervise) starts both shells. Ctrl+Enter opens the second view on the supported display.
+On the grid path init starts the dedicated input service and creates two terminal sessions. The paired build then [reserves the optional renderer and larger buffers](desktop.md#from-driver-admission-to-a-prompt) before the supervisor starts the desktop. Init holds each session’s control handle and gives it a separate diagnostic reader. The [supervision loop](#supervise) starts both shells. Ctrl+Enter opens the second view on the supported display.
 
 - The [keyboard driver](../../user/keyboard/main.odin) receives a bounded BAR mapping, pinned DMA pages and a waitable MSI-X interrupt on vector 51. On wakeup it polls a split event queue with 64 entries by default or 32 in the alternate paired build. It checks the key capability bits and validates each completion before unpacking the eight-byte event. See [Virtio 1.3 section 5.8](https://docs.oasis-open.org/virtio/virtio/v1.3/virtio-v1.3.html) and the [input event codes](https://github.com/torvalds/linux/blob/master/include/uapi/linux/input-event-codes.h). The VM trusts device DMA. The kernel disables bus mastering on exit and quarantines the pages until reboot.
 - The [input service](../../user/compositor/boot_input.odin) alone receives the driver’s event and reset grants. The [desktop](../../user/compositor/desktop.odin) gets named actions. The compositor authorizes window focus. The [terminal](../../user/compositor/foreground.odin) authorizes the active reader through a separate [foreground protocol](abi.md#graphical-terminal-io). Its [stack](../../user/compositor/jobs.odin) keeps suspended contexts through nested launches and view replacement. The first READ resets the driver stream and rejects typing queued for an earlier reader.
-- On [normal boot](../manual/12-terminal-and-input.md#122-wiring-on-the-normal-graphical-boot) and in the [two-window diagnostic](../../tools/test_grid.py#L2939) init gives each reader a distinct [set of input methods](../../shared/protocol/keyboard.odin). The [service](../../user/compositor/input_service.odin) maps each method to one queue and status record. It passes device reports and repeat expiry only to the selected target. The desktop coordinates the access checks through test-only control calls.
-- If a [repeat deadline](../design/decisions.md#044--schedule-key-repeat-in-the-input-service) expires, the service reads one bounded snapshot including queued releases and processes a pending client request before checking the current hold. An ignored device repeat no longer suppresses a scheduled repeat. A release or focus change can cancel it. The [timing test](../../tools/test_grid.py#L441) observes delivery through the same READ endpoint used by applications.
-- On [input or status closure](../../tools/test_grid.py#L483) the terminal discards pending input and continues serving the view. A separate [SESSION_INPUT grant](abi.md#graphical-terminal-io) permits an authorized issuer to reconnect it. On the grid, init gives the replacement provider a binding grant to each terminal. The provider uses [the same issuer routine](../../shared/native/foreground.odin) as startup, then closes those grants. Only the scene may request a fresh focus endpoint.
+- On [normal boot](../manual/12-terminal-and-input.md#122-wiring-on-the-normal-graphical-boot) and in the [two-window diagnostic](../../tools/test_grid.py#L2981) init gives each reader a distinct [set of input methods](../../shared/protocol/keyboard.odin). The [service](../../user/compositor/input_service.odin) maps each method to one queue and status record. It passes device reports and repeat expiry only to the selected target. Only the diagnostic uses the test control calls. The paired desktop [selects a live window](desktop.md#selection-and-focus). The scene confirms focus while the desktop remains free to change the selection.
+- If a [repeat deadline](../design/decisions.md#044--schedule-key-repeat-in-the-input-service) expires, the service reads one bounded snapshot including queued releases and processes a pending client request before checking the current hold. An ignored device repeat no longer suppresses a scheduled repeat. A release or focus change can cancel it. The [timing test](../../tools/test_grid.py#L483) observes delivery through the same READ endpoint used by applications.
+- On [input or status closure](../../tools/test_grid.py#L525) the terminal discards pending input and continues serving the view. A separate [SESSION_INPUT grant](abi.md#graphical-terminal-io) permits an authorized issuer to reconnect it. On the grid, init gives the replacement provider a binding grant to each terminal. The provider uses [the same issuer routine](../../shared/native/foreground.odin) as startup, then closes those grants. Only the scene may request a fresh focus endpoint.
 - The desktop’s private WINDOW_LAUNCH endpoint admits `reader` and `reader2`. It uses [instance-checked service requests](abi.md#graphical-terminal-io) for the scene and input service. Both readers run `grid-view` with separate PAINT methods. Each [grid view](../../user/compositor/grid_view.odin) pulls its binding and actions from the desktop. The compositor draws the status and caret so switching away from a stalled view needs no reply from it. The desktop holds a direct wait for each view and an exit report grant for the scene. It has no command launcher or filesystem authority.
-- [Ctrl+W](../manual/12-terminal-and-input.md#keymap-and-shortcuts) detaches the focused view. The session records the close. The desktop retires the view’s control and snapshot grants and the compositor revokes the surface grant and clears its storage. The desktop selects the remaining live window and collects the departing reader on exit. A pending Ctrl+Enter can then attach a new view to the same session. The application keeps its terminal handles and requires no window protocol.
-- On unexpected view exit the desktop retires the affected snapshot branch and asks the compositor to revoke that surface’s paint grants and cancel incomplete staging. The replacement starts inactive. Each view has three fault replacements. Clean exits leave that budget intact. See [desktop replacement under pressure](../../tools/test_grid.py#L656).
+- [Ctrl+W](../manual/12-terminal-and-input.md#keymap-and-shortcuts) detaches the focused view. The session records the close. The desktop retires the view’s control and snapshot grants and the compositor revokes the surface grant and clears its storage. The desktop can transfer focus to an eligible, visible survivor and collects the departing reader on exit. A minimized survivor remains available through the task strip. A pending Ctrl+Enter can then attach a new view to the same session. The application keeps its terminal handles and requires no window protocol.
+- On unexpected view exit the desktop retires the affected snapshot branch and asks the compositor to revoke that surface’s paint grants and cancel incomplete staging. The replacement starts inactive. Each view has three fault replacements. Clean exits leave that budget intact. See [desktop replacement under pressure](../../tools/test_grid.py#L698).
 
 ## [user/init/main.odin](../../user/init/main.odin)
 
-### [`init.user_main`](../../user/init/main.odin#L643)
+### [`init.user_main`](../../user/init/main.odin#L704)
 
 After checking the ABI and running any scheduler fixture, init validates the read-only [application index](../guides/boot-and-memory.md#boot-application-index). Its entries borrow bytes from the bundle throughout init's lifetime. [The boot probes](../../user/init/probe.odin) wait on the submitted request, the receive endpoint and the storage monitors. A failed display query excludes that endpoint from serial fallback. The console signals setup with CONSOLE_READY and no offers in the normal receive loop. It drains diagnostics through a separate INIT_LOG grant.
 
 The order of the [startup steps](../manual/09-init-and-supervision.md) matters.
 
-1. [Start temporary storage](../../user/init/main.odin#L684-L688) on the paired kit before asking the hardware coordinator to select drivers. A missing data disk need not prevent work in RAM.
-2. [Reserve desktop resources](../../user/init/main.odin#L691-L704) before attaching the paired display. This protects the memory needed to turn a working screen into usable terminals.
-3. [Start persistent storage and check the display](../../user/init/main.odin#L715-L726). The provider can make progress while init waits for hardware replies.
-4. [Check keyboard and display together](../../user/init/main.odin#L727-L752). A successful keyboard query alone cannot establish that the display is still available.
-5. [On refusal](../../user/init/main.odin#L755-L778), release unused reservations and report the stage. A verified serial port allows a fallback console. Without one, init can still supervise storage.
+1. [Start temporary storage](../../user/init/main.odin#L745-L749) on the paired kit before asking the hardware coordinator to select drivers. A missing data disk need not prevent work in RAM.
+2. [Reserve desktop resources](../../user/init/main.odin#L752-L765) before attaching the paired display. This protects the memory needed to turn a working screen into usable terminals.
+3. [Start persistent storage and check the display](../../user/init/main.odin#L776-L787). The provider can make progress while init waits for hardware replies.
+4. [Check keyboard and display together](../../user/init/main.odin#L788-L819). After joint admission the paired build tries the optional pointer and [protects standby keyboard capacity](../../user/init/standby.odin). The first usable prompt has a [separate confirmation](desktop.md#from-driver-admission-to-a-prompt).
+5. [On refusal](../../user/init/main.odin#L822-L842), release unused reservations and report the stage. A verified serial port allows a fallback console. Without one, init can still supervise storage.
 
-A successful [`start_grid`](../../user/init/desktop.odin#L115) never returns to this path. On the serial path init instead [supervises one shell](../../user/init/main.odin#L798) on the console.
+A successful [`start_grid`](../../user/init/desktop.odin#L125) never returns to this path. On the serial path init instead [supervises one shell](../../user/init/main.odin#L865) on the console.
 
-### [`serve_launch`](../../user/init/main.odin#L427)
+### [`serve_launch`](../../user/init/main.odin#L461)
 
 Handle at most one caller. A revoked call can disappear after WAIT_ANY, so poll before using the message. Save the request before `spawn` reuses the staging page. Decode the offers and launch vector, resolve the exact selector and return either a negative status or a fresh wait handle. Public launches use `.App`. A [read-document action](abi.md#opening-a-document) must match the selected boot entry, two exact offers and zero arguments. The private window method uses `window_role` for its two view selectors.
 
 [Service requests](../../user/init/reports.odin), diagnostic pulls, exit reports and collection resolution have separate methods. For the scene, init derives the control endpoint before converting control to a wait. It keeps the root for future desktops. For input, init watches the control directly and issues fresh action, focus and session grants on demand. [A service exit stays pending](../manual/12-terminal-and-input.md#128-recovery) until its replacement is monitored. An occupied role rejects another launch. A stale instance cannot clear a newer exit.
 
-### [`boot_service`](../../user/init/main.odin#L412)
+### [`boot_service`](../../user/init/main.odin#L448)
 
 Only trusted startup code chooses a boot role. For the console, shell and framebuffer service, init builds a zero-argument launch vector and uses the fixed service name for both the archive key and diagnostic label.
 
@@ -52,19 +52,17 @@ boot_service :: proc "contextless" (role: Role, peer: int, slot := 0, access: ^i
 	n, ok := protocol.encode_launch(launch[:], key, nil)
 	if !ok { return abi.INVALID }
 	reserve := SHELL_KEY+slot if role == .Shell else DISPLAY_KEY if role == .Display else 0
-	right := access
-	if role == .Shell && grid.sessions[slot] > 0 { right = &shell_access[slot] }
-	return spawn({key=key, label=key}, launch[:n], role, peer, reserve=reserve, access=right)
+	return spawn({key=key, label=key}, launch[:n], role, peer, reserve=reserve, access=access)
 }
 ```
 
-### [`spawn`](../../user/init/main.odin#L339)
+### [`spawn`](../../user/init/main.odin#L372)
 
-The resolved key selects the ELF. In paired builds [`build_object`](../../user/init/main.odin#L12) advances a reserved CPU object through separate system calls before the sender can start. Init validates its segments before reserving a task. Only trusted roles supply a nonzero reservation key. [Factory admission](abi.md#factory-reservations) includes the image, address space, private startup and extra mapping tables. [The loader loop](#load) copies pages and reuses the temporary buffer.
+The resolved key selects the ELF. Init validates the ELF segments before reserving a task. In paired builds [`build_object`](../../user/init/main.odin#L12) prepares the role's reserved pixel buffer through separate system calls before the sender can start. Only trusted roles supply a nonzero reservation key. [Factory admission](abi.md#factory-reservations) includes the image, address space, private startup and extra mapping tables. [The loader loop](#load) copies pages and reuses the temporary buffer.
 
-[`create`](../../user/init/main.odin#L328) charges the full cost of a protected role, including additional leaf tables. The [desktop setup](../../user/init/desktop.odin) uses a reserved CREATE followed by ABORT to hold the scene, both view budgets, on the paired grid [every other startup role](../manual/09-init-and-supervision.md#paired-startup-capacity), and [two command reservations](../design/decisions.md#066--protect-one-foreground-command-per-terminal) before any ordinary launch. The command budget is fixed at 30 frames. Round each validated segment separately and use ordinary capacity when the sum plus launch overhead exceeds the budget. Only the execution ticket selects the terminal. A helper with LAUNCH cannot claim the reservation by choosing a command name.
+[`create`](../../user/init/main.odin#L356) charges the full cost of a protected role, including additional leaf tables. The [desktop setup](../../user/init/desktop.odin) uses reserved CREATE followed by ABORT to hold capacity for the scene, both views and [one foreground command per terminal](../design/decisions.md#066--protect-one-foreground-command-per-terminal). The paired image protects [additional startup roles](../manual/09-init-and-supervision.md#paired-startup-capacity) before committing the display. The command budget is fixed at 30 frames. Round each validated segment separately and use ordinary capacity when the sum plus launch overhead exceeds the budget. Only the execution ticket selects the terminal. A helper with LAUNCH cannot claim the reservation by choosing a command name.
 
-[`spawn`](../../user/init/main.odin#L339-L355) handles the paired driver choice. A request to select again can lead to a new attempt before the grant is committed. The [individual attempt](../../user/init/main.odin#L364-L379) loads a building child. If loading fails, ABORT gives back its resources. Only [`start_image`](../../user/init/main.odin#L383-L408) finishes configuring grants and starts execution.
+[`spawn`](../../user/init/main.odin#L372-L388) handles the paired driver choice. A request to select again can lead to a new attempt before the grant is committed. The [individual attempt](../../user/init/main.odin#L397-L412) loads a building child. If loading fails, ABORT gives back its resources. Only [`start_image`](../../user/init/main.odin#L416-L445) finishes configuring grants and starts execution.
 
 ```odin
 try_spawn :: proc "contextless" (entry: catalog.Entry, launch: []u8, role: Role, peer: int, names: []string = nil, reserve := 0, access: ^int = nil, execution: u64 = 0) -> int {
@@ -156,9 +154,9 @@ configure :: proc "contextless" (start: ^abi.Startup, child, peer: int, role: Ro
 
 The console gets COM1 port and interrupt grants, a diagnostic reader and a temporary `os.console_setup` endpoint. Failure to grant the optional display leaves the serial console usable.
 
-The [other service roles](../../user/init/main.odin#L87-L131) include the keyboard, storage drivers, desktop, input service, terminal and scene. The loader receives a private mapping endpoint and the home provider’s [command lookup route](storage.md#installed-command-selection). It never receives the launch ticket.
+The [other service roles](../../user/init/main.odin#L87-L149) include the keyboard, storage drivers, desktop, input service, terminal and scene. The loader receives a private mapping endpoint and the home provider’s [command lookup route](storage.md#installed-command-selection). It never receives the launch ticket.
 
-**[Lines 145–168](../../user/init/main.odin#L145-L168)** give the two main graphical shells their command, inspection, stop and power grants. The session supplies a foreground controller through SHELL_START. Only a persistent grid also offers installed program preparation and [disk selection](storage.md#selecting-an-unrecognized-drive).
+**[Lines 163–186](../../user/init/main.odin#L163-L186)** give the two main graphical shells their command, inspection, stop and power grants. The session supplies a foreground controller through SHELL_START. Only a persistent grid also offers installed program preparation and [disk selection](storage.md#selecting-an-unrecognized-drive).
 
 ```odin
 if peer == grid.sessions[0] || peer == grid.sessions[1] {
@@ -175,13 +173,21 @@ if peer == grid.sessions[0] || peer == grid.sessions[1] {
 		prepare := protocol.add_grant(start, protocol.PREPARE_APP)
 		if prepare < 0 { return prepare }
 		if rc := rt.grant_endpoint(child, prepare, abi.SELF, protocol.PREPARE_INSTALLED, true); rc != 0 { return rc }
+		// Only a person at one of the two main terminals can choose a disk.
+		terminal := u64(reserve-SHELL_KEY)
+		facts := protocol.add_grant(start, protocol.CHOICE)
+		if facts < 0 { return facts }
+		if rc := rt.grant_endpoint(child, facts, abi.SELF, protocol.CHOICE_FIRST+terminal); rc != 0 { return rc }
+		rights := protocol.add_grant(start, protocol.CHOICE_GRANT)
+		if rights < 0 { return rights }
+		if rc := rt.grant_endpoint(child, rights, abi.SELF, protocol.CHOICE_GRANT_FIRST+terminal, true); rc != 0 { return rc }
 	}
 }
 ```
 
-The [rest of the shell branch](../../user/init/main.odin#L169-L215) adds the configured storage routes, a copy of the output endpoint and a handle-returning LAUNCH endpoint. The serial shell also gets READ. The scheduler test substitutes a statistics capability and two exit grants for READ.
+The [rest of the shell branch](../../user/init/main.odin#L187-L233) adds the configured storage routes, a copy of the output endpoint and a handle-returning LAUNCH endpoint. The serial shell also gets READ. The scheduler test substitutes a statistics capability and two exit grants for READ.
 
-**[Lines 230–257](../../user/init/main.odin#L230-L257)** install one offered endpoint at a time for an application. Output requires WRITE and a value reply. A document must also return values. Since ENDPOINT_INFO overwrites the first word of the startup record, init restores the ABI version after inspecting the endpoint.
+**[Lines 248–275](../../user/init/main.odin#L248-L275)** install one offered endpoint at a time for an application. Output requires WRITE and a value reply. A document must also return values. Since ENDPOINT_INFO overwrites the first word of the startup record, init restores the ABI version after inspecting the endpoint.
 
 ```odin
 slot := protocol.add_grant(start, label)
@@ -214,12 +220,12 @@ rt.close(source)
 if rc != 0 { return rc }
 ```
 
-Init closes each temporary copy immediately after the grant attempt. If configuration fails, [`start_image`](../../user/init/main.odin#L383-L408) aborts the partial child, including earlier grants. The kernel installs each task's own receive handle during `prepare`.
+Init closes each temporary copy immediately after the grant attempt. If configuration fails, [`start_image`](../../user/init/main.odin#L416-L445) aborts the partial child, including earlier grants. The kernel installs each task's own receive handle during `prepare`.
 
 ### Launch policy
 
 ```odin
-Role :: enum { Display, Virtio_Display, Console, Desktop, Terminal, Keyboard, Pointer, Input, Scene, Shell, App, Storage, Driver, Disk, Input_Probe, Loader }
+Role :: enum { Display, Virtio_Display, Console, Desktop, Terminal, Keyboard, Pointer, Input, Scene, Shell, App, Storage, Driver, Disk, Input_Probe, Loader, Renderer }
 ```
 
 | Symbol | Meaning |
@@ -227,19 +233,20 @@ Role :: enum { Display, Virtio_Display, Console, Desktop, Terminal, Keyboard, Po
 | [`Role`](../../user/init/main.odin#L42) | Policy selected by the launcher for a child. It controls which capabilities are installed and whether the kernel treats the task as essential. Incoming name and arguments can request only an ordinary application. |
 | [`Role.Console`](../../user/init/main.odin#L42) | Essential serial service. Receives COM1 access and starts before the shell so its control handle can supply console endpoints. |
 | [`Role.Shell`](../../user/init/main.odin#L42) | Noncritical command interpreter supervised by init. Receives terminal I/O and launch access to `init`. The grid adds [line editing](abi.md#graphical-terminal-io). |
+| [`Role.Renderer`](../../user/init/main.odin#L119-L129) | The paired [composition worker](../../user/compositor/worker.odin) receives a lifetime endpoint and STAGE_PIXELS. The scene retains PRESENT and controls the visible switch. |
 | [`Role.App`](../../user/init/main.odin#L42) | Ordinary nonessential child. Receives only endpoints offered by the caller. Bundled apps can omit output. Personal commands require exactly one output offer. The caller can collect its status through a one-use wait handle. |
 
 ## [user/init/supervisor.odin](../../user/init/supervisor.odin)
 
-### [`supervise`](../../user/init/supervisor.odin#L165)
+### [`supervise`](../../user/init/supervisor.odin#L163)
 
-The serial path supplies one console. The graphical path supplies two persistent sessions. Each shell’s [start](../../user/init/supervisor.odin#L84) uses its own role reservation and converts control to an exclusive wait. An unmonitored reader must never cause a second launch on the same terminal. The desktop has a separate budget.
+The serial path supplies one console. The graphical path supplies two persistent sessions. Each shell’s [start](../../user/init/supervisor.odin#L84) uses its own role reservation and converts control to an exclusive wait. For a graphical shell, [`start_image`](../../user/init/main.odin#L416-L425) marks the reserved control so [`make_wait`](syscalls.md#make_wait) preserves init's right to stop that shell after a session loss. An unmonitored reader must never cause a second launch on the same terminal. The desktop has a separate budget.
 
-The loop waits on init’s receive handle, both shells, desktop, input, scene, optional display and storage monitors. It collects every ready completion before processing one incoming request. An exit in one session never stops the other monitors. See [two supervised shells](../manual/12-terminal-and-input.md#122-wiring-on-the-normal-graphical-boot).
+The [wait set](../../user/init/supervisor.odin#L185-L223) includes init’s receive handle, shells, sessions, desktop, input, scene, display and storage monitors. Paired builds also watch device owners and coordinator requests. A release watch lets init reclaim a partial application launch even when both shells are idle. The loop checks ready exits before servicing another request. See [two supervised shells](../manual/12-terminal-and-input.md#122-wiring-on-the-normal-graphical-boot).
 
 ### [Loss of a terminal session](../../user/init/sessions.odin)
 
-The [kernel](../../kernel/events.odin) reports exit readiness on the factory’s retained control. Init collects the exact completion, revokes slot methods and retires the old command and shell. The [desktop](../../user/compositor/session_recovery.odin) withdraws the old renderer and shows a trusted warning. Only the matching numbered gesture consumes the current offer. [ADR 083](../design/decisions.md#083--contain-session-loss-to-one-terminal) covers interrupted recovery and the limits of draft retention.
+The [kernel](../../kernel/events.odin) reports exit readiness on the factory’s retained control. Init collects the exact completion, revokes slot methods and retires the old command and shell. The [desktop](../../user/compositor/session_recovery.odin) withdraws the old view and shows a trusted warning. Only the matching numbered gesture consumes the current offer. [ADR 083](../design/decisions.md#083--contain-session-loss-to-one-terminal) covers interrupted recovery and the limits of draft retention.
 
 ### Retry deadlines
 

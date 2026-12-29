@@ -19,9 +19,12 @@ Binding :: struct {
 	method: u64,
 	session: store.Session,
 	group: u64,
-	role: enum { Access, Controller, Revoker },
+	role: enum { Access, Controller, Revoker, Picker, Selected },
+	leaf: [32]u8,
+	length: u8,
 }
 bindings: [24]Binding
+#assert(len(bindings)+1 <= abi.HANDLE_COUNT) // selected methods and the power barrier
 serial: u64 = 0x100000000
 temporary: bool
 
@@ -101,6 +104,16 @@ serve :: proc "contextless" (source: ^Binding, m: ^abi.Message) -> (int, int) {
 		}
 		delay_operation(h.action, store.name(&session.staged) if session.kind == .Pending_Create else data)
 	}
+	when abi.OFFLINE_KIT {
+		if source.role == .Picker && (h != (fs.Header{version=fs.VERSION,action=.Open,writable=u8(session.write)}) ||
+		   !fs.valid_name(data) || len(data) > len(source.leaf) || !volume.device.durable) { return abi.DENIED,0 }
+		if source.role == .Picker && session.write && volume.read_only { return abi.DENIED,0 }
+		if source.role == .Selected && h.action != .Discard {
+			if selected_index(source) < 0 { return fs.CONFLICT,0 }
+			if h.action != .Stat && h.action != .Read && h.action != .Begin_Save &&
+			   h.action != .Write && h.action != .Commit { return abi.DENIED,0 }
+		}
+	}
 	if source.role == .Revoker {
 		if h != (fs.Header{version=fs.VERSION, action=.Withdraw}) || len(data) != 0 { return abi.DENIED, 0 }
 		withdraw(source.group)
@@ -133,6 +146,7 @@ serve :: proc "contextless" (source: ^Binding, m: ^abi.Message) -> (int, int) {
 				rt.startup().version = 0
 			}
 		}
+		if source.role == .Selected && h.action == .Commit { session.epoch = h.revision }
 		if !fs.encode(m, h, out) { return abi.INVALID, 0 }
 		when #config(OPERATION_TEST, false) {
 			// Alter only the bytes in transit after a valid mount and plan.
@@ -184,8 +198,20 @@ serve :: proc "contextless" (source: ^Binding, m: ^abi.Message) -> (int, int) {
 		}
 		next.root = root
 		b = next
+		if source.role == .Picker { b.length = u8(copy(b.leaf[:],transmute([]u8)data)) }
 		m^={}
-		if h.action == .Recover_Save {
+		if source.role == .Picker {
+			b.role = .Selected
+			reply := fs.Header{action=.Open}
+			store.describe(&volume,&volume.files[store.by_id(&volume.files,b.session.id)],&reply)
+			b.session.epoch,reply.writable = reply.revision,u8(b.session.write)
+			if rt.set_ready(b.method,true) != 0 {
+				rt.close(offer)
+				release_binding(&b)
+				return abi.NO_SPACE,0
+			}
+			fs.encode(m,reply)
+		} else if h.action == .Recover_Save {
 			reply := fs.Header{action=.Recover_Save, volume=volume.device.id, durable=1, writable=1}
 			if b.session.kind == .Document {
 				store.describe(&volume, &volume.files[store.by_id(&volume.files, b.session.id)], &reply)
@@ -197,7 +223,30 @@ serve :: proc "contextless" (source: ^Binding, m: ^abi.Message) -> (int, int) {
 	return abi.NO_SPACE, 0
 }
 
+selected_index :: proc "contextless" (b: ^Binding) -> int {
+	i := store.by_id(&volume.files,b.session.id)
+	if i < 0 || volume.files[i].parent != fs.PROJECTS+1 || volume.files[i].directory != 0 ||
+	   volume.files[i].revision != b.session.epoch ||
+	   store.name(&volume.files[i]) != string(b.leaf[:b.length]) { return -1 }
+	return i
+}
+
+// Each selected method is unique and carries an immutable mode. Publish
+// invalidation before acknowledging a change or serving another request.
+// No later rename back can renew the old method. A successful save through
+// this selection already advanced its own epoch in serve.
+check_selections :: proc "contextless" () {
+	for &b in bindings {
+		if b.role != .Selected || b.session.epoch == 0 { continue }
+		i := selected_index(&b)
+		if i >= 0 && !volume.offline && !volume.damaged[i] && !(b.session.write && volume.read_only) { continue }
+		b.session.epoch = 0
+		if rt.set_ready(b.method,false) != 0 { rt.exit(2) }
+	}
+}
+
 release_binding :: proc "contextless" (b: ^Binding) {
+	if b.role == .Selected && rt.set_ready(b.method,false) != 0 { rt.exit(2) }
 	store.release(&volume, &b.session)
 	if rt.close(b.root) != 0 { rt.exit(2) }
 	b^ = {}
@@ -244,6 +293,13 @@ dispatch :: proc "contextless" (m: ^abi.Message, count: int) -> (int, int) {
 	// Each binding contains a full page. Share one root scratch binding
 	// across the mutually exclusive routes on the 16-page task stack.
 	root: Binding
+	when abi.OFFLINE_KIT {
+		if !temporary && (m.op == fs.PICK_READ || m.op == fs.PICK_EDIT) {
+			root.role = .Picker
+			root.session = {kind=.Collection,id=fs.PROJECTS+1,write=m.op == fs.PICK_EDIT}
+			return serve(&root,m)
+		}
+	}
 	if m.op >= fs.ROOT && m.op <= fs.TEMP && (m.op == fs.TEMP) == temporary {
 		root.session.kind, root.session.write = .Collection, true
 		root.session.id = 1 if temporary else m.op-fs.ROOT+1
@@ -303,7 +359,11 @@ user_main :: proc "c" () -> ! {
 		if m == nil { continue }
 		// Nested block RPCs overwrite the IPC page. Keep a private copy.
 		req := m^
+		previous := volume.root.generation
 		rc, offer := dispatch(&req, count)
+		when abi.OFFLINE_KIT {
+			if volume.root.generation != previous || volume.offline || volume.read_only { check_selections() }
+		}
 		if rc == 0 { m^=req } else { m^={} }
 		rt.reply(rc, offer)
 		// Once publication is uncertain only a fresh mount may allocate.

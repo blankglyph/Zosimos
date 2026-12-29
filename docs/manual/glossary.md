@@ -27,9 +27,9 @@ Terms as they are used in Zosimos. Where a word has a general meaning, the entry
 | **Contract (reply)** | Whether an endpoint's successful reply is a value or a transferred handle. |
 | **Control handle** | A capability created by CREATE that lets its holder build, start and derive endpoints to a child. Never transferable. |
 | **[Delegation](06-capabilities-and-ipc.md#66-passing-capabilities)** | Giving another task access. A copied endpoint carries the same rights and remains linked to its source for revocation. |
-| **Desktop supervisor** | The process (`desktop`) that sets up the window, handles named actions and replaces terminal views. |
+| **Desktop supervisor** | The process (`desktop`) that manages terminal views, handles named actions and keeps a [layout checkpoint](../design/decisions.md#129--checkpoint-the-layout-that-reached-the-display) for scene recovery. |
 | **Diagnostic** | Running only in a separate test or diagnostic image, not in the normal system. |
-| **Display service** | The only process with the pixel mapping. Serves PRESENT. |
+| **Display service** | The process that owns the scanout mapping and serves PRESENT. |
 | **DMA** | Direct memory access. A device reads or writes RAM without the CPU copying each byte. A task’s page permissions alone do not restrict these transfers. |
 | **Driver** | Software that translates requests into commands for a device and handles completion. Most Zosimos drivers run as user processes. |
 | **Durable** | A save the provider has committed to persistent storage and confirmed through the device’s flush operations. This depends on the device honoring its contract. |
@@ -40,6 +40,7 @@ Terms as they are used in Zosimos. Where a word has a general meaning, the entry
 | **Freestanding** | Built without assuming a host OS or its standard runtime. A program uses the services available in its own environment. |
 | **Generation** | A per-slot counter included in every handle so an old handle cannot reach a slot's new occupant. |
 | **Grant** | A capability placed in a task, usually at launch with a name on the startup page. |
+| **Floating window** | A window with its own position and size that can overlap another. The [current paired desktop](../guides/desktop.md) supports two such terminal windows. |
 | **Grid session** | A terminal session that stores rows of cells with soft wraps. The default layout. |
 | **Flow session** | A terminal session that stores paragraphs and lets each view wrap them. Diagnostic. |
 | **Handle** | A task-local number naming a capability slot and its generation: `generation × 32 + slot`. |
@@ -65,21 +66,24 @@ Terms as they are used in Zosimos. Where a word has a general meaning, the entry
 | **Readiness** | A level a service publishes per method, observed with WAIT_ANY without consuming anything. |
 | **Release watch** | A WAIT_ANY entry that becomes ready when an endpoint has no live copies derived from it. |
 | **[Request handle](06-capabilities-and-ipc.md#614-waitable-operations)** | A local handle returned by SUBMIT. Its holder can wait for the result, collect it once or discard it. |
+| **Renderer** | On the floating desktop, a [worker](../../user/compositor/worker.odin) that combines the scene’s layers and stages the result. The compositor controls the visible switch. |
 | **Revision** | A number identifying one state of a document's contents. Saves must name the revision they replace. |
 | **Revocation** | Turning endpoints into tombstones: all copies of one of your methods (REVOKE), or all copies derived from one endpoint (REVOKE_DESCENDANTS). |
 | **Scheduler** | The kernel code that chooses which ready task runs next on the CPU. |
 | **Selector** | The exact byte string used to launch an application, for example `echo`. Visible to the child as `rt.program()`. |
 | **Serial console** | A service that exchanges bytes through the emulated COM1 port. On the serial boot QEMU connects that port to the host terminal. |
+| **Scrollback** | Earlier output retained by a terminal session. The [live command](../design/decisions.md#163--keep-the-live-command-visible-during-scrollback) stays visible while you read it. Clearing the terminal discards this history. |
 | **Session (storage)** | One open object in a provider, reached through its own endpoint and method. |
 | **Session (terminal)** | The process that owns one terminal's text, input queue and editing state, independent of any view. |
 | **Snapshot** | A frozen copy of a terminal session's rows, transferred to a view in packets. |
 | **Startup page** | The read-only page with the launch data and grant names of a task. |
-| **Surface** | A window's private images inside the compositor. |
+| **Surface** | A window’s image storage. On the paired desktop the view draws into a working image and the compositor retains the accepted image. |
 | **Task** | One address space, one thread, saved CPU state and one capability table. |
 | **TCG** | QEMU’s software translation engine. It runs the VM without requiring KVM. |
 | **Thread** | One sequence of instructions, with a stack and register state. Each Zosimos task has one thread. |
 | **Tombstone** | A Closed capability that keeps its slot until its holder closes it. |
 | **v1, v2 (storage)** | The running on-disk format, and the accepted next format whose record codec exists. |
+| **Task strip** | The [desktop controls](../guides/desktop.md) that show attached windows and let you retrieve a minimized terminal. A closed view must be reopened. |
 | **View** | The process (`reader`) that renders a terminal session's snapshot into a window. |
 | **Volatile** | Kept in memory for this boot. A successful save to `@temporary` is lost on reboot. |
 | **Volume ID** | A 64-bit identity stored in a volume's root, used for bindings and reopening. |

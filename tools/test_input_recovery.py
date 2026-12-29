@@ -4,8 +4,10 @@ import socket
 import struct
 import time
 
+from desktop_pixels import label
 from regression_timeline import phase as report_phase
 from test_boot import memory, symbols
+from test_cursor import DESKTOP
 from test_display import terminal_grid
 from test_grid import BANNER, PROMPT, editor_caret, editor_rows, move_pointer, pointer_tip
 from test_hardware_move import A, profile
@@ -71,11 +73,23 @@ def independent(old, new):
             assert base < end and start < limit and (limit <= base or end <= start)
 
 
-def headers(g, step, title, left, right, active):
+def headers(g, step, title, left, right, active, *, fixed=False):
     expected = []
     for slot, lines in enumerate((left, right)):
         expected.extend(terminal_grid(lines, active == slot, title=title, caret=editor_caret(lines),
                                       area=(270+720*slot, 368, 660, 344)))
+    # The fixed desktop has only the two title warnings and no task strip.
+    if fixed:
+        expected.append((1052*1920*3, DESKTOP * (1920*28)))
+        return g.verify_pixels(step, expected)
+    # Recovery can temporarily use the space beside the two task entries.
+    # Once the invitation ends, even its background must disappear.
+    if title in ("Zosimos  /  Terminal", "Pointer offline"):
+        rows = [DESKTOP * 260] * 28
+    else:
+        rows = label(title.ljust(20), (23, 37, 53), (227, 235, 249))
+    for y, pixels in enumerate(rows, 1052):
+        expected.append(((1920*y+1342)*3, pixels))
     return g.verify_pixels(step, expected)
 
 
@@ -509,7 +523,7 @@ def owner_loss(folder, role):
             right = history[:6]+["-- earlier output / live below --", history[-1]]
             g.verify_pair("held", 1, left, right)
             # Stop before returning the next targeting answer for this drag.
-            plan.stop("grid", "$rdi == 38 && *(long long*)0x401fe000 == 23 && *(long long*)0x401fe008 == 392", role)
+            plan.stop("grid", "$rdi == 38 && *(long long*)0x401fe000 == 23 && *(long long*)0x401fe008 == 424", role)
         else:
             point_at(g, "aim", 300, 505)
             # Stop before collecting the selection of the other window.
@@ -653,11 +667,11 @@ def delayed_wheel(images, *, witness_return=False):
     check = ("$rdi == 17 && $rsi == 2 && *(long long*)0x401fe000 == 32"
              " && *(unsigned int*)0x401fe014 == 1 && *(unsigned short*)0x401fe018 == 7"
              " && *(unsigned short*)0x401fe01a == 8")
-    plan.stop("grid", check, "terminal")
+    plan.stop("grid-view", check, "terminal")
     plan.delay(1.25)
     if witness_return:
         # Mark the original check before the recipient can consume its copy.
-        plan.stop("grid", check, "terminal")
+        plan.stop("grid-view", check, "terminal")
         plan.commands.append("shell touch resumed")
     return plan
 
@@ -667,7 +681,7 @@ def remap_wheel(folder):
     name, path = "remap-wheel", "projects/scroll"
     report_phase(name)
     identity = Volume(folder/"volume-0.img").identity
-    images = {role: symbols(folder, role) for role in ("kernel", "grid")}
+    images = {role: symbols(folder, role) for role in ("kernel", "grid", "grid-view")}
     with machine(folder, name, profile(A), debug=True) as (g, vm):
         left, history = scroll_drafts(g, path)
         live = history[-8:]
@@ -720,7 +734,7 @@ def pending_layout(folder):
     name, path = "pending-layout", "projects/layout"
     report_phase(name)
     identity = Volume(folder/"volume-0.img").identity
-    images = {role: symbols(folder, role) for role in ("kernel", "grid")}
+    images = {role: symbols(folder, role) for role in ("kernel", "grid", "grid-view")}
     with machine(folder, name, profile(A), debug=True) as (g, vm):
         left, history = scroll_drafts(g, path)
         live = history[-8:]
@@ -750,10 +764,10 @@ def pending_layout(folder):
         plan.commands.append('printf "Wheel question %u %lx\\n", *(unsigned int*)0x401fe014, *(long long*)0x401fe038')
         plan.commands.append('printf "Layout reset %u\\n", *(unsigned int*)0x401fe01c')
         plan.commands.append("set $ticket = *(long long*)0x401fe020")
-        plan.stop("grid", "$rdi == 38 && *(long long*)0x401fe000 == 23 && *(long long*)0x401fe008 == 392"
+        plan.stop("grid", "$rdi == 38 && *(long long*)0x401fe000 == 23 && *(long long*)0x401fe008 == 424"
                   " && *(long long*)0x401fe018 == $ticket", "scene")
-        plan.commands.append('printf "Wheel decision %lu %u\\n", *(long long*)0x401fe060, *(unsigned int*)0x401fe080')
-        plan.commands.append('printf "Layout position %u %u\\n", *(unsigned int*)0x401fe058, *(unsigned int*)0x401fe05c')
+        plan.commands.append('printf "Wheel decision %lu %u\\n", *(long long*)0x401fe070, *(unsigned int*)0x401fe090')
+        plan.commands.append('printf "Layout position %u %u\\n", *(unsigned int*)0x401fe068, *(unsigned int*)0x401fe06c')
         with plan.run(folder):
             g.send_key("ctrl", "w")
             end = time.monotonic()+5
@@ -793,7 +807,7 @@ def pending_layout(folder):
 
 def interrupted_batch(folder, host=False):
     report_phase("interrupted host typing" if host else "paused terminal batch")
-    images = {name: symbols(folder, name) for name in ("kernel", "grid")}
+    images = {name: symbols(folder, name) for name in ("kernel", "grid", "grid-view")}
     name = "interrupted-typing" if host else "paused-reader"
     with window_guest(folder, name, profile(A), enabled=host) as (g, vm, link):
         left, right = [BANNER, PROMPT], [BANNER, PROMPT]
@@ -811,11 +825,11 @@ def interrupted_batch(folder, host=False):
         # the second grant check, without altering the returned packet.
         plan = Schedule(images)
         read = "*(long long*)0x401fe000 == 25"
-        plan.stop("grid", f"$rdi == 2 && {read} && *(long long*)0x401fe008 == 32", "terminal")
+        plan.stop("grid-view", f"$rdi == 2 && {read} && *(long long*)0x401fe008 == 32", "terminal")
         plan.delay(.250)
         check = f"$rdi == 17 && $rsi == 2 && {read} && *(unsigned int*)0x401fe014 == 2"
-        plan.stop("grid", check, "terminal")
-        plan.stop("grid", check, "terminal")
+        plan.stop("grid-view", check, "terminal")
+        plan.stop("grid-view", check, "terminal")
         plan.delay(.550)
         with plan.run(folder):
             g.key("a")

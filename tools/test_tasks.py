@@ -7,7 +7,7 @@ import time
 import zipfile
 
 from bundle import BUILD
-from desktop_pixels import strip
+from desktop_pixels import strip, title_point
 from mvp import ARCHIVE
 from mvp_vm import FUNCTIONAL, flags, select_profile
 from test_cursor import EW, NE_SW, overlay
@@ -37,8 +37,9 @@ def scene(g, name, lines, areas, focus, *, parked=(), enlarged=(), highlight=Non
     stack = sorted((i for i in slots if i not in parked),
                    key=lambda i: i == (focus if front is None else front))
     panes = [(areas[i], lines[i], i == focus, caret if i == focus else None) for i in stack]
-    image = redraw(panes, title, slots=()) if slots else empty_desktop()
-    strip(image, slots, focus, parked=parked, enlarged=enlarged, highlight=highlight, guide=guide)
+    maximum = [j for j, i in enumerate(stack) if i in enlarged]
+    image = redraw(panes, title, slots=(), maximized=maximum) if slots else empty_desktop()
+    strip(image, slots, focus, parked=parked, highlight=highlight, guide=guide)
     if cursor is not None:
         image = overlay(image, *cursor)
     pixels = g.verify_pixels(name, [(0, image)], timeout=7)
@@ -140,21 +141,28 @@ def pointing(g):
     pair = LEFT, RIGHT
     pos = 34, 32
 
-    def press(tag, x, focus, *, areas=pair, **kw):
-        click(g, x, 1062, lambda point: scene(g, tag, lines, areas, focus, cursor=point, **kw))
+    def press(tag, point, focus, *, areas=pair, **kw):
+        click(g, *point, lambda point: scene(g, tag, lines, areas, focus, cursor=point, **kw))
 
-    press("max", 1230, 1)
-    press("hide", 1170, 1, areas=(LEFT, LARGE), enlarged=(1,))
-    press("last", 800, 0, areas=(LEFT, LARGE), parked=(1,), enlarged=(1,))
-    press("all", 1030, None, areas=(LEFT, LARGE), parked=(0, 1), enlarged=(1,))
-    press("back", 1230, 1, areas=(LEFT, LARGE), parked=(0,), enlarged=(1,))
-    press("reveal", 640, 1, parked=(0,))
+    press("max", title_point(RIGHT, 1), 1)
+    press("hide", title_point(LARGE, 0), 1, areas=(LEFT, LARGE), enlarged=(1,))
+    press("last", title_point(LEFT, 0), 0, areas=(LEFT, LARGE), parked=(1,), enlarged=(1,))
+    press("all", (1308, 1062), None, areas=(LEFT, LARGE), parked=(0, 1), enlarged=(1,))
+    press("back", title_point(LARGE, 1), 1, areas=(LEFT, LARGE), parked=(0,), enlarged=(1,))
+    press("reveal", (930, 1062), 1, parked=(0,))
     scene(g, "visible", lines, pair, 0, cursor=pos)
     g.type("x")
     lines[0][-1] += "x"
     scene(g, "recipient", lines, pair, 0, cursor=pos)
-    print("PASS strip buttons maximize, minimize both, retrieve, restore and edit")
-    # Cover terminal two completely, then remove that highlighted lifetime.
+    print("PASS title buttons maximize, minimize both, retrieve via former strip X, restore and edit")
+    press("active-entry", (930, 1062), 0)
+    press("raise-and-maximize", title_point(RIGHT, 1), 0)
+    press("restore-peer", title_point(LARGE, 1), 1, areas=(LEFT, LARGE), enlarged=(1,))
+    press("refocus", (640, 1062), 1)
+    press("hide-peer", title_point(RIGHT, 0), 0)
+    press("retrieve-peer", (1230, 1062), 0, parked=(1,))
+    press("return", (800, 1062), 1)
+    # Cover terminal two completely, retrieve it, then close the visible title.
     move_pointer(g, 440, 400)
     scene(g, "grip", lines, pair, 0, cursor=(440, 400))
     button(g, True)
@@ -162,31 +170,29 @@ def pointing(g):
     covered = RIGHT, RIGHT
     scene(g, "cover", lines, covered, 0, cursor=(1160, 400))
     button(g, False)
-    g.edge(True, "alt")
-    g.key("tab")
-    press("close-hidden", 1308, 0, areas=covered, highlight=1)
+    press("covered", (1308, 1062), 0, areas=covered)
+    press("close-visible", title_point(RIGHT, 2), 1, areas=covered)
     scene(g, "hole", lines, (RIGHT, None), 0, cursor=pos)
-    g.edge(False, "alt")
     g.type("s")
     lines[0][-1] += "s"
     scene(g, "survived", lines, (RIGHT, None), 0, cursor=pos)
-    print("PASS close obscured highlight, Alt release does not redirect input")
+    print("PASS strip retrieves covered window and only the exposed title closes")
     g.key("ctrl", "ret")
     # Slot two was detached. It can only appear inactive.
     joined = RIGHT, (990, 24, 660, 344)
     scene(g, "inactive", lines, joined, None, cursor=pos)
     g.type("bad")
-    press("choose", 620, None, areas=joined)
+    press("choose", (620, 1062), None, areas=joined)
     scene(g, "chosen", lines, joined, 0, cursor=pos)
     g.edge(True, "alt")
     g.key("tab")
-    press("close-origin", 930, 0, areas=joined, highlight=1)
+    press("close-origin", title_point(RIGHT, 2), 0, areas=joined, highlight=1)
     # Require withdrawal while Alt is still down. The separate device
     # queues do not define an order for two undelivered reports.
     scene(g, "withdrawn", lines, (None, SINGLE), 1, cursor=pos)
     g.edge(False, "alt")
     scene(g, "peer", lines, (None, SINGLE), 1, cursor=pos)
-    press("last-close", 1308, 1, areas=(None, SINGLE))
+    press("last-close", title_point(SINGLE, 2), 1, areas=(None, SINGLE))
     scene(g, "empty", lines, (None, None), None, cursor=pos)
     g.key("ctrl", "ret")
     scene(g, "reopened", lines, (None, SINGLE), None, cursor=pos)
@@ -202,8 +208,8 @@ def pointing(g):
 def hold_survivor(folder, g, case):
     """Detach after delaying only the first right-only renderer reply."""
     plan = Schedule({name: symbols(folder, name) for name in ("kernel", "grid")})
-    # The desktop has taken the strip close. Match the Draw with four
-    # layers (right body, caret, right strip entry and hint). The scene
+    # The desktop has taken the title close. Match the Draw with four
+    # layers (right body, caret, right strip entry and Start button). The scene
     # publishes the changed membership only after this image switches.
     plan.stop("grid", "$rdi == 0x425506 && *(unsigned int*)0x401fe084 == 4 && "
               "*(unsigned int*)0x401fe088 == 990 && *(unsigned int*)0x401fe090 == 660 && "
@@ -226,7 +232,7 @@ def switch_during_close(folder, g, case):
     lines = drafts(g)
     held = case.startswith("held-")
     after = case.endswith("-after")
-    pos = 930, 1062
+    pos = title_point(LEFT, 2)
     pair = LEFT, RIGHT
     execute = g.execute
 
@@ -321,8 +327,8 @@ def delayed_minimize(folder):
         lines = drafts(g)
         menu(g, "x")
         scene(g, "large", lines, (LEFT, LARGE), 1, enlarged=(1,))
-        move_pointer(g, 1170, 1062)
-        scene(g, "aim", lines, (LEFT, LARGE), 1, cursor=(1170, 1062), enlarged=(1,))
+        move_pointer(g, *title_point(LARGE, 0))
+        scene(g, "aim", lines, (LEFT, LARGE), 1, cursor=title_point(LARGE, 0), enlarged=(1,))
         plan = Schedule({name: symbols(folder, name) for name in ("kernel", "grid")})
         # Same checked job layout as covered_press. One body at the left,
         # optional caret, then the first strip entry in place of the peer.
@@ -338,13 +344,13 @@ def delayed_minimize(folder):
                 assert time.monotonic() < until
                 time.sleep(.01)
             print("Minimize reached the worker. Moving while the reply is withheld.")
-            move_pointer(g, 800, 1062)
+            move_pointer(g, *title_point(LEFT, 0))
         for marker in ("armed", "delayed"):
             (folder/marker).unlink()
-        scene(g, "last", lines, (LEFT, LARGE), 0, parked=(1,), enlarged=(1,), cursor=(800, 1062))
+        scene(g, "last", lines, (LEFT, LARGE), 0, parked=(1,), enlarged=(1,), cursor=title_point(LEFT, 0))
         button(g, True)
         button(g, False)
-        scene(g, "all", lines, (LEFT, LARGE), None, parked=(0, 1), enlarged=(1,), cursor=(800, 1062))
+        scene(g, "all", lines, (LEFT, LARGE), None, parked=(0, 1), enlarged=(1,), cursor=title_point(LEFT, 0))
         print("PASS motion during delayed minimizing worker, both drafts retained, next press parks survivor")
 
 
@@ -382,6 +388,10 @@ def refit(folder):
         bottom = (270, 708, 660, 344)
         scene(g, "bottom", lines, (bottom, LARGE), 0, cursor=(490, 740), **hidden)
         button(g, False)
+        # Observe a later mouse report before starting the independent
+        # keyboard chord. The held drag itself rejects menu activation.
+        move_pointer(g, 470, 740)
+        scene(g, "released", lines, (bottom, LARGE), 0, cursor=(470, 740), **hidden)
         menu(g, "h")
         smaller = (270, 680, 660, 344), (448, 128, 1024, 768)
         move_pointer(g, 490, 712)

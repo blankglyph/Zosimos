@@ -38,7 +38,7 @@ The [kernel lookup](../../kernel/syscall.odin) checks the caller's table, a nonz
 
 ## 6.2 Capability kinds
 
-**What operation does the task need?** A parent can collect a child's exit status with a Wait handle. A supervisor needs a separate Task_Access grant to stop that child. A numeric process ID alone cannot authorize either operation.
+**What operation does the task need?** A parent can collect a child's exit status with a Wait handle. Normally, a supervisor needs a separate Task_Access grant to stop that child. Init can retain a stop right for its supervised graphical shells. A numeric process ID alone cannot authorize either operation.
 
 | Kind | Created by | Allows |
 |---|---|---|
@@ -47,12 +47,13 @@ The [kernel lookup](../../kernel/syscall.odin) checks the caller's table, a nonz
 | **Control** | CREATE or CREATE_RESERVED | Build a child, issue task access before START, derive endpoints to a live child or convert control of a started nonessential child to a Wait. Cannot be transferred. |
 | **Task_Access** | TASK_ACCESS before START | Inspect or terminate one started nonessential task according to the granted bits. Cannot be copied or moved. Expires on exit or abort. |
 | **Request** | SUBMIT | Local to one task. Watch with WAIT_ANY, consume with COLLECT or discard with CLOSE. |
-| **Wait** | MAKE_WAIT | Collect one child's completion once with WAIT. Observable with WAIT_ANY. Transferable only as a reply. |
+| **Wait** | MAKE_WAIT | Collect one child's completion once with WAIT. Observable with WAIT_ANY. Transferable only as a reply. Init’s [private shell control](07-system-call-reference.md#private-build-extensions) retains a stop right in the same slot. |
 | **Factory** | Boot (init) | Create tasks, manage launch reservations and authorize supported guest power operations. |
 | **Delegate_Port** | Boot (init) | Grant a child COM1 port access or the COM1 interrupt. |
 | **Port** | GRANT from Delegate_Port | IN and OUT on COM1 registers `0x3f8–0x3ff` only. |
 | **Interrupt** | GRANT from Delegate_Port, method 4 | Observe the COM1 interrupt with WAIT_ANY and rearm it with REARM_SERIAL. |
 | **Frame_Stats** | Boot (init), grantable | Read the free-frame count with STATS. |
+| **Host_Notice** | Private paired GRANT from Factory | The active owner can wait for and acknowledge [host window notices](07-system-call-reference.md#private-build-extensions) at offset zero. |
 | **Device_IRQ** | DEVICE_IRQ by a driver | Observe and clear the owning driver's MSI or MSI-X interrupt. |
 | **Closed** | Revocation or loss of the target | A tombstone. The slot records the loss until its holder closes it. |
 
@@ -206,6 +207,7 @@ Use `rt.close(handle)` when you have finished with a handle. A successful CLOSE 
 | Task_Access | Release only this grant. The task continues and the grant retains no completion. |
 | Request | Discard the result, including any uncollected transfer. Remove queued work or detach from accepted work. Use [COLLECT](#614-waitable-operations) if the outcome matters. |
 | Factory, Delegate_Port, Port, Frame_Stats | Drop the local right. |
+| Host_Notice | Drop the local handle. The [route owner](../../kernel/host_notice.odin) changes on explicit handoff or task exit. |
 | Device_IRQ | Disables the device's interrupt. |
 | Interrupt | Masks COM1's IRQ4 and clears the pending flag. |
 | Receive, Empty | Not allowed (DENIED). |
@@ -225,6 +227,7 @@ An empty console read illustrates why waiting and calling are separate. If the c
 | Wait or Control of a started nonessential child | The child has exited, faulted or been stopped and the record is uncollected. WAIT itself requires a Wait handle. |
 | Request | A [submission](#614-waitable-operations) has a result to collect. |
 | Interrupt | A COM1 interrupt is pending. |
+| Host_Notice | The current owner has a pending window notice or link failure. Other holders receive DENIED. |
 | Device_IRQ | The device's interrupt is pending. |
 | Closed | Sets its closed bit, including on a release watch. |
 | Anything else | Returns DENIED. |
@@ -298,6 +301,8 @@ On retry, the desktop asks the session to discard any unfinished snapshot transf
 [ADR 052](../design/decisions.md#052--combine-synchronous-calls-with-waitable-operations) retains direct calls for callers that can safely wait. For producer-owned state, publish readiness and let authorized consumers fetch it. Use retained records for distinct events such as service exits.
 
 [ABI 22](../code/abi.md#waitable-requests) allows up to two outstanding submissions per task to different servers, subject to capacity. Each consumes a separate request handle. Collect each result independently and read its message before collecting another. The [editor](../design/decisions.md#072--keep-the-editor-responsive-during-publication) can wait for a save step and keyboard input together. The [shell](../design/decisions.md#064--control-foreground-work-from-preparation-through-completion) uses a guard endpoint so a stop can interrupt preparation.
+
+**Planned interactive guarantee.** The current allocator can refuse a second submission when the pool is full. Under [ADR 186](../design/decisions.md#186--protect-interactive-progress-during-slow-operations), the runtime will secure capacity for essential concurrent work automatically. A custom event loop can use the same operations as the UI library. The allocation strategy remains open.
 
 1. Prepare the message and call `rt.submit(endpoint, contract, guard)`. Specify the reply kind. The guard is optional. SUBMIT takes no offers. A positive result is a local Request handle. The kernel has saved the message, so the caller may reuse the page.
 2. Watch the request with `rt.wait_events` alongside other handles. A timeout leaves the request live. Losing the source endpoint withdraws queued work. Losing a guard can also detach the caller after delivery.

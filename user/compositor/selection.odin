@@ -6,10 +6,11 @@ import "os:protocol"
 // Private to a live scene. SOURCE authorizes selection for the current
 // layout. A name alone confers no rights, even if its value is known.
 Window_Id :: distinct u64
-Grid_Windows :: struct {
+Window_Names :: struct($N: int) {
 	last: Window_Id,
-	ids: [protocol.GRID_WINDOWS]Window_Id,
+	ids: [N]Window_Id,
 }
+Grid_Windows :: Window_Names(FLOATING_LIMIT)
 
 // The first binding creates the name. Repainting, moving and replacing a
 // view preserve it. Detach, owner loss and takeover retire it.

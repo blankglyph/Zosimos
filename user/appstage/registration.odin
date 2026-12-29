@@ -115,7 +115,10 @@ show :: proc "contextless" (r: ^fs.Registration) {
 	}
 	write("Revision ")
 	number(r.revision)
-	if !protocol.executable_request(r.build.requested) { write("  Needs newer Zosimos") }
+	if protocol.window_request(r.build.requested) {
+		if !protocol.executable_request(r.build.requested) { write("  Needs window interface 1") }
+		else { write("  Window 1") }
+	} else if !protocol.executable_request(r.build.requested) { write("  Needs newer Zosimos") }
 	if r.rollback != 0 { write("  Rollback") }
 	key := sha256.hex(r.build.digest)
 	write("\r\nPackage SHA-256\r\n")

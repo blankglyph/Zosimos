@@ -164,6 +164,11 @@ history: History
 
 @(export=ODIN_OS == .Freestanding)
 user_main :: proc "c" () -> ! {
+	when abi.OFFLINE_KIT {
+		if rt.program() == "power-off" {
+			if control := rt.handle("shutdown"); control > 0 { rt.exit(int(menu_shutdown(control))) }
+		}
+	}
 	when #config(RECOVERY_TEST, false) {
 		if rt.program() == "late" { late_writer() }
 		if rt.program() == "survivor" { survivor() }

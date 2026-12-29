@@ -28,7 +28,7 @@ def owner_fixture(renew=False):
         slot = 31-i
         task = tasks+i*3424
         struct.pack_into("<4Q", reservations, i*32, role, 100, 0, slot)
-        struct.pack_into("<Q8xQ", factory, slot*40, 7 if role in (1, 2, 7, 8) else 5, task)
+        struct.pack_into("<Q8xQ", factory, slot*40, 7 if role in (1, 2, 8) else 5, task)
         factory[slot*40+9] = int(label == "shell")
         fresh = renew and role in (2, 16)
         struct.pack_into("<Q", factory, 1280+8*slot, 4 if fresh else 2)
@@ -117,7 +117,7 @@ class TraceTests(unittest.TestCase):
 
     def test_corruption_is_hard_failure(self):
         for case, name, pos, kind, replacement in (
-            ("held", "old/old.a", 56, "Q", 12),          # aliased IDs
+            ("held", "old/old.a", 64, "Q", 12),          # aliased IDs
             ("held", "old/old.a", 8, "Q", 88),           # ticket mismatch
             ("held", "old/old.a", 40, "I", 630),         # wrong origin
             ("held", "old/packet", 36, "Q", 13),          # future mapping
@@ -128,7 +128,7 @@ class TraceTests(unittest.TestCase):
             ("held", "old/paint", 0, "Q", 12),           # revoked sibling
             ("held", "orphan/orphan-done.order", 0, "Q", 5),  # stale delivery
             ("held", "orphan/orphan-done.reader", 72, "B", 1),
-            ("held", "orphan/orphan.a", 104, "Q", 12),
+            ("held", "orphan/orphan.a", 120, "Q", 12),
             ("copied", "old/suffix", 8+52, "H", 3),      # duplicate down
             ("copied", "old/packet", 8+104+2, "H", 97),  # no Enter
             ("copied", "old/buffered.reader", 8048, "Q", 0),
@@ -141,12 +141,12 @@ class TraceTests(unittest.TestCase):
             ("late", "old/expired.order", 0, "Q", 2),
             ("renew", "old/revoke2", 0, "Q", 32),
             ("renew", "old/ready", 0, "Q", 1),
-            ("renew", "fresh/fresh.a", 72, "I", 906),
+            ("renew", "fresh/fresh.a", 88, "I", 906),
             ("renew", "fresh/down.task", 0, "Q", 4),
             ("renew", "fresh/down", 28, "Q", 1),         # old generation
             ("held", "fresh/up-read", 12, "Q", 5),      # duplicate sequence
             ("copied", "old/suffix.task", 0, "Q", 4),
-            ("renew", "fresh/up.a", 112, "I", 1),
+            ("renew", "fresh/up.a", 128, "I", 1),
             ("renew", "fresh/up-done.reader", 80, "Q", 0),
         ):
             with self.subTest(case=case, name=name, pos=pos), self.corrupt(case, name, pos, kind, replacement):
@@ -159,7 +159,7 @@ class TraceTests(unittest.TestCase):
         # location must fail if the scene reused the old window name.
         with ExitStack() as stack:
             for name in ("fresh/fresh.a", "fresh/up.a", "orphan/orphan.a"):
-                for pos in (64, 80, 104):
+                for pos in (72, 96, 120):
                     stack.enter_context(self.corrupt("held", name, pos, "Q", 12))
             for name in ("fresh/down", "fresh/up-read"):
                 stack.enter_context(self.corrupt("held", name, 36, "Q", 12))
@@ -304,6 +304,7 @@ class OwnerTests(unittest.TestCase):
 
 
 IMAGES = {"kernel": {"kernel::current": 1, "kernel::tasks": 2, "kernel::dispatch": 3},
+          "grid-view": {"invoke": 5},
           "grid": {"invoke": 4, "compositor::points": 100, "compositor::role_state": 3000,
                    "compositor::reader_order": 20000}}
 

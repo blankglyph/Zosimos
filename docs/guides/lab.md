@@ -15,6 +15,8 @@ On the [serial boot](../../README.md#serial-shell), the prompt and the character
 | `recovery.log` | The [test shell](../../user/shell/recovery.odin) checks its startup grants on every start. A clean exit, a page fault and an ordinary exit with code −6 each lead to a fresh prompt and a successful echo. The final page fault exhausts the budget. The worker first calls the live shell, waits for CLOSED, delays 20 ms and then launches and collects echo before the next prompt. After the final fault the host triggers another worker launch only after the disabled message. |
 | `crash-loop.log` and `missing-shell.log` | Four faults or four failed starts, one disabled message and no more attempts during the observation window. |
 | `shell-reclaim.log` | A test build expands the budget to 20 attempts. With no other clients, each fault must restore the free-frame baseline and leave the consumed wait unusable. |
+| `recovery-capacity-live.log` and `recovery-capacity-exits.log` | Other tasks occupy ordinary slots or leave exits waiting for collection. A replacement shell still accepts a command. |
+| `unread-reports.log` | Shell replacements and independent commands continue while the console leaves diagnostics unread. |
 | `fatal-console.log` and `fatal-init.log` | A page fault and the essential service's name, followed by a halted guest. |
 | `missing.log` and `corrupt.log` | The firmware application reports the missing kernel or invalid archive checksum before the handoff. |
 
@@ -37,7 +39,7 @@ grep -E '^(structured completion|capability transfer and cleanup|named grants an
 
 The [output test](../../user/exercise/output.odin) checks completion codes for missing and revoked output. Its private sink checks every byte, including a NUL. The host requires the serial stream between the lifetime and output markers to be empty.
 
-The scheduler image runs [exercise](../../user/exercise/main.odin) as the shell. A test build of init grants it frame statistics in place of input. Two [workers](../../user/spin/main.odin) compute between reads of their preemption counts. Their stats calls return to the same task. The timer makes the counts advance.
+The scheduler image runs [exercise](../../user/exercise/main.odin) as the shell. A test build of init grants it frame statistics in place of input. Two [workers](../../user/spin/main.odin) compute between reads of their preemption counts. A timer interrupt or a system call that exhausts the current turn can advance the count. The [host check](../../tools/test.py) requires both workers to start before either finishes. For timer evidence, check `events.log` for `wait snapshots and deadlines passed` and `idle clock advanced`. On `make test-q35`, also look for `Zosimos kernel: Q35 local timer` at startup.
 
 If a test times out, look at the last complete serial line. A firmware error points to the image or loader. A kernel exception points to the CPU or memory setup. A prompt that stops after a request often means the client is waiting for a missing reply.
 

@@ -181,7 +181,7 @@ A runnable task keeps its balance and rotation flag through preemption and block
 
 Ends a task after `SYS_EXIT` or a user exception. Essential tasks stop the session even if the exit code was zero. An ordinary child releases its memory immediately, while its status may outlive it.
 
-`finish` switches to kernel page tables. Both this path and [remote termination](../../kernel/syscall.odin#L298-L301) use `retire_task` to free the address space and close every owned handle. This also detaches running children and frees abandoned exit records.
+`finish` switches to kernel page tables. Both this path and [remote termination](../../kernel/syscall.odin#L311-L314) use `retire_task` to free the address space and close every owned handle. This also detaches running children and frees abandoned exit records.
 
 ```odin
 finish :: proc "contextless" (task: ^Task, completion: abi.Completion) -> ! {
@@ -365,7 +365,7 @@ ret
 
 Restores the selected user context and transfers control to its saved instruction pointer. The same routine enters a brand-new program and continues a preempted one.
 
-In `arch/x86_64/cpu.asm`, **[lines 194–201](../../arch/x86_64/cpu.asm#L194-L201)** compare the root in `RDX` with CR3 to avoid a redundant address-space switch. `fxrstor64 [rsi]` restores floating-point and SSE state. `mov rsp, rdi` makes the selected task's `Frame` act like a stack.
+In `arch/x86_64/cpu.asm`, **[lines 196–203](../../arch/x86_64/cpu.asm#L196-L203)** compare the root in `RDX` with CR3 to avoid a redundant address-space switch. `fxrstor64 [rsi]` restores floating-point and SSE state. `mov rsp, rdi` makes the selected task's `Frame` act like a stack.
 
 ```nasm
 resume:
@@ -378,7 +378,7 @@ resume:
     mov rsp, rdi
 ```
 
-**[Lines 202–216](../../arch/x86_64/cpu.asm#L202-L216)** pop the saved registers in the order they appear in `Frame`. Each pop also advances the stack pointer by one word.
+**[Lines 204–218](../../arch/x86_64/cpu.asm#L204-L218)** pop the saved registers in the order they appear in `Frame`. Each pop also advances the stack pointer by one word.
 
 ```nasm
 pop r15
@@ -398,18 +398,18 @@ pop rbx
 pop rax
 ```
 
-**[Lines 217–218](../../arch/x86_64/cpu.asm#L217-L218)** skip the vector and error words with `add rsp, 16`. `iretq` restores RIP, CS, flags, RSP and SS, returning to user mode.
+**[Lines 219–220](../../arch/x86_64/cpu.asm#L219-L220)** skip the vector and error words with `add rsp, 16`. `iretq` restores RIP, CS, flags, RSP and SS, returning to user mode.
 
 ```nasm
 add rsp, 16
 iretq
 ```
 
-[Assembly implementation](../../arch/x86_64/cpu.asm#L194)
+[Assembly implementation](../../arch/x86_64/cpu.asm#L196)
 
 ### [`idle`](../../kernel/task.odin#L55)
 
-Waits when no task can run. The assembly sequence in `arch/x86_64/cpu.asm` [lines 119–123](../../arch/x86_64/cpu.asm#L119-L123) is `sti`, `hlt`, `cli`, `ret`. It enables interrupts for the wait, sleeps until an interrupt and masks interrupts again before the scheduler continues. The [idle interrupt path](../../arch/x86_64/cpu.asm#L152-L168) clears IF in the saved kernel flags before IRETQ. This prevents a second interrupt from replacing the vector in RAX before the scheduler can acknowledge it. The user frame stays untouched.
+Waits when no task can run. The assembly sequence in `arch/x86_64/cpu.asm` [lines 119–123](../../arch/x86_64/cpu.asm#L119-L123) is `sti`, `hlt`, `cli`, `ret`. It enables interrupts for the wait, sleeps until an interrupt and masks interrupts again before the scheduler continues. The [idle interrupt path](../../arch/x86_64/cpu.asm#L152-L170) clears IF in the saved kernel flags before IRETQ. This prevents a second interrupt from replacing the vector in RAX before the scheduler can acknowledge it. The user frame stays untouched.
 
 ```nasm
 idle:
@@ -495,10 +495,10 @@ State :: enum { Free, Building, Ready, Receiving, Calling, Waiting, Sleeping, Wa
 ### Capabilities
 
 ```odin
-Kind :: enum { Empty, Receive, Factory, Delegate_Port, Port, Control, Endpoint, Wait, Request, Task_Access, Frame_Stats, Interrupt, Device_IRQ, Closed }
+Kind :: enum { Empty, Receive, Factory, Delegate_Port, Port, Control, Endpoint, Wait, Request, Task_Access, Frame_Stats, Interrupt, Device_IRQ, Closed, Host_Notice }
 Cap :: struct {
 	kind: Kind,
-	reply_cap: bool,
+	reply_cap, shell_stop: bool,
 	target: ^Task,
 	op: u64,
 	parent: ^Cap, // Direct source of this endpoint copy, if still held.
@@ -511,20 +511,22 @@ Cap :: struct {
 | [`Kind.Empty`](../../kernel/task.odin#L14) | Unused slot and default result of an out-of-range lookup. Grants no operations. |
 | [`Kind.Receive`](../../kernel/task.odin#L14) | Accepts messages on the holder's own service. Can also supply the target for a grant to a child. |
 | [`Kind.Factory`](../../kernel/task.odin#L14) | Allows `init` to create a building task and receive a control handle. |
-| [`Kind.Delegate_Port`](../../kernel/task.odin#L14) | Lets `init` give COM1 access with operation zero or its interrupt with operation four. Direct IN and OUT require `.Port`. |
+| [`Kind.Delegate_Port`](../../kernel/task.odin#L14) | Lets `init` give COM1 access with operation zero or its interrupt with operation four. COM1 register access requires `.Port`. |
 | [`Kind.Port`](../../kernel/task.odin#L14) | Allows byte I/O on offsets 0 through 7 of COM1 through the kernel. |
 | [`Kind.Control`](../../kernel/task.odin#L14) | Identifies a child for construction. After start it can supply a service target. MAKE_WAIT consumes control of a nonessential child and returns a fresh wait handle in the same slot. |
 | [`Kind.Endpoint`](../../kernel/task.odin#L14) | Permits a call to one target with one operation. The grant fixes whether success requires a returned capability. |
 | [`Kind.Request`](../../kernel/task.odin#L14) | Watches a submitted request and allows collection or cancellation. |
-| [`Kind.Task_Access`](../../kernel/task.odin#L14) | Allows [inspection, termination or both](../../kernel/process.odin#L7-L22) according to the granted rights. |
+| [`Kind.Task_Access`](../../kernel/task.odin#L14) | Allows [inspection, termination or both](../../kernel/process.odin#L20-L37) according to the granted rights. |
 | [`Kind.Interrupt`](../../kernel/task.odin#L14) | Watches the serial interrupt and permits rearming it. |
 | [`Kind.Device_IRQ`](../../kernel/task.odin#L14) | Watches a device interrupt and permits clearing its pending state. |
+| [`Kind.Host_Notice`](../../kernel/task.odin#L14) | Lets the active input or recovery owner [read and answer a host notice](../../kernel/host_notice.odin) on the paired guest. |
 | [`Kind.Frame_Stats`](../../kernel/task.odin#L14) | Permits reading the free-frame count. |
 | [`Kind.Closed`](../../kernel/task.odin#L14) | Revoked or disconnected endpoint. The holder can close this slot. |
-| [`Kind.Wait`](../../kernel/task.odin#L14) | Grants exactly one collection of a child's result. WAIT clears the handle even when the child is still running. |
+| [`Kind.Wait`](../../kernel/task.odin#L14) | Grants exactly one collection of a child's result. After validation and the deadlock check, WAIT consumes the handle even if the caller must block for the child’s exit. |
 | [`Cap`](../../kernel/task.odin#L15) | A kernel-owned handle-table entry. A user sees a number containing the slot and generation. Copying that number into another task's message does not copy the authority. |
 | [`Cap.kind`](../../kernel/task.odin#L16) | Discriminator checked by the requested operation. Zero-initialization chooses `.Empty`. |
 | [`Cap.reply_cap`](../../kernel/task.odin#L17) | When set, CALL must reserve a slot for a capability reply. |
+| [`Cap.shell_stop`](../../kernel/task.odin#L17) | Lets init retain [termination authority](../../kernel/process.odin#L7-L16) on the wait for a designated shell. |
 | [`Cap.parent`](../../kernel/task.odin#L20) | Nearest live ancestor of an endpoint copy. A root has no parent. |
 | [`Cap.target`](../../kernel/task.odin#L18) | Task referenced by receive, endpoint, control or wait capabilities. Its meaning depends on the capability kind. |
 | [`Cap.op`](../../kernel/task.odin#L19) | Single operation allowed on an endpoint. `call` compares this to `Message.op` before blocking the client. |

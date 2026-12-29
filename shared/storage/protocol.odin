@@ -40,6 +40,7 @@ UNCERTAIN :: -27
 AT_ROOT :: -28
 MOVE_UNCERTAIN :: -29
 NEWER_APP :: -31
+RECORDED_WINDOW :: -32
 
 // A collection always returns a handle. A document, cursor or mutation
 // session returns values. Method numbers select sessions, never objects.
@@ -122,6 +123,7 @@ error_text :: proc "contextless" (rc: int) -> string {
 	case WRONG_TYPE: return "wrong object type"
 	case CORRUPT: return "damaged volume"
 	case NEWER_APP: return "app needs newer software"
+	case RECORDED_WINDOW: return "recorded window v1 unavailable"
 	case AT_ROOT: return "at collection root"
 	case MOVE_UNCERTAIN: return "Move uncertain. Check both paths."
 	case UNCERTAIN: return "save uncertain, reopen before retry"
@@ -133,3 +135,9 @@ NAMESPACE :: "os.collections"
 RESOLVE :: 5
 // Init can distinguish a temporary outage from a spent restart budget.
 RESTART_LIMIT :: -30
+
+// Trusted selection of one existing leaf of @projects. These methods
+// cannot enumerate, reopen by number or create a destination.
+PICK_READ :: ROOT+0x17
+PICK_EDIT :: ROOT+0x18
+PROJECTS :: 2

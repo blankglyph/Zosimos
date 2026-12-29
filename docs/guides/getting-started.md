@@ -2,7 +2,9 @@
 
 Zosimos runs in a 1920 × 1080 window on an x86-64 Linux desktop. Use a new directory for your first launch. A reset can lose unsaved work.
 
-The **published v0.1.0 kit** and a **current source build** have the same shell banner. The window menu and keyboard movement below require a current source build. The source build adds startup reporting, a separate GTK window and checks of the host file behind each virtual disk. Keep each workspace with its own launcher.
+The **published v0.1.0 kit** and a **current source build** have the same shell banner. The published kit has fixed, keyboard-only terminals and labels the active one **Focused**. Current builds show a teal title bar and a text cursor in the active terminal. A current build supports [two floating terminals](desktop.md) with mouse and keyboard controls. The source build adds startup reporting, a separate GTK window and checks of the host file behind each virtual disk. Keep each workspace with its own launcher.
+
+If you are reading `README.md` from a ZIP built from source, the [keyboard reference](#keyboard-reference) and [recovery steps](#recovery) are included below. Links to other files refer to the matching [source tree](https://github.com/blankglyph/Zosimos), where this guide is `docs/guides/getting-started.md`.
 
 ## Choose an execution profile
 
@@ -99,11 +101,11 @@ QEMU may briefly show **Display output is not active** during normal startup. Ch
 
 Keep the existing data disk. Once QEMU has stopped, check that the original workspace is intact. A missing or ambiguous disk can be reported even when memory is also short. The launcher does not retry a failed guest boot. If you can reach a prompt, use `shutdown`. Ctrl+C in the launching terminal forces an exit and can lose unsaved work. Wait for the VM to exit before reopening the same workspace with the [original launch command](#choose-an-execution-profile).
 
-Wait for the prompt and **Focused** before typing commands. Use **F12** only if the desktop asks you to.
+Wait for the prompt and text cursor before typing commands. Use **F12** only if the desktop asks you to.
 
 ## Edit and save
 
-Wait for `zosimos>` and **Focused** in the guest window. If startup took long enough to trigger a warning, the current launcher reports `Zosimos confirmed the first focused prompt.` once the terminal is ready. Release any held keys before typing. Commands run in the focused terminal.
+Wait for the text cursor at `zosimos>` in the guest window. If startup took long enough to trigger a warning, the current launcher reports `Zosimos confirmed the first focused prompt.` once the terminal is ready. Release any held keys before typing. Commands run in the focused terminal.
 
 - **Find a file.** `ls @` lists the collections and aliases this shell can use. `ls @projects` lists the contents of Projects. Each shell has its own working directory.
 - **Open or create a document.** `edit @projects/note` opens an existing note or starts a draft. A new name appears in the directory only after its first successful save.
@@ -127,7 +129,9 @@ See [local applications](local-applications.md) for package checks, updates and 
 
 ## Restart and shut down
 
-Finish active jobs in both terminals. In a main shell, `reboot` restarts the guest and `shutdown` powers it off. If you chose an unrecognized disk in this session, `reboot` closes the window and opens a new one, and [asks about the disk again](../manual/14-storage.md#how-a-session-ends). Wait for QEMU to exit before moving the workspace. Durable documents and installed applications survive a restart. Files under `@temporary` disappear.
+Save your work, finish active jobs in both terminals and close any open app. On the floating desktop, click **☿** at the bottom left and choose **Shut down**. Press **Escape** or click outside the menu to dismiss it before choosing. If the guest needs confirmation about temporary files, use the [terminal prompt](#shut-down-without-a-disk).
+
+In a main shell, `reboot` restarts the guest and `shutdown` powers it off. If you chose an unrecognized disk in this session, `reboot` closes the window and opens a new one, and [asks about the disk again](../manual/14-storage.md#how-a-session-ends). Wait for QEMU to exit before moving the workspace. Durable documents and installed applications survive a restart. Files under `@temporary` disappear.
 
 **If the launcher reports an error as it exits**, keep the workspace intact and check the last messages from the launcher. A closed terminal or log pipe can hide a warning. Python can return status `120` if it cannot finish writing output, even after the VM exits normally. A VM or storage error can occur in the same run. Wait for QEMU to stop, check any reported drive problem and use a working terminal for the next start. Verify your files before relying on a save.
 
@@ -149,29 +153,15 @@ If an unsaved draft blocks shutdown, return to its shell and run `edit` to recov
 
 ## Point and scroll in current builds
 
-In the focused terminal, press **Shift+Page Up** to read earlier output above the separator. Your prompt and unfinished command stay visible. To return without running the command, press **Shift+Page Down** until the separator disappears. If there’s no room above the prompt for both the separator and an earlier row, the terminal shows only the live view.
+In Zosimos GTK and Vulkan, click inside a terminal and wait for the text cursor before typing. Turn the wheel over either terminal to read earlier output without moving keyboard focus. In the focused terminal you can also drag the scroll bar or press **Shift+Page Up**. Use **Shift+Page Down** until the separator disappears to return without running your command.
 
-In Zosimos GTK and Vulkan, move the arrow over a terminal and click once to focus it. Wait for **Focused** before typing. Turning the wheel over the other terminal scrolls it without moving keyboard focus. In the focused terminal you can click or drag the bar on the right. **Escape** ends a drag.
+On the floating desktop, drag the title to move a window or an edge to resize it. Click a terminal’s name on the bottom strip to retrieve it, even when both terminals are minimized. Use **−**, **□** and **×** at the top right of the window to minimize, maximize or close it. The overlapping squares restore its previous size. **Ctrl+Enter** reopens it. After cancelling a resize with **Escape**, wait for the original size to return before closing.
 
-Drag a terminal by its title to bring it forward and move it, even when the other terminal has focus. Wait for **Focused** before typing. At an edge or corner the pointer shows which way you can resize. Drag there to change the size. Press **Escape** during the drag to return to the starting position and size. Edits stay with their terminal. Use **Ctrl+]** to reach a covered terminal.
-
-**Find a window.** On the floating desktop, the bottom strip keeps a place for each open terminal. Click its name to bring it forward. Hold **left Alt** and tap **Tab** to highlight a terminal in amber. Add **Shift** to go backward. Release Alt to choose it or press **Escape** to cancel. If your host switches applications instead, use **Ctrl+]** in Zosimos.
-
-**Hide or enlarge.** Click **Min** to put the focused terminal away. Its command keeps running. Even with both terminals minimized, click a name or use Alt+Tab to get one back. **Max** enlarges a terminal within its drawing limit. **Back** restores its earlier size and position. You can retrieve a minimized terminal at its larger size and then choose Back. **X** on the strip closes that view, even when it is covered.
-
-For the same controls by keyboard, press **Ctrl+Space**, release the keys and press **N** to minimize or **X** to maximize or restore. Use **Ctrl+Space** then **H** to show or hide a second row of hints. The windows move inward if they need room. Restore an enlarged window before dragging or resizing it.
-
-**Window menu.** Click the symbol at the left of the focused title or press **Ctrl+Space** or **F6**. Click a command or use the arrows and Enter. **Open** adds a second terminal or reopens a closed view. **Other** brings the second terminal forward even if it is completely covered. **Close** leaves the session running. On an empty desktop, click the message in the middle or press Ctrl+Enter. Click the reopened view or press Ctrl+] before typing.
-
-**Move and Size.** Choose either command or press **F7** to move and **F8** to resize. Use the arrows to adjust by eight pixels. Hold **Shift** for one pixel at a time. When resizing, **Tab** changes the moving corner. For example, **SE** moves the right and bottom edges while the top left stays put. Press **Enter** to finish or **Escape** to go back. The title shows which operation owns the keys. Switching terminals or leaving the host application cancels an unfinished keyboard adjustment.
-
-An amber outline shows a pending size. **Window too large** or **Text will not fit** leaves the last usable size in place. Try a smaller change. If there isn’t enough room for both drawing and recovery, the terminals keep their fixed positions and sizes. The strip and its shortcuts are unavailable. Use **Ctrl+]** to switch. You can still type and save.
-
-Moving outside the window or switching to another application ends a drag. Release any held buttons, move back into the window and begin a new gesture. If you see **F11 resume pointer** or **F11 spare pointer**, release the buttons and press and release **F11** once. Typing and saving remain available with **Pointer offline**.
+Try [two unfinished commands](desktop.md#try-two-unfinished-commands) to see which terminal receives input. The [desktop guide](desktop.md) covers the window menu, keyboard adjustments, resizing limits and [pointer recovery](desktop.md#after-an-interruption).
 
 ## Keyboard reference
 
-The editor writes `^` for Ctrl. Use the US keyboard layout. **Ctrl+]** means hold Ctrl and tap the right square bracket key. Wait for **Focused** before typing. Try `help`, `help keys` and `help edit` at the prompt.
+The editor writes `^` for Ctrl. Use the US keyboard layout. **Ctrl+]** means hold Ctrl and tap the right square bracket key. Wait for the text cursor before typing. Try `help`, `help keys` and `help edit` at the prompt.
 
 | Context | Keys | Effect |
 |---|---|---|
@@ -179,7 +169,8 @@ The editor writes `^` for Ctrl. Use the US keyboard layout. **Ctrl+]** means hol
 | Desktop | Ctrl+] | Switch terminals, toggle focus with one window or resume after recovery. |
 | Floating desktop | Left Alt+Tab, Left Alt+Shift+Tab | Choose a window, including a minimized one. Escape cancels. |
 | Floating desktop | Ctrl+Space then N, X or H | Minimize, maximize or restore, show or hide the hints. |
-| Desktop (current builds) | Ctrl+Space or F6, F7, F8 | Open the window menu, move, resize. |
+| Desktop (current builds) | Ctrl+Space or F6 | Open the [window menu](desktop.md#move-and-resize). Arrows or Tab select a command. Enter runs it. |
+| Floating desktop | F7, F8 | Move or resize the focused window. Restore a maximized window first. |
 | Moving or sizing | Arrows, Shift+arrows, Tab | Adjust, fine-tune, change the resize corner. Enter finishes and Escape cancels. |
 | Terminal (current builds) | Shift+Page Up, Shift+Page Down | Page through output in the focused terminal without changing the draft. |
 | Foreground job | Ctrl+C | Stop the focused command, including an editor. Check for changes before retrying a write. |
@@ -199,6 +190,7 @@ In Vulkan and Zosimos GTK a window close request reminds you to type `shutdown`.
 
 | What you see | What to do |
 |---|---|
+| `F11 resume pointer` or `F11 spare pointer` | Release the mouse buttons. Press and release **F11** once. Wait for the ordinary title and move the pointer before clicking again. With **Pointer offline**, use the keyboard. |
 | `Input lost - Ctrl+]` or `Waiting - Ctrl+]` | Press **Ctrl+]** to resume or switch. Check the line before submitting it. |
 | `Draft kept` after interruption | Run `edit` in that shell. Save the recovery copy under a new name. |
 | `Terminal view unavailable` | Press **Ctrl+T** to retry the view. With healthy views this replaces the selected view. |
@@ -212,20 +204,24 @@ In Vulkan and Zosimos GTK a window close request reminds you to type `shutdown`.
 | `Restoring the desktop...` | Wait for the desktop to redraw before selecting a terminal. |
 | `Keyboard unavailable` or any screen saying `Input is disabled for this boot.` | F12 cannot restore input. Resetting the VM can lose unsaved changes. |
 
-After desktop recovery, reopen a terminal with **Ctrl+Enter** if the desktop is empty. Press **Ctrl+]** to select a terminal and wait for **Focused** before typing. If a session ended during a save, check the destination before repeating the command.
+After desktop recovery, reopen a terminal with **Ctrl+Enter** if the desktop is empty. Press **Ctrl+]** to select a terminal and wait for the text cursor before typing. If a session ended during a save, check the destination before repeating the command.
 
-The paired display can reset once after a graphics failure. If it fails again, the picture can freeze. When the host reports **Display stopped**, ignore any F12 prompt or **Focused** label still on screen. A forced restart can lose unsaved work. Reopen the same workspace and check the destination of any interrupted save.
+The paired display can reset once after a graphics failure. If it fails again, the picture can freeze. When the host reports **Display stopped**, ignore any F12 prompt or text cursor still on screen. A forced restart can lose unsaved work. Reopen the same workspace and check the destination of any interrupted save.
 
 ## Supported VM and limits
 
-The launcher uses x86-64 Q35 with one virtual CPU, 2 GiB RAM and combined x64 OVMF. By default the 1920 × 1080 display is Virtio-GPU 2D at PCI slot 8. The guest uses a 16 MiB Virtio block disk at slot 5, a Virtio keyboard at slot 9 and a read-only UEFI boot drive. Serial, networking, legacy keyboard, PIT and HPET are disabled. To attach the same disk through a separate SATA controller instead, add `--controller sata` to `run.py` or `CONTROLLER=sata` to `make run-mvp`. You can change this at any start. Starting from a SATA drive is unsupported. Trust the host, firmware, emulated devices and drivers. The VM has no enforced IOMMU isolation. Physical machines are unsupported.
+The launcher uses x86-64 Q35 with one virtual CPU, 2 GiB RAM and combined x64 OVMF. By default the 1920 × 1080 display is Virtio-GPU 2D at PCI slot 8. The guest uses a 16 MiB Virtio block disk at slot 5, a Virtio keyboard at slot 9 and a read-only UEFI boot drive. The serial console, networking, legacy keyboard, PIT and HPET are disabled. To attach the same disk through a separate SATA controller instead, add `--controller sata` to `run.py` or `CONTROLLER=sata` to `make run-mvp`. You can change this at any start. Starting from a SATA drive is unsupported. Trust the host, firmware, emulated devices and drivers. The VM has no enforced IOMMU isolation. Physical machines are unsupported.
 
-The two-window terminal uses an ASCII grid. There is no mouse interface. Files under `@temporary` disappear on reboot. Local applications currently receive output access only. The prototype displays `v0.1` and uses native ABI 22.
+The [current paired launcher](../../tools/mvp_vm.py) also supplies a standby keyboard. Vulkan and Zosimos GTK add a Virtio tablet for absolute pointing and a spare tablet. QEMU GTK keeps the keyboards only.
+
+The two terminal sessions accept US keyboard input and display printable ASCII directly. Other text uses a [code point preview](../manual/12-terminal-and-input.md#127-the-view). Files under `@temporary` disappear on reboot. Installed applications currently receive terminal output access only. The prototype displays `v0.1` and uses native ABI 22.
 
 ## Check a source build
 
 Both `make test-mvp` and `make test-mvp-paired` build the full kit, so even headless runs need the presenter build dependencies listed above. Run `make test-mvp` for TCG or `make test-mvp ACCEL=kvm` for KVM. The headless test boots two fresh copies of the kit, checks the active accelerator, types through the virtual keyboard, compares guest pixels and verifies each saved disk after guest shutdown. It leaves existing workspaces alone.
 
 Use `make test-mvp-paired` for the same checks plus delayed output, focus, recovery and saved data checks on disposable disks. Add `ACCEL=kvm MVP_WINDOW=1` to run the two acceptance passes with GTK windows. Keep the keyboard idle during those automated runs. They check guest pixels and cannot verify monitor timing.
+
+For the current desktop, run `make test-floating`, `make test-window-controls` and `make test-tasks` with the [shared baseline](../manual/16-testing.md#whole-system-testing) on the same revision. These tests cover movement, keyboard adjustment, switching and recovery.
 
 Use `make test-mvp-vulkan` on a compatible KVM desktop to check the packaged presenter, focus changes, remapping, reconnection and editing through the host keyboard path. Leave the test window focused during typing. These tests use disposable disks.

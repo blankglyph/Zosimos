@@ -2,11 +2,21 @@
 
 This chapter describes the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) release, the behavior demonstrated in QEMU and the limits of the prototype. The [v0.2.0 goal](#187-v020-windowing-desktop) is to run a basic native Notepad on the Zosimos desktop.
 
+### Which desktop are you using?
+
+| Environment | What you can use |
+|---|---|
+| Published v0.1.0 | Two fixed-size terminals, keyboard control, the built-in `edit` command and installed output-only commands. |
+| Current `make run-mvp` or a kit built from source | [Two floating terminals](../guides/desktop.md) with scrollback, overlap, move, resize, minimize, maximize and restore. Use the keyboard or the absolute pointer in Vulkan and Zosimos GTK. QEMU’s own GTK window is keyboard only. |
+| v0.2.0 goal | A third window running an independently installed Odin Notepad alongside both terminals. The [release exercise](#release-exercise) is still open. |
+
+The banner and native ABI version alone cannot distinguish these builds. Keep each [workspace with its own launcher](../guides/getting-started.md).
+
 ## 18.1 The v0.1.0 release
 
 [ADR 031](../design/decisions.md#031--freeze-the-v010-mvp) defines a single-user, keyboard-driven graphical terminal system in an x86-64 QEMU VM. The released Q35 guest uses one active CPU, software rendering and a virtual keyboard with COM1 disconnected. Host tools build the boot image and the example application.
 
-The [persistent grid](../../tools/test_grid.py#L1557) supports two terminals and durable document editing. [Application tests](../../tools/test_application.py) cover installation, execution after a host-driven restart and removal. The main graphical shells support [guest shutdown and reboot](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes).
+The [persistent grid](../../tools/test_grid.py#L1599) supports two terminals and durable document editing. [Application tests](../../tools/test_application.py) cover installation, execution after a host-driven restart and removal. The main graphical shells support [guest shutdown and reboot](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes).
 
 The [paired Virtio-GPU display](11-graphics-and-display.md#paired-scanout) stages a complete image before switching. The [60 Hz software check](../design/decisions.md#089--verify-presentation-by-displayed-content) passed on the tested KVM host with the interactive X11 Vulkan window. At 1920 × 1080 and 59,973 mHz demand, the [ten-minute workload](16-testing.md#testing-the-interactive-vulkan-window) accounted for all 35,984 numbered updates, 1,800 edits and 150 saved revisions.
 
@@ -16,37 +26,37 @@ The 95th and 99th percentiles from synthetic key input to a matching window samp
 
 ### M1 · Graphical terminal
 
-The Q35 image boots straight to the grid terminal without COM1, runs the supervised shell and the file commands, edits the line through the separate line grant, and keeps the session, the unfinished command and its caret through view replacement. A shell failure restores a prompt. See [normal grid boot](../../tools/test_grid.py#L317).
+The Q35 image boots straight to the grid terminal without COM1, runs the supervised shell and the file commands, edits the line through the separate line grant, and keeps the session, the unfinished command and its caret through view replacement. A shell failure restores a prompt. See [normal grid boot](../../tools/test_grid.py#L359).
 
 ### M2 · Keyboard input
 
-The [normal Q35 grid](../../tools/test_grid.py#L317) uses a dedicated input service with scoped reads, independent status, named shortcuts, repeat and overflow handling. Init watches the input service control for exit. The [ABI 22 wait operations](../../kernel/events_test.odin) implement absolute deadlines and simultaneous readiness, closure and expiry. Q35 schedules one-shot wakeups and preserves CPU allowances across blocking.
+The [normal Q35 grid](../../tools/test_grid.py#L359) uses a dedicated input service with scoped reads, independent status, named shortcuts, repeat and overflow handling. Init watches the input service control for exit. The [ABI 22 wait operations](../../kernel/events_test.odin) implement absolute deadlines and simultaneous readiness, closure and expiry. Q35 schedules one-shot wakeups and preserves CPU allowances across blocking.
 
-The [foreground checks](../../tools/test_grid.py) exercise editor, nested workspace and shell changes. [Status and readiness checks](../../tools/test_grid.py#L483) cover pending Enter, lost grants, fresh authorization and competing reads. The [repeat measurements](../../tools/test_grid.py#L441) compare ordinary key holds with supplied device repeats. The [contention test](../../tools/test_contention.py) covers dispatch, CPU accounting and keyboard traffic. The [two-window diagnostic](../../tools/test_grid.py#L2939) verifies independent input grants and single delivery with the virtual keyboard. It uses line editors. The normal image runs two full shell sessions.
+The [foreground checks](../../tools/test_grid.py) exercise editor, nested workspace and shell changes. [Status and readiness checks](../../tools/test_grid.py#L525) cover pending Enter, lost grants, fresh authorization and competing reads. The [repeat measurements](../../tools/test_grid.py#L483) compare ordinary key holds with supplied device repeats. The [contention test](../../tools/test_contention.py) covers dispatch, CPU accounting and keyboard traffic. The [two-window diagnostic](../../tools/test_grid.py#L2981) verifies independent input grants and single delivery with the virtual keyboard. It uses line editors. The normal image runs two full shell sessions.
 
-Typing `echo hello` in the [normal QEMU window](../../tools/test_grid.py#L317) produces exactly one `hello` and a new prompt with serial disconnected.
+Typing `echo hello` in the [normal QEMU window](../../tools/test_grid.py#L359) produces exactly one `hello` and a new prompt with serial disconnected.
 
 ### M3 · Window management
 
-On [normal Q35](../../tools/test_grid.py#L520), Ctrl+Enter displays both 44 × 8 terminals and Ctrl+] switches focus. Each shell and [each view](../../tools/test_grid.py#L1245) has its own restart budget. The [desktop can restart](../../tools/test_grid.py#L656) and rebuild both views from the surviving session records.
+On the [fixed Q35 grid](../../tools/test_grid.py#L562), Ctrl+Enter displays both 44 × 8 terminals and Ctrl+] switches focus. On the current paired desktop that grid size is the starting point. The session [checks a resize](../../user/compositor/session_size.odin) before accepting the new dimensions. Each shell and [each view](../../tools/test_grid.py#L1287) has its own restart budget. The [desktop can restart](../../tools/test_grid.py#L698) and rebuild both views from the surviving session records.
 
-[Both terminals survive service faults](../../tools/test_grid.py#L1471) with their running applications and wrapped commands intact. Ctrl+] restores delivery after recovery. [Ctrl+W releases a view](../../tools/test_grid.py#L2778) and Ctrl+Enter reopens it without restarting the program. [Version 6 snapshots](../../shared/terminal/revision_test.odin) keep content revisions across reads and window changes. [Selective redraw](../../user/compositor/damage_test.odin) updates changed cells and focus indicators through composition and display.
+[Both terminals survive service faults](../../tools/test_grid.py#L1513) with their running applications and wrapped commands intact. Ctrl+] restores delivery after recovery. [Ctrl+W releases a view](../../tools/test_grid.py#L2820) and Ctrl+Enter reopens it without restarting the program. [Version 6 snapshots](../../shared/terminal/revision_test.odin) keep content revisions across reads and window changes. [Selective redraw](../../user/compositor/damage_test.odin) updates changed cells and focus indicators through composition and display.
 
 ### M4 · Shell and process control
 
-The shell supports quoted arguments, command exit and fault reports, [scoped command output](../../tools/test_grid.py#L1207), [graphical editing and recall](../../tools/test_grid.py#L845) and command-specific help. [Tab completes commands, help topics and paths](../../tools/test_grid.py#L760) in the graphical shell.
+The shell supports quoted arguments, command exit and fault reports, [scoped command output](../../tools/test_grid.py#L1249), [graphical editing and recall](../../tools/test_grid.py#L887) and command-specific help. [Tab completes commands, help topics and paths](../../tools/test_grid.py#L802) in the graphical shell.
 
-[Clear the current grid](../../tools/test_grid.py#L908) with `clear`. [Failure messages](../../tools/test_grid.py#L891) explain how to correct commands and recover from failed launches.
+[Clear the current grid](../../tools/test_grid.py#L950) with `clear`. [Failure messages](../../tools/test_grid.py#L933) explain how to correct commands and recover from failed launches.
 
-Each graphical terminal enforces [one foreground job](../../tools/test_grid.py#L1135) with a separate context for the shell, each `workspace` and `edit`. Returning to a suspended shell gives it fresh grants.
+Each graphical terminal enforces [one foreground job](../../tools/test_grid.py#L1177) with a separate context for the shell, each `workspace` and `edit`. Returning to a suspended shell gives it fresh grants.
 
-[Ctrl+C, ps and stop](../../tools/test_grid.py#L1061) interrupt [preparation](../../tools/test_grid.py#L942), CPU-bound and blocked commands. The shell collects a distinct termination result and restores fresh input rights.
+[Ctrl+C, ps and stop](../../tools/test_grid.py#L1103) interrupt [preparation](../../tools/test_grid.py#L984), CPU-bound and blocked commands. The shell collects a distinct termination result and restores fresh input rights.
 
 ### M5 · Storage and editing
 
-[In-place editing](../../tools/test_grid.py#L1671) supports printable ASCII with LF and CRLF within 4 KiB and 256 characters per line. Users can change existing lines, resolve conflicts by reloading, free space and retry, or discard their edits.
+[In-place editing](../../tools/test_grid.py#L1713) supports printable ASCII with LF and CRLF within 4 KiB and 256 characters per line. Users can change existing lines, resolve conflicts by reloading, free space and retry, or discard their edits.
 
-A [first save](../../tools/test_grid.py#L2377) publishes the name and complete contents together. A cold restart reopened two edited project documents. A [private draft](../design/decisions.md#079--keep-a-private-recovery-copy-in-each-terminal) survives editor loss in a running terminal. It cannot survive a reset. [Interrupted saves](../../tools/test_grid.py#L2551) recovered complete revisions.
+A [first save](../../tools/test_grid.py#L2419) publishes the name and complete contents together. A cold restart reopened two edited project documents. A [private draft](../design/decisions.md#079--keep-a-private-recovery-copy-in-each-terminal) survives editor loss in a running terminal. It cannot survive a reset. [Interrupted saves](../../tools/test_grid.py#L2593) recovered complete revisions.
 
 ### M6 · Local applications
 
@@ -56,7 +66,7 @@ The [application tests](../../tools/test_application.py) cover cold restarts, up
 
 ### M7 · Lifecycle and reliability
 
-An installed command can fault without losing a draft in another window. The [lifecycle scenarios](../../tools/test_lifecycle.py) cover shell and service replacement with ordinary task slots, handles or frames exhausted. They verify that unrelated work can finish, waits remain collectible and the user sees a failure when a retry budget runs out. A [stopped grid shell](../design/decisions.md#081--allow-one-user-requested-shell-retry-in-the-original-terminal) can be retried manually in the same session. After shared desktop service exhaustion, [press and release F12](../design/decisions.md#082--retry-a-stopped-desktop-through-the-boot-devices) at the warning to request one rebuild. Display driver restart is limited to the serial framebuffer diagnostic.
+An installed command can fault without losing a draft in another window. The [lifecycle scenarios](../../tools/test_lifecycle.py) cover shell and service replacement with ordinary task slots, handles or frames exhausted. They verify that unrelated work can finish, waits remain collectible and the user sees a failure when a retry budget runs out. A [stopped grid shell](../design/decisions.md#081--allow-one-user-requested-shell-retry-in-the-original-terminal) can be retried manually in the same session. After shared desktop service exhaustion, [press and release F12](../design/decisions.md#082--retry-a-stopped-desktop-through-the-boot-devices) at the warning. If the [recovery screen](12-terminal-and-input.md#full-screen-recovery-messages) asks for F11, release the keys and press F11 once to confirm the rebuild. Display driver restart is limited to the serial framebuffer diagnostic.
 
 The [grid tests](../../tools/test_grid.py) exercise guest reboot, reopening a saved document, loss of temporary data and guest power-off in one QEMU process. They also cover refusal with an active editor, a retained draft, a failed flush and an unresponsive provider. After [confirmed retirement of the temporary provider](../design/decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement), guest power remains available if every other check passes. On a full volume, a failed save preserves both the previous revision and the editable draft. The user can free space in the other window and retry.
 
@@ -71,8 +81,10 @@ Follow [Getting started](../guides/getting-started.md) to boot the kit or run `m
 | Unresponsive devices | [Boot queries](../../user/init/probe.odin) have deadlines. Serial fallback requires a usable UART. The VM without COM1 needs working graphical devices for interaction. |
 | Recovery limits | Each failed view has its own retry panel. Shared desktop recovery requires both boot drivers. [Session loss](../design/decisions.md#083--contain-session-loss-to-one-terminal) allows starting fresh in the failed slot. A persistent startup fault can still prevent access. Reset can lose unsaved drafts. |
 | Shaped and flowing text still uses full frames | Reflow or shaping can change ink outside one cell. The fixed bitmap grid uses [selective redraw](../../user/compositor/damage_test.odin). |
-| Two-window limit | The [paired grid](11-graphics-and-display.md#116-memory-budget) splits four images between the scene and two views. The Bochs compositor reserves both pairs even when empty. A third window returns `NO_SPACE`. |
-| Display loss | If paired setup fails, check the [launcher report](../guides/getting-started.md#if-the-desktop-never-appears) even if the guest window stays blank. During [presentation](11-graphics-and-display.md#paired-scanout) the driver can reset the device once per boot. After another failure the last frame can still say **Focused** while input is parked. [F12 recovery](../guides/getting-started.md#recovery) needs a working display driver. |
+| Window limit | The [paired desktop](11-graphics-and-display.md#116-memory-budget) has two terminal slots and, when resources allow, one installed [window application](../guides/local-applications.md#open-field-beside-two-terminals). A smaller profile can retain only the terminals or use the fixed grid. Output commands cannot create windows. |
+| Closing immediately after a cancelled resize | After Escape, wait for the restored frame before closing the view. If you close it immediately, reopening can show the last accepted width. The terminal keeps its draft. |
+| Layout recovery | [Scene recovery](../design/decisions.md#129--checkpoint-the-layout-that-reached-the-display) uses the latest confirmed arrangement available to the supervisor. A failure before the latest update reaches it can lose a recent change of position. |
+| Display loss | If paired setup fails, check the [launcher report](../guides/getting-started.md#if-the-desktop-never-appears) even if the guest window stays blank. During [presentation](11-graphics-and-display.md#paired-scanout) the driver can reset the device once per boot. After another failure the last frame can still show a teal title bar and text cursor while input is parked. A current paired launcher [warns outside the guest](../design/decisions.md#165--warn-outside-a-failed-guest-display) when it learns the display has stopped. [F12 recovery](../guides/getting-started.md#recovery) needs a working display driver. |
 
 ## 18.4 Fixed limits
 
@@ -94,9 +106,10 @@ Follow [Getting started](../guides/getting-started.md) to boot the kit or run `m
 | Console and terminal I/O | 256 bytes per READ or WRITE, 512-byte queues |
 | Shell line | 256 printable ASCII bytes, 128 words |
 | Shell restarts | 3 automatic replacements per shell per boot, plus [manual retry on the grid](09-init-and-supervision.md#99-shell-supervision) |
-| Terminal | 44 × 8 grid, 480 bytes per row, 64 stored rows maximum, no scrollback |
+| Terminal | Starts at 44 columns × 8 rows. Each row holds up to 480 bytes. On the paired desktop, [64 rows](../../shared/terminal/display.odin) are shared between the live grid and volatile [scrollback](../../shared/terminal/history.odin), leaving up to 56 history rows at the starting size. |
+| Floating terminal frame | [652 × 316 to 1,152 × 768 pixels](../../shared/protocol/floating.odin), subject to a separate area limit of 786,432 pixels and room for the retained text and editable line. |
 | Storage | 456 bytes per request, 24 sessions per provider, 256 entries and 16,384 blocks per v1 volume, one contiguous extent per document, one outstanding device request per volume, 3 provider restarts |
-| Devices | [Profiled QEMU devices](10-devices-and-drivers.md#102-device-grants). On paired Q35 the numbers identify roles. Fixed-slot diagnostics use bus 0 slots 4 (Bochs), 5–7 (storage), 8 (GPU), 9 (keyboard) and 11 (pointer diagnostic). |
+| Devices | [Profiled QEMU devices](10-devices-and-drivers.md#102-device-grants). On paired Q35 the numbers identify roles. Fixed-slot diagnostics use bus 0 slots 4 (Bochs), 5–7 (storage), 8 (GPU), 9 (keyboard) and 11 (pointer diagnostic). See the [paired addresses and spare roles](appendix-a-reference-tables.md#pci-functions). |
 | Display | Two 8 MiB device backings on the paired grid. Up to 64 MiB for Bochs. 165 RGB pixels per packed PRESENT tile. |
 
 ## 18.5 Acceptance test
@@ -134,31 +147,53 @@ Run `make test-mvp` for the persistent Virtio-GPU guest or [`make test-mvp-paire
 | System updates | [Voluntary network updates](../design/decisions.md#122--keep-system-updates-voluntary) and offline rollback |
 | Applications | [Repository search and installation](../design/decisions.md#application-sources), automatic updates, rollback, side-by-side installations, relocation, managed profiles, multiple users and authentication |
 | Kernel and power | SMP, growing private memory after launch, demand paging, swap, ARM and mobile ports, suspend and power management |
-| Userland | Background jobs, multiprocess job control, self-hosting, third-party ports, optional isolated Linux, POSIX or Windows compatibility |
+| Userland | Background jobs, multiprocess job control, on-device application development, rebuilding the OS locally, third-party ports, optional isolated Linux, POSIX or Windows compatibility |
 
 ## 18.7 v0.2.0 windowing desktop
 
-**Planned.** Launch Notepad in its own movable, resizable window on the software-rendered Q35 desktop. Create a plain-text file or open one from guest storage, edit it with the keyboard and mouse, then save it in place or under a new name. The [bundled terminal editor](13-shell-and-commands.md#138-the-editor) remains available. The current [package format](../../shared/application/package.odin) supports output only.
+**Planned.** Launch Notepad in its own movable, resizable window on the software-rendered Q35 desktop. Create a plain-text file or open one from guest storage, edit it with the keyboard and mouse, then save it in place or under a new name. The [bundled terminal editor](13-shell-and-commands.md#138-the-editor) remains available.
 
 [The release target](../design/decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) is one workspace and one native-size display on paired Q35 with one active guest CPU. Use a read-only boot image and a separate writable data image. Keep the [paired host choices](../design/decisions.md#104--ship-one-paired-kit-with-two-host-windows) and keyboard recovery.
 
-| Milestone | What the user should be able to do |
-|---|---|
-| M9 · Mouse and cursor | Follow one software cursor. Hover, focus, double-click, scroll and drag a selection across an edge. Cancel a gesture or regain focus without a stuck key or click. |
-| M10 · Window management | Overlap, move and resize floating windows with the mouse or keyboard. Minimize, maximize, restore, close and switch with Alt+Tab. Retrieve a minimized window from the taskbar. A refused resize leaves usable content. |
-| M11 · Graphical applications | Build and install Notepad separately. Use common interfaces to draw, receive scoped input, resize, close and access selected files. Each instance has one main window and one current document. |
-| M12 · Toolkit and desktop | Use the launcher, menus, file picker, shortcuts and keyboard-accessible dialogs. See focus and unsaved changes. Scroll, select, cut, copy, paste and undo multiline edits. Copy and paste stay within the instance. |
+The [desktop controls](../guides/desktop.md) and the experimental [Field client](../../examples/field/main.odin) cover parts of the release journey. Window access and access to a selected document require [separate permissions](../design/decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately).
+
+| Milestone | Release goal | Current scope |
+|---|---|---|
+| M9 · Mouse and cursor | Follow one software cursor. Hover, focus, double-click, scroll and drag a selection across an edge. Cancel a gesture or regain focus without a stuck key or click. | [Pointer controls](../../tools/test_input_controls.py) cover terminal focus and cancellation. Wheel scrolling and dragging the scroll bar work. Application text selection remains open. |
+| M10 · Window management | Overlap, move and resize floating windows with the mouse or keyboard. Minimize, maximize, restore, close and switch with Alt+Tab. Retrieve a minimized window from the task strip. A refused resize leaves usable content. | The [floating pair](../../tools/test_floating.py), [keyboard controls](../../tools/test_window_controls.py), [switching and retrieval](../../tools/test_tasks.py) and [Field beside both terminals](../../tools/test_window_scene.py) exercise these paths. |
+| M11 · Graphical applications | Build and install Notepad separately. Use common interfaces to draw, receive scoped input, resize, close and access selected files. Each instance has one main window and one current document. | Field exercises [selected document access](../../tools/test_window_document.py). Its [save](../../examples/field/selected.odin) waits for storage. The full editor and recovery exercise remain open. |
+| M12 · Toolkit and desktop | Use the launcher, menus, file picker, shortcuts and keyboard-accessible dialogs. See focus and unsaved changes. Scroll, select, cut, copy, paste and undo multiline edits. Copy and paste stay within the instance. | The [native controls](#native-controls-for-notepad) are planned. Field paints its own content. |
+
+### Native controls for Notepad
+
+[ADR 180](../design/decisions.md#180--use-an-immediate-mode-api-with-selectively-retained-state) selects an event-driven, immediate-mode API. Each time the interface needs an update, the application describes its controls from the current document. The library keeps enough state to preserve focus and the editor's place. For example, changing the width of a menu must leave the same text selected.
+
+For v0.2.0, build only the controls needed for [the release exercise](#release-exercise).
+
+- **Commands and feedback.** Share actions between buttons, menus and keyboard shortcuts. Show focus, unavailable actions, unsaved changes, save progress and errors. Keep every operation reachable at the smallest supported size.
+- **Text editing.** Use the same line layout for drawing, caret placement, selection and scrolling. Keep the editor usable by keyboard and pointer. Preserve the draft when input or a replacement file exceeds supported limits.
+- **Dialogs.** Let the trusted picker authorize Open and Save As. [Choose the next document first](../design/decisions.md#181--select-a-replacement-before-resolving-unsaved-work). If the current draft has changes, offer Save, Discard and Cancel inside the editor with Cancel focused. Keep the original draft and its valid access until the replacement succeeds. Return focus on cancellation.
+- **Filenames.** [Enter a known name or browse on demand](../design/decisions.md#184--combine-exact-filename-entry-with-optional-browsing). Make similar names distinguishable. Support all 255 bytes of a name and let users inspect it in full. Keep focus and allow correction on overflow. Never approve a truncated prefix or a replacement file.
+- **Document access.** Request Open or Save As through the [independent system picker](../design/decisions.md#185--run-the-system-picker-independently-of-the-file-manager). Keep the editor responsive while waiting. Cancel unfinished choices on picker loss and retain valid access to the current document. The standalone file manager comes later.
+
+Layout and painting can repeat while one save is pending. Retrying a frame must never repeat the save. The compositor keeps the title buttons and taskbar. Other clients can continue to use the [native window API](../../shared/native/window.odin) directly.
 
 ### Release exercise
 
 1. Open two terminals and the installed Notepad. Create a multiline note, save it as `note.txt`, close it and open it again.
 2. Overlap the windows, drag one across another and resize it from an edge and a corner. Check that the content follows the new size. Switch by mouse and keyboard and verify that only the focused window receives typing.
 3. Edit the note and save in place. Make another change and use **Save As** to create `copy.txt`. Check that the original still contains the first edit.
-4. Make an unsaved edit. Cancel a close request and verify the draft remains. If a save fails, explain why and keep the draft available for retry or **Save As**.
+4. Make an unsaved edit. Cancel a close request and verify the draft remains. Try opening an unsupported file and choose **Discard**. Verify that the failed Open leaves the current draft editable and able to save to its original file. If a save fails, explain why and keep the draft available for retry or **Save As**.
 5. Stall and crash another application while the note is unsaved. Finish editing in Notepad and save. Reboot Zosimos, relaunch Notepad without reinstalling it and verify the exact contents of both files.
 
 Preserve the [v0.1.0 workflow](#185-acceptance-test) as regression coverage. Verify [focus and recovery](../design/hardware-profiles.md#window-focus-and-keyboard-input) during interrupted gestures and service replacement. The previous keyboard timing results do not establish pointer performance.
 
-During a delayed save, keep typing. Only the submitted revision can become saved. Preserve subsequent edits on conflict or uncertain completion and avoid an automatic retry. Deny unrelated files, input and pixels. Repeat the failure with Notepad stopped and verify both terminal drafts. Check renderer recovery, safe cleanup, update and rollback without losing the last usable build. Verify ordinary response under contention and a clean shutdown.
+During a delayed save, [deny access to spare requests](../design/decisions.md#186--protect-interactive-progress-during-slow-operations). Verify that typing appears and a close request can be cancelled before the save finishes. Only the submitted revision can become saved. Preserve subsequent edits on conflict or uncertain completion and avoid an automatic retry. Deny unrelated files, input and pixels. Repeat the failure with Notepad stopped and verify both terminal drafts. Check renderer recovery and safe cleanup. After an update, remove the installer and reboot offline. [Restore the previous build](../design/decisions.md#182--restore-the-previous-application-build-offline) and switch back. Verify newer work remains readable. Verify ordinary response under contention and a clean shutdown.
 
 Snapping, tiling, extra workspaces, cross-application clipboard and drag-and-drop, game input qualification and a general toolkit can follow. Keep working device checks and refusal of unsupported writes. [Moving an installation](../design/hardware-profiles.md#moving-an-installation), shared system and data drives, native storage boot and a wider hardware matrix remain separate goals. The paired guest still requires trusted DMA drivers.
+
+## 18.8 Odin application development
+
+Today, use the [host build instructions](../guides/local-applications.md) to create an application package. Zosimos itself will continue to use the [official Odin toolchain](02-build-and-run.md#21-toolchain).
+
+[ADR 167](../design/decisions.md#167--use-a-custom-odin-compiler-for-applications-only) selects a custom compiler written in Odin for applications only. The goal is to edit a project on Zosimos, build and install it offline, correct a source error and run the revised program while retaining the previous working build. This workflow is planned for after v0.2.0.

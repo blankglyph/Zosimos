@@ -191,6 +191,16 @@ prepare_stack :: proc "contextless" (s: ^Space, startup: ^abi.Startup) -> bool {
 }
 
 destroy_space :: proc "contextless" (s: ^Space) {
+	when abi.BULK || abi.OBJECT_TEST {
+		if private_image.owner == s {
+			// The owner is inert. Detach whole leaves before the ordinary
+			// private-page walk. They will be zeroed on demand by alloc.
+			if private_image.pending == 0 {
+				for &e in table(s.user_pd)[PRIVATE_PD:][:abi.private_tables(private_image.pages)] { e = 0 }
+			}
+			destroy_object(&private_image)
+		}
+	}
 	when abi.BULK { detach_objects(&bulk_store, s) }
 	when abi.OBJECT_TEST { detach_objects(&probe_store, s) }
 	when MEMORY_TEST {

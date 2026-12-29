@@ -8,15 +8,15 @@ import term "os:terminal"
 // Keep the authoritative header and caret
 // outside both renderer-owned images, even during a full replacement.
 origin: protocol.Rect
-indicators: [protocol.GRID_WINDOWS]term.Input_Mode
-stopped_shells: [protocol.GRID_WINDOWS]bool
+indicators: [FLOATING_LIMIT]term.Input_Mode
+stopped_shells: [FLOATING_LIMIT]bool
 
 chrome_tile :: proc "contextless" (screen: int, m: ^abi.Message) -> int {
 	r, colors, valid := protocol.decode_rect(m, {origin.width,origin.height})
 	if !valid { return abi.INVALID }
 	when abi.BULK {
 		if header_target != nil {
-			if r.y+r.height > 64 || !paint(header_target, r, colors) { return abi.INVALID }
+			if r.y+r.height > FRAME_HEADER || !paint(header_target, r, colors) { return abi.INVALID }
 			return 0
 		}
 	}
@@ -52,7 +52,7 @@ draw_indicator :: proc "contextless" (screen, i: int, s: ^Surface, c: Grid_Caret
 		else if mode == .Inactive { mode = .Stopped }
 	}
 	old := indicators[i]
-	if !s.visible || c.version == 0 { return }
+	if !s.visible || c.version == 0 && i != CLIENT_INDEX { return }
 	when abi.BULK {
 		// A direct patch on a covered header would draw through the front
 		// window. Always include floating cues in the retained composition.
@@ -65,6 +65,7 @@ draw_indicator :: proc "contextless" (screen, i: int, s: ^Surface, c: Grid_Caret
 			return
 		}
 	}
+	when abi.OFFLINE_KIT { if i == CLIENT_INDEX { indicators[i] = mode; return } }
 	if !full && old == mode { return }
 	origin = s.area
 	// Only the compositor needs this scratch space. Keeping it on its
@@ -72,32 +73,28 @@ draw_indicator :: proc "contextless" (screen, i: int, s: ^Surface, c: Grid_Caret
 	scratch := term.Terminal{endpoint=screen, submit=chrome_tile}
 	t := &scratch
 	width := int(s.area.width)
-	term.prepare_display(t, {s.area.width,s.area.height}, mode)
+	term.prepare_display(t, {s.area.width,s.area.height}, mode, term.title_background(mode))
+	if !full && old == .Focused { erase_caret(screen, s, c) }
 	if full {
-		term.fill(t, 0, 0, width, 64, t.ink[0])
-		term.fill(t, 0, 2, 1, 62, {55,72,92})
-		term.fill(t, width-1, 2, 1, 62, {55,72,92})
-		term.fill(t, 0, 63, width, 1, {41,55,72})
-		when abi.OFFLINE_KIT {
-			title := point_title(scene_cue.state)
-			if scene_cue.state == .Normal {
-				switch floating.windows[i].notice {
-				case .None:
-				case .Waiting: title = "Finishing resize..."
-				case .Capacity: title = "Window too large"
-				case .Text: title = "Text will not fit"
-				}
-			}
-			title = window_title(i,title,t)
-			for ch, x in title {
-				term.glyph(t,t.left+40+x*term.CELL_W,19,u8(ch))
-			}
-		} else { term.draw_title(t, false) }
-	} else {
-		if old == .Focused { erase_caret(screen, s, c) }
-		patch_width := max(len(term.status_text(old)), len(term.status_text(mode)))*term.CELL_W+21
-		term.fill(t, width-t.left-patch_width, 19, patch_width, term.CELL_H, t.ink[0])
+		term.fill(t, 0, 2, 1, FRAME_HEADER-3, {55,72,92})
+		term.fill(t, width-1, 2, 1, FRAME_HEADER-3, {55,72,92})
+		term.fill(t, 0, FRAME_HEADER-1, width, 1, {41,55,72})
 	}
+	// Switching focus changes the background behind every title glyph.
+	term.fill(t, 1, 2, width-2, FRAME_HEADER-3, t.ink[0])
+	when abi.OFFLINE_KIT {
+		title := point_title(scene_cue.state)
+		if scene_cue.state == .Normal {
+			switch floating.windows[i].notice {
+			case .None:
+			case .Waiting: title = "Finishing resize..."
+			case .Capacity: title = "Window too large"
+			case .Text: title = "Text will not fit"
+			}
+		}
+		title = window_title(i,title,t)
+		term.title_text(t, t.left+40, term.title_y(mode), title)
+	} else { term.draw_title(t, false) }
 	term.draw_mercury(t)
 	term.draw_status(t, width)
 	if mode == .Focused && !capturing_header() {

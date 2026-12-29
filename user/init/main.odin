@@ -39,7 +39,7 @@ load :: proc "contextless" (child: int, elf: ^abi.Image) -> int {
 	return 0
 }
 
-Role :: enum { Display, Virtio_Display, Console, Desktop, Terminal, Keyboard, Pointer, Input, Scene, Shell, App, Storage, Driver, Disk, Input_Probe, Loader, Renderer }
+Role :: enum { Display, Virtio_Display, Console, Desktop, Terminal, Keyboard, Pointer, Input, Scene, Shell, App, Storage, Driver, Disk, Input_Probe, Loader, Renderer, Window, Shutdown }
 
 when #config(COMPOSITOR_TEST, false) { scene_display: int }
 
@@ -57,6 +57,11 @@ attach_device :: proc "contextless" (child, slot: int, source := 0, page := 0) -
 }
 
 configure :: proc "contextless" (start: ^abi.Startup, child, peer: int, role: Role, names: []string, reserve: int) -> int {
+	if role == .Window {
+		slot := protocol.add_grant(start,protocol.WINDOW_LINK)
+		if slot < 0 { return slot }
+		return rt.grant_endpoint(child,slot,abi.SELF,protocol.WINDOW_CONNECT,true)
+	}
 	if role == .Virtio_Display { return attach_device(child, abi.GPU_SLOT) }
 	if role == .Display {
 		slot_id :: abi.GPU_SLOT when abi.GPU_GRID else abi.BOOT_DISPLAY_SLOT
@@ -121,10 +126,17 @@ configure :: proc "contextless" (start: ^abi.Startup, child, peer: int, role: Ro
 			slot := protocol.add_grant(start,"lifetime")
 			if slot < 0 { return slot }
 			if rc := rt.grant_copy(child,slot,peer); rc != 0 { return rc }
-			return grant_grid(start,child,[]Grid_Grant{{"pixels",grid.display,protocol.STAGE_PIXELS}})
+			label := "pixels-wide" if client_grid else "pixels"
+			return grant_grid(start,child,[]Grid_Grant{{label,grid.display,protocol.STAGE_PIXELS}})
+		}
+		if role == .Shutdown {
+			return grant_grid(start,child,[]Grid_Grant{{"shutdown",abi.SELF,protocol.SHUTDOWN_STEP}})
 		}
 		if role == .Scene && large_grid {
-			if rc := grant_grid(start,child,[]Grid_Grant{{"renderer",abi.SELF,protocol.RENDER_ROLE}}); rc != 0 { return rc }
+			if rc := grant_grid(start,child,[]Grid_Grant{
+				{"renderer",abi.SELF,protocol.RENDER_ROLE},
+				{"shutdown",abi.SELF,protocol.MENU_SHUTDOWN},
+			}); rc != 0 { return rc }
 		}
 	}
 	if role == .Scene {
@@ -315,7 +327,14 @@ launch_frames :: proc "contextless" (elf: ^abi.Image, role: Role, private_pages:
 		pages += int((segment.memory_size+abi.PAGE-1)/abi.PAGE)
 	}
 	if role == .Renderer {
-		pages += protocol.LARGE_SCENE_PAGES + abi.private_tables(protocol.LARGE_SCENE_PAGES)
+		n := protocol.LARGE_SCENE_PAGES
+		when abi.OFFLINE_KIT { n,_ = protocol.scene_span(client_grid) }
+		pages += n + abi.private_tables(n)
+	}
+	when abi.OFFLINE_KIT {
+		if role == .Scene && client_grid {
+			pages += protocol.SCENE_PRIVATE + abi.private_tables(protocol.SCENE_PRIVATE)
+		}
 	}
 	if role == .Disk { pages += 1 } // exchange mapping
 	if role == .Display {
@@ -335,7 +354,10 @@ role_pages :: proc "contextless" (role: Role, reserve: int) -> int {
 		when abi.OFFLINE_KIT {
 			if large_grid {
 				if role == .Renderer { return protocol.FINAL_PAGES }
-				if role == .Scene { return protocol.LARGE_SCENE_PAGES }
+				if role == .Scene {
+					pages,_ := protocol.scene_span(client_grid)
+					return pages
+				}
 				if role == .App && reserve >= VIEW_KEY && reserve < DISPLAY_KEY { return protocol.LARGE_VIEW_PAGES }
 			}
 		}
@@ -407,6 +429,12 @@ try_spawn :: proc "contextless" (entry: catalog.Entry, launch: []u8, role: Role,
 			if rc <= 0 { rt.invoke(abi.SYS_ABORT, child); return rc }
 			private_pages = 0 // Already charged to this child's reservation.
 		}
+		when abi.OFFLINE_KIT {
+			if role == .Scene && client_grid {
+				rc := build_object(abi.PRIVATE_INIT,child,protocol.SCENE_PRIVATE)
+				if rc <= 0 { rt.invoke(abi.SYS_ABORT,child); return rc }
+			}
+		}
 	}
 	return start_image(child, elf.entry, entry.label, launch, role, peer, names, reserve, access, private_pages)
 }
@@ -415,6 +443,12 @@ try_spawn :: proc "contextless" (entry: catalog.Entry, launch: []u8, role: Role,
 // wait semantics. A prepared image remains inert until this point.
 start_image :: proc "contextless" (child: int, entry: u64, label: string, launch: []u8, role: Role, peer: int,
                                    names: []string, reserve: int, access: ^int, private_pages: int) -> int {
+	// Both loader and installed window convert this exact control into a
+	// wait in place. Refuse the last generation while still inert.
+	if (role == .Loader || role == .Window || role == .Shutdown) && child/abi.HANDLE_COUNT == max(int)/abi.HANDLE_COUNT {
+		if rt.invoke(abi.SYS_ABORT,child) != 0 { rt.exit(1) }
+		return protocol.NO_ROUTE if role == .Window else abi.NO_SPACE
+	}
 	start := cast(^abi.Startup)uintptr(abi.BUFFER)
 	start^ = abi.Startup{version=abi.VERSION, label_len=u64(len(label)), data_len=u64(len(launch))}
 	copy(start.label[:], transmute([]u8)label)
@@ -463,6 +497,10 @@ serve_launch :: proc "contextless" (index: catalog.Index, desktop_wait := 0) {
 	m, count := rt.receive_offers(poll=true)
 	if m == nil { return }
 	when abi.OFFLINE_KIT {
+		if m.op == protocol.WINDOW_PICK || m.op == protocol.WINDOW_FACTORY || m.op == protocol.WINDOW_CONNECT || m.op == protocol.LOAD_WINDOW {
+			serve_window(index,m,count)
+			return
+		}
 		if m.op == protocol.POINT_SPARE {
 			h := replace_point(m,count)
 			m^ = {}
@@ -485,6 +523,12 @@ serve_launch :: proc "contextless" (index: catalog.Index, desktop_wait := 0) {
 		}
 	}
 	when abi.OFFLINE_KIT {
+		if m.op == protocol.MENU_SHUTDOWN {
+			wait := menu_shutdown(m,count)
+			rt.message()^ = {}
+			if wait > 0 { rt.reply(0,wait) } else { rt.reply(wait) }
+			return
+		}
 		if m.op == protocol.RENDER_ROLE {
 			h := render_request(m,count)
 			if count != 1 || h <= 0 { rt.message()^ = {} }
@@ -523,7 +567,7 @@ serve_launch :: proc "contextless" (index: catalog.Index, desktop_wait := 0) {
 		rt.reply(rc)
 		return
 	}
-	if m.op == protocol.POWER_METHOD {
+	if m.op == protocol.POWER_METHOD || m.op == protocol.SHUTDOWN_STEP {
 		h := power_request(m, count)
 		m^ = {}
 		if h > 0 { rt.reply(0, h) } else { rt.reply(h) }
@@ -546,7 +590,7 @@ serve_launch :: proc "contextless" (index: catalog.Index, desktop_wait := 0) {
 	}
 	if m.op >= protocol.LOAD_FIRST && m.op < protocol.LOAD_FIRST+len(commands) {
 		slot := m.op-protocol.LOAD_FIRST // SYS_MAP reuses the entire buffer
-		rc := map_installed(m, count)
+		rc := map_installed(&commands[slot],m, count)
 		// One failed fragment retires this worker's entire mapping route.
 		if rc != 0 { discard_load(&commands[slot]) }
 		rt.message()^ = {}
@@ -640,7 +684,8 @@ serve_launch :: proc "contextless" (index: catalog.Index, desktop_wait := 0) {
 		use = build_for(&builds_in_use,record.row.id)
 		if use == nil || use.seal == 0 || use.access != 0 { rt.reply(abi.DENIED); return }
 		c := record.loading
-		if !c.ready || found || string(c.selector[:c.length]) != selector ||
+		if !c.ready || found || !protocol.executable_request(c.requested) || protocol.window_request(c.requested) ||
+		   string(c.selector[:c.length]) != selector ||
 		   count != 1 || names[0] != protocol.OUTPUT { rt.reply(abi.DENIED); return }
 		entry.label = selector if len(selector) <= len(abi.Task_Label) else "app"
 	} else if !found {

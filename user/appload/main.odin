@@ -89,14 +89,25 @@ load :: proc "contextless" (selector: string) -> int {
 	info, status := selected(&r)
 	if status != 0 { return status }
 	if string(r.build.command[:r.build.length]) != selector { return fs.CORRUPT }
-	layout, rc := preflight(info)
-	if rc != 0 { return rc }
-	plan := protocol.Load_Plan{version=protocol.LOAD_VERSION, action=protocol.LOAD_PLAN,
-	                           volume=r.volume, seal=r.active, digest=r.build.digest, layout=layout}
-	for &seg in plan.layout.segments { seg.source = 0 }
-	if rc = submit(string((cast(^[size_of(plan)]u8)&plan)[:])); rc != 0 { return rc }
-
+	window := protocol.window_request(r.build.requested)
+	route := window == (method == protocol.LOAD_WINDOW)
+	compatible := r.build.native_abi == abi.VERSION && route
 	s := app.begin(info.length)
+	layout: abi.Image
+	rc: int
+	if compatible {
+		layout, rc = preflight(info)
+		if rc != 0 { return rc }
+		plan := protocol.Load_Plan{version=protocol.LOAD_VERSION, action=protocol.LOAD_PLAN,
+		                           requested=r.build.requested, volume=r.volume, seal=r.active,
+		                           digest=r.build.digest, layout=layout}
+		for &seg in plan.layout.segments { seg.source = 0 }
+		if rc = submit(string((cast(^[size_of(plan)]u8)&plan)[:])); rc != 0 { return rc }
+	} else {
+		// Inspect the leased bytes against the recorded requirement.
+		// No construction, pages or ready message on this branch.
+		s.expected = r.build.native_abi
+	}
 	for s.hash.bytes < info.length {
 		at := s.hash.bytes
 		chunk, issue := app.document_chunk(document, read, info, at)
@@ -105,10 +116,12 @@ load :: proc "contextless" (selector: string) -> int {
 		packet: [fs.CHUNK]u8
 		n := copy(packet[:], transmute([]u8)chunk)
 		if app.feed(&s, packet[:n]) != "" { return abi.BAD_IMAGE }
-		if rc = map_chunk(&layout, at, packet[:n]); rc != 0 { return rc }
+		if compatible {
+			if rc = map_chunk(&layout, at, packet[:n]); rc != 0 { return rc }
+		}
 	}
 	h, digest, issue := app.finish(&s)
-	if issue != "" || s.layout != layout || digest != r.build.digest || h.app_id != r.build.app_id ||
+	if issue != "" || compatible && s.layout != layout || digest != r.build.digest || h.app_id != r.build.app_id ||
 	   h.native_abi != r.build.native_abi || h.requested != r.build.requested ||
 	   h.command != r.build.command || h.length != r.build.length { return fs.CORRUPT }
 	for seg, i in layout.segments[:layout.count] {
@@ -116,12 +129,14 @@ load :: proc "contextless" (selector: string) -> int {
 			if rc = send_page(i, offset, 0); rc != 0 { return rc }
 		}
 	}
-	// The factory now knows the live build. Confirm the original lease
+	// For a compatible build the factory now pins it. Confirm the lease
 	// still names the current selection before relinquishing it.
 	last: fs.Registration
 	final, check := selected(&last)
 	if check != 0 { return check }
 	if final != info || last != r { return fs.CONFLICT }
+	if h.native_abi != abi.VERSION { return protocol.abi_status(h.native_abi) }
+	if !route { return protocol.LOAD_DESKTOP if window else protocol.LOAD_COMMAND }
 	ready := [2]u8{protocol.LOAD_VERSION, protocol.LOAD_READY}
 	return submit(string(ready[:]))
 }

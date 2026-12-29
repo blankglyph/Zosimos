@@ -76,6 +76,7 @@ apply_focus :: proc "contextless" (target: int) -> int {
 	// Never complete an old presentation on a replacement input service.
 	// The desktop first reconnects without a target, then requests focus.
 	if target != 0 { return abi.CLOSED }
+	when abi.OFFLINE_KIT { scene_app.delivered = 0 }
 	scene_focus = rt.request(rt.handle("focus_source"), protocol.SCENE_FOCUS, "")
 	if scene_focus <= 0 { return abi.CLOSED }
 	watch := rt.mint_endpoint(protocol.SCENE_LIFETIME)
@@ -97,11 +98,18 @@ serve_input :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, surface
 			deliberate := false
 			target := selection_target(m, windows, surfaces,&deliberate)
 			if target < 0 { m^ = {}; rt.reply(target); return }
+			when abi.OFFLINE_KIT {
+				if target == CLIENT_INDEX+1 && scene_app.lost &&
+				   (!deliberate || scene_app.event.interrupted != 0) {
+					m^ = {}; rt.reply(abi.BUSY); return
+				}
+			}
 			when BOOT_GRID {
 				if target == 0 {
 					when abi.OFFLINE_KIT {
 						// The initial selection of an inactive title clears
 						// the old focus. Do not revoke the new title's grab.
+						dismiss_panel()
 						stop_adjustment()
 						strip.remember = 0
 						if strip.highlight != 0 { strip.highlight,floating.dirty = 0,true }
@@ -137,6 +145,10 @@ serve_input :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, surface
 						when abi.OFFLINE_KIT {
 							if rc > 0 {
 								i := target-1
+								if i == CLIENT_INDEX && scene_app.lost {
+									// Confirmed change_focus advances the selection once.
+									scene_app.resume_revision = u64(rc)+1
+								}
 								strip.remember = windows.ids[i] if deliberate else 0
 								if floating.windows[i].parked {
 									floating.windows[i].parked = false

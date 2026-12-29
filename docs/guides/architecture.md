@@ -67,6 +67,8 @@ The diagram shows one possible order. START makes the child runnable. The child 
 
 In the [graphical boot](../manual/12-terminal-and-input.md#122-wiring-on-the-normal-graphical-boot), a keyboard driver supplies events. The focused terminal session holds the text and the input queue. The shell edits its command line and sends updates to the session. A separate view draws the text. Replacing the view can leave the session, the shell and a running command intact.
 
+On the [paired desktop](desktop.md), the input service also reads a tablet when available. A click selects a target using the last confirmed picture. The compositor waits for the display to confirm the new focus before the input service releases typing to that terminal. A wheel step can scroll the other terminal without changing where the next command goes.
+
 Before launching `echo`, the [shell](../../user/shell/operation.odin) registers the operation with init, gets a single-use launch ticket and tells the terminal which operation to track. Output goes to the session. This association lets [Ctrl+C](../manual/13-shell-and-commands.md) target a running foreground command while another terminal keeps its own prompt. Switching focus changes where keys go. It does not stop work in the other terminal.
 
 ## Why waiting for a key leaves the console available

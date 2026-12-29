@@ -9,7 +9,7 @@ inactive_press_is_consumed_across_focus_confirmation :: proc(t: ^testing.T) {
 	windows: Grid_Windows
 	a, b := bind_window(&windows, 0), bind_window(&windows, 1)
 	stack := []Surface{{area={0,0,10,10},visible=true},{area={10,0,10,10},visible=true}}
-	scene := Pointer_Scene{surfaces=stack,windows=windows,header=2,layouts={1,1}}
+	scene := Pointer_Scene{surfaces=stack,windows=windows,header=2,layouts={1,1,{}}}
 	hit := pointer_hit(&scene, nil, {10,2})
 	k := Keyboard{target=1, revision=3}
 	button: Primary_Button
@@ -45,7 +45,7 @@ early_release_and_superseded_selection_never_replay :: proc(t: ^testing.T) {
 @(test)
 pending_layout_suppresses_only_ambiguous_hits :: proc(t: ^testing.T) {
 	stack := [2]Surface{{area={0,0,20,20},visible=true},{area={10,0,10,20},visible=true}}
-	current := Pointer_Scene{layouts={1,1}, surfaces=stack[:], header=2}
+	current := Pointer_Scene{layouts={1,1,{}}, surfaces=stack[:], header=2}
 	left := bind_window(&current.windows, 0)
 	right := bind_window(&current.windows, 1)
 	next := stack
@@ -75,7 +75,7 @@ pending_layout_suppresses_only_ambiguous_hits :: proc(t: ^testing.T) {
 @(test)
 hover_and_scroll_use_only_the_authorized_region :: proc(t: ^testing.T) {
 	stack := []Surface{{area={0,0,20,20},visible=true},{area={10,0,10,20},visible=true}}
-	scene := Pointer_Scene{layouts={1,1}, surfaces=stack, header=2}
+	scene := Pointer_Scene{layouts={1,1,{}}, surfaces=stack, header=2}
 	left := bind_window(&scene.windows, 0)
 	right := bind_window(&scene.windows, 1)
 	hit := pointer_hit(&scene, nil, {13,4})
@@ -107,7 +107,7 @@ lost_or_replaced_pointer_route_cannot_inherit_release :: proc(t: ^testing.T) {
 @(test)
 held_pointer_keeps_signed_coordinates_and_original_owner :: proc(t: ^testing.T) {
 	stack := [2]Surface{{area={0,0,10,10},visible=true},{area={10,0,10,10},visible=true}}
-	scene := Pointer_Scene{layouts={1,1}, surfaces=stack[:]}
+	scene := Pointer_Scene{layouts={1,1,{}}, surfaces=stack[:]}
 	left := bind_window(&scene.windows, 0)
 	right := bind_window(&scene.windows, 1)
 	route := Pointer_Route{right,8}
@@ -133,7 +133,7 @@ held_pointer_keeps_signed_coordinates_and_original_owner :: proc(t: ^testing.T) 
 @(test)
 lost_or_replaced_owner_cannot_resume_a_held_stream :: proc(t: ^testing.T) {
 	stack := []Surface{{area={0,0,10,10},visible=true}}
-	scene := Pointer_Scene{layouts={1,1}, surfaces=stack}
+	scene := Pointer_Scene{layouts={1,1,{}}, surfaces=stack}
 	owner := bind_window(&scene.windows, 0)
 	route := Pointer_Route{owner,8}
 	replaced := scene

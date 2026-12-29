@@ -115,7 +115,7 @@ class Grid:
             x = 270 + 720*i
             expected = terminal_grid(text, active == i, lost=lost == i, waiting=waiting == i, stopped=i in stopped,
                                      caret=caret or editor_caret(text), area=(x, 368, 660, 344))
-            # Composition scans top to bottom. The label and text may
+            # Composition scans top to bottom. The title and text may
             # already match while the recovered frame is still incomplete.
             expected.append(((711*1920+x)*3, bytes((55, 72, 92))*660))
             return expected
