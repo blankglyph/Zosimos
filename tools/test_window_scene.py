@@ -11,7 +11,7 @@ from test_registration_versions import visit
 from test_system import button, check_relief
 from test_start_menu import open_menu, press, menu_text
 from test_window_app import workspace, register, registration
-from window_pixels import expect, START, INITIAL, MAXIMUM
+from window_pixels import expect, three, START, INITIAL, MAXIMUM
 
 
 def panel(g,step,text,*,third=False):
@@ -104,19 +104,19 @@ def lifetime(g):
     expect(g,"title",lines,2,tip=(650,245))
     button(g,True)
     move_pointer(g,550,205)
-    area=(456,184,808,564)
+    area=(456,184,808,556)
     expect(g,"moved",lines,2,area=area,tip=(550,205))
     button(g,False)
-    move_pointer(g,1262,746)
-    expect(g,"corner",lines,2,area=area,tip=(1262,746),resize=NW_SE)
+    move_pointer(g,1262,738)
+    expect(g,"corner",lines,2,area=area,tip=(1262,738),resize=NW_SE)
     button(g,True)
     move_pointer(g,1510,880)
     # The trusted geometry clamps the handle before making any offer.
     # The separate applicant check rejects actual oversized submissions.
-    expect(g,"bounded",lines,2,area=(456,184,968,628),tip=(1510,880))
-    move_pointer(g,1102,618)
-    area=(456,184,648,436)
-    expect(g,"minimum",lines,2,area=area,tip=(1102,618),resize=NW_SE)
+    expect(g,"bounded",lines,2,area=(456,184,968,620),tip=(1510,880))
+    move_pointer(g,1102,610)
+    area=(456,184,648,428)
+    expect(g,"minimum",lines,2,area=area,tip=(1102,610),resize=NW_SE)
     button(g,False)
     move_pointer(g,100,100)
     expect(g,"small",lines,2,area=area,tip=(100,100))
@@ -124,9 +124,13 @@ def lifetime(g):
         pos=title_point(rect,which)
         move_pointer(g,*pos)
         expect(g,step,lines,2,area=rect,tip=pos,enlarged=enlarged)
-        button(g,True)
-        expect(g,step+"-pressed",lines,2,area=rect,tip=pos,enlarged=enlarged,pressed=which)
-        button(g,False)
+        # Deliver both edges together, with no pause or screenshot between
+        # them. Even the shortest click must first show the recessed face.
+        pressed=three(lines,2,area=rect,tip=pos,enlarged=enlarged,pressed=which)
+        g.execute("input-send-event",events=[
+            dict(type="btn",data=dict(button="left",down=down)) for down in (True,False)])
+        frame=g.verify_pixels(step+"-pressed",[(0,pressed)],timeout=2,interval=0)
+        print("Quick click",step,sha256(frame).hexdigest(),flush=True)
         move_pointer(g,100,100)
 
     control("title-max",1,area)

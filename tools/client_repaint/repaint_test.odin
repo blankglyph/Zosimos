@@ -21,7 +21,7 @@ refused_resize_leaves_the_next_edit_free :: proc(t: ^testing.T) {
 	peer_types(t,s)
 	ticket,ok := redraw(d)
 	testing.expect(t,ok && settle(d,ticket,.Shown))
-	clean_scene(t,s,808*564)
+	clean_scene(t,s,808*556)
 	look(t,d,"Peer redraw over the old picture",&s.old,{.App,.Right,.Left,true,1},"accepted")
 	finish_story(t,s,"Later edit confirmed")
 }

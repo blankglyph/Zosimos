@@ -87,16 +87,18 @@ draw_indicator :: proc "contextless" (screen, i: int, s: ^Surface, c: Grid_Caret
 		if scene_cue.state == .Normal {
 			switch floating.windows[i].notice {
 			case .None:
-			case .Waiting: title = "Finishing resize..."
+			case .Waiting: title = "Finishing resize"
 			case .Capacity: title = "Window too large"
 			case .Text: title = "Text will not fit"
 			}
 		}
 		title = window_title(i,title,t)
-		term.title_text(t, t.left+40, term.title_y(mode), title)
-	} else { term.draw_title(t, false) }
-	term.draw_mercury(t)
-	term.draw_status(t, width)
+		term.draw_caption(t,title)
+		term.draw_status(t,width,window_controls.cue.mode != .None && i == window_controls.slot && scene_cue.state != .Normal)
+	} else {
+		term.draw_title(t,false)
+		term.draw_status(t,width)
+	}
 	if mode == .Focused && !capturing_header() {
 		t.column, t.row = int(c.column), int(c.row)
 		term.draw_cursor(t)

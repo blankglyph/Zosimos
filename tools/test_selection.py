@@ -15,7 +15,7 @@ from test_tasks import (A, ARCHIVE, BUILD, FUNCTIONAL, LEFT, RIGHT, Schedule, bu
                         scene, select_profile, symbols)
 from test_window_controls import MENU
 
-POINTS = {"strip": (1030, 1062), "body": (1140, 445), "menu": (610, 400)}
+POINTS = {"strip": (1030, 1062), "body": (1140, 445), "menu": (570, 388)}
 NAMED = ("switch", *POINTS)
 RELATIVE = ("cycle", "other")
 CONTROL = ("observed", "detached", "once", "fresh", "ready", "repeat", "twice", "right-twice")

@@ -26,7 +26,8 @@ when abi.OFFLINE_KIT {
 		ws.count = 1
 		ws.members[0] = {window=g.window,minimum=inner_limit(protocol.GRID_MIN),maximum=inner_limit(protocol.GRID_MAX)}
 		if i == CLIENT_INDEX {
-			ws.members[0].minimum,ws.members[0].maximum = inner_limit({648,436}),inner_limit({968,628})
+			ws.members[0].minimum,ws.members[0].maximum = inner_limit({648,protocol.CLIENT_MIN[1]+protocol.CLIENT_FRAME_HEIGHT}),
+			                                         inner_limit({968,protocol.CLIENT_MAX[1]+protocol.CLIENT_FRAME_HEIGHT})
 		}
 		s := &live_drag.scene
 		s.extent,s.work,s.workspace,s.metrics = g.extent,work,ws.id,metrics

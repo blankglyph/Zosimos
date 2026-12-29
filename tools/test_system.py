@@ -29,21 +29,26 @@ from volume import Volume, append, create
 
 def check_terminal_focus(frame, active):
     # The same frame that passed both caret and draft checks must have
-    # clear space below the title buttons and beside both task names.
+    # clear space around the title buttons and beside both task names.
     for i, x in enumerate((270, 990)):
         paper = bytes(FOCUSED_TITLE if i == active else (14, 21, 32))
-        for y in range(368+40, 368+47):
-            start = (1920*y+x+660-44-125)*3
-            assert frame[start:start+125*3] == paper*125, (i, y)
+        for row in (3, 4, 35, 36, 37, 38):
+            start = (1920*(368+row)+x+528)*3
+            assert frame[start:start+120*3] == paper*120, (i, row)
         edge = blend(paper if i == active else (52,72,94), (4,13,25), 210)
-        for row, color in ((47, edge), (48, (14, 21, 32))):
+        for row, color in ((39, edge), (40, (14, 21, 32))):
             start = (1920*(368+row)+x+3)*3
             assert frame[start:start+654*3] == bytes(color)*654, (i, row)
         for col in (548, 588, 628):
             def sample(row):
                 start = (1920*(368+row)+x+col-12)*3
                 return frame[start:start+72]
-            assert sample(8) == sample(10) > sample(12) > sample(37) == sample(39)
+            # Measure the square independently of the reference painter.
+            for row in range(5, 35):
+                start = (1920*(368+row)+x+col-16)*3
+                assert frame[start:start+3] == frame[start+93:start+96] == paper
+                assert frame[start+3:start+6] != paper and frame[start+90:start+93] != paper
+            assert sample(5) == sample(7) > sample(12) > sample(32) == sample(34)
             assert sample(12) == bytes((64,88,111))*24
         # Check both bevels and the exact label in the same frame as
         # the two drafts. Only the receiving window should look pressed.

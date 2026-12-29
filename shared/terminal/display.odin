@@ -68,7 +68,55 @@ draw_mask :: proc "contextless" (t: ^Terminal, x, y: int, c: u8, start, width: i
 TITLE_Y :: (protocol.TITLE_HEIGHT-CELL_H)/2
 CONSOLE_HEADER :: 64
 
-draw_mercury :: proc "contextless" (t: ^Terminal) {
+// One system icon for window titles and Start, independent of the font.
+TITLE_ICON_X :: 12
+TITLE_X :: 36
+WINDOW_TITLE :: "Zosimos Terminal"
+window_mark :: proc "contextless" () -> [23]string {
+	// A 12 × 12 ring below the horns, with the cross on its axis.
+	return {
+		"##        ##",
+		"##        ##",
+		" ##      ## ",
+		"  ##    ##  ",
+		"   ######   ",
+		"  ########  ",
+		" ###    ### ",
+		" ##      ## ",
+		"##        ##",
+		"##        ##",
+		"##        ##",
+		"##        ##",
+		" ##      ## ",
+		" ###    ### ",
+		"  ########  ",
+		"   ######   ",
+		"     ##     ",
+		"     ##     ",
+		"  ########  ",
+		"  ########  ",
+		"     ##     ",
+		"     ##     ",
+		"     ##     ",
+	}
+}
+
+draw_caption :: proc "contextless" (t: ^Terminal, text: string) {
+	mark := window_mark()
+	W :: 12
+	ROWS :: 12
+	#assert(W*ROWS <= protocol.MAX_PIXELS)
+	tile: [W*ROWS]protocol.RGB
+	for y := 0; y < len(mark); y += ROWS {
+		h := min(ROWS,len(mark)-y)
+		for &p,i in tile[:W*h] { p = t.accent if mark[y+i/W][i%W] == '#' else t.ink[0] }
+		update(t,TITLE_ICON_X,(protocol.TITLE_HEIGHT-len(mark))/2+y,W,h,tile[:W*h])
+	}
+	title_text(t,TITLE_X,TITLE_Y,text)
+}
+
+// The boot console has its own larger, fixed-height banner.
+draw_console_mark :: proc "contextless" (t: ^Terminal) {
 	mark := [?]string{
 		".##.           .##.",
 		" ##.           .## ",
@@ -109,7 +157,7 @@ draw_mercury :: proc "contextless" (t: ^Terminal) {
 	W :: 19
 	ROWS :: 7
 	#assert(W*ROWS <= protocol.MAX_PIXELS && len(mark)%ROWS == 0)
-	height := CONSOLE_HEADER if t.mode == .Serial else protocol.TITLE_HEIGHT
+	height :: CONSOLE_HEADER
 	edge: protocol.RGB
 	for &c, i in edge { c = u8((u16(t.ink[0][i])+u16(t.accent[i]))/2) }
 	tile: [ROWS*W]protocol.RGB
@@ -158,29 +206,21 @@ status_text :: proc "contextless" (mode: Input_Mode) -> string {
 	return status
 }
 
-// The font's ink occupies rows 3..23. Omit the blank padding between
-// two lines so that neither a notice nor a control obscures the other.
-TITLE_SECOND_Y :: protocol.TITLE_HEIGHT-26
 title_text :: proc "contextless" (t: ^Terminal, x, y: int, text: string) {
-	for c, i in text {
-		if y == 0 || y == TITLE_SECOND_Y {
-			if c != ' ' { draw_mask(t, x+i*CELL_W, y, u8(c), 0, CELL_W, 3, 24) }
-		} else { glyph(t, x+i*CELL_W, y, u8(c)) }
-	}
+	for c,i in text { glyph(t,x+i*CELL_W,y,u8(c)) }
 }
 
-title_y :: proc "contextless" (mode: Input_Mode) -> int {
-	if mode == .Serial { return 19 }
-	return TITLE_Y if status_text(mode) == "" else 0
-}
-
-draw_status :: proc "contextless" (t: ^Terminal, w: int) {
+draw_status :: proc "contextless" (t: ^Terminal, w: int, short := false) {
 	status := status_text(t.mode)
 	if status == "" { return }
-	x,y := t.left+40+21, TITLE_SECOND_Y
-	if t.mode == .Serial { x,y = w-t.left-len(status)*CELL_W,19 }
-	fill(t, x-21, y+9, 7, 7, t.accent)
-	title_text(t, x, y, status)
+	if t.mode == .Serial {
+		x := w-t.left-len(status)*CELL_W
+		fill(t,x-21,28,7,7,t.accent)
+		title_text(t,x,19,status)
+		return
+	}
+	if short && t.mode == .Retry_Shell { status = "Ctrl+R" }
+	title_text(t,w-protocol.TITLE_CONTROLS-len(status)*CELL_W,TITLE_Y,status)
 }
 
 // The fixed grid and the scene agree on the exact outer edges of the
@@ -195,8 +235,7 @@ cell_area :: proc "contextless" (extent: protocol.Extent) -> protocol.Rect {
 }
 
 // Blend the glyph masks against the surface they will actually cover.
-set_ink :: proc "contextless" (t: ^Terminal, paper: protocol.RGB) {
-	ink := FOREGROUND
+set_ink :: proc "contextless" (t: ^Terminal, paper: protocol.RGB, ink := FOREGROUND) {
 	for &color, i in t.ink {
 		for &channel, k in color {
 			channel = u8((int(paper[k])*(255-i)+int(ink[k])*i)/255)
@@ -214,7 +253,11 @@ prepare_display :: proc "contextless" (t: ^Terminal, extent: protocol.Extent, mo
 }
 
 draw_title :: proc "contextless" (t: ^Terminal, flow: bool) {
-	title_text(t, t.left+40, title_y(t.mode), "Zosimos  /  Flow" if flow else "Zosimos  /  Terminal")
+	label := "Zosimos  /  Flow" if flow else WINDOW_TITLE
+	if t.mode == .Serial {
+		draw_console_mark(t)
+		title_text(t,t.left+40,19,label)
+	} else { draw_caption(t,label) }
 }
 
 // Standalone views own both the header and the text below it.
@@ -223,7 +266,6 @@ draw_header :: proc "contextless" (t: ^Terminal, flow: bool) {
 	paper := title_background(t.mode)
 	if t.mode != .Serial { fill(t, 1, 2, w-2, protocol.TITLE_HEIGHT-3, paper) }
 	if paper != BACKGROUND { set_ink(t, paper) }
-	draw_mercury(t)
 	draw_title(t, flow)
 	draw_status(t, w)
 	if paper != BACKGROUND { set_ink(t, BACKGROUND) }

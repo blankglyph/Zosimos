@@ -246,7 +246,7 @@ correct_screen :: proc(t: ^testing.T, s: ^Story) {
 	writer := d.writer
 	first,ok := redraw(d)
 	testing.expect(t,ok)
-	clean_scene(t,s,808*564)
+	clean_scene(t,s,808*556)
 	look(t,d,"First correction staged",&s.wide,{.None,.None,.None,true,0},"window refuses")
 	testing.expect(t,!settle(d,s.late,.Shown) && settle(d,first,.Refused))
 	look(t,d,"First correction refused",&s.wide,{.None,.None,.None,true,0},"window refuses")

@@ -47,21 +47,21 @@ mixed_action :: proc(t: ^testing.T, m: ^Mixed, pixel: Point, time: u64, wheel :=
 each_owner_keeps_its_own_controls_and_content :: proc(t: ^testing.T) {
 	m := new(Mixed); defer free(m)
 	// The smallest application frame is 648 wide. No terminal is.
-	mixed_scene(m,{{0,0,652,316},{700,0,660,344},{400,400,648,436}},{2,0,1})
+	mixed_scene(m,{{0,0,652,316},{700,0,660,344},{400,400,648,428}},{2,0,1})
 	outer,ok := render.place_client(protocol.CLIENT_MIN,{1920,1024},400,400)
 	testing.expect(t,ok && outer == m.surfaces[2].area)
 	Case :: struct { slot: int, local: Point, frame: bool }
 	for c in ([?]Case{
-		{2,{300,47},true},{2,{300,48},false}, // application header
+		{2,{300,39},true},{2,{300,40},false}, // application header
 		{2,{3,200},true},{2,{4,200},false},   // left grip and first column
 		{2,{643,200},false},{2,{644,200},true},
-		{2,{300,431},false},{2,{300,432},true},
+		{2,{300,423},false},{2,{300,424},true},
 		{2,{620,20},true},                    // close control
-		{0,{300,47},true},{0,{300,48},false}, // terminal header
+		{0,{300,39},true},{0,{300,40},false}, // terminal header
 		{0,{7,200},true},{0,{8,200},false},
 		{0,{643,200},false},{0,{644,200},true},
 		{0,{300,307},false},{0,{300,308},true},
-		{1,{300,47},true},{1,{300,48},false},{1,{651,200},false},{1,{652,200},true},
+		{1,{300,39},true},{1,{300,40},false},{1,{651,200},false},{1,{652,200},true},
 	}) {
 		a := m.surfaces[c.slot].area
 		r := mixed_action(t,m,{a.x+c.local[0],a.y+c.local[1]},10)
@@ -82,11 +82,11 @@ each_owner_keeps_its_own_controls_and_content :: proc(t: ^testing.T) {
 		return m.cursor.last.shape
 	}
 	testing.expect(t,shape(m,{404,600}) == protocol.CURSOR_ARROW && shape(m,{403,600}) == protocol.CURSOR_EW)
-	testing.expect(t,shape(m,{700,832}) == protocol.CURSOR_NS && shape(m,{700,600}) == protocol.CURSOR_ARROW)
+	testing.expect(t,shape(m,{700,824}) == protocol.CURSOR_NS && shape(m,{700,600}) == protocol.CURSOR_ARROW)
 	testing.expect(t,shape(m,{300,200}) == protocol.CURSOR_TEXT)
 	// The same outer size gives both owners the same first content row.
 	// The receiver must still reject a binding for the wrong owner.
-	mixed_scene(m,{{0,0,808,564},{},{900,0,808,564}},{2,0,1})
+	mixed_scene(m,{{0,0,808,556},{},{900,0,808,556}},{2,0,1})
 	for x in ([2]u32{300,1200}) {
 		r := mixed_action(t,m,{x,55},10)
 		_,valid := bound_hit(&m.set,r,&m.reply)
@@ -101,7 +101,7 @@ each_owner_keeps_its_own_controls_and_content :: proc(t: ^testing.T) {
 @(test)
 receiver_rejects_every_disagreement :: proc(t: ^testing.T) {
 	m := new(Mixed); defer free(m)
-	mixed_scene(m,{{700,560,660,344},{1100,300,660,344},{400,150,808,564}},{2,0,1})
+	mixed_scene(m,{{700,560,660,344},{1100,300,660,344},{400,150,808,556}},{2,0,1})
 	r := mixed_action(t,m,{600,400},10)
 	good := m.reply
 	_,valid := bound_hit(&m.set,r,&m.reply)
@@ -123,7 +123,7 @@ receiver_rejects_every_disagreement :: proc(t: ^testing.T) {
 		case 10: bad.hit.local[1] += 1
 		case 11: bad.hit.frame,bad.hit.mapping = true,0
 		case 12: m.reply.sizes[2] = {}
-		case 13: m.reply.sizes[2] = {969,564}
+		case 13: m.reply.sizes[2] = {969,556}
 		}
 		_,wrong := bound_hit(&set,bad,&m.reply)
 		testing.expectf(t,!wrong,"case %d was accepted",i)
@@ -141,7 +141,7 @@ receiver_rejects_every_disagreement :: proc(t: ^testing.T) {
 // 400..1208. All three share x 1100..1208, y 560..644.
 @(test)
 reordering_doubts_only_what_it_changes :: proc(t: ^testing.T) {
-	areas := [MIXED]protocol.Rect{{700,560,660,344},{1100,300,660,344},{400,150,808,564}}
+	areas := [MIXED]protocol.Rect{{700,560,660,344},{1100,300,660,344},{400,150,808,556}}
 	m := new(Mixed); defer free(m)
 	mixed_scene(m,areas,{2,0,1})
 	LR,AL,ALR,L,R,A :: Point{1250,600},Point{800,650},Point{1150,600},Point{900,850},Point{1600,500},Point{600,400}
@@ -181,19 +181,19 @@ reordering_doubts_only_what_it_changes :: proc(t: ^testing.T) {
 @(test)
 changes_behind_a_window_leave_it_alone :: proc(t: ^testing.T) {
 	m := new(Mixed); defer free(m)
-	mixed_scene(m,{{700,560,660,344},{1100,300,660,344},{400,150,808,564}},{0,2,1})
-	retire_place(&m.cursor,2,{400,150,968,628},20) // was wide, behind the left terminal
+	mixed_scene(m,{{700,560,660,344},{1100,300,660,344},{400,150,808,556}},{0,2,1})
+	retire_place(&m.cursor,2,{400,150,968,620},20) // was wide, behind the left terminal
 	front,strip := Point{1250,650},Point{1300,420}
 	testing.expect(t,mixed_action(t,m,front,20).slot == 1 && mixed_action(t,m,strip,20).slot == 0)
 	testing.expect(t,mixed_action(t,m,strip,21).slot == 2)
-	m.scene.disputed[4*2] = {400,150,968,628}
+	m.scene.disputed[4*2] = {400,150,968,620}
 	testing.expect(t,mixed_action(t,m,front,21).slot == 1 && mixed_action(t,m,strip,21).slot == 0)
 	// It could come forward with the outstanding switch.
 	m.scene.reordering,m.scene.next = true,{2,0,1}
 	testing.expect(t,mixed_action(t,m,front,21).slot == 0)
 
 	// No name, no hit, and nothing underneath either.
-	mixed_scene(m,{{700,560,660,344},{1100,300,660,344},{400,150,808,564}},{2,0,1})
+	mixed_scene(m,{{700,560,660,344},{1100,300,660,344},{400,150,808,556}},{2,0,1})
 	m.scene.windows.ids[2],m.scene.owners[2] = 0,.None
 	for p in ([2]Point{{600,400},{1150,420}}) {
 		r := mixed_action(t,m,p,10)
@@ -207,7 +207,7 @@ changes_behind_a_window_leave_it_alone :: proc(t: ^testing.T) {
 @(test)
 quick_switches_keep_each_place_apart :: proc(t: ^testing.T) {
 	m := new(Mixed); defer free(m)
-	wide,small,far := protocol.Rect{400,150,968,628},protocol.Rect{400,150,808,564},protocol.Rect{0,0,648,436}
+	wide,small,far := protocol.Rect{400,150,968,620},protocol.Rect{400,150,808,556},protocol.Rect{0,0,648,428}
 	mixed_scene(m,{{700,560,660,344},{1100,300,660,344},far},{2,0,1})
 	retire_place(&m.cursor,2,wide,20)
 	retire_place(&m.cursor,2,small,30)
@@ -243,11 +243,11 @@ quick_switches_keep_each_place_apart :: proc(t: ^testing.T) {
 @(test)
 application_frames_do_not_run_terminal_commands :: proc(t: ^testing.T) {
 	m := new(Mixed); defer free(m)
-	mixed_scene(m,{{700,560,660,344},{},{400,150,808,564}},{2,0,1})
+	mixed_scene(m,{{700,560,660,344},{},{400,150,808,556}},{2,0,1})
 	for focus in ([2]int{1,3}) {
 		a := m.surfaces[focus-1].area
 		m.scene.order = {0,2,1} if focus == 1 else {2,0,1}
-		rest_at(m,{a.x+40,a.y+30}) // the terminal's menu mark
+		rest_at(m,{a.x+18,a.y+20}) // the terminal's menu mark
 		q := Point_Question{version=POINT_VERSION,ticket=1,count=1}
 		q.samples[0] = {{1,protocol.POINTER_LEFT,1},10}
 		testing.expect(t,resolve_points(&m.cursor,{1920,1080},&m.scene,1,&q,&m.reply,{focus=focus}))

@@ -264,7 +264,7 @@ finish_pair :: proc(t: ^testing.T, x: ^Journey, pointing: bool) {
 	                 !s.keys.held[45] && !s.keys.held[28])
 	drain(t,x,0,"")
 	if pointing {
-		_ = title(t,x,"Zosimos  /  Terminal")
+		_ = title(t,x,"Zosimos Terminal")
 		testing.expect(t,!points.recovery.confirmed && points.buttons == {} && !points.primary)
 		f.stream = points
 		// A leftover up and motion alone cannot select B.
@@ -340,7 +340,7 @@ keyboard_then_stalled_pointer :: proc(t: ^testing.T) {
 	x.pointer = {endpoint=5}
 	start_points(&x.f.group,&x.pointer)
 	barrier_reply(t,&x,.Start,0,0)
-	_ = title(t,&x,"Zosimos  /  Terminal")
+	_ = title(t,&x,"Zosimos Terminal")
 	activate(t,&x.f,1,5)
 	// Leave a visible aim on B. Recovery must ask to hide it and
 	// forget its coordinates even though B stays in the same place.

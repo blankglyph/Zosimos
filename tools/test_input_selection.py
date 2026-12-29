@@ -24,7 +24,7 @@ from volume import Volume
 
 MESSAGE = 0x401fe000
 PAYLOAD = MESSAGE + 16
-STREAM_TAIL = 2880 - 2664  # Point_Stream from head through the held title button.
+STREAM_TAIL = 2888 - 2664  # Point_Stream from head through the held title button.
 SOURCE = "projects/focus.txt"
 SAVED = b"left base"
 # One distinct registered observation per run, including the undelayed control.

@@ -41,7 +41,7 @@ import c "../../user/compositor"
 #assert(offset_of(c.Point_Stream, head) == 2664 && offset_of(c.Point_Stream, issued) == 2680)
 #assert(offset_of(c.Point_Stream, ticket) == 2688 && offset_of(c.Point_Stream, deadline) == 2696)
 #assert(offset_of(c.Point_Stream, reset) == 2706 && offset_of(c.Point_Stream, selection) == 2712)
-#assert(offset_of(c.Point_Stream, generations) == 2720 && offset_of(c.Point_Stream, title) == 2824 && size_of(c.Point_Stream) == 2880)
+#assert(offset_of(c.Point_Stream, generations) == 2720 && offset_of(c.Point_Stream, title) == 2824 && size_of(c.Point_Stream) == 2888)
 #assert(size_of(c.Reader) == 8064 && offset_of(c.Reader, box) == 0 && offset_of(c.Reader, wait) == 8017)
 #assert(offset_of(c.Reader, selection_typing) == 8023 && offset_of(c.Event_Queue, tail) == 10)
 #assert(offset_of(c.Point_Wait, press) == 0 && offset_of(c.Point_Wait, typing) == 3)

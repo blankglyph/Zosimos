@@ -84,7 +84,7 @@ def headers(g, step, title, left, right, active, *, fixed=False):
         return g.verify_pixels(step, expected)
     # Recovery can temporarily use the space beside the two task entries.
     # Once the invitation ends, even its background must disappear.
-    if title in ("Zosimos  /  Terminal", "Pointer offline"):
+    if title in ("Zosimos Terminal", "Pointer offline"):
         rows = [bar_row(y)*260 for y in range(6, 34)]
     else:
         rows = label(title.ljust(20), (23, 37, 53), (227, 235, 249))
@@ -136,7 +136,7 @@ def pointer_stall(folder):
         right[-1] += "echo keys"
         headers(g, "held-f11-rejected", "F11 resume pointer", left, right, 1)
         g.key("f11")
-        headers(g, "reactivated", "Zosimos  /  Terminal", left, right, 1)
+        headers(g, "reactivated", "Zosimos Terminal", left, right, 1)
         point_at(g, "intentional", 300, 505)
         button(g, True)
         button(g, False)
@@ -196,12 +196,12 @@ def pointer_replacement(folder, *, observation=None):
         assert input_resources(g, folder, k, 11, retired=True) == original
         assert not any(memory(g, folder, k["kernel::devices"]+120*7, 104))
         g.key("f11")
-        headers(g, "replacement", "Zosimos  /  Terminal", left, right, 1)
+        headers(g, "replacement", "Zosimos Terminal", left, right, 1)
         replacement = input_resources(g, folder, k, 3)
         independent(original, replacement)
         button(g, False)
         point_at(g, "routed", 300, 505)
-        headers(g, "release-only", "Zosimos  /  Terminal", left, right, 1)
+        headers(g, "release-only", "Zosimos Terminal", left, right, 1)
         button(g, True)
         button(g, False)
         g.verify_pair("fresh-click", 0, left, right)
@@ -455,7 +455,7 @@ def combined_recovery(folder, standby):
             button(g, False)
             headers(g, "invited", "F11 resume pointer", left, right, 1)
             g.key("f11")
-            title = "Zosimos  /  Terminal"
+            title = "Zosimos Terminal"
             headers(g, "resumed", title, left, right, 1)
         exit_on_reply(folder, images, "keyboard", lambda: g.key("ret"))
         g.verify_pixels("invitation", local_invitation(True))
@@ -481,7 +481,7 @@ def combined_recovery(folder, standby):
             headers(g, "spent", "Pointer offline", left, right, 1)
             button(g, False)
         g.key("ret")
-        headers(g, "once", "Zosimos  /  Terminal" if standby else "Pointer offline",
+        headers(g, "once", "Zosimos Terminal" if standby else "Pointer offline",
                 left, right+["right", PROMPT], 1)
         g.type("shutdown\n")
         assert vm.wait(timeout=15) == 0

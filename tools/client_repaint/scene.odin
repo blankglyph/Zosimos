@@ -151,8 +151,8 @@ clear_slot :: proc(d: ^Desk, view: View) -> []RGB {
 	w,h := view.area.width,view.area.height
 	slot = slot[:w*h]
 	fill(slot,int(w),{0,0,w,h},BORDER)
-	fill(slot,int(w),{4,4,w-8,44},HEADER)
-	fill(slot,int(w),{w-36,12,28,28},CLOSE)
+	fill(slot,int(w),{4,4,w-8,protocol.TITLE_HEIGHT-4},HEADER)
+	fill(slot,int(w),{w-36,(protocol.TITLE_HEIGHT-28)/2,28,28},CLOSE)
 	return slot
 }
 

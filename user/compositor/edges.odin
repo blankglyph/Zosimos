@@ -54,6 +54,7 @@ edge_cursor :: proc "contextless" (local: Point, size: protocol.Extent, edge: u3
 		}
 		return protocol.CURSOR_EW
 	}
+	if top && point_in(local,title_buttons(size[0],edge)) { return protocol.CURSOR_ARROW }
 	if top || bottom { return protocol.CURSOR_NS }
 	return protocol.CURSOR_ARROW
 }
@@ -77,11 +78,13 @@ scene_hover :: proc "contextless" (c: ^Scene_Cursor($N), scene: ^Hit_Scene(N), p
 	hover_point(c,pixel,hit,size,owner)
 }
 
-// Center each button on the shared title. Keep the top resize grip clear.
-TITLE_STEP :: 40
-title_buttons :: proc "contextless" (width: u32, owner: Window_Owner) -> protocol.Rect {
-	if width < 3*TITLE_STEP+12 { return {} }
-	x := width-3*TITLE_STEP-12
-	edge := frame_shape(owner).edge
-	return {x,edge,3*TITLE_STEP,FRAME_HEADER-2*edge}
+// The square faces take priority where they meet the top resize grip.
+// Keep the full grip elsewhere and the wider hit targets between faces.
+TITLE_STEP :: protocol.TITLE_STEP
+TITLE_SIDE :: 30
+#assert(TITLE_SIDE <= TITLE_STEP && TITLE_SIDE+2*3 <= FRAME_HEADER)
+title_buttons :: proc "contextless" (width, edge: u32) -> protocol.Rect {
+	if width < protocol.TITLE_CONTROLS { return {} }
+	padding := min(edge,(FRAME_HEADER-TITLE_SIDE)/2)
+	return {width-protocol.TITLE_CONTROLS,padding,3*TITLE_STEP,FRAME_HEADER-2*padding}
 }

@@ -141,7 +141,7 @@ class Grid:
                 expected.append(((row*1920+x)*3, bytes((27, 40, 57))*360))
         return self.verify_pixels(step, expected)
 
-    def verify_pixels(self, step, expected, timeout=15, *, alternative=None):
+    def verify_pixels(self, step, expected, timeout=15, *, alternative=None, interval=0.06):
         deadline = time.monotonic() + timeout
         while True:
             try:
@@ -157,7 +157,7 @@ class Grid:
                     return frame
             if time.monotonic() > deadline:
                 raise AssertionError(f"{self.name} {step}: expected {self.lines!r}")
-            time.sleep(0.06)
+            time.sleep(interval)
 
     def edge(self, down, *codes):
         order = codes if down else reversed(codes)

@@ -363,7 +363,7 @@ def pointing(g, display, session, *, include_load):
     restored = [((1920*1080-1)*3, bar_row(39))]
     for x, lines in [(270, left), (990, right)]:
         restored.extend(terminal_grid(lines, x == 990, area=(x, 368, 660, 344),
-                                      title="Zosimos  /  Terminal"))
+                                      title="Zosimos Terminal"))
     clean = g.verify_pixels("off-screen", restored)
     g.driver.verify_window(clean)
     def hover(x, y):

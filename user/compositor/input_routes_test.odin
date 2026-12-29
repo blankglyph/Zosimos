@@ -32,7 +32,7 @@ route_start :: proc(t: ^testing.T, f: ^Route_Trial, focus := 0, absolute := true
 		s = {generation=3,reader=&f.readers[i],active=i==focus,focused=i==focus}
 	}
 	f.group = {targets=f.services[:],desktop=1,scene=2,selected=focus}
-	f.scene = {surfaces=f.areas[:],windows={last=12,ids={11,12,{}}},header=48,layouts={11,12,{}}}
+	f.scene = {surfaces=f.areas[:],windows={last=12,ids={11,12,{}}},header=40,layouts={11,12,{}}}
 	m := abi.Message{op=protocol.POINTER_READ}
 	testing.expect(t,accept_points(&f.stream,int(absolute),&m,1,&f.group))
 }
@@ -702,12 +702,12 @@ history_scroll_regions_and_typing_with_independent_read_schedules :: proc(t: ^te
 		check: [2]History_Check
 		seq: u64
 		xs := [?]int{269,270,929,930,989,990,1649,1650}
-		ys := [?]int{367,415,416,711,712}
+		ys := [?]int{367,407,408,711,712}
 		for y in ys {
 			for x in xs {
 				route_aim(t,&f,x,y)
 				route_report(t,&f,WHEEL_UP)
-				if y >= 416 && y < 712 && (x >= 270 && x < 930 || x >= 990 && x < 1650) {
+				if y >= 408 && y < 712 && (x >= 270 && x < 930 || x >= 990 && x < 1650) {
 					slot := 0 if x < 930 else 1
 					seq += 1
 					e := Input_Event{kind=.Wheel,code=8,point={0,1},time_ns=u64(f.clock),

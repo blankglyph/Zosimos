@@ -96,7 +96,7 @@ def journey(folder, case):
         g.verify_pair("peer", 1, left, right)
         g.type("echo liv")
         right[-1] += "echo liv"
-        headers(g, "two-drafts", "Zosimos  /  Terminal" if single else "Pointer offline", left, right, 1)
+        headers(g, "two-drafts", "Zosimos Terminal" if single else "Pointer offline", left, right, 1)
         if single:
             point_at(g, "primary", 300, 505)
             exit_on_reply(folder, images, "pointer", lambda: button(g, True))

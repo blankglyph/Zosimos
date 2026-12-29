@@ -26,18 +26,7 @@ LEFT = (270, 368, 660, 344)
 RIGHT = (990, 368, 660, 344)
 BG = bytes((14, 21, 32))
 BORDER = bytes((55, 72, 92))
-MARK = (".##.           .##.", " ##.           .## ", " ###           ### ",
-        " .##.         .##. ", "  ###.       .###  ", "  .###.     .###.  ",
-        "   .###########.   ", "    .#########.    ", "    .#########.    ",
-        "   .###########.   ", "  .###.     .###.  ", " .###         ###. ",
-        " ###           ### ", ".##.           .##.", ".##             ##.",
-        *("###             ###",)*3, ".##             ##.", ".##.           .##.",
-        " ###           ### ", " .###         ###. ", "  .###.     .###.  ",
-        "   .###########.   ", "    .#########.    ", "      ..###..      ",
-        *("        ###        ",)*2, *("   #############   ",)*3, *("        ###        ",)*4)
-
-
-def redraw(panes, title="Zosimos  /  Terminal", *, slots=None, maximized=(), floating=True, pressed=None):
+def redraw(panes, title="Zosimos Terminal", *, slots=None, maximized=(), floating=True, pressed=None):
     """Full reference independent of the damage list, renderer job and viewport."""
     frame = bytearray(DESKTOP*(1920*1080))
 
@@ -49,19 +38,15 @@ def redraw(panes, title="Zosimos  /  Terminal", *, slots=None, maximized=(), flo
         x, y, w, h = area
         cols = (w-80)//13
         assert all(len(line) <= cols for line in lines)
-        margin = (w-cols*13)//2
         accent = bytes((91, 228, 197) if active else (119, 140, 158))
         paper = bytes(FOCUSED_TITLE) if active else BG
-        edge = bytes((a+b)//2 for a, b in zip(paper, accent))
         header = BORDER + paper*(w-2) + BORDER
         body = BORDER + BG*(w-2) + BORDER
         for row in range(h):
-            paint(x, y+row, header if row < 47 else body)
+            paint(x, y+row, header if row < 39 else body)
         paint(x, y+1, accent*w)
-        paint(x, y+47, bytes((41, 55, 72))*w)
+        paint(x, y+39, bytes((41, 55, 72))*w)
         paint(x, y+h-1, BORDER*w)
-        for j, row in enumerate(MARK):
-            paint(x+margin+2, y+6+j, b"".join({"#": accent, ".": edge, " ": paper}[c] for c in row))
         label = title[index] if isinstance(title, tuple) else title
         for at, run in terminal_grid(lines, active, caret=caret, area=area, title=label):
             frame[at:at+len(run)] = run
@@ -81,7 +66,7 @@ def redraw(panes, title="Zosimos  /  Terminal", *, slots=None, maximized=(), flo
     return frame
 
 
-def check(g, step, panes, pos=None, *, resize=None, text=False, slots=None, title="Zosimos  /  Terminal"):
+def check(g, step, panes, pos=None, *, resize=None, text=False, slots=None, title="Zosimos Terminal"):
     expected = redraw(panes, title, slots=slots, floating=slots != ())
     if pos is not None:
         expected = overlay(expected, *pos, text=text, resize=resize)
@@ -107,24 +92,24 @@ def journey(g):
     g.key("ctrl", "bracket_right")
     before = [(RIGHT, wrap(draft, RIGHT), False, None), (LEFT, left, True, None)]
     check(g, "initial", before)
-    # The last row of the shared 48-pixel title still starts a move.
-    move_pointer(g, 1160, 415)
-    check(g, "grip", before, (1160, 415))
+    # The last row of the shared 40-pixel title still starts a move.
+    move_pointer(g, 1160, 407)
+    check(g, "grip", before, (1160, 407))
     button(g, True)
-    move_pointer(g, 860, 425)
+    move_pointer(g, 860, 417)
     area = (690, 378, 660, 344)
 
     def panes(rect):
         return [(LEFT, left, False, None), (rect, wrap(draft, rect), True, None)]
 
-    check(g, "held", panes(area), (860, 425))
+    check(g, "held", panes(area), (860, 417))
     button(g, False)
     g.type("s")
     draft += "s"
-    check(g, "raised", panes(area), (860, 425))
+    check(g, "raised", panes(area), (860, 417))
     print("PASS inactive title selects, raises and overlaps in one gesture", flush=True)
 
-    normal = "Zosimos  /  Terminal"
+    normal = "Zosimos Terminal"
     limit = (normal, "Window too large")
     label = normal
 
@@ -341,7 +326,7 @@ def save(folder):
         g.key("left")
         peer = (852, 398, 686, 372)
         check(g, "keys-during-save", raised(), (40, 40),
-              title=("Zosimos  /  Terminal", "Move   Arrows  Enter OK  Esc"))
+              title=("Zosimos Terminal", "Move   Arrows  Enter OK  Esc"))
         g.key("esc")
         peer = (860, 398, 686, 372)
         check(g, "cancel-during-save", raised(), (40, 40))
@@ -481,7 +466,7 @@ def small_guest(folder):
         g.key("f8")
         g.key("right")
         check(g, "fixed", panes, (1777, 531), slots=(),
-              title=("Zosimos  /  Terminal", "Cannot adjust  Esc to leave"))
+              title=("Zosimos Terminal", "Cannot adjust  Esc to leave"))
         g.key("esc")
         check(g, "dismissed", panes, (1777, 531), slots=())
         g.type("echo ok\n")
@@ -641,22 +626,22 @@ def close_over_sibling(folder):
         check(g, "grown", [(LEFT, left, False, None), (box, right, True, None)], (863, 530), resize=EW)
         button(g, False)
         g.key("ctrl", "bracket_right")
-        move_pointer(g, 890, 400)
-        check(g, "covered", [(box, right, False, None), (LEFT, left, True, None)], (890, 400))
-        covered_press(g, folder, (890, 400), closing=True)
-        move_pointer(g, 910, 430)
-        check(g, "still", [(box, right, True, None)], (910, 430), slots=(1,))
+        move_pointer(g, 900, 400)
+        check(g, "covered", [(box, right, False, None), (LEFT, left, True, None)], (900, 400))
+        covered_press(g, folder, (900, 400), closing=True)
+        move_pointer(g, 920, 430)
+        check(g, "still", [(box, right, True, None)], (920, 430), slots=(1,))
         button(g, False)
-        move_pointer(g, 890, 400)
-        check(g, "reaim", [(box, right, True, None)], (890, 400), slots=(1,))
+        move_pointer(g, 900, 400)
+        check(g, "reaim", [(box, right, True, None)], (900, 400), slots=(1,))
         button(g, True)
-        move_pointer(g, 910, 430)
+        move_pointer(g, 920, 430)
         box = (880, 398, 790, 344)
-        check(g, "fresh", [(box, right, True, None)], (910, 430), slots=(1,))
+        check(g, "fresh", [(box, right, True, None)], (920, 430), slots=(1,))
         button(g, False)
         g.type("y")
         right[-1] += "y"
-        check(g, "edit", [(box, right, True, None)], (910, 430), slots=(1,))
+        check(g, "edit", [(box, right, True, None)], (920, 430), slots=(1,))
     print("PASS close above enlarged sibling, covered press refused, fresh drag and live draft", flush=True)
 
 

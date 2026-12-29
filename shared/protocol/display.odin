@@ -17,7 +17,9 @@ PRESENT_COMMIT :: "\x03\x01" when abi.BULK else "\x01\x01"
 DISPLAY_SETUP :: "os.display_setup"
 DISPLAY_READY :: 6
 // The trusted title ends at this row for every desktop window.
-TITLE_HEIGHT :: 48
+TITLE_HEIGHT :: 40
+TITLE_STEP :: 40
+TITLE_CONTROLS :: 3*TITLE_STEP+12
 Extent :: [2]u32
 Rect :: struct { x, y, width, height: u32 }
 RGB :: [3]u8

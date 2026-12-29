@@ -92,7 +92,7 @@ when abi.OFFLINE_KIT {
 		require(render.mirror_rows(client_slot(size),previous,size,0,int(size[1]),restore))
 	}
 
-	client_header :: proc "contextless" (s: Surface) -> protocol.RGB {
+	client_header :: proc "contextless" (s: ^Surface) -> protocol.RGB {
 		size := client_extent(s.area)
 		width := int(s.area.width)
 		image := client_slot(size)
@@ -103,12 +103,16 @@ when abi.OFFLINE_KIT {
 		for y in FRAME_HEADER..<int(s.area.height)-4 {
 			for i in 0..<4 { image[y*width+i],image[(y+1)*width-1-i] = paper,paper }
 		}
-		columns := int(title_buttons(s.area.width,.Application).x)/term.CELL_W
-		line := image[width*term.TITLE_Y:][:width*term.CELL_H]
+		columns := int(title_buttons(s.area.width,CLIENT_EDGE).x)/term.CELL_W
+		// Supply the same caption canvas as every other desktop window.
+		origin,header_target = s.area,s
+		defer header_target = nil
+		t := term.Terminal{submit=chrome_tile,extent={s.area.width,s.area.height},accent=ink}
+		term.set_ink(&t,paper,ink)
 		if scene_app.lost {
 			text := "Input lost. F5 then Enter"
 			if scene_app.event.interrupted != 0 { text = "Input lost. Waiting for app" }
-			task_text(line,1,text,ink)
+			term.draw_caption(&t,text)
 			return paper
 		}
 		c := window_controls.cue
@@ -118,14 +122,14 @@ when abi.OFFLINE_KIT {
 			if c.mode == .Resize {
 				text = "Resize  Tab edge  Arrows  Enter / Esc"
 			}
-			task_text(line,1,text,ink)
+			term.draw_caption(&t,text)
 			return paper
 		}
-		if floating.windows[CLIENT_INDEX].notice == .Capacity { task_text(line,1,"Size unavailable. Try smaller.",ink); return paper }
-		task_text(line,1,"App",ink)
-		n := min(int(scene_app.identity.length),columns-17)
-		task_text(line,5,string(scene_app.identity.name[:n]),ink)
-		if scene_app.event.close != 0 { task_text(line,columns-11,"Closing...",ink) }
+		if floating.windows[CLIENT_INDEX].notice == .Capacity { term.draw_caption(&t,"Size unavailable. Try smaller."); return paper }
+		term.draw_caption(&t,"App")
+		n := min(int(scene_app.identity.length),columns-19)
+		term.title_text(&t,term.TITLE_X+4*term.CELL_W,term.TITLE_Y,string(scene_app.identity.name[:n]))
+		if scene_app.event.close != 0 { term.title_text(&t,(columns-11)*term.CELL_W,term.TITLE_Y,"Closing...") }
 		return paper
 	}
 

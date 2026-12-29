@@ -25,7 +25,7 @@ from test_recovery import Schedule
 
 SINGLE = (630, 368, 660, 344)
 LARGE = (448, 136, 1024, 768)
-TITLE = "Zosimos  /  Terminal"
+TITLE = "Zosimos Terminal"
 CLOSE_CASES = ("tap-during", "tap-after", "held-during", "held-after", "typing")
 
 
@@ -148,7 +148,9 @@ def pointing(g):
     # Leave the close button and return while held. Neither this nor an
     # escaped press should reach a draft, move the window or act on release.
     for name, which in (("leave", 2), ("escape", 0)):
-        point = title_point(RIGHT, which)
+        cx, cy = title_point(RIGHT, which)
+        # First and last painted rows must press the button, even beside the resize grip.
+        point = cx, cy-15 if name == "leave" else cy+14
         move_pointer(g, *point)
         scene(g, name+"-raised", lines, pair, 1, cursor=point)
         button(g, True)
@@ -417,12 +419,12 @@ def refit(folder):
         scene(g, "released", lines, (bottom, LARGE), 0, cursor=(470, 740), **hidden)
         menu(g, "h")
         smaller = (270, 668, 660, 344), (448, 122, 1024, 768)
-        move_pointer(g, 490, 712)
-        scene(g, "refit", lines, smaller, 0, cursor=(490, 712), guide=True, **hidden)
+        move_pointer(g, 490, 688)
+        scene(g, "refit", lines, smaller, 0, cursor=(490, 688), guide=True, **hidden)
         button(g, True)
-        move_pointer(g, 530, 660)
+        move_pointer(g, 530, 636)
         held = (310, 616, 660, 344), smaller[1]
-        scene(g, "confirmed", lines, held, 0, cursor=(530, 660), guide=True, **hidden)
+        scene(g, "confirmed", lines, held, 0, cursor=(530, 636), guide=True, **hidden)
         # A further move is staged but cannot be displayed. Replacement
         # must use the real confirmed arrangement and discard the hold.
         plan = before_switch(folder)

@@ -152,7 +152,7 @@ def interrupted(folder, session, g, d, case):
             d.verify_window(g.verify_pair("inactive", None, left, right))
         else:
             g.key("F11")
-            d.verify_window(headers(g, "restored", "Zosimos  /  Terminal", left, right, 1))
+            d.verify_window(headers(g, "restored", "Zosimos Terminal", left, right, 1))
         d.change("F10", False)
         time.sleep(.25)
         d.outside("F10 held across recovery")

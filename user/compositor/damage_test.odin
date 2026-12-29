@@ -110,14 +110,14 @@ selective_grid_matches_full_pixels_and_reduces_calls :: proc(t: ^testing.T) {
 	copy(m.bytes[:], banner)
 	term.session_request(&doc, &input, &m)
 	check_grid(t, &g, .Focused)
-	testing.expect(t, g.paints == 122 && g.screen.calls == 1376)
+	testing.expectf(t, g.paints == 113 && g.screen.calls == 1376, "paints=%d calls=%d",g.paints,g.screen.calls)
 	for offset in ([2]int{1,0}) {
 		testing.expect(t, protocol.encode_line(&m, []u8{'e'}, offset))
 		term.session_request(&doc, &input, &m)
 		check_grid(t, &g, .Focused)
 	}
 	// Moving the caret still needs only three paints and five display spans.
-	testing.expectf(t, g.full_paints == 125 && g.paints == 3 && g.screen.calls == 5,
+	testing.expectf(t, g.full_paints == 116 && g.paints == 3 && g.screen.calls == 5,
 	                "full=%d selective=%d display=%d", g.full_paints, g.paints, g.screen.calls)
 	check_grid(t, &g, .Focused)
 	testing.expect(t, g.paints == 0 && g.screen.calls == 0)

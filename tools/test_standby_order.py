@@ -133,7 +133,7 @@ def recover(g, folder, images, link, case):
     g.edge(False, "f12")
     g.verify_pixels("cancelled", prompt)
     g.key("f12")
-    title = "F11 spare pointer" if case == "pending" else "Zosimos  /  Terminal"
+    title = "F11 spare pointer" if case == "pending" else "Zosimos Terminal"
     headers(g, "unfocused", title, left, right, None, fixed=True)
     link.cancel(3)
     g.type("bad\n")

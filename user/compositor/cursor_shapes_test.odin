@@ -8,7 +8,7 @@ import "os:render"
 @(test)
 stationary_press_waits_for_the_new_shape :: proc(t: ^testing.T) {
 	surfaces := []Surface{{area={630,368,660,344},visible=true}}
-	scene := Pointer_Scene{surfaces=surfaces,windows={ids={1,0,{}}},header=48,layouts={1,0,{}}}
+	scene := Pointer_Scene{surfaces=surfaces,windows={ids={1,0,{}}},header=40,layouts={1,0,{}}}
 	arrow := protocol.Cursor_Update{protocol.CURSOR_ARROW,{1020,505}}
 	text := protocol.Cursor_Update{protocol.CURSOR_TEXT,arrow.pixel}
 	c := Scene_Point{last=arrow,shown=arrow}

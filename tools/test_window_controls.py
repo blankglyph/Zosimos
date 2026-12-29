@@ -24,7 +24,7 @@ from test_startup_memory import spare
 from test_system import guest, button, point_at
 from volume import Volume
 
-TITLE = "Zosimos  /  Terminal"
+TITLE = "Zosimos Terminal"
 MOVE = "Move   Arrows  Enter OK  Esc"
 MENU = "Move  Size  Open  Other Close"
 SINGLE = (630, 368, 660, 344)
@@ -42,9 +42,9 @@ def expect(g, step, panes, pos=None, *, item=None, text=False, slots=None):
         frame = redraw(panes, (TITLE,)*(len(panes)-1)+(MENU,), slots=slots)
         (x, y, w, _), _, active, _ = panes[-1]
         assert active
-        x += (w-(w-80)//13*13)//2+40+78*item
+        x += 36+78*item
         for row in range(3):
-            at = 3*((y+40+row)*1920+x)
+            at = 3*((y+35+row)*1920+x)
             frame[at:at+195] = bytes((91, 228, 197))*65
     if pos:
         frame = overlay(frame, *pos, text=text)
@@ -63,34 +63,34 @@ def left_menu(g):
     a, b = [BANNER, PROMPT+"echo left"], [BANNER, PROMPT+"echo right"]
     g.type("echo left")
     one = [(SINGLE, a, True, None)]
-    click(g, "mark", one, (685, 400))
+    click(g, "mark", one, (648, 388))
     click(g, "open", one, (890, 400), menu=True)
     left = (LEFT, a, False, None)
     expect(g, "opened", [left, (RIGHT, [BANNER, PROMPT], True, None)], (890, 400))
     g.type("echo right")
     pair = [left, (RIGHT, b, True, None)]
-    click(g, "second", pair, (1045, 400))
+    click(g, "second", pair, (1008, 388))
     click(g, "other", pair, (1330, 400), menu=True)
     back = [(RIGHT, b, False, None), (LEFT, a, True, None)]
-    click(g, "first", back, (325, 400))
+    click(g, "first", back, (288, 388))
     return a, b, back
 
 
 def controls(g):
     a, b, back = left_menu(g)
-    click(g, "close", back, (685, 400), menu=True)
+    click(g, "close", back, (648, 388), menu=True)
     second = [(SINGLE, b, True, None)]
-    click(g, "alone", second, (685, 400), slots=(1,))
+    click(g, "alone", second, (648, 388), slots=(1,))
     click(g, "close-b", second, (1048, 400), menu=True, slots=(1,))
     click(g, "empty", [], (960, 540))
     expect(g, "reopened", [(SINGLE, b, False, None)], (960, 540), text=True, slots=(1,))
     # Reopening a detached view never grants input by itself.
     g.type("no")
-    click(g, "select", [(SINGLE, b, False, None)], (685, 400), slots=(1,))
-    expect(g, "selected", second, (685, 400), slots=(1,))
+    click(g, "select", [(SINGLE, b, False, None)], (648, 388), slots=(1,))
+    expect(g, "selected", second, (648, 388), slots=(1,))
     g.type("y")
     b[-1] += "y"
-    expect(g, "typed", second, (685, 400), slots=(1,))
+    expect(g, "typed", second, (648, 388), slots=(1,))
     print("PASS trusted pointer menu, named peer and close, empty desktop and deliberate return")
 
 
@@ -132,7 +132,7 @@ def close_survivor(folder, g, menu, delayed, lines, outgoing):
         else:
             g.key("ctrl", "w")
 
-    pos = (685, 400) if menu else (1730, 505) if delayed else (1626, 495)
+    pos = (648, 388) if menu else (1730, 505) if delayed else (1626, 495)
     pane = [(SINGLE, lines, True, None)]
     slots = (int(menu),)
     if delayed:
@@ -178,8 +178,8 @@ def close_case(folder, name):
         g.execute = record
         if menu:
             left, right, back = left_menu(g)
-            move_pointer(g, 685, 400)
-            expect(g, "close", back, (685, 400), item=0)
+            move_pointer(g, 648, 388)
+            expect(g, "close", back, (648, 388), item=0)
         else:
             left, history = scroll_drafts(g, path)
             oldest = history[:6]+["-- earlier output / live below --", history[-1]]
@@ -193,12 +193,12 @@ def close_case(folder, name):
         if menu:
             g.key("ctrl", "ret")
             pair = [(LEFT, left, False, None), (RIGHT, right, False, None)]
-            expect(g, "reopened", pair, (685, 400))
+            expect(g, "reopened", pair, (648, 388))
             g.key("ctrl", "bracket_right")
-            expect(g, "fresh", [pair[1], (LEFT, left, True, None)], (685, 400))
+            expect(g, "fresh", [pair[1], (LEFT, left, True, None)], (648, 388))
             g.type("y")
             left[-1] += "y"
-            expect(g, "left-only", [pair[1], (LEFT, left, True, None)], (685, 400))
+            expect(g, "left-only", [pair[1], (LEFT, left, True, None)], (648, 388))
             assert len(positions) == before + int(delayed)
         else:
             # Only after the full stationary edit may we aim at the old
@@ -457,19 +457,19 @@ def edges(g):
     g.key("ret")
     placed = [((8, 1, 660, 344), lines, True, None)]
     check(g, "back", placed, (900, 720))
-    click(g, "mark", placed, (60, 35))
-    move_pointer(g, 426, 35)
-    expect(g, "holding", placed, (426, 35), item=0)
+    click(g, "mark", placed, (26, 21))
+    move_pointer(g, 390, 21)
+    expect(g, "holding", placed, (390, 21), item=0)
     button(g, True)
-    expect(g, "gone", [], (426, 35))
+    expect(g, "gone", [], (390, 21))
     g.key("ctrl", "ret")
     fresh = [(SINGLE, lines, False, None)]
-    check(g, "new-life", fresh, (426, 35))
-    move_pointer(g, 685, 400)
+    check(g, "new-life", fresh, (390, 21))
+    move_pointer(g, 648, 388)
     button(g, False)
-    check(g, "release", fresh, (685, 400))
+    check(g, "release", fresh, (648, 388))
     g.key("ctrl", "bracket_right")
-    check(g, "deliberate", [(SINGLE, lines, True, None)], (685, 400))
+    check(g, "deliberate", [(SINGLE, lines, True, None)], (648, 388))
     print("PASS drag beyond screen, guarded keyboard return and held close across slot reuse")
 
 
@@ -526,7 +526,7 @@ def reuse(g, folder):
         frame("cover", full, (797, 400))
         button(g, False)
         # The rear window has no exposed pixel. Its own menu is unnecessary.
-        click(g, f"{n}-menu", full, (690, 400))
+        click(g, f"{n}-menu", full, (one[0]+18, one[1]+20))
         click(g, f"{n}-raise", full, (975, 400), menu=True)
         move_pointer(g, *away)
         frame("raised", [(one, b, False, None), (one, a, True, None)], slots=(1, 0))

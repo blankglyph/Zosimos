@@ -249,7 +249,7 @@ publish_input :: proc "contextless" (g: ^Input_Group) {
 	when abi.OFFLINE_KIT {
 		s := &g.targets[g.selected]
 		ready := g.selected == CLIENT_INDEX && s.active && s.count != 0 && s.staged < len(s.bytes) ||
-		         point_ready(&points) || s.adjust.turn.count != 0
+		         point_ready(&points,rt.monotonic_ns() if points.title != {} else 0) || s.adjust.turn.count != 0
 		require(rt.set_ready(protocol.INPUT_FOCUS,g.scene > 0 && g.desktop > 0 && ready) == 0)
 	}
 	for &s, i in g.targets {

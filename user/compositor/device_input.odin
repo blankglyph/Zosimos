@@ -329,7 +329,12 @@ when abi.OFFLINE_KIT {
 				if h > 0 { watch[n] = h; n += 1 }
 			}
 			due := keys.due if keys.request > 0 else s.due
-			for when_due in ([3]int{pointer.due,point_due(&points),probe.until}) {
+			feedback := title_wake(&points)
+			if feedback != 0 && feedback <= rt.monotonic_ns() {
+				publish_input(g)
+				feedback = 0
+			}
+			for when_due in ([4]int{pointer.due,point_due(&points),probe.until,feedback}) {
 				if when_due > 0 && (due == 0 || when_due < due) { due = when_due }
 			}
 			ev: rt.Events

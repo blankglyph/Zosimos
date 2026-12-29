@@ -2,14 +2,14 @@
 from functools import lru_cache
 from hashlib import sha256
 
-from desktop_pixels import FONT, label, strip, title_icons, window_edges
+from desktop_pixels import FONT, MERCURY, label, strip, title_icons, window_edges
 from test_cursor import overlay
 from test_grid import editor_caret
 from test_floating import LEFT, RIGHT, redraw
 
 START = "Field notes\n\nLow tide at North Pier.\nThree gulls above the bay."
-INITIAL = (556,224,808,564)
-MAXIMUM = (476,206,968,628)
+INITIAL = (556,224,808,556)
+MAXIMUM = (476,210,968,620)
 PAPER, INK, TEAL = (253,251,245), (28,46,56), (0,99,83)
 DARK, LIGHT = (36,54,78), (229,238,248)
 ACTIVE, IDENT = (104,221,207),(9,39,48)
@@ -43,10 +43,11 @@ def field(frame,area,active,content,*,notice="",closing=False,edition="One",care
     rect(frame,x,y,w,h,paper)
     window_edges(frame,area,paper)
     title_icons(frame,area,restore,pressed)
-    put(frame,x+13,y+10,label(title or "App field",paper,ink))
+    put(frame,x+12,y+8,[b"".join(bytes(ink if c == "#" else paper) for c in row) for row in MERCURY])
+    put(frame,x+36,y+6,label(title or "App field",paper,ink))
     if closing and not title:
-        put(frame,x+13*((w-132)//13-11),y+10,label("Closing...",paper,ink))
-    x,y,w,h = x+4,y+48,w-8,h-52
+        put(frame,x+13*((w-132)//13-11),y+6,label("Closing...",paper,ink))
+    x,y,w,h = x+4,y+40,w-8,h-44
     assert 640 <= w <= 960 and 384 <= h <= 576
     # The trusted title can move focus before a stalled client repaints.
     if body_active is not None:

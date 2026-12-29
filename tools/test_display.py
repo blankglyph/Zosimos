@@ -383,17 +383,14 @@ def terminal_grid(lines, focused, *, flow=False, caret=None, lost=False, waiting
                 pixels[3*at:3*at+6] = accent*2
             expected.append((((top+scan)*1920+x+44)*3, pixels))
 
-    compact = (lost or waiting or stopped) and not historical
-    title_top = y + (19 if historical else 0 if compact else 10)
+    title_top = y + (19 if historical else 6)
 
     def header_at(left, top, text):
         for scan, pixels in enumerate(header_text(text, paper, ink[255])):
-            if compact and not 3 <= scan < 24:
-                continue
             expected.append((((top+scan)*1920+left)*3, pixels))
 
     if flow:
-        header_at(x+84, title_top, "Zosimos  /  Flow")
+        header_at(x+(84 if historical else 36), title_top, "Zosimos  /  Flow")
     for row in range(rows):
         text = lines[row] if row < len(lines) else ""
         if flow:
@@ -405,21 +402,26 @@ def terminal_grid(lines, focused, *, flow=False, caret=None, lost=False, waiting
     if historical:
         label = "Focused" if focused else "Inactive"
     if stopped:
-        header_at(x+margin+40, title_top, "Zosimos  /  Terminal")
+        header_at(x+(margin+40 if historical else 36), title_top, "Zosimos Terminal")
         label = "Retry with Ctrl+R" if focused else "Stopped - Ctrl+]"
     if title is not None:
-        header_at(x+margin+40, title_top, title.ljust(20))
+        header_at(x+(margin+40 if historical else 36), title_top, title.ljust(20))
     if historical:
         header_at(x+width-margin-13*len(label), y+(19 if standalone else 34), label)
     elif label:
-        header_at(x+margin+61, y+22, label)
+        header_at(x+width-132-13*len(label), title_top, label)
     elif standalone:
         # The whole former status area, including its dot, is now clear.
-        for scan in range(10, 38):
+        for scan in range(6, 34):
             expected.append((((y+scan)*1920+x+width-margin-125)*3, paper*125))
     expected.append(((y*1920+x)*3, accent*width))
     expected.append((((y+2)*1920+x+1)*3, paper*(width-2)))
-    expected.extend(mercury_pixels(1920, x+margin, y if historical else y-8, accent, paper))
+    if historical:
+        expected.extend(mercury_pixels(1920, x+margin, y, accent, paper))
+    else:
+        from desktop_pixels import MERCURY
+        for j, row in enumerate(MERCURY, y+8):
+            expected.append(((j*1920+x+12)*3, b"".join(accent if c == "#" else paper for c in row)))
     return expected
 
 

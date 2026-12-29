@@ -91,6 +91,7 @@ Point_Stream :: struct {
 	asked: u32, // Escapes in the outstanding question.
 	asked_reset: bool, // It is also the first to report a loss.
 	title: Title_Hold,
+	title_after: int, // Earliest normal collection of this button's release.
 }
 
 // Only a selection not yet taken by the desktop can be cancelled here.
@@ -125,7 +126,7 @@ withdraw_points :: proc "contextless" (p: ^Point_Stream) {
 	cancel := cancel_before_loss(p)
 	p.capture = .Free
 	p.head, p.count, p.issued, p.deadline = 0, 0, 0, 0
-	p.reset, p.selection, p.title = true, 0, {}
+	p.reset, p.selection, p.title, p.title_after = true, 0, {}, 0
 	p.buttons, p.primary = {},false
 	p.frame_down, p.escape_tail, p.escape_before = false,cancel,{}
 	p.asked, p.asked_reset = 0,false
@@ -218,8 +219,19 @@ undecided_press :: proc "contextless" (p: ^Point_Stream) -> u8 {
 	return u8(point)
 }
 
-point_ready :: proc "contextless" (p: ^Point_Stream) -> bool {
-	return p.issued == 0 && p.deadline == 0 && (p.reset || p.count > 0 || p.escape_tail)
+// Let the compositor present a tap before its release can remove the
+// window. Only a matching primary up waits. Keep the original input
+// expiry and reserve time for the scene to recheck the visible target.
+TITLE_FEEDBACK_NS :: 70_000_000
+title_wake :: proc "contextless" (p: ^Point_Stream) -> int {
+	if p.title == {} || p.reset || p.count == 0 || p.deadline != 0 || p.escape_before[p.head] { return 0 }
+	e := p.samples[p.head].change
+	if e.kind != 1 || e.code != protocol.POINTER_LEFT || e.value != 0 { return 0 }
+	return min(p.title_after,point_due(p)-20_000_000)
+}
+
+point_ready :: proc "contextless" (p: ^Point_Stream, now := max(int)) -> bool {
+	return p.issued == 0 && p.deadline == 0 && (p.reset || p.count > 0 || p.escape_tail) && now >= title_wake(p)
 }
 
 // Start the bound at receipt, including time waiting to be collected.
@@ -231,7 +243,7 @@ point_due :: proc "contextless" (p: ^Point_Stream) -> int {
 }
 
 ask_scene :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, now: int, out: ^Point_Question) -> bool {
-	if g.desktop <= 0 || g.scene <= 0 || !point_ready(p) || p.ticket == max(u64) { return false }
+	if g.desktop <= 0 || g.scene <= 0 || !point_ready(p,now) || p.ticket == max(u64) { return false }
 	due := point_due(p)
 	if due != 0 && now >= due { return false }
 	p.ticket += 1
@@ -239,6 +251,18 @@ ask_scene :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, now: int, ou
 	turn :: #config(INPUT_SCENE_LIMIT, POINT_TURN)
 	#assert(turn >= 1 && turn <= POINT_TURN)
 	p.issued = min(turn,p.count)
+	// A down and up from the same report must be separate turns when
+	// a title button is possible. Resolve motion before the up too, so
+	// leaving the control cancels it without waiting for the timer.
+	if g.targets[g.selected].tasks.ids != {} {
+		down := p.title != {}
+		for i in 0..<p.issued {
+			e := p.samples[(p.head+i)%len(p.samples)].change
+			if e.kind != 1 || e.code != protocol.POINTER_LEFT { continue }
+			if down && e.value == 0 && i > 0 { p.issued = i; break }
+			down = e.value == 1
+		}
+	}
 	p.deadline = due if due != 0 else min(now,max(int)-POINT_LIMIT_NS)+POINT_LIMIT_NS
 	for s, i in g.targets { p.generations[i] = s.generation }
 	out^ = {version=POINT_VERSION,count=u32(p.issued),absolute=u32(p.absolute),reset=u32(p.reset),ticket=p.ticket,cue=p.recovery.cue}
@@ -345,7 +369,10 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 				if s.reader != nil && s.reader.wait.guarded != 0 { lose_reader_keys(s) }
 				continue
 			}
-			if e.value == 1 && press_control(s,p,g.selected,at,result,reply,g.targets) { continue }
+			if e.value == 1 && press_control(s,p,g.selected,at,result,reply,g.targets) {
+				if p.title != {} { p.title_after = min(now,max(int)-TITLE_FEEDBACK_NS)+TITLE_FEEDBACK_NS }
+				continue
+			}
 			// The scene owns the front frame. A new reader in its terminal, or
 			// an Escape after this press, does not make the press invalid.
 			if e.value == 1 && s.focused && !s.lost && s.action == .None && s.cycle.pending == 0 &&
@@ -453,6 +480,7 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 		}
 	}
 	if p.asked & (u32(1)<<uint(p.issued)) != 0 { p.title = {} }
+	if p.title == {} { p.title_after = 0 }
 	if receipt != nil { receipt.pressed = p.title.button }
 	p.head, p.count = (p.head+p.issued)%len(p.samples), p.count-p.issued
 	p.deadline, p.issued = 0, 0

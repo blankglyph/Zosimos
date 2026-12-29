@@ -194,7 +194,7 @@ reopen_area :: proc "contextless" (extent: protocol.Extent) -> protocol.Rect {
 title_hit :: proc "contextless" (slot: int, size: protocol.Extent, local: Point) -> Window_Command {
 	owner := Window_Owner.Application if slot == CLIENT_INDEX else Window_Owner.Terminal
 	if !frame_fits(owner,size) { return .None }
-	r := title_buttons(size[0],owner)
+	r := title_buttons(size[0],frame_shape(owner).edge)
 	if !point_in(local,r) { return .None }
 	switch (local[0]-r.x)/TITLE_STEP {
 	case 0: return .Minimize
@@ -223,12 +223,11 @@ window_hit :: proc "contextless" (menu: Window_Menu, extent: protocol.Extent, a:
 	if owner == .Application { return .None }
 	x,y := int(r.hit.local[0]),int(r.hit.local[1])
 	if y < FRAME_EDGE || y >= FRAME_HEADER { return .None }
-	margin := int(term.cell_area(point_size(a,menu.focus-1)).x)
-	if x < margin-8 || x >= margin+40+30*term.CELL_W { return .None }
+	if x < FRAME_EDGE || x >= term.TITLE_X+30*term.CELL_W { return .None }
 	if menu.unsettled || time <= menu.changed_at { return .Block }
-	if x < margin+30 { return .Menu if menu.shown == .None else .Cancel }
-	if x >= margin+40 && menu.shown == .Menu {
-		return Window_Command(int(Window_Command.Move)+(x-margin-40)/(6*term.CELL_W))
+	if x < term.TITLE_X { return .Menu if menu.shown == .None else .Cancel }
+	if menu.shown == .Menu {
+		return Window_Command(int(Window_Command.Move)+(x-term.TITLE_X)/(6*term.CELL_W))
 	}
 	return .None
 }

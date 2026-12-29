@@ -26,7 +26,7 @@ def observe(plan,start,n,name):
 
 
 def body(raw,w,h):
-    return b"".join(raw[3*(w*i+4):3*(w*(i+1)-4)] for i in range(48,h-4))
+    return b"".join(raw[3*(w*i+4):3*(w*(i+1)-4)] for i in range(40,h-4))
 
 
 def pixels(lines,content):

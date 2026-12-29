@@ -43,17 +43,19 @@ def bevel(width, height, color, down):
     return [bytearray(b"".join(pixel(x,y) for x in range(width))) for y in range(height)]
 
 
+horns = ("##        ##", "##        ##", " ##      ## ", "  ##    ##  ")
+arc = ("   ######   ", "  ########  ", " ###    ### ", " ##      ## ")
+ring = arc + ("##        ##",)*4 + arc[::-1]
+stem = ("     ##     ",)
+MERCURY = horns + ring + stem*2 + ("  ########  ",)*2 + stem*3
+
+
 @lru_cache(maxsize=2)
 def bar(opened=False):
     frame = bytearray(b"".join(bar_row(i)*1920 for i in range(40)))
     button = bevel(32, 32, (88,178,173) if opened else (112,207,199), opened)
-    horns = ("##        ##", "##        ##", " ##      ## ", "  ##    ##  ")
-    arc = ("   ######   ", "  ########  ", " ###    ### ", " ##      ## ")
-    ring = arc + ("##        ##",)*4 + arc[::-1]
-    stem = ("     ##     ",)
-    mark = horns + ring + stem*2 + ("  ########  ",)*2 + stem*3
     for offset, color in ((1, (194,251,238)), (0, (11,46,55))):
-        for y, line in enumerate(mark, 4+opened+offset):
+        for y, line in enumerate(MERCURY, 4+opened+offset):
             for x, c in enumerate(line, 10+opened+offset):
                 if c == "#":
                     button[y][3*x:3*x+3] = bytes(color)
@@ -110,7 +112,7 @@ def strip(frame, live, active, *, parked=(), highlight=None, guide=False, warnin
 
 def title_point(area, button):
     x, y, width, _ = area
-    return x+width-112+40*button, y+24
+    return x+width-112+40*button, y+20
 
 
 def window_edges(frame, area, paper, terminal=False):
@@ -134,12 +136,12 @@ def window_edges(frame, area, paper, terminal=False):
         if d:
             paint(0, row, left*d)
             paint(w-d, row, right*d)
-    paint(3, 47, bottom*(w-6))
+    paint(3, 39, bottom*(w-6))
 
 
 @lru_cache(maxsize=2)
 def title_face(down):
-    return bevel(34, 32, (64,88,111), down)
+    return bevel(30, 30, (64,88,111), down)
 
 
 def title_icons(frame, area, restore, pressed=None):
@@ -147,8 +149,8 @@ def title_icons(frame, area, restore, pressed=None):
     ink = (239,246,253)
     for button in range(3):
         cx, cy = title_point(area, button)
-        for row, pixels in enumerate(title_face(button == pressed), cy-16):
-            start = 3*(1920*row+cx-17)
+        for row, pixels in enumerate(title_face(button == pressed), cy-15):
+            start = 3*(1920*row+cx-15)
             frame[start:start+len(pixels)] = pixels
 
     def stroke(button, x, y, w, h):
@@ -156,21 +158,21 @@ def title_icons(frame, area, restore, pressed=None):
         if button == pressed:
             cx += 1
             cy += 1
-        for row in range(cy-8+y, cy-8+y+h):
-            at = 3*(1920*row+cx-8+x)
+        for row in range(cy-7+y, cy-7+y+h):
+            at = 3*(1920*row+cx-7+x)
             frame[at:at+3*w] = bytes(ink)*w
 
-    stroke(0, 0, 12, 16, 2)
-    side = 12 if restore else 16
+    stroke(0, 0, 10, 14, 2)
+    side = 10 if restore else 14
     if restore:
-        stroke(1, 4, 0, 12, 2)
+        stroke(1, 4, 0, 10, 2)
         stroke(1, 4, 2, 2, 2)
-        stroke(1, 14, 2, 2, 10)
-        stroke(1, 12, 10, 2, 2)
-    stroke(1, 0, 16-side, side, 2)
-    stroke(1, 0, 14, side, 2)
+        stroke(1, 12, 2, 2, 8)
+        stroke(1, 10, 8, 2, 2)
+    stroke(1, 0, 14-side, side, 2)
+    stroke(1, 0, 12, side, 2)
     for x in (0, side-2):
-        stroke(1, x, 16-side, 2, side)
-    for y in range(16):
-        for x in (y, 15-y):
-            stroke(2, max(0, x-1), y, 2 if x in (0, 15) else 3, 1)
+        stroke(1, x, 14-side, 2, side)
+    for y in range(14):
+        for x in (y, 13-y):
+            stroke(2, max(0, x-1), y, 2 if x in (0, 13) else 3, 1)

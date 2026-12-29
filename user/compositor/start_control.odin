@@ -76,37 +76,12 @@ when abi.OFFLINE_KIT {
 		solid :: protocol.GRID_WINDOWS*protocol.GRID_CAPACITY
 		button := task_line(start_button(floating.extent),solid+START_OFFSET,metal)
 		bevel(button,START_SIDE,metal,down)
-		// A 12 × 12 ring below the horns, with the cross on its axis.
-		mark := []string{
-			"##        ##",
-			"##        ##",
-			" ##      ## ",
-			"  ##    ##  ",
-			"   ######   ",
-			"  ########  ",
-			" ###    ### ",
-			" ##      ## ",
-			"##        ##",
-			"##        ##",
-			"##        ##",
-			"##        ##",
-			" ##      ## ",
-			" ###    ### ",
-			"  ########  ",
-			"   ######   ",
-			"     ##     ",
-			"     ##     ",
-			"  ########  ",
-			"  ########  ",
-			"     ##     ",
-			"     ##     ",
-			"     ##     ",
-		}
+		mark := term.window_mark()
 		// Engraved strokes have a bright lower lip and a shadowed cut.
 		x,y := (START_SIDE-len(mark[0]))/2,(START_SIDE-len(mark))/2
 		if down { x += 1; y += 1 }
-		start_symbol(button,START_SIDE,x+1,y+1,mark,{194,251,238})
-		start_symbol(button,START_SIDE,x,y,mark,{11,46,55})
+		start_symbol(button,START_SIDE,x+1,y+1,mark[:],{194,251,238})
+		start_symbol(button,START_SIDE,x,y,mark[:],{11,46,55})
 		if !down { return }
 		area := start_popup(floating.extent,s.flight)
 		paper,light := protocol.RGB{35,52,73},protocol.RGB{235,243,251}

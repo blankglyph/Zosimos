@@ -160,7 +160,7 @@ when abi.OFFLINE_KIT {
 			s := &surfaces[i]
 			if !s.visible || floating.windows[i].parked { continue }
 			paper := term.title_background(indicators[i])
-			if i == CLIENT_INDEX { paper = client_header(s^) }
+			if i == CLIENT_INDEX { paper = client_header(s) }
 			// A failure panel has no actionable title.
 			w := &floating.windows[i]
 			if w.geometry.window != 0 && (i == CLIENT_INDEX || frames[i].caret.version != 0) {

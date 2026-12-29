@@ -22,7 +22,7 @@ vacated_area_needs_a_fresh_press :: proc(t: ^testing.T) {
 	}) {
 		areas := [2]protocol.Rect{{270,368,660,344},{990,368,660,344}}
 		surfaces := [2]Surface{{area=areas[0],visible=true},{area=areas[1],visible=true}}
-		scene := Pointer_Scene{surfaces=surfaces[:],windows={ids={11,12,{}}},header=48,floating=true,order=initial_stack,layouts={21,22,{}}}
+		scene := Pointer_Scene{surfaces=surfaces[:],windows={ids={11,12,{}}},header=40,floating=true,order=initial_stack,layouts={21,22,{}}}
 		cursor := protocol.Cursor_Update{protocol.CURSOR_ARROW,{c.x,400}}
 		p := Scene_Point{last=cursor,shown=cursor,known={true,true},axes={i64((c.x*32767+959)/1919),i64((400*32767+539)/1079)}}
 		p.confirmed_at = {100,50,{}}

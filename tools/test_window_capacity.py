@@ -145,7 +145,7 @@ SHORT = {
     "loader": ("115408K","Loader needs free memory or a task slot."),
     # Leave 42 frames. At 36 the loader fits but child creation fails
     # before the image owner gets a chance to refuse the executable.
-    "image": ("115552K","Not enough memory for the program."),
+    "image": ("115568K","Not enough memory for the program."),
     "writer": ("115728K","Not enough memory for the window."),
 }
 

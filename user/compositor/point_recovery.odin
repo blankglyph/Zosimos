@@ -1,6 +1,7 @@
 package compositor
 
 import "os:protocol"
+import term "os:terminal"
 
 // The input owner alone chooses the state. A scene can acknowledge only
 // the exact invitation it actually presented on its current focus grant.
@@ -19,7 +20,7 @@ Point_Recovery :: struct {
 
 point_title :: proc "contextless" (state: Pointer_Notice) -> string {
 	switch state {
-	case .Normal: return "Zosimos  /  Terminal"
+	case .Normal: return term.WINDOW_TITLE
 	case .Checking: return "Checking pointer"
 	case .Release, .Returning: return "Release buttons"
 	case .Resume: return "F11 resume pointer"

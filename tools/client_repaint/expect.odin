@@ -21,15 +21,15 @@ Picture :: struct {
 }
 
 // Front to back, one pixel at a time. The application content starts 4
-// pixels in and 48 down from its frame at (400,150).
+// pixels in and 40 down from its frame at (400,150).
 pixel :: proc(p: ^Picture, x,y: int) -> RGB {
 	if p.body != nil {
-		u,v := x-404,y-198
+		u,v := x-404,y-190
 		if u >= 0 && v >= 0 && u < p.width && v < p.height { return p.body[v*p.width+u] }
-		right,bottom := 408+p.width,202+p.height
+		right,bottom := 408+p.width,194+p.height
 		if x >= 400 && y >= 150 && x < right && y < bottom {
-			if x >= right-36 && x < right-8 && y >= 162 && y < 190 { return {255,190,82} }
-			if x >= 404 && x < right-4 && y >= 154 && y < 198 { return {104,221,207} }
+			if x >= right-36 && x < right-8 && y >= 156 && y < 184 { return {255,190,82} }
+			if x >= 404 && x < right-4 && y >= 154 && y < 190 { return {104,221,207} }
 			return {44,60,80}
 		}
 	}

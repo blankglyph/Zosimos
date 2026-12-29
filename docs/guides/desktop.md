@@ -15,9 +15,9 @@ The paired source build can also open [Field](local-applications.md#open-field-b
 
 ## Find a window
 
-The top right of each floating window has **Minimize (−)**, **Maximize (□)** and **Close (×)**. When the window is maximized, two overlapping squares replace the maximize button. Click them to restore the previous size.
+Look for **☿ Zosimos Terminal** at the top left of a terminal. The top right of each floating window has **Minimize (−)**, **Maximize (□)** and **Close (×)**. When the window is maximized, two overlapping squares replace the maximize button. Click them to restore the previous size.
 
-Each button sinks while you hold the mouse button down. Release over the same button to act. To cancel, move off the button or press **Escape** before releasing. Moving back onto the button while still holding it won’t reactivate it.
+Each button sinks briefly on a quick click and stays down while you hold it. Release over the same button to act. To cancel, move off the button or press **Escape** before releasing. Moving back onto the button while still holding it won’t reactivate it.
 
 To [shut down the guest](getting-started.md#restart-and-shut-down), click **☿** at the bottom left and choose **Shut down**. This works even with every window closed. Press **Escape** or click outside to dismiss the menu. The ☿ in a terminal title opens that window’s controls.
 

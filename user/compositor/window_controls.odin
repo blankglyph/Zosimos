@@ -109,7 +109,7 @@ when abi.OFFLINE_KIT {
 	}
 
 	title_run :: proc "contextless" (t: ^term.Terminal, column, y: int, text: string) {
-		term.title_text(t,t.left+40+column*term.CELL_W,y,text)
+		term.title_text(t,term.TITLE_X+column*term.CELL_W,y,text)
 	}
 
 	// A refused step leaves the adjustment armed. Always draw its current
@@ -120,17 +120,19 @@ when abi.OFFLINE_KIT {
 		hint := "   Tab edge  Enter Esc"
 		if notice == .Capacity { hint = "  Too large  Arrows/Esc" }
 		if notice == .Text { hint = "  Text will not fit  Esc" }
-		y := term.title_y(t.mode)
+		y := term.TITLE_Y
 		column := 0
 		if warning != "" {
-			title_run(t,0,0,warning)
-			if t.mode == .Retry_Shell {
-				// The second line already holds the retry instruction.
-				column = len(warning)+1
-				label,hint = label[len("Size "):],""
-				if notice == .Capacity { hint = " too large" }
-				if notice == .Text { hint = " text limit" }
-			} else { y = term.TITLE_SECOND_Y }
+			title_run(t,0,y,warning)
+			column = len(warning)+1
+			label,hint = label[len("Size "):],""
+			if notice == .Capacity { hint = " too large" }
+			if notice == .Text { hint = " too small" }
+		}
+		if t.mode == .Retry_Shell && warning == "" {
+			hint = "  Tab  Esc"
+			if notice == .Capacity { hint = " too large" }
+			if notice == .Text { hint = " text limit" }
 		}
 		title_run(t,column,y,label)
 		title_run(t,column+len(label),y,hint)
@@ -154,12 +156,12 @@ when abi.OFFLINE_KIT {
 				short = choices[c.item]
 			} else if c.refused { short = "Fixed" }
 			if !warning { return short }
-			title_run(t,len(title)+2,term.title_y(t.mode),short)
+			title_run(t,len(title)+2,term.TITLE_Y,short)
 			return title
 		}
 		if c.refused { return "Cannot adjust  Esc to leave" }
 		if c.mode == .Menu {
-			term.fill(t,t.left+40+int(c.item)*6*term.CELL_W,term.TITLE_Y+term.CELL_H+2,5*term.CELL_W,3,t.accent)
+			term.fill(t,term.TITLE_X+int(c.item)*6*term.CELL_W,term.TITLE_Y+term.CELL_H+1,5*term.CELL_W,3,t.accent)
 			return "Move  Size  Open  Other Close"
 		}
 		return "Move   Arrows  Enter OK  Esc"

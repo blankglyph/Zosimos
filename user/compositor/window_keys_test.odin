@@ -88,12 +88,19 @@ paired_placement_retrieves_both_edges_and_keeps_the_actual_size :: proc(t: ^test
 @(test)
 title_buttons_stay_inside_the_confirmed_frame :: proc(t: ^testing.T) {
 	desktop := protocol.Extent{1920,1080}
-	a := Point_Answer{windows={11,12,90},sizes={{652,316},{1152,600},{648,436}}}
+	a := Point_Answer{windows={11,12,90},sizes={{652,316},{1152,600},{648,428}}}
 	menu := Window_Menu{tasks={ids=a.windows},tasks_at=50,changed_at=43}
 	for size,i in a.sizes {
 		start := size[0]-132
-		top,bottom := u32(8),u32(40)
-		if i == CLIENT_INDEX { top,bottom = 4,44 }
+		top,bottom := u32(5),u32(35)
+		edge := u32(FRAME_EDGE)
+		if i == CLIENT_INDEX { top,bottom,edge = 4,36,CLIENT_EDGE }
+		for x in start..<start+120 {
+			testing.expect(t,edge_cursor({x,top-1},size,edge) == protocol.CURSOR_NS)
+			testing.expect(t,edge_cursor({x,top},size,edge) == protocol.CURSOR_ARROW)
+		}
+		testing.expect(t,edge_cursor({start-1,edge-1},size,edge) == protocol.CURSOR_NS)
+		testing.expect(t,edge_cursor({start+120,edge-1},size,edge) == protocol.CURSOR_NS)
 		closes := [3]Window_Command{.Shut_First,.Shut_Second,.Shut_Third}
 		close := closes[i]
 		for sample in ([?]struct{x,y: u32, cmd: Window_Command}{
@@ -122,7 +129,7 @@ title_buttons_stay_inside_the_confirmed_frame :: proc(t: ^testing.T) {
 
 @(test)
 stale_button_cannot_close_a_new_owner :: proc(t: ^testing.T) {
-	a := Point_Answer{windows={11,12,90},sizes={{660,344},{660,344},{648,436}}}
+	a := Point_Answer{windows={11,12,90},sizes={{660,344},{660,344},{648,428}}}
 	p := Point_Stream{generations={1,2,3}}
 	services := [3]Input_Service{{generation=1,active=true,focused=true},{generation=2},{generation=3}}
 	publish_tasks(services[:],{ids=a.windows})
@@ -142,7 +149,7 @@ stale_button_cannot_close_a_new_owner :: proc(t: ^testing.T) {
 title_release_needs_the_original_button_and_owner :: proc(t: ^testing.T) {
 	for change in ([]string{"click","escape","lost","other button","uncertain","moved","replaced","new grant"}) {
 		a := Point_Answer{version=POINT_VERSION,ticket=1,revision=1,count=1,
-		                  windows={11,12,90},sizes={{660,344},{660,344},{648,436}}}
+		                  windows={11,12,90},sizes={{660,344},{660,344},{648,428}}}
 		services := [3]Input_Service{{generation=1,active=true,focused=true},{generation=2},{generation=3}}
 		publish_tasks(services[:],{ids=a.windows})
 		g := Input_Group{desktop=1,scene=1,targets=services[:]}
@@ -184,28 +191,54 @@ title_release_needs_the_original_button_and_owner :: proc(t: ^testing.T) {
 a_title_release_checks_the_visible_scene_again :: proc(t: ^testing.T) {
 	m := new(Mixed)
 	defer free(m)
-	mixed_scene(m,{{0,0,652,316},{700,0,660,344},{400,400,648,436}},{2,0,1})
+	mixed_scene(m,{{0,0,652,316},{700,0,660,344},{400,400,648,428}},{2,0,1})
 	rest_at(m,{976,424}) // Maximize on the installed client.
 	menu := Window_Menu{focus=3,tasks={ids=m.scene.windows.ids}}
-	q := Point_Question{version=POINT_VERSION,ticket=1,count=2}
-	q.samples[0],q.samples[1] = {{1,protocol.POINTER_LEFT,1},11},{{1,protocol.POINTER_LEFT,0},12}
-	testing.expect(t,resolve_points(&m.cursor,{1920,1080},&m.scene,1,&q,&m.reply,menu))
 	services := [3]Input_Service{{generation=1},{generation=2},{generation=3,active=true,focused=true}}
 	publish_tasks(services[:],menu.tasks)
 	g := Input_Group{desktop=1,scene=1,targets=services[:],selected=2}
-	p := Point_Stream{generations={1,2,3},ticket=1,count=2,issued=2,deadline=99}
-	copy(p.samples[:2],q.samples[:2])
+	p := Point_Stream{count=2}
+	// Both edges arrived together. Only the down should reach the scene
+	// in this turn, and only the eventual release may maximize.
+	p.samples[0],p.samples[1] = {{1,protocol.POINTER_LEFT,1},11},{{1,protocol.POINTER_LEFT,0},11}
+	q: Point_Question
 	r: Point_Receipt
+	testing.expect(t,ask_scene(&p,&g,12,&q) && q.count == 1)
+	testing.expect(t,resolve_points(&m.cursor,{1920,1080},&m.scene,1,&q,&m.reply,menu))
 	testing.expect(t,finish_points(&p,&g,&m.reply,13,&r))
-	testing.expect(t,r == Point_Receipt{ticket=1,maximize=90} && p.title == {} && services[2].action == .None)
+	testing.expect(t,r == Point_Receipt{ticket=1,pressed={90,.Maximize}} && p.count == 1)
+	wake := title_wake(&p)
+	testing.expect(t,wake == 13+TITLE_FEEDBACK_NS && point_due(&p) == 11+POINT_LIMIT_NS)
+	testing.expect(t,!point_ready(&p,wake-1) && !ask_scene(&p,&g,wake-1,&q))
+	testing.expect(t,ask_scene(&p,&g,wake,&q) && q.count == 1)
+	testing.expect(t,resolve_points(&m.cursor,{1920,1080},&m.scene,2,&q,&m.reply,menu))
+	testing.expect(t,finish_points(&p,&g,&m.reply,wake+1,&r))
+	testing.expect(t,r == Point_Receipt{ticket=2,maximize=90} && p.title == {} && services[2].action == .None)
 
 	// The button is still under the pointer, but its frame is changing.
 	// A drag still receives the final pixel. No title action can commit.
 	m.scene.disputed[4*2] = m.surfaces[2].area
 	testing.expect(t,resolve_points(&m.cursor,{1920,1080},&m.scene,2,&q,&m.reply,menu))
-	for result in m.reply.results[:2] {
+	for result in m.reply.results[:q.count] {
 		testing.expect(t,result.command == .None && result.pixel == {976,424})
 	}
+}
+
+@(test)
+button_feedback_preserves_expiry_and_never_holds_motion_or_escape :: proc(t: ^testing.T) {
+	p := Point_Stream{count=1,title={button={90,.Shut_Third}},title_after=130_000_000}
+	p.samples[0] = {{1,protocol.POINTER_LEFT,0},7}
+	testing.expect(t,title_wake(&p) == 80_000_007 && point_due(&p) == 100_000_007)
+	p.escape_before[0] = true
+	testing.expect(t,title_wake(&p) == 0)
+	p.escape_before[0] = false
+	p.samples[0].change = {2,0,1}
+	testing.expect(t,title_wake(&p) == 0)
+	p.title_after = 4
+	p.samples[0].change = {1,protocol.POINTER_LEFT,0}
+	testing.expect(t,point_ready(&p,7))
+	withdraw_points(&p)
+	testing.expect(t,p.title == {} && p.title_after == 0)
 }
 
 @(test)
