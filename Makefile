@@ -76,6 +76,31 @@ test-block: | build
 test-files: | build
 	$(ODIN) test user/files -collection:os=shared -out:build/files-tests
 
+.PHONY: check-worktree check-staged
+check-worktree:
+	@changes=$$(git --no-optional-locks status --porcelain=v1 --untracked-files=all) || exit 1; \
+	if test -n "$$changes"; then \
+		printf '%s\n' "$$changes" 'Resume the current change or isolate it before starting another.' >&2; \
+		exit 1; \
+	fi
+	@git log -1 --format='Clean worktree at %H'
+
+check-staged:
+	@set -eu; \
+	: "$${REVIEWED:?set REVIEWED to the frozen source directory}"; \
+	test -d "$$REVIEWED" || { echo 'Missing reviewed source directory' >&2; exit 1; }; \
+	git diff --cached --check; \
+	git diff --cached --name-status; \
+	tree=$$(git write-tree); \
+	base=$$(git rev-parse 'HEAD^{tree}'); \
+	test "$$tree" != "$$base" || { echo 'Nothing staged' >&2; exit 1; }; \
+	staged=$$(mktemp -d); \
+	trap 'rm -rf -- "$$staged"' EXIT; \
+	git checkout-index --all --prefix="$$staged/"; \
+	git -c core.fileMode=true diff --no-index --exit-code --stat -- "$$REVIEWED" "$$staged"; \
+	test "$$(git write-tree)" = "$$tree"; \
+	printf 'Verified tree %s\n' "$$tree"
+
 .PHONY: check-decisions index-decisions audit-decisions
 check-decisions:
 	python3 tools/decisions.py check

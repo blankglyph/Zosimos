@@ -1,4 +1,20 @@
-# Working with Zosimos decisions
+# Contributing to Zosimos
+
+## Local checkpoints
+
+Keep one change in progress per worktree, including its regressions and documentation. For a large run, identify independently testable changes up front. Checkpoint each as it passes review and test the combined result before closing the run.
+
+1. **Start clean.** Inspect `git status --short --branch --untracked-files=all` and run `make check-worktree`. Record the base commit it prints. If the check fails, resume the current change or isolate independent work on a separate branch in another worktree from a verified commit. Preserve existing edits and staged work. Keep builds and test output separate.
+2. **Freeze for review.** Inspect `git diff HEAD` and the full status, including new files. Save a copy of the exact source used for testing. Include every intended file with its executable mode, omit deleted paths and keep build output, private notes and Git metadata outside the copy. Pause edits during review. On HOLD, preserve the failed attempt, fix the same change and test a fresh candidate.
+3. **Checkpoint a PASS.** For a review-only assignment, record the pending commit as the next action and stop before staging. Otherwise confirm the same base and a clean index with `git rev-parse HEAD` and `git diff --cached --exit-code`. Stage only the reviewed paths with `git add -- <paths>`. Run the following from the repository root against the unpacked source copy.
+
+   ```sh
+   make check-staged REVIEWED=/path/to/reviewed-source
+   ```
+
+   Inspect the path list. The check compares the entire staged snapshot with the review copy, including executable modes, and prints the verified Git tree ID. Stop on any unexpected difference and preserve both versions. If the base changed, test and review the combined result.
+
+4. **Close the change.** Commit locally with `git commit`. Compare `git rev-parse HEAD^` with the recorded base and `git rev-parse 'HEAD^{tree}'` with the verified tree. Record the commit ID beside the test evidence. Run `make check-worktree` again and account for any leftovers before starting another change. A local checkpoint does not authorize a push, merge or release.
 
 ## Before design or implementation
 
