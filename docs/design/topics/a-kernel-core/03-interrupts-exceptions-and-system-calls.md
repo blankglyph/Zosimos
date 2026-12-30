@@ -74,6 +74,8 @@ sequenceDiagram
 
 **Faults.** A user exception becomes a completion record: the vector, RIP and, for page faults only, CR2. The kernel captures CR2 only for page faults because other exceptions may leave another task's address there ([ADR 012](../../decisions.md#012--separate-wait-errors-from-process-outcomes)).
 
+The [accepted memory design](../../decisions.md#preparing-memory-and-handling-faults) keeps v0.2.0 growth eager. Later the kernel may resolve a valid first touch of a committed private page. Memory requests must remain safe even if caller memory is inaccessible.
+
 ## Design decisions
 
 | Record | Choice |
