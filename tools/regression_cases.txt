@@ -182,6 +182,7 @@ grid-routing
 contention
 contention-stall
 contention-layout
+contention-retirement
 
 [test-system test_system.py]
 cancel while sibling blocked
@@ -1042,3 +1043,4 @@ display-virtio
 contention
 contention-stall
 contention-layout
+contention-retirement

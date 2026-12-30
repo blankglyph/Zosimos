@@ -129,7 +129,8 @@ test: check-decisions test-store-v2 test-block test-files image build/fault.elf 
 	$(ODIN) test examples/window-layout -collection:os=shared -out:build/layout-example-tests
 	$(ODIN) test loader -collection:os=shared -out:build/loader-tests
 	$(ODIN) test user/origin -collection:os=shared -out:build/origin-tests
-	$(ODIN) test kernel -collection:os=shared -out:build/kernel-tests
+	# Hosted fixtures share the kernel task table, as in the bulk suite.
+	$(ODIN) test kernel -collection:os=shared -define:ODIN_TEST_THREADS=1 -out:build/kernel-tests
 	$(ODIN) test user/shell -collection:os=shared -out:build/shell-tests
 	$(ODIN) test user/init -collection:os=shared -out:build/init-tests
 	$(ODIN) test user/keyboard -collection:os=shared -out:build/keyboard-tests
@@ -165,6 +166,10 @@ $(GUEST)/kernel.elf: $(GUEST)/kernel.o $(KERNEL_OBJECTS) arch/x86_64/kernel.ld
 build/trace-kernel.elf: $(wildcard kernel/*.odin) $(CORE) Makefile $(KERNEL_OBJECTS) arch/x86_64/kernel.ld | build
 	$(ODIN) build kernel $(ELF) -define:TRACE_SCHEDULER=true -out:build/trace-kernel.o
 	$(LINK_ELF) -T arch/x86_64/kernel.ld -o $@ build/trace-kernel.o $(KERNEL_OBJECTS)
+
+build/turn-exercise.elf: $(wildcard user/exercise/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
+	$(ODIN) build user/exercise $(ELF) -define:RETIREMENT_TEST=true -out:build/turn-exercise.o
+	$(LINK_USER)
 
 build/test-init.elf: $(wildcard user/init/*.odin) $(USER_OBJECTS) arch/x86_64/user.ld $(SHARED) Makefile | build
 	$(ODIN) build user/init $(ELF) -define:SCHEDULER_TEST=true -out:build/test-init.o
@@ -522,7 +527,8 @@ build/supervision-init.elf build/claim-init.elf build/match-init.elf build/point
 	$(LINK_USER)
 
 .PHONY: test-grid test-contention
-CONTENTION := image build/trace-kernel.elf build/contention-shell.elf build/contention.elf
+CONTENTION := image build/trace-kernel.elf build/contention-shell.elf build/contention.elf \
+              build/test-init.elf build/quiet-console.elf build/turn-exercise.elf build/fault.elf
 test-contention: $(CONTENTION)
 	python3 tools/test_contention.py
 

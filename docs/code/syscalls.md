@@ -16,10 +16,10 @@ cap := lookup(task, a)
 
 The [first cases](../../kernel/syscall.odin#L232-L285) cover the ABI version, guest power, device attachment, endpoint creation, interrupts and endpoint inspection.
 
-**[Lines 286–323](../../kernel/syscall.odin#L286-L323)** handle exit, messaging, creation, waiting and [capability operations](../../kernel/capability.odin). `SYS_EXIT` never comes back. SUBMIT and COLLECT split a [waitable request](abi.md#waitable-requests) into submission and retrieval. For calls that block, `trap` records a temporary result and `wake` supplies the final one later.
+**[Lines 287–329](../../kernel/syscall.odin#L287-L329)** handle exit, messaging, creation, waiting and [capability operations](../../kernel/capability.odin). `SYS_EXIT` passes the entry timestamp to [finish](tasks.md#finish) and never comes back. A remote stop returns through normal accounting even if its caller has parked. SUBMIT and COLLECT split a [waitable request](abi.md#waitable-requests) into submission and retrieval. For calls that block, `trap` records a temporary result and `wake` supplies the final one later.
 
 ```odin
-case abi.SYS_EXIT: finish(task, abi.Completion{kind=.Exited, exit_code=int(a)})
+case abi.SYS_EXIT: finish(task, abi.Completion{kind=.Exited, exit_code=int(a)}, entry)
 case abi.SYS_SUBMIT: return submit(task, a, b, c)
 case abi.SYS_COLLECT: return collect_request(task, a, b)
 case abi.SYS_CALL:
@@ -46,7 +46,12 @@ case abi.SYS_TASK_ACCESS:
 case abi.SYS_INSPECT: return inspect_task(cap)
 case abi.SYS_TERMINATE:
 	if rc := can_terminate(task, cap); rc != 0 { return rc }
-	retire_task(cap.target, abi.Completion{kind=.Terminated})
+	completion := abi.Completion{kind=.Terminated}
+	if prepare_retirement(cap.target, completion) {
+		task.state, task.peer = .Stopping, cap.target
+	} else {
+		complete_retirement(cap.target, completion)
+	}
 	return 0
 case abi.SYS_MAKE_WAIT: return make_wait(task, a)
 case abi.SYS_WAIT: return wait_child(task, a)
@@ -59,7 +64,7 @@ case abi.SYS_REVOKE_DESCENDANTS: return revoke_descendants(task, a, tasks[:])
 case abi.SYS_REVOKE: return revoke(task, cap, b, tasks[:])
 ```
 
-**[Lines 324–332](../../kernel/syscall.odin#L324-L332)** require a control handle to a child still in `.Building`. MAP validates the image address and copies a full page from the parent's buffer.
+**[Lines 330–338](../../kernel/syscall.odin#L330-L338)** require a control handle to a child still in `.Building`. MAP validates the image address and copies a full page from the parent's buffer.
 
 ```odin
 case abi.SYS_MAP, abi.SYS_GRANT_COPY, abi.SYS_GRANT, abi.SYS_GRANT_WITH_REPLY_CAP, abi.SYS_START, abi.SYS_ABORT:

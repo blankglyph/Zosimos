@@ -60,7 +60,7 @@ user_main :: proc "c" () -> ! {
 	when #config(INDEX_CREDIT,false) {
 		pressure_index()
 	} else when #config(INDEX_GROWTH,false) {
-		if len(args) == 1 && (args[0] == "churn" || args[0] == "grow" || args[0] == "hole" || args[0] == "crash" || args[0] == "leave") {
+		if len(args) == 1 && (args[0] == "churn" || args[0] == "grow" || args[0] == "hole" || args[0] == "crash" || args[0] == "leave" || args[0] == "empty") {
 			index_growth(args[0])
 		}
 	}

@@ -225,7 +225,7 @@ wait_child :: proc "contextless" (task: ^Task, handle: u64) -> int {
 	return 0
 }
 
-syscall :: proc "contextless" (task: ^Task) -> int {
+syscall :: proc "contextless" (task: ^Task, entry: int) -> int {
 	f := &task.frame
 	a, b, c, d := f.rdi, f.rsi, f.rdx, f.rcx
 	cap := lookup(task, a)
@@ -284,7 +284,7 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 		if cap.kind != .Endpoint { return abi.DENIED }
 		message(task).op = cap.op
 		return abi.REPLY_HANDLE if cap.reply_cap else abi.REPLY_VALUE
-	case abi.SYS_EXIT: finish(task, abi.Completion{kind=.Exited, exit_code=int(a)})
+	case abi.SYS_EXIT: finish(task, abi.Completion{kind=.Exited, exit_code=int(a)}, entry)
 	case abi.SYS_SUBMIT: return submit(task, a, b, c)
 	case abi.SYS_COLLECT: return collect_request(task, a, b)
 	case abi.SYS_CALL:
@@ -311,9 +311,11 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 	case abi.SYS_INSPECT: return inspect_task(cap)
 	case abi.SYS_TERMINATE:
 		if rc := can_terminate(task, cap); rc != 0 { return rc }
-		retire_task(cap.target, abi.Completion{kind=.Terminated})
-		if cap.target.state == .Draining {
+		completion := abi.Completion{kind=.Terminated}
+		if prepare_retirement(cap.target, completion) {
 			task.state, task.peer = .Stopping, cap.target
+		} else {
+			complete_retirement(cap.target, completion)
 		}
 		return 0
 	case abi.SYS_MAKE_WAIT: return make_wait(task, a)

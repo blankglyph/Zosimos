@@ -78,6 +78,10 @@ index_growth :: proc "contextless" (mode: string) -> ! {
 	if mode == "leave" { rt.exit(0) }
 	change(&r,abi.REGION_DECOMMIT,0,int(r.bytes/abi.PAGE))
 	if r.data+r.directories+r.leaves != 0 || r.records != 1 { rt.exit(26) }
+	if mode == "empty" {
+		emit("Empty reservation retained.\r\n")
+		rt.exit(0)
+	}
 	change(&r,abi.REGION_COMMIT,0,INDEX_PAGES)
 	for i in 0..<FULL {
 		if intrinsics.volatile_load(&p[i]) != 0 { rt.exit(27) }

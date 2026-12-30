@@ -391,7 +391,7 @@ begin_drain :: proc "contextless" (task: ^Task, completion: abi.Completion) -> b
 			if server.caller == task { server.caller, server.abandoned = nil,true }
 		}
 		for cap, slot in task.caps {
-			if cap.kind == .Request { close_handle(task, u64(handle_at(task,u64(slot)))) }
+			if cap.kind == .Request { drop_request(task, u64(slot)) }
 		}
 		return true
 	}

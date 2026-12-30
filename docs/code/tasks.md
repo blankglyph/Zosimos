@@ -131,15 +131,15 @@ port_out(0x40, 11932 & 255)
 port_out(0x40, 11932 >> 8)
 ```
 
-### [`trap`](../../kernel/task.odin#L402)
+### [`trap`](../../kernel/task.odin#L486)
 
 Read the clock at entry and save the user frame and floating-point state. A kernel exception halts the machine. A user fault records the vector, error and instruction pointer, plus CR2 for a page fault, then ends the task.
 
-For timer and device vectors, [`service_interrupt`](../../kernel/task.odin#L454) acknowledges the source. The elapsed clock continues advancing. On Q35 [`charge`](../../kernel/task.odin#L164) subtracts only the time up to trap entry. Device interrupts rotate the runnable queue. A timer prompts a new check of the deadline and CPU budget. The fallback PIT clock advances in 10 ms steps.
+For timer and device vectors, [`service_interrupt`](../../kernel/task.odin#L539) acknowledges the source. The elapsed clock continues advancing. On Q35 [`charge`](../../kernel/task.odin#L167) subtracts only the time up to trap entry. Device interrupts rotate the runnable queue. A timer prompts a new check of the deadline and CPU budget. The fallback PIT clock advances in 10 ms steps.
 
 For `int 0x80`, the kernel runs the [system call](syscalls.md#syscall), writes the signed result into RAX and measures elapsed time again. Direct kernel work counts toward the caller’s budget, even on validation failure or when the caller blocks. A blocked or exhausted task yields its place. The scheduler scan runs outside that charge.
 
-### [`wake`](../../kernel/task.odin#L131)
+### [`wake`](../../kernel/task.odin#L134)
 
 Completes a blocked operation by putting its result in the task's saved `RAX`, marking the task `.Ready` and clearing its outgoing `peer` link. For a bulk call, `wake` restores the caller’s buffer before clearing the ticket, reply slot and offer count. Converting the signed result to `u64` preserves the register bit pattern for negative errors.
 
@@ -163,65 +163,39 @@ wake :: proc "contextless" (task: ^Task, result: int) {
 
 Waking a client clears its queue ticket and outgoing slot reservation, including on peer loss. The incoming `caller` link survives. A task can still owe a reply after waking.
 
-### [`scan_waits`](../../kernel/task.odin#L210)
+### [`scan_waits`](../../kernel/task.odin#L213)
 
-Scan all tasks at one instant before choosing a worker. [The operation that just ran](../../kernel/task.odin#L187) can limit which parked tasks need another handle check. A queued call can affect its receiver. A value reply can affect its caller. A timer alone changes no handle levels. These limits apply only within one dispatch on the single CPU, including any immediate rescan. Always check every due wait in full. A device interrupt, return from idle or unclassified operation restores full checks. [`check_events`](../../kernel/events.odin) samples readiness, closure and expiry together and wakes a parked task with its [private record](abi.md#waitable-events). A sleeper wakes only at its tick boundary. The scan returns the earliest outstanding wakeup and whether an absolute wait newly expired.
+Scan all tasks at one instant before choosing a worker. [The operation that just ran](../../kernel/task.odin#L190) can limit which parked tasks need another handle check. A queued call can affect its receiver. A value reply can affect its caller. A timer alone changes no handle levels. These limits apply only within one dispatch on the single CPU, including any immediate rescan. Always check every due wait in full. A device interrupt, return from idle or unclassified operation restores full checks. [`check_events`](../../kernel/events.odin) samples readiness, closure and expiry together and wakes a parked task with its [private record](abi.md#waitable-events). A sleeper wakes only at its tick boundary. The scan returns the earliest outstanding wakeup and whether an absolute wait newly expired.
 
-### [`dispatch`](../../kernel/task.odin#L293)
+### [`dispatch`](../../kernel/task.odin#L303)
 
-[`select_task`](../../kernel/task.odin#L258) scans live waits and selects a runnable task. The [host checks](../../kernel/contention_test.odin) call this same function with controlled timestamps. The [diagnostic kernel](../../kernel/schedule_trace.odin) records the first dispatch after expiry and checks each task’s saved allowance. The normal build omits the trace.
+[`select_task`](../../kernel/task.odin#L268) scans live waits and selects a runnable task. The [host checks](../../kernel/contention_test.odin) call this same function with controlled timestamps. The [diagnostic kernel](../../kernel/schedule_trace.odin) records the first dispatch after expiry and checks each task’s saved allowance. The normal build omits the trace.
 
-Begin with the current slot after an ordinary syscall, or the next slot on rotation. A batch of expired absolute waits can cause [one early rotation](../design/decisions.md#047--allow-one-early-rotation-per-quantum) in the current task’s remaining turn. Later expirations still wake all due tasks. A bounded Q35 [handoff](../../kernel/task.odin#L244) can favor a runnable service if it just accepted the departing caller or that caller has the [oldest pending request](../../kernel/events.odin#L49) and the service owes no reply. A reply can continue the same chain. Otherwise pick the first runnable slot in circular order. Rescan if a deadline passed during selection.
+Begin with the current slot after an ordinary syscall, or the next slot on rotation. A batch of expired absolute waits can cause [one early rotation](../design/decisions.md#047--allow-one-early-rotation-per-quantum) in the current task’s remaining turn. Later expirations still wake all due tasks. A bounded Q35 [handoff](../../kernel/task.odin#L254) can favor a runnable service if it just accepted the departing caller or that caller has the [oldest pending request](../../kernel/events.odin#L49) and the service owes no reply. A reply can continue the same chain. Otherwise pick the first runnable slot in circular order. Rescan if a deadline passed during selection.
 
 With no runnable task, [arm the clock](../../kernel/clock.odin) for the earliest outstanding wakeup and idle. An indefinite idle disarms the Q35 local timer. The CPU resumes the scheduler on interrupt.
 
 A runnable task keeps its balance and rotation flag through preemption and blocking. Only an exhausted task receives a fresh turn at dispatch. Set the alarm for the earlier of the remaining CPU allowance and the next wait deadline. An existing earlier alarm is safe while busy because the handler rechecks elapsed time. Record the start of the new charging interval and [resume](#resume).
 
-### [`finish`](../../kernel/task.odin#L324)
+### [`finish`](../../kernel/task.odin#L376)
 
-Ends a task after `SYS_EXIT` or a user exception. Essential tasks stop the session even if the exit code was zero. An ordinary child releases its memory immediately, while its status may outlive it.
-
-`finish` switches to kernel page tables. Both this path and [remote termination](../../kernel/syscall.odin#L311-L314) use `retire_task` to free the address space and close every owned handle. This also detaches running children and frees abandoned exit records.
+A normal exit or ordinary user fault never returns to the usual syscall accounting code. After switching to kernel tables, `finish` charges through preparation, then gives the next runnable peer a turn. An essential task still reports failure and halts immediately.
 
 ```odin
-finish :: proc "contextless" (task: ^Task, completion: abi.Completion) -> ! {
-	if task.critical {
-		paired_status(.Essential_Exit)
-		log("essential service failed: ")
-		log(string(task.label[:task.label_len]))
-		log("\r\n")
-		halt()
-	}
 	load_tables(kernel_root)
-	retire_task(task, completion)
+	draining := prepare_retirement(task, completion)
+	// Neither exit nor a synchronous fault returns to the syscall epilogue.
+	// Close the running interval once, before completion can clear the slot.
+	charge_exit(task, entry, monotonic_ns())
+	if !draining { complete_retirement(task, completion) }
 	dispatch(true)
-}
-
-// A remote victim is never the running task. Its user mappings can be
-// released without switching away from the caller's address space.
-retire_task :: proc "contextless" (task: ^Task, completion: abi.Completion) {
-	when TRACE_SCHEDULER {
-		for &peer, i in tasks {
-			if &peer == task {
-				trace_expected[i], trace_request[i], trace_pending[i] = {}, {}, nil
-				break
-			}
-		}
-	}
-	detach(task)
-	when abi.BULK { detach_loans(task) }
-	destroy_space(&task.space)
-	for cap, i in task.caps {
-		if cap.kind != .Empty && cap.kind != .Receive { close_handle(task, u64(handle_at(task, u64(i)))) }
-	}
-	task.caps[abi.SELF] = {}
-	notify_exit(task, completion, tasks[:])
-}
 ```
 
-### [`notify_exit`](../../kernel/task.odin#L358)
+[Preparation](../../kernel/task.odin#L411) detaches devices and loans and starts any private drain. The [remote stop path](../../kernel/syscall.odin#L312-L320) shares this work but uses its caller’s existing syscall interval. Only the target spends subsequent cleanup turns. [Final release](../../kernel/task.odin#L417) destroys the address space and closes remaining handles. Its diagnostic timer never updates the retired slot.
 
-Copy the completion record before waking a waiting owner with zero. Wake other blocked callers with CLOSED. A queued waitable request becomes `.Rejected`. An accepted one becomes `.Unknown` because the service may already have acted. A server that lost its own caller must consume one abandoned reply. Invalidate every endpoint to the dying task before its slot can be reused. Keep the record only if a control or wait handle still exists. This includes init between START and MAKE_WAIT.
+### [`notify_exit`](../../kernel/task.odin#L440)
+
+Discard the final budget. Deliver the completion to a waiter and wake a blocked stopper. Close broken connections, preserving completed requests. Keep the completion only while a control or wait handle still refers to this lifetime.
 
 ```odin
 notify_exit :: proc "contextless" (task: ^Task, completion: abi.Completion, peers: []Task) {
@@ -245,6 +219,8 @@ notify_exit :: proc "contextless" (task: ^Task, completion: abi.Completion, peer
 			if other.state == .Waiting {
 				completion_slot(&other)^ = completion
 				wake(&other, 0)
+			} else if other.state == .Stopping {
+				wake(&other, 0)
 			} else {
 				wake(&other, abi.CLOSED)
 			}
@@ -261,7 +237,7 @@ notify_exit :: proc "contextless" (task: ^Task, completion: abi.Completion, peer
 }
 ```
 
-### [`hex`](../../kernel/task.odin#L394)
+### [`hex`](../../kernel/task.odin#L478)
 
 Prints exactly 16 lowercase hexadecimal digits to the kernel log. Each loop shifts the next group of four bits to the bottom, masks with `15` and looks up that digit. Writing to `buf[15-i]` puts the least significant digit on the right and preserves leading zeros. For example, vector 14 appears as `000000000000000e`.
 

@@ -307,7 +307,14 @@ dispatch :: proc "contextless" (rotate: bool, preferred: ^Task = nil, change: Wa
 	check := change
 	for {
 		scan := monotonic_ns()
+		when TRACE_SCHEDULER {
+			before := schedule_log.count
+			continuing := first == current && tasks[current].state == .Draining && chain.until == 0
+		}
 		selected, due := select_task(tasks[:], current, &first, scan, &chain, hint, check)
+		when TRACE_SCHEDULER {
+			if continuing && schedule_log.count > before { trace_drain_choice(selected) }
+		}
 		when abi.OFFLINE_KIT { due = pending_deadline(scan, due) }
 		if chain.until == 0 { hint = nil }
 		now := monotonic_ns()
@@ -366,7 +373,7 @@ dispatch :: proc "contextless" (rotate: bool, preferred: ^Task = nil, change: Wa
 	}
 }
 
-finish :: proc "contextless" (task: ^Task, completion: abi.Completion) -> ! {
+finish :: proc "contextless" (task: ^Task, completion: abi.Completion, entry: int) -> ! {
 	if task.critical {
 		report_fatal(.Essential_Exit)
 		if completion.kind == .Faulted {
@@ -383,21 +390,33 @@ finish :: proc "contextless" (task: ^Task, completion: abi.Completion) -> ! {
 		halt()
 	}
 	load_tables(kernel_root)
-	retire_task(task, completion)
+	draining := prepare_retirement(task, completion)
+	// Neither exit nor a synchronous fault returns to the syscall epilogue.
+	// Close the running interval once, before completion can clear the slot.
+	charge_exit(task, entry, monotonic_ns())
+	if !draining { complete_retirement(task, completion) }
 	dispatch(true)
 }
 
-// A remote victim is never the running task. Its user mappings can be
-// released without switching away from the caller's address space.
-retire_task :: proc "contextless" (task: ^Task, completion: abi.Completion) {
+charge_exit :: proc "contextless" (task: ^Task, entry, end: int) {
+	exhausted := charge(task, started_ns, end)
+	when TRACE_SCHEDULER {
+		trace_charge(entry, end, false, exhausted)
+		schedule_log.retirement.charged[int(task.state == .Draining)][int(task.frame.vector != 128)] += 1
+	}
+}
+
+// A remote stop already runs on the requester's syscall allowance. Preserve
+// the target's own balance for any subsequent private cleanup turns.
+prepare_retirement :: proc "contextless" (task: ^Task, completion: abi.Completion) -> bool {
 	detach(task)
 	when abi.BULK { detach_loans(task) }
-	if begin_drain(task,completion) { return }
-	complete_retirement(task,completion)
+	return begin_drain(task, completion)
 }
 
 complete_retirement :: proc "contextless" (task: ^Task, completion: abi.Completion) {
 	when TRACE_SCHEDULER {
+		final_start := monotonic_ns()
 		for &peer, i in tasks {
 			if &peer == task {
 				trace_expected[i], trace_request[i], trace_pending[i] = {}, {}, nil
@@ -411,6 +430,11 @@ complete_retirement :: proc "contextless" (task: ^Task, completion: abi.Completi
 	}
 	task.caps[abi.SELF] = {}
 	notify_exit(task, completion, tasks[:])
+	when TRACE_SCHEDULER {
+		// Diagnostic only. No task reference or second debit after retirement.
+		schedule_log.retirement.completed += 1
+		schedule_log.retirement.final_ns += monotonic_ns()-final_start
+	}
 }
 
 notify_exit :: proc "contextless" (task: ^Task, completion: abi.Completion, peers: []Task) {
@@ -481,7 +505,7 @@ trap :: proc "c" (frame: ^Frame, fx: ^Fx_State) -> ! {
 		dispatch(exhausted || frame.vector != 32, nil, {limited=frame.vector == 32})
 	case 128:
 		op, caller := frame.rax, task.caller
-		result := syscall(task)
+		result := syscall(task, entry)
 		task.frame.rax = u64(result)
 		// Charge even a denied call or one that already parked the caller.
 		end := monotonic_ns()
@@ -499,7 +523,7 @@ trap :: proc "c" (frame: ^Frame, fx: ^Fx_State) -> ! {
 		finish(task, abi.Completion{
 			kind=.Faulted,
 			fault={vector=frame.vector, error_code=frame.error, instruction_pointer=frame.rip, address=address},
-		})
+		}, entry)
 	}
 }
 

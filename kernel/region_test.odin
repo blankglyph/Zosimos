@@ -333,3 +333,49 @@ when abi.BULK && TRACE_SCHEDULER {
 		testing.expect(t,done && free_count == REUSE_POOL)
 	}
 }
+
+when abi.BULK {
+	@(test)
+	repeated_stop_during_private_cleanup :: proc(t: ^testing.T) {
+		if start_reuse(t) == nil { return }
+		slot := len(tasks)-1
+		task, owner := &tasks[slot], &growth_owners[slot]
+		old, saved, id := task^, owner^, last_region
+		defer { task^, owner^, last_region = old, saved, id }
+		when TRACE_SCHEDULER {
+			req, pending := trace_request[slot], trace_pending[slot]
+			defer { trace_request[slot], trace_pending[slot] = req, pending }
+		}
+		task^, owner^ = {state=.Ready,budget={125_000,true}}, {}
+		dir: Table
+		r := run_region(t,owner,&dir,fresh_region(130))
+		run_region(t,owner,&dir,change_region(r,abi.REGION_COMMIT,0,130))
+		peers := [1]Task{{state=.Ready,budget={375_000,false}}}
+		caller := &peers[0]
+		stop := Cap{kind=.Task_Access,target=task,op=abi.TERMINATE}
+		result := abi.Completion{kind=.Terminated}
+		testing.expect_value(t, can_terminate(caller,stop), 0)
+		testing.expect(t, begin_drain(task,result))
+		caller.state, caller.peer = .Stopping, task
+		testing.expect(t, !charge(caller,0,75_000))
+		done,_,rc := growth_step(owner,&dir)
+		if !testing.expect(t, !done && rc == 0) { return }
+		work := owner.book.work
+		other: Task
+		testing.expect_value(t, can_terminate(&other,stop), abi.CLOSED)
+		testing.expect_value(t, can_terminate(&other,Cap{kind=.Wait,shell_stop=true,target=task}), abi.CLOSED)
+		testing.expect(t, task.state == .Draining && task.completion == result && owner.book.work == work)
+		testing.expect(t, task.budget == Budget{125_000,true})
+		for _ in 0..<64 {
+			done,_,rc = growth_step(owner,&dir)
+			if done { break }
+		}
+		testing.expect(t, done && rc == 0 && owner.book == nil && dir == Table{})
+		testing.expect(t, free_count == REUSE_POOL && held_frames == 0)
+		caller.caps[2] = Cap{kind=.Wait,target=task}
+		notify_exit(task,result,peers[:])
+		testing.expect(t, caller.state == .Ready && caller.peer == nil && caller.budget == Budget{300_000,false})
+		testing.expect(t, task.state == .Exited && task.budget == Budget{} && task.completion == result)
+		testing.expect_value(t, can_terminate(&other,stop), abi.CLOSED)
+	}
+}

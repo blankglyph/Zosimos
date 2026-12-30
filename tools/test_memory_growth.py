@@ -204,6 +204,10 @@ def exercise():
             collected("fault")
             command("leave")
             collected("exit")
+            # The last record still needs a drain even with no data or tables.
+            # The next command releases its last record before exiting.
+            command("empty", "Empty reservation retained.")
+            collected("empty")
             command("grow", RELEASED)
             collected("release")
             g.key("ctrl", "bracket_right")

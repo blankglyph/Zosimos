@@ -1,6 +1,7 @@
 package kernel
 
 import "os:abi"
+import "base:intrinsics"
 
 // Q35 test image only. The host reads this fixed buffer while the VM is
 // stopped. No user mappings, new grants, console writes or tracing syscalls.
@@ -22,12 +23,37 @@ when TRACE_SCHEDULER {
 		scans, scan_ns, near_timer, near_device: int,
 		usage: [len(tasks)]Trace_Task,
 		waits: [32768]Trace_Wait,
+		retirement: struct {
+			charged: [2][2]int, // [immediate, draining][exit, fault]
+			completed, final_ns: int,
+			first, later, wrong: int,
+		},
 	}
 	trace_idle: bool
 	trace_batch: int
 	trace_pending: [len(tasks)]^Trace_Wait
 	trace_request: [len(tasks)]struct { parked, ready: int }
 	trace_expected: [len(tasks)]Budget
+
+	trace_error :: proc "contextless" (reason: string) -> ! {
+		when ODIN_OS == .Freestanding { panic_kernel(reason) }
+		else { intrinsics.trap() }
+	}
+
+	// A newly ready waiter guarantees a peer. Check the actual ordinary
+	// selection once per batch, using the balance sampled before rotation.
+	trace_drain_choice :: proc "contextless" (selected: int) {
+		w := &schedule_log.waits[schedule_log.count-1]
+		if w.remaining == 0 { return }
+		r := &schedule_log.retirement
+		if w.used == 0 {
+			r.first += 1
+			if w.early != 1 || selected < 0 || selected == current { r.wrong += 1 }
+		} else {
+			r.later += 1
+			if w.early != 0 || selected != current { r.wrong += 1 }
+		}
+	}
 
 	// Relative polls mark completed work in the two computation loops.
 	// Reuse the timestamp sampled for WAIT_ANY, without another clock read.
@@ -65,7 +91,7 @@ when TRACE_SCHEDULER {
 		// dispatch to the accounting boundary may change the balance.
 		b := &trace_expected[current]
 		b.remaining = max(0, b.remaining-(end-started_ns))
-		if tasks[current].budget != b^ { panic_kernel("incorrect charge") }
+		if tasks[current].budget != b^ { trace_error("incorrect charge") }
 		if exhausted { b^ = {remaining=turn_ns()} }
 		u := &schedule_log.usage[current]
 		u.user_ns += entry-started_ns
@@ -92,7 +118,7 @@ when TRACE_SCHEDULER {
 	}
 
 	trace_expiry :: proc "contextless" (slot, due, now: int) {
-		if schedule_log.count == len(schedule_log.waits) { panic_kernel("wait trace full") }
+		if schedule_log.count == len(schedule_log.waits) { trace_error("wait trace full") }
 		w := &schedule_log.waits[schedule_log.count]
 		schedule_log.count += 1
 		w.slot, w.due, w.observed = slot, due, now
@@ -116,11 +142,11 @@ when TRACE_SCHEDULER {
 		trace_idle = false
 		b := &trace_expected[slot]
 		if b.remaining == 0 { b^ = {remaining=turn_ns()} }
-		if tasks[slot].budget != b^ { panic_kernel("changed allowance") }
+		if tasks[slot].budget != b^ { trace_error("changed allowance") }
 		u := &schedule_log.usage[slot]
 		if u.label[0] == 0 { u.label = tasks[slot].label }
 		if call := trace_request[slot]; call.parked != 0 {
-			if call.ready < call.parked || call.ready > now { panic_kernel("invalid call timing") }
+			if call.ready < call.parked || call.ready > now { trace_error("invalid call timing") }
 			u.request_wait_ns += call.ready-call.parked
 			u.request_ready_ns += now-call.ready
 			trace_request[slot] = {}
