@@ -189,6 +189,8 @@ Exercise [both resize policies](../design/decisions.md#growing-and-shrinking-pri
 
 Also check [kernel-selected placement](../design/decisions.md#placement-of-private-reservations) through the installed program. Verify independent aligned ranges in the new high window, stable addresses through full decommit, and distinct refusals for unsupported options, a missing gap, a limit, exhausted records and insufficient backing. Account for directory pages on first use, rollback and final release. Keep the address check in the platform test so the package works at other bases.
 
+Check [commitment tracking](../design/decisions.md#tracking-committed-private-pages) with an interrupted first insertion into a new leaf and directory. Verify that the program cannot use unfinished pages and that all provisional charges return. With two reservations in one table, return the final page of one and check the other. Return the last live entry and reconcile both table levels. Include scattered single-page returns and measure input progress during cleanup.
+
 The 4 MiB threshold exceeds the current extra launch allowance. It specifies a test workload. The future allocation ceiling remains open. Keep [the rest of the memory policy](../design/decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement), including cache discard and protected residency, for later qualification.
 
 ### Native controls for Notepad
