@@ -335,6 +335,13 @@ test-offline: mvp-paired-image
 	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
 	python3 -u tools/test_offline.py
 
+.PHONY: test-memory-growth
+test-memory-growth: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(MAKE) local-app APP=tools/memory_index APP_DEFINES=-define:INDEX_GROWTH=true PACKAGE=build/growth.pkg
+	$(MAKE) local-app APP=tools/memory_index APP_DEFINES=-define:INDEX_CREDIT=true PACKAGE=build/credit.pkg
+	python3 -u tools/test_memory_growth.py
+
 .PHONY: test-memory-baseline
 test-memory-baseline: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true

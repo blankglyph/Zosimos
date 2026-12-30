@@ -14,7 +14,7 @@ Memory management gives each program its own view of memory. Programs use *virtu
 
 **The kernel's view.** The kernel maps admitted RAM at a checked offset across holes. These mappings are supervisor-only and non-executable, and page zero is left unmapped so null pointers fault. Every address space shares this kernel portion. When a user page is read-only, the kernel's alias of the same frame is made read-only too. With CR0.WP set, the kernel cannot be tricked into writing it ([manual 4.2](../../../manual/04-memory.md#42-the-kernels-view)).
 
-**A task's address space.** User memory lives in the second gigabyte ([manual 4.3](../../../manual/04-memory.md#43-a-tasks-address-space)). Low addresses are at the top of this map:
+**A task's address space.** Fixed user mappings live in the second gigabyte ([manual 4.3](../../../manual/04-memory.md#43-a-tasks-address-space)). Low addresses are at the top of this map:
 
 ```mermaid
 flowchart TB
@@ -81,11 +81,11 @@ The kernel controls physical backing, page tables, access and memory charges. Us
 
 [ADR 166](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) requires backed growth, resize, refusal and return after launch through the ordinary Odin runtime for v0.2.0. Also check an eligible interior page between live neighbors at zero spare capacity, failed and successful recommit and exact retirement. The [integrated memory exercise](../../../manual/18-roadmap-and-limits.md#runtime-memory-exercise) is open. Existing launch and protected object checks do not establish runtime growth.
 
-Under the [accepted placement design](../../decisions.md#placement-of-private-reservations), the kernel chooses independent virtual ranges by size and alignment. The first x86-64 growth window will start at 4 GiB. Programs use the returned address. Existing launch, display and device windows stay separate. Check sparse directory costs and cleanup before relying on these ranges.
+Under the [accepted placement design](../../decisions.md#placement-of-private-reservations), the kernel chooses independent virtual ranges by size and alignment. The first x86-64 growth window starts at 4 GiB. Programs use the returned address. Existing launch, display and device windows stay separate. Check sparse directory costs and cleanup before relying on these ranges.
 
 The [resize design](../../decisions.md#growing-and-shrinking-private-allocations) gives the runtime fixed reservations. The movable allocator can replace a block when it runs out of room. Stable allocation refuses that move. Both must preserve the old allocation on failure and shrink eligible blocks in place. The kernel accounts for any overlap and protects recovery capacity.
 
-For [settled private growth](../../decisions.md#tracking-committed-private-pages), v0.2.0 will use eager hardware mappings to identify backed pages. Keep unfinished work separate. Check the remaining edges of a cleared range before retiring empty leaf and directory pages. Delayed work still needs independent protection against reuse.
+For [settled private growth](../../decisions.md#tracking-committed-private-pages), the kernel uses eager hardware mappings to identify backed pages. Keep unfinished work separate. Check the remaining edges of a cleared range before retiring empty leaf and directory pages. Delayed work still needs independent protection against reuse.
 
 [ADR 175](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement) distinguishes backing from [readiness for a given access](../../decisions.md#preparing-memory-and-handling-faults). Reserving a range keeps addresses available. Committing memory secures backing for the contents. Approved residency keeps specified memory in RAM for the agreed period. Applications can grow and return memory after launch. Private growth starts with eager preparation. Later the kernel may prepare committed pages on first access. An application controls asynchronous loads that can fail.
 
@@ -106,7 +106,7 @@ An application may release an idle cache entry for discard. The OS can then recl
 
 - **Paging.** No demand paging, swap or copy-on-write process memory.
 - **Sharing.** No memory-mapped files or general shared memory between processes.
-- **Growth.** Private memory cannot yet grow after launch, and applications have no heap ([manual 8.12](../../../manual/08-native-runtime-and-apps.md#812-what-the-platform-does-for-you-and-what-it-does-not-yet)). Commitment, residency and cache operations remain unimplemented.
+- **Growth.** The [explicit operations](../../../../kernel/region.odin) check [the captured revision](../../decisions.md#freshness-within-a-private-reservation) before updating private backing. Applications still need an ordinary heap ([manual 8.12](../../../manual/08-native-runtime-and-apps.md#812-what-the-platform-does-for-you-and-what-it-does-not-yet)). Residency and cache operations remain unimplemented.
 - **Capacity.** The direct map spans one 512 GiB slot. Table and stack backing need low frames. No NUMA awareness.
 
 ## Related topics
@@ -153,6 +153,8 @@ An application may release an idle cache entry for discard. The OS can then recl
 - [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [168 · Share window records across terminal and application owners](../../decisions.md#168--share-window-records-across-terminal-and-application-owners)
 - [170 · Protect complete RGB24 application images and recovery capacity](../../decisions.md#170--protect-complete-rgb24-application-images-and-recovery-capacity)
+- [171 · Account for work in hierarchical resource groups](../../decisions.md#171--account-for-work-in-hierarchical-resource-groups)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
 - [HW-08 · Minimum memory](../../hardware-profiles.md#accepted-choices)
 - [HW-10 · Graphics, resolution, memory](../../hardware-profiles.md#accepted-choices)
@@ -160,10 +162,8 @@ An application may release an idle cache entry for discard. The OS can then recl
 
 **Design**
 
-- [171 · Account for work in hierarchical resource groups](../../decisions.md#171--account-for-work-in-hierarchical-resource-groups)
 - [172 · Guarantee approved minimums and share spare capacity](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity)
 - [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)
-- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
 - [176 · Share accelerators fairly and bound interactive preference](../../decisions.md#176--share-accelerators-fairly-and-bound-interactive-preference)
 - [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
 - [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)

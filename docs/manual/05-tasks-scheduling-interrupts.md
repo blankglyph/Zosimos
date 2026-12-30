@@ -47,7 +47,11 @@ stateDiagram-v2
     Sleeping --> Ready: next 10 ms boundary
     Ready --> Waiting: WAIT (child still running)
     Waiting --> Ready: child exits or faults
-    Ready --> Exited: EXIT or fault
+    Ready --> Stopping: terminate a task with growth
+    Stopping --> Ready: teardown complete
+    Ready --> Draining: exit with private growth
+    Draining --> Exited: final retirement
+    Ready --> Exited: EXIT or fault without growth
     Exited --> Free: status collected or abandoned
 ```
 
@@ -55,7 +59,9 @@ stateDiagram-v2
 |---|---|
 | Free | Unused record. |
 | Building | Created by init, being populated with pages and grants. Never runs. |
-| Ready | Runnable. The task currently on the CPU is also Ready. |
+| Ready | Runnable. An unfinished private memory operation runs kernel steps in place of the single application thread. |
+| Draining | The task has stopped. The scheduler finishes sparse private cleanup without returning to user mode. |
+| Stopping | A termination caller waits for the exact target's cleanup before receiving success. |
 | Calling | Blocked in CALL until the server replies, the server dies or the queued call is revoked. |
 | Receiving | Blocked in RECEIVE until a client calls. |
 | Watching | Blocked in WAIT_ANY. |
@@ -107,11 +113,11 @@ A program's entry point is `user_main :: proc "c" () -> !`. It must never return
 
 The scheduler uses equal-priority round robin over 32 task slots with [bounded synchronous handoffs](#synchronous-handoffs) on Q35.
 
-- `dispatch(rotate)` scans the slots in a circle starting from the current task (or the next one when `rotate` is true) and resumes the first Ready task.
+- `dispatch(rotate)` scans the slots in a circle starting from the current task (or the next one when `rotate` is true) and selects the first Ready or Draining task. A pending private operation runs a kernel step in its owner's turn.
 - Before selecting a task the scheduler [checks all watches and sleepers](#58-readiness-and-timeouts). It records the earliest remaining deadline.
-- A task has a 375 µs allowance on Q35 and 10 ms on PC. Exhaustion rotates the queue. A newly expired absolute wait can also trigger one early rotation per quantum.
-- System calls charge the caller until completion or parking. Blocking preserves any unused balance.
-- If no task is Ready, `idle` enables interrupts and halts until one arrives. A real IRQ returns its vector for service and another scan. A spurious wake alone repeats the wait.
+- A task has a 375 µs allowance on Q35 and 10 ms on PC. Exhaustion rotates the queue. A newly expired absolute wait can also trigger one early rotation per quantum. Both apply to a Draining task too. A direct handoff requires a Ready service.
+- System calls charge the caller until completion or parking. Blocking preserves any unused balance. At each private memory step the kernel checks for interrupts. A PC timer tick in this window counts toward the interrupted task's allowance, including during teardown. Q35 uses the time sampled before servicing the interrupt.
+- If no task is Ready or Draining, `idle` enables interrupts and halts until one arrives. A real IRQ returns its vector for service and another scan. A spurious wake alone repeats the wait.
 
 There are no priorities, no priority donation through IPC and no scheduling classes. A server that never replies stalls its callers. Scheduling is best effort and single-CPU. Kernel handlers run with interrupts masked on one shared 64 KiB ring 0 stack. Multicore support needs per-CPU stacks, locking and TLB shootdown first (see [Roadmap](18-roadmap-and-limits.md)).
 
@@ -123,7 +129,7 @@ There are no priorities, no priority donation through IPC and no scheduling clas
 
 ### Application and job accounting
 
-The scheduler currently gives turns to individual tasks. [ADR 171](../design/decisions.md#171--account-for-work-in-hierarchical-resource-groups) defines the intended hierarchy. Resource groups divide the user's capacity. Desktop applications get a group and a default job automatically. A trusted manager can instead group work by project or service.
+The scheduler currently gives turns to individual tasks. The [private growth account](04-memory.md#growth-and-memory-pressure) lasts through teardown of one running application. Reusing a slot cannot inherit that identity. [ADR 171](../design/decisions.md#171--account-for-work-in-hierarchical-resource-groups) defines the intended hierarchy. Resource groups divide the user's capacity. Desktop applications get a group and a default job automatically. A trusted manager can instead group work by project or service.
 
 For example, a compiler running two builds could use sixteen workers for one and four for the other. Under desktop defaults both builds would share the compiler's allocation. With independent project groups each build would charge its own project, including its linker and test processes. In both cases extra workers create no additional claim against a video export.
 

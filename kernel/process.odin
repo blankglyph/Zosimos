@@ -32,7 +32,7 @@ check_task_access :: proc "contextless" (cap: Cap, right: u64) -> int {
 		if right != abi.TERMINATE { return abi.DENIED }
 	} else if cap.kind != .Task_Access || cap.op & right == 0 { return abi.DENIED }
 	if cap.target.critical || cap.target.state == .Building { return abi.DENIED }
-	if cap.target.state == .Free || cap.target.state == .Exited { return abi.CLOSED }
+	if cap.target.state == .Free || cap.target.state == .Exited || cap.target.state == .Draining { return abi.CLOSED }
 	return 0
 }
 

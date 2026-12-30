@@ -231,6 +231,7 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 	cap := lookup(task, a)
 	switch f.rax {
 	case abi.SYS_VERSION: return abi.VERSION
+	case abi.PRIVATE_REGION: return region_call(task,a,b,c,d)
 	case abi.BOOT_STATUS: return report_admission(task, cap, b, c, d)
 	case abi.SYS_POWER:
 		if task != &tasks[0] || cap.kind != .Factory { return abi.DENIED }
@@ -311,6 +312,9 @@ syscall :: proc "contextless" (task: ^Task) -> int {
 	case abi.SYS_TERMINATE:
 		if rc := can_terminate(task, cap); rc != 0 { return rc }
 		retire_task(cap.target, abi.Completion{kind=.Terminated})
+		if cap.target.state == .Draining {
+			task.state, task.peer = .Stopping, cap.target
+		}
 		return 0
 	case abi.SYS_MAKE_WAIT: return make_wait(task, a)
 	case abi.SYS_WAIT: return wait_child(task, a)

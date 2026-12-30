@@ -91,3 +91,11 @@ import hw "os:drivers"
 #assert(abi.PCI_OFFER_OFFSET == 4072)
 #assert(offset_of(abi.Boot, map_size) == 24 && int(k.State.Watching) == 7)
 #assert(offset_of(abi.Device_Info, bytes) == 328 && abi.DEVICE_BASE == 0x48000000)
+
+// Private growth accounting and the stopped-guest translation walk.
+#assert(offset_of(k.Task,space)+offset_of(k.Space,directory) == 696)
+#assert(size_of(k.Growth_Owner) == 24 && offset_of(k.Growth_Owner,book) == 16)
+#assert(offset_of(k.Growth,owner) == 8 && offset_of(k.Growth,regions) == 48)
+#assert(offset_of(k.Growth,work)+offset_of(k.Growth_Work,held) == 2032)
+#assert(offset_of(k.Growth,steps) == 2080 && offset_of(k.Growth,longest_ns) == 2088)
+#assert(offset_of(k.Growth,prepare_ns) == 2096 && offset_of(k.Growth,remove_ns) == 2104)

@@ -184,10 +184,14 @@ when abi.BULK {
 		slot := buffer_slot(o)
 		loan := &loans[slot]
 		if loan.reader != nil {
-			// No stale task pointers. The held capacity now covers the
-			// owner's replacement, while the old pages stay allocated.
+			// Transfer the overlap to the producer's restart reservation
+			// before private cleanup can yield. It is already in held_frames.
+			// destroy_space will restore only the remaining difference.
+			// Keep reader_credit until the last read releases the old pages.
+			if restart := task.space.reservation; restart != nil {
+				restart.held += loan.reserve + loan.reader_credit
+			}
 			o.owner = &loan.orphan
-			held_frames -= loan.reserve + loan.reader_credit
 			loan.writer, loan.request, loan.reserve = {}, nil, 0
 		} else { loan^ = {} }
 	}

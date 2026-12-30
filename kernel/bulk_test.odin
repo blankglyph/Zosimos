@@ -72,7 +72,7 @@ when abi.BULK {
 				a, b: Peer
 				owner, reader := request_pair(loan_peers[:], &a, &b)
 				owner_pd, reader_pd, leaves: Table
-				reservation: Reservation
+				reservation := Reservation{limit=2}
 				owner.space.reservation = &reservation
 				owner.space.user_pd, reader.space.user_pd = u64(uintptr(&owner_pd)), u64(uintptr(&reader_pd))
 				o := &bulk_store.objects[0]
@@ -130,14 +130,15 @@ when abi.BULK {
 					testing.expect_value(t, reply(reader, 0, 0), abi.ABANDONED)
 				case .Owner_Loss:
 					detach_loans(owner)
-					testing.expect(t, owned_buffer(&owner.space) == nil && held_frames == 0 && reader_pd != {})
+					testing.expect(t, owned_buffer(&owner.space) == nil && held_frames == 2 && reservation.held == 2 && reader_pd != {})
 					drop_request(owner, abi.slot_of(u64(h)))
 					testing.expect_value(t, reply(reader, 0, 0), abi.ABANDONED)
 					// The detached leaf returns both its frame and the data page.
 					testing.expect(t, reader_pd == {} && o.owner == nil && free_count == 4)
 				}
 				if mode != .Owner_Loss { testing.expect(t, owner_pd == before && reader_pd == {}) }
-				testing.expect_value(t, held_frames, initial)
+				testing.expect_value(t, reservation.held, 2 if mode == .Owner_Loss else 0)
+				testing.expect_value(t, held_frames, initial+reservation.held)
 				if prepaid { testing.expect_value(t, credit.held, initial) }
 			}
 		}

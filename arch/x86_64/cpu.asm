@@ -163,7 +163,7 @@ isr%+vector:
 
 trap_entry:
     cld
-    ; Only idle and the boot timer probe enable interrupts in ring 0.
+    ; Idle, the boot timer probe and private memory steps use ring-zero IRQ windows.
     ; Return the vector so device interrupts never advance scheduler time.
     cmp qword [rsp], 32
     je .check_idle

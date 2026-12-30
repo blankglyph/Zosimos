@@ -175,7 +175,7 @@ Repeat both checks on the v0.2.0 release kit. Use the normal paired launcher wit
 
 ### Runtime memory exercise
 
-**Required for v0.2.0 and still open.** Run this exercise and the [Notepad exercise](#release-exercise) on the same paired kit. Keep swap off. Today the [launch allocation](04-memory.md#growth-and-memory-pressure) is fixed. The following checks require a program to acquire and return additional backing after it starts.
+**Required for v0.2.0 and still open.** Run this exercise and the [Notepad exercise](#release-exercise) on the same paired kit. Keep swap off. The [launch allocation](04-memory.md#growth-and-memory-pressure) stays fixed. The [installed private operations test](../../tools/test_memory_growth.py) exercises growth and interior return directly. The ordinary allocator path still needs separate verification. The following checks require a program to acquire and return additional backing after it starts.
 
 1. Install an ordinary Odin command. In another terminal, edit a document and leave it unsaved. Use the application allocator to build a small line index and then grow it to 600,000 eight-byte offsets (4,800,000 bytes). Generate the input inside the command. Compare every offset with an independent reference and demonstrate live backing beyond 4 MiB.
 2. Exhaust the permitted allocation. A failed resize must explain the limit and preserve the original table. Interrupt a partially prepared increase separately and check that its provisional resources return. Release part of the table while the process continues. Verify returned capacity at the OS, retry and check the result.
@@ -188,6 +188,8 @@ Repeat both checks on the v0.2.0 release kit. Use the normal paired launcher wit
 Exercise [both resize policies](../design/decisions.md#growing-and-shrinking-private-allocations). Compare requesting capacity explicitly and appending naturally. Record the sizes the allocator actually receives. Force in-place growth, a movable replacement and a stable refusal at the end of a span. Check a failed replacement under pressure, the original address and contents, peak overlap and eventual release. Shrink capacity at zero spare memory and check cleared regrowth. A change in length alone cannot establish return to the OS.
 
 Also check [kernel-selected placement](../design/decisions.md#placement-of-private-reservations) through the installed program. Verify independent aligned ranges in the new high window, stable addresses through full decommit, and distinct refusals for unsupported options, a missing gap, a limit, exhausted records and insufficient backing. Account for directory pages on first use, rollback and final release. Keep the address check in the platform test so the package works at other bases.
+
+Check [request freshness](../design/decisions.md#freshness-within-a-private-reservation) across recommit, queued allocator reuse and cancellation. Keep the revision captured before delay. A stale request cannot touch the new contents. Verify that stopped work retires before a slot returns to use.
 
 Check [commitment tracking](../design/decisions.md#tracking-committed-private-pages) with an interrupted first insertion into a new leaf and directory. Verify that the program cannot use unfinished pages and that all provisional charges return. With two reservations in one table, return the final page of one and check the other. Return the last live entry and reconcile both table levels. Include scattered single-page returns and measure input progress during cleanup.
 

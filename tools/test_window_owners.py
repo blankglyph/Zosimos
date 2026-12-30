@@ -48,6 +48,18 @@ def accounting(read, k):
     # Eight DMA queue pages, grant, user table and interrupt table.
     budget=sum(e[2] for e in reserves.values())+(11 if standby else 0)
     assert held<=free
+    # A live private preparation also protects its remaining table and
+    # data credits. Already installed entries have left the free stack.
+    private = {}
+    if "kernel::growth_owners" in k:
+        owners_raw = read(k["kernel::growth_owners"], 32*24)
+        for i, (account, _, book) in enumerate(struct.iter_unpack("<3Q", owners_raw)):
+            if book:
+                record = read(book, 2040)
+                assert account and account == word(record, 8) and i in tasks
+                credit = word(record, 2032)
+                budget += credit
+                private[i] = (account, 1, word(record, 24), word(record, 32), word(record, 40), credit)
     # Object header, four leaf addresses, one mapping per task.
     objects={}
     loans=read(k["kernel::loans"],12*96)
@@ -71,7 +83,7 @@ def accounting(read, k):
         objects[number]=dict(slot=slot,owner=who,pages=pages,pending=pending,mappings=mappings,
                              credit=credit,reserve=reserve,reading=bool(reader),
                              loan=bool(request),writer=bool(writer))
-    return dict(standby=standby,accounted=budget,tasks=tasks,reserves=reserves,free=free,held=held,available=free-held,
+    return dict(private=private,standby=standby,accounted=budget,tasks=tasks,reserves=reserves,free=free,held=held,available=free-held,
                 init_free=sum(j not in tasks[0][2] and not reserved>>j&1 for j in range(2,32)),
                 objects=objects)
 

@@ -116,6 +116,7 @@ Run the suites one after another from the repository root. They share `build/` a
 | Command | Runs | Machine |
 |---|---|---|
 | `make test-activation` | [Selection](../../tools/test_activation.py) interrupted at four boundaries, executable and ring verification, withdrawal, polling at minimum capacity and a bridged keyboard | Paired Q35 TCG, GDB, GNU binutils |
+| `make test-memory-growth` | [Explicit private growth](../../tools/test_memory_growth.py), an installed 600,000-entry index, charged mapping tables, a decommitted middle, concurrent editing and forced stop, fault, exit, release, cold save and a ticketed launch at physical exhaustion | Paired Q35 TCG, 2 GiB and 96 MiB |
 | `make test-memory-baseline` | [Install a line index command](../../tools/test_memory_baseline.py), check all stored offsets, damaged data, image and allocation refusals, streaming, cancellation and cold files beside an edited draft | Paired Q35 TCG, GNU binutils |
 | `make test-pressure` | [Normal desktop](../../tools/test_pressure.py) with no spare frames, a held display read, retained focus after coordinator loss, refocus after scene loss, save and cold reopen | Paired Q35 TCG, GDB, GNU binutils |
 | `make test-offline-functional` | [Interrupted save beside a blocked `greet --wait`](../../tools/test_offline_functional.py) and the offline recovery controls. See the [standalone transcript check](#checking-the-paired-desktop). | Q35 TCG, disposable installations |
@@ -276,11 +277,14 @@ odin test kernel -collection:os=shared -define:GPU_GRID=true -define:ODIN_TEST_T
 - **[Orphaned reads](../../kernel/bulk_reuse_test.odin), two tests, Linux only.** End an owner while a reader still holds its 600-page buffer, then take every other free frame. Require the reader's bytes to stay intact until it replies late or exits, then exactly the buffer's frames back, zeroed.
 - **[Loan capacity](../../kernel/bulk_reuse_test.odin), two tests, Linux only.** Lend a reserved owner's 323-page buffer with one frame too few, then with exactly enough. Require the refusal to change nothing, and a reply or reader exit to return the extra capacity once and restore the living owner's write access.
 - **[Reserved orphans](../../kernel/bulk_reuse_test.odin), two tests, Linux only.** End a reserved owner, with its own address space, while a reader still holds its 323-page buffer. Require its whole credit to be available to a replacement at once, without touching the frames still being read, then exactly the buffer's frames back when the reader replies late or exits.
+- **[Private cleanup during a read](../../kernel/bulk_reuse_test.odin), Linux only.** Exhaust ordinary memory. Stop the reserved producer with an empty private reservation or one with 65 committed pages. Try a competing allocation before the next step. Check both funding sources, early and late replies, the balance at every step and the replacement's full allocation.
 - **[Refused publication](../../kernel/bulk_reuse_test.odin), one test, Linux only.** Inject a conflicting directory entry just before the last step. Require a complete rollback, then a working retry.
 
 These tests replace kernel globals such as the free list, so keep `ODIN_TEST_THREADS=1`. Each Linux-only case maps its own frame pool at an unused host address between 16 and 256 MiB above 4 GiB. If none is free, the case fails and says that it did not run. Page tables here are ordinary host data. The tests check the entries that the kernel writes. They cannot show that a CPU enforces them.
 
 ## 16.3 The guest test harness
+
+In the scheduler scenario two [workers](../../user/spin/main.odin) check preemption both during ordinary computation and while repeatedly committing and returning 48 MiB. Each worker checks for a new exhausted turn in each of two intervals of at least 40 ms each. Run on PC and Q35 to exercise both clock sources. The hosted [cleanup deadline tests](../../kernel/region_test.odin) follow a program returning memory and the same work after exit through the first expiry, a later one, exhaustion and renewal.
 
 [`tools/test.py`](../../tools/test.py) boots an image with the Makefile's `QEMU_FLAGS` and talks to COM1 through a pipe:
 
