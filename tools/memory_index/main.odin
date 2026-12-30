@@ -53,6 +53,11 @@ lookup :: proc "contextless" () -> bool {
 @(export)
 user_main :: proc "c" () -> ! {
 	if rt.startup().version != abi.VERSION || rt.startup().private_pages != 0 { rt.exit(1) }
+	when #config(INDEX_RECOVERY,false) {
+		context = rt.app_context()
+		run_recovery()
+		rt.exit(0)
+	}
 	when #config(INDEX_HEAP,false) {
 		context = rt.app_context()
 		run_heap()

@@ -379,3 +379,37 @@ when abi.BULK {
 		testing.expect_value(t, can_terminate(&other,stop), abi.CLOSED)
 	}
 }
+
+when abi.BULK {
+	@(test)
+	sparse_drain_skips_holes_without_skipping_frames :: proc(t: ^testing.T) {
+		f := start_reuse(t)
+		if f == nil { return }
+		old := last_region
+		defer last_region = old
+		o: Growth_Owner
+		dir: Table
+		r := run_region(t,&o,&dir,fresh_region(64*512))
+		// Force the first and last entry, adjacent runs, and all positions
+		// near a scan boundary. Each live entry must be retired exactly once.
+		for i in 0..<64 {
+			for j in ([4]int{0,63+i,127+i,511}) {
+				r = run_region(t,&o,&dir,change_region(r,abi.REGION_COMMIT,i*512+j,1))
+			}
+		}
+		testing.expect(t,r.data==256 && r.leaves==64 && r.directories==1)
+		drain_growth(o.book)
+		steps := 0
+		for o.book != nil && steps < 600 {
+			live := o.book.data
+			done,_,rc := growth_step(&o,&dir)
+			left := o.book.data if !done else 0
+			testing.expect(t,rc==0 && live>=left && live-left<=OBJECT_STEP_PAGES)
+			steps += 1
+		}
+		// Hosted steps have a work cap and no clock. A per-hole dispatch
+		// loop takes over 500 steps on this same reservation.
+		testing.expectf(t,steps<=32,"unexpected sparse drain step count %v",steps)
+		testing.expect(t,o.book==nil && dir==Table{} && free_count==REUSE_POOL)
+	}
+}

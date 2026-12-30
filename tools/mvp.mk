@@ -335,6 +335,12 @@ test-offline: mvp-paired-image
 	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
 	python3 -u tools/test_offline.py
 
+.PHONY: test-memory-recovery
+test-memory-recovery: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(MAKE) local-app APP=tools/memory_index APP_DEFINES=-define:INDEX_RECOVERY=true PACKAGE=build/recovery.pkg
+	python3 -u tools/test_memory_recovery.py
+
 .PHONY: test-memory-heap
 test-memory-heap: mvp-paired-image
 	$(ODIN) test shared/heap -collection:os=shared -out:build/heap-tests

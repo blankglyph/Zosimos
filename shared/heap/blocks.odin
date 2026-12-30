@@ -104,7 +104,7 @@ retire :: proc(h: ^Heap, loc: Location) {
 	if r.live == 0 && r.count != 0 { trim(h) }
 }
 
-allocate :: proc(h: ^Heap, stable, zero: bool, n, alignment: int) -> ([]byte, int) {
+allocate :: proc(h: ^Heap, stable, zero: bool, n, alignment: int, can_retry: bool) -> ([]byte, int) {
 	step := 0
 	bytes := n
 	if max(n,alignment) <= 1024 {
@@ -138,7 +138,20 @@ allocate :: proc(h: ^Heap, stable, zero: bool, n, alignment: int) -> ([]byte, in
 		r,rc = open_region(h,rounded(bytes,PAGE),align)
 		if rc != 0 { return nil,rc }
 	}
-	if rc := insert(h,r,index,first,bytes,step,stable); rc != 0 {
+	rc := insert(h,r,index,first,bytes,step,stable)
+	// A distant fit may require a new mapping table. After rollback,
+	// spend the single retry on a nearer fit only if there is no idle
+	// page to reclaim. No caller is promised speculative headroom.
+	if (rc == abi.REGION_LIMIT || rc == abi.REGION_BACKING) &&
+	   can_retry && h.stats.idle_pages == 0 && first > 0 {
+		at, i, fits := placement(r,bytes,align,false)
+		if fits && at < first {
+			h.stats.retries += 1
+			first, index = at, i
+			rc = insert(h,r,index,first,bytes,step,stable)
+		}
+	}
+	if rc != 0 {
 		if r.count == 0 { close_region(h,r) }
 		return nil,rc
 	}
@@ -183,7 +196,7 @@ resize_here :: proc(h: ^Heap, loc: Location, p: rawptr, n, align: int, zero: boo
 	return 0
 }
 
-attempt :: proc(h: ^Heap, stable, zero: bool, n, align: int, old: rawptr, before: int) -> ([]byte, int, Cause) {
+attempt :: proc(h: ^Heap, stable, zero: bool, n, align: int, old: rawptr, before: int, can_retry: bool) -> ([]byte, int, Cause) {
 	if old != nil {
 		loc, valid := locate(h,stable,old)
 		if !valid || before != 0 && before != loc.size { return nil,0,.Wrong_Owner }
@@ -196,7 +209,7 @@ attempt :: proc(h: ^Heap, stable, zero: bool, n, align: int, old: rawptr, before
 		if rc != IN_PLACE_BLOCKED { return nil,rc,cause_of(rc) }
 		if stable { return nil,0,.Stable_Address }
 		before_size := min(loc.size,n)
-		data,status := allocate(h,false,zero,n,align)
+		data,status := allocate(h,false,zero,n,align,can_retry)
 		if status != 0 { return nil,status,cause_of(status) }
 		copy(data[:before_size],bytes_at(uintptr(old),before_size))
 		// Inserting before the original can shift its metadata. Reacquire
@@ -209,7 +222,7 @@ attempt :: proc(h: ^Heap, stable, zero: bool, n, align: int, old: rawptr, before
 		return data,0,.None
 	}
 	if n == 0 { return nil,0,.None }
-	data,rc := allocate(h,stable,zero,n,align)
+	data,rc := allocate(h,stable,zero,n,align,can_retry)
 	return data,rc,cause_of(rc)
 }
 
@@ -240,7 +253,7 @@ dispatch :: proc(p: rawptr, mode: runtime.Allocator_Mode, size, alignment: int, 
 	} else {
 		for pass in 0..<2 {
 			data: []byte
-			data,rc,cause = attempt(h,owner.stable,zero,n,align,old,old_size)
+			data,rc,cause = attempt(h,owner.stable,zero,n,align,old,old_size,pass==0)
 			if cause == .None { return data,nil }
 			if pass > 0 || cause != .Limit && cause != .Backing && cause != .Stable_Address &&
 			   cause != .Records && cause != .Address_Space { break }

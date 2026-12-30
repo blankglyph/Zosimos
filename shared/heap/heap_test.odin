@@ -179,4 +179,30 @@ heap_lifecycle :: proc(t: ^testing.T) {
 		if len(b)>0 { testing.expect(t,delete(b,a)==nil) }
 	}
 	testing.expect(t,h.stats.regions==0 && h.stats.blocks==0 && bank.pages==0)
+	// Retry only a different placement. A later stable extension can
+	// require the neighbor to release that newly occupied headroom.
+	bank = {slots=1,limit=66}
+	small: Heap
+	init(&small,pressure_provider,512*PAGE)
+	stable := allocator(&small,true)
+	left,le := make([]byte,256<<10,stable)
+	testing.expect(t,le==nil)
+	left[0]=23
+	right,re := make([]byte,PAGE,allocator(&small))
+	if !testing.expect(t,re==nil && small.stats.retries==1 && small.failure.sequence==0) { return }
+	right[0]=35
+	bank.limit+=1
+	_,blocked := runtime.mem_resize(raw_data(left),len(left),len(left)+PAGE,1,stable)
+	testing.expect(t,blocked==.Out_Of_Memory && small.failure.cause==.Stable_Address)
+	testing.expect(t,right[0]==35 && delete(right,allocator(&small))==nil)
+	extended,ee := runtime.mem_resize(raw_data(left),len(left),len(left)+PAGE,1,stable)
+	testing.expect(t,ee==nil && raw_data(extended)==raw_data(left) && extended[0]==23)
+	testing.expect(t,delete(extended,stable)==nil && bank.pages==0 && small.stats.retries==1)
+}
+
+// A distant address requires extra mapping storage on this provider.
+// Simulate the difference even on a host whose tables are not observable.
+pressure_provider :: proc "contextless" (q: abi.Region_Request) -> (abi.Region_Result,int) {
+	if q.op==abi.REGION_COMMIT && q.offset==1<<20 { return {},abi.REGION_LIMIT }
+	return provide(q)
 }

@@ -155,14 +155,19 @@ def wait_coordinator(g, read, k, first):
     raise AssertionError("no receiving replacement coordinator")
 
 
+def lose_coordinator(plan, coord):
+    """Schedule the existing paired-kit fault on the parked coordinator."""
+    plan.commands.extend([f"if *(long long*)({coord}+728) != 3", "quit 21", "end",
+                          f"set {{long long}}({coord}+648) = 0",
+                          f"set {{long long}}({coord}+728) = 2"])
+
+
 def replacement_plan(images, coord):
     plan = schedule(images, "crash")
     # At this stop the original provider has faulted after committing.
     # Its replacement is asleep before its first metadata read. Make
     # the parked coordinator resume at an unmapped user address.
-    plan.commands.extend([f"if *(long long*)({coord}+728) != 3", "quit 21", "end",
-                          f"set {{long long}}({coord}+648) = 0",
-                          f"set {{long long}}({coord}+728) = 2"])
+    lose_coordinator(plan, coord)
     return plan
 
 

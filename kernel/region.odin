@@ -260,6 +260,15 @@ remove_growth :: proc "contextless" (directory: ^Table, g: ^Growth) {
 			w.changed += 1
 		}
 		w.next += abi.PAGE
+		if w.phase == .Drain {
+			// The owner cannot resume. Skip up to 63 more
+			// empty entries without crossing a leaf or retiring a second
+			// data frame. Keep the ordinary step and clock checks outside.
+			for _ in 1..<64 {
+				if w.next == leaf_end || leaf[w.next>>12&511] != 0 { break }
+				w.next += abi.PAGE
+			}
+		}
 		if w.next == leaf_end {
 			full := w.first <= at&~(GROW_LEAF-1) && leaf_end%GROW_LEAF == 0
 			if full || empty_table(leaf) {
