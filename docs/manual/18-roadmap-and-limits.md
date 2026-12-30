@@ -1,6 +1,6 @@
 # 18 · Roadmap and limits
 
-This chapter describes the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) release, the behavior demonstrated in QEMU and the limits of the prototype. The [v0.2.0 goal](#187-v020-windowing-desktop) is to run a basic native Notepad on the Zosimos desktop.
+This chapter describes the [v0.1.0](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) release, the behavior demonstrated in QEMU and the limits of the prototype. The [v0.2.0 goal](#187-v020-windowing-desktop) requires a native Notepad on the Zosimos desktop and applications that can grow and return private memory while running.
 
 ### Which desktop are you using?
 
@@ -8,7 +8,7 @@ This chapter describes the [v0.1.0](https://github.com/blankglyph/Zosimos/releas
 |---|---|
 | Published v0.1.0 | Two fixed-size terminals, keyboard control, the built-in `edit` command and installed output-only commands. |
 | Current `make run-mvp` or a kit built from source | [Two floating terminals](../guides/desktop.md) with scrollback, overlap, move, resize, minimize, maximize and restore. Use the keyboard or the absolute pointer in Vulkan and Zosimos GTK. QEMU’s own GTK window is keyboard only. |
-| v0.2.0 goal | A third window running an independently installed Odin Notepad alongside both terminals. The [release exercise](#release-exercise) is still open. |
+| v0.2.0 goal | Use an independently installed Odin Notepad alongside both terminals. The [editor](#release-exercise) and [runtime memory](#runtime-memory-exercise) exercises are both required and open. |
 
 The banner and native ABI version alone cannot distinguish these builds. Keep each [workspace with its own launcher](../guides/getting-started.md).
 
@@ -164,6 +164,17 @@ The [desktop controls](../guides/desktop.md) and the experimental [Field client]
 | M11 · Graphical applications | Build and install Notepad separately. Use common interfaces to draw, receive scoped input, resize, close and access selected files. Each instance has one main window and one current document. | Field exercises [selected document access](../../tools/test_window_document.py). Its [save](../../examples/field/selected.odin) waits for storage. The full editor and recovery exercise remain open. |
 | M12 · Toolkit and desktop | Use the launcher, menus, file picker, shortcuts and keyboard-accessible dialogs. See focus and unsaved changes. Scroll, select, cut, copy, paste and undo multiline edits. Copy and paste stay within the instance. | The [native controls](#native-controls-for-notepad) are planned. Field paints its own content. |
 
+### Runtime memory exercise
+
+**Required for v0.2.0 and still open.** Run this exercise and the [Notepad exercise](#release-exercise) on the same paired kit. Keep swap off. Today the [launch allocation](04-memory.md#growth-and-memory-pressure) is fixed. The following checks require a program to acquire and return additional backing after it starts.
+
+1. Install an ordinary Odin command. In another terminal, edit a document and leave it unsaved. Use the application allocator to build a small line index and then grow it to 600,000 eight-byte offsets (4,800,000 bytes). Generate the input inside the command. Compare every offset with an independent reference and demonstrate live backing beyond 4 MiB.
+2. Exhaust the permitted allocation. A failed resize must explain the limit and preserve the original table. Interrupt a partially prepared increase separately and check that its provisional resources return. Release part of the table while the process continues. Verify returned capacity at the OS, retry and check the result.
+3. Repeat under cancellation, application failure and normal exit. Check frame and page-table balances, reserved capacity and cleared pages on reassignment. Confirm that another application cannot read the first application's private data. While under pressure, recover a supervised service and keep both terminals usable.
+4. Verify that the neighboring edit stays visible and editable. Save it, reboot, compare the saved document and an unrelated file byte for byte, and rerun the installed command.
+
+The 4 MiB threshold exceeds the current extra launch allowance. It specifies a test workload. The future allocation ceiling remains open. Keep [the rest of the memory policy](../design/decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement), including cache discard and protected residency, for later qualification.
+
 ### Native controls for Notepad
 
 [ADR 180](../design/decisions.md#180--use-an-immediate-mode-api-with-selectively-retained-state) selects an event-driven, immediate-mode API. Each time the interface needs an update, the application describes its controls from the current document. The library keeps enough state to preserve focus and the editor's place. For example, changing the width of a menu must leave the same text selected.
@@ -179,6 +190,8 @@ For v0.2.0, build only the controls needed for [the release exercise](#release-e
 Layout and painting can repeat while one save is pending. Retrying a frame must never repeat the save. The compositor keeps the title buttons and taskbar. Other clients can continue to use the [native window API](../../shared/native/window.odin) directly.
 
 ### Release exercise
+
+Run the following five steps with the installed editor. The [runtime memory exercise](#runtime-memory-exercise) must also pass for release.
 
 1. Open two terminals and the installed Notepad. Create a multiline note, save it as `note.txt`, close it and open it again.
 2. Overlap the windows, drag one across another and resize it from an edge and a corner. Check that the content follows the new size. Switch by mouse and keyboard and verify that only the focused window receives typing.

@@ -106,6 +106,7 @@ These questions are open.
 - [085 · Release each buffer after its last use](../../decisions.md#085--release-each-buffer-after-its-last-use)
 - [127 · Reconcile presentation after window closure](../../decisions.md#127--reconcile-presentation-after-window-closure)
 - [129 · Checkpoint the layout that reached the display](../../decisions.md#129--checkpoint-the-layout-that-reached-the-display)
+- [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [168 · Share window records across terminal and application owners](../../decisions.md#168--share-window-records-across-terminal-and-application-owners)
 - [170 · Protect complete RGB24 application images and recovery capacity](../../decisions.md#170--protect-complete-rgb24-application-images-and-recovery-capacity)
 

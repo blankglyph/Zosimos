@@ -77,6 +77,8 @@ stateDiagram-v2
 
 ## Intended memory policy
 
+[ADR 166](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) requires backed growth, resize, refusal and return after launch through the ordinary Odin runtime for v0.2.0. The [integrated memory exercise](../../../manual/18-roadmap-and-limits.md#runtime-memory-exercise) is open. Existing launch and protected object checks do not establish runtime growth.
+
 [ADR 175](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement) separates three requests. Reserving a range keeps addresses available. Committing memory secures backing for the contents. Approved residency keeps specified memory in RAM for the agreed period. Applications can grow and return memory after launch. Paging is optional and must preserve committed contents.
 
 An application may release an idle cache entry for discard. The OS can then reclaim it even if the application stalls. Checking that an entry survived and protecting it for use must happen together. If discard won the race, the caller gets a miss. A device still reading a buffer prevents reclamation. See [pressure and refusal](../e-programs/25-resource-limits-and-accounting.md#memory-pressure).
@@ -140,6 +142,7 @@ An application may release an idle cache entry for discard. The OS can then recl
 - [152 · Size frame stacks by admitted memory](../../decisions.md#152--size-frame-stacks-by-admitted-memory)
 - [153 · Map managed RAM through a sparse supervisor region](../../decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region)
 - [154 · Limit device addresses to verified paths](../../decisions.md#154--limit-device-addresses-to-verified-paths)
+- [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [168 · Share window records across terminal and application owners](../../decisions.md#168--share-window-records-across-terminal-and-application-owners)
 - [170 · Protect complete RGB24 application images and recovery capacity](../../decisions.md#170--protect-complete-rgb24-application-images-and-recovery-capacity)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)

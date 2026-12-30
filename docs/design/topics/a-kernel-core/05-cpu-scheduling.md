@@ -125,6 +125,7 @@ For multicore execution, [ADR 174](../../decisions.md#174--balance-work-automati
 
 - [004 · Allocate at launch and take turns](../../decisions.md#004--allocate-at-launch-and-take-turns)
 - [109 · Bound protected allocation and recovery work](../../decisions.md#109--bound-protected-allocation-and-recovery-work)
+- [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
 
 **Diagnostic**

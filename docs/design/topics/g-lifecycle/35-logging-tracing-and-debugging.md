@@ -86,6 +86,7 @@ flowchart LR
 - [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
 - [089 · Verify presentation by displayed content](../../decisions.md#089--verify-presentation-by-displayed-content)
 - [155 · Preserve independent evidence for each regression case](../../decisions.md#155--preserve-independent-evidence-for-each-regression-case)
+- [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
 
 **Diagnostic**
