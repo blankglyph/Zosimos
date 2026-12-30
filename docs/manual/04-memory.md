@@ -194,6 +194,10 @@ The scheduler test init verifies that 20 rounds of CREATE, MAP and CLOSE return 
 
 ### Growth and memory pressure
 
+**[Private regions and independent storage](../design/decisions.md#private-regions-and-independent-memory-objects).** A runtime will normally reserve one region for many small allocations. It keeps an address for ordinary data access and an identity for changing the reservation. For example, a collector can decommit the middle 2 MiB of a 6 MiB run while leaving the first and last blocks in place. The gap stays reserved and inaccessible. If a later commitment succeeds, that same range reads as zero. If it fails, both live blocks remain usable.
+
+Choose an independent object when the data must survive removal of a view. A private database can map different portions of one object in turn. A video editor can separately authorize a compositor to read a frozen preview. Closing the editor's view leaves the active reader protected. The existing fixed launch window and restricted desktop buffers do not yet provide these general operations.
+
 **Required for v0.2.0, pending.** [ADR 166](../design/decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) requires ordinary Odin applications to acquire backed memory after launch, handle a refused resize and return pages before exit. The [release exercise](18-roadmap-and-limits.md#runtime-memory-exercise) checks accounting and recovery with swap off. Approved residency and idle cache discard remain later work.
 
 In the [accepted design](../design/decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement), an application can reserve addresses, commit memory as it grows and return unused memory. Only commitment secures backing for the contents. A separately approved residency request keeps specified pages in RAM. The minimum desktop must work with swap disabled. These operations remain unimplemented.
