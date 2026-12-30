@@ -96,6 +96,16 @@ class DecisionTests(unittest.TestCase):
         self.assertIn(f"{next_id} · Future rule", topic.read_text())
         self.assertIn(next_id, d.lookup(entries, areas, [str(root)])[1])
 
+    def test_memory_preparation_and_fault_rules(self):
+        entries, areas, _ = d.load()
+        for term in ("topic:3", "topic:6", "topic:9", "topic:23", "topic:29", "topic:30",
+                     "topic:35", "Progress", "Capacity", "Recovery", "Interfaces",
+                     "kernel/syscall.odin", "kernel/task.odin", "kernel/memory.odin"):
+            with self.subTest(term=term):
+                direct, related = d.lookup(entries, areas, [term])
+                self.assertIn("175", direct | related)
+        d.check_links(d.INDEX, "[Preparation](../design/decisions.md#preparing-memory-and-handling-faults)")
+
     def test_review_rotation(self):
         folder = Path("audit")
         folder.mkdir()

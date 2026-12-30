@@ -74,6 +74,8 @@ sequenceDiagram
 
 **Faults.** A user exception becomes a completion record: the vector, RIP and, for page faults only, CR2. The kernel captures CR2 only for page faults because other exceptions may leave another task's address there ([ADR 012](../../decisions.md#012--separate-wait-errors-from-process-outcomes)).
 
+The [accepted memory design](../../decisions.md#preparing-memory-and-handling-faults) keeps v0.2.0 growth eager. Later the kernel may resolve a valid first touch of a committed private page. Memory requests must remain safe even if caller memory is inaccessible.
+
 ## Design decisions
 
 | Record | Choice |
@@ -125,6 +127,7 @@ sequenceDiagram
 
 - [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
 - [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
 - [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
 - [HW-05 · Platform](../../hardware-profiles.md#accepted-choices)
 

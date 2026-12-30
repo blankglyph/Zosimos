@@ -194,6 +194,8 @@ The scheduler test init verifies that 20 rounds of CREATE, MAP and CLOSE return 
 
 ### Growth and memory pressure
 
+**[Preparation and faults](../design/decisions.md#preparing-memory-and-handling-faults).** The v0.2.0 design prepares writable private pages before growth succeeds. In the longer term a backed page may first need kernel work on access. A recorder that needs uninterrupted writes must request both preparation and protection for the recording interval. A viewer can load an image asynchronously and keep the previous image if decoding fails. Neither case needs an external service to answer a private page fault.
+
 **Required for v0.2.0, pending.** [ADR 166](../design/decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) requires ordinary Odin applications to acquire backed memory after launch, handle a refused resize and return pages before exit. The [release exercise](18-roadmap-and-limits.md#runtime-memory-exercise) checks accounting and recovery with swap off. Approved residency and idle cache discard remain later work.
 
 In the [accepted design](../design/decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement), an application can reserve addresses, commit memory as it grows and return unused memory. Only commitment secures backing for the contents. A separately approved residency request keeps specified pages in RAM. The minimum desktop must work with swap disabled. These operations remain unimplemented.

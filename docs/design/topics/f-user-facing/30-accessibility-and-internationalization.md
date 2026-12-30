@@ -110,6 +110,7 @@ These questions are open. No decision has been recorded.
 
 **Design**
 
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
 - [180 · Use an immediate-mode API with selectively retained state](../../decisions.md#180--use-an-immediate-mode-api-with-selectively-retained-state)
 - [181 · Select a replacement before resolving unsaved work](../../decisions.md#181--select-a-replacement-before-resolving-unsaved-work)
 - [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
