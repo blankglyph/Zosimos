@@ -19,6 +19,8 @@ Run these commands from the repository root, one at a time. Suites share `build/
 | `python3 -B tests/host/test_input_interrupt.py` | [Input interruptions](host/test_input_interrupt.py), cancellation and recovery after focus loss. |
 | `make test-input-reverse` | [Keyboard-first recovery](host/test_input_reverse.py) with a spare pointer and an interrupted F12 press. |
 
+The input replays assemble temporary Odin packages. The dispatch replay adds the [scrollback cases](fixtures/compositor/scrollback_test.odin). The keyboard-first replay combines the [recovery cases](fixtures/compositor/reverse_recovery.odin) with a [scripted transport](fixtures/transport/reverse_transport.odin). Run these through the commands above.
+
 ## Where a test belongs
 
 - Put standalone checks that run on the development machine in `tests/host/`. Keep the headers, libraries and programs they exercise in their own packages.

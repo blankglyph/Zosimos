@@ -305,7 +305,7 @@ def main():
             bodies.append(declaration("device_input.odin", name))
         bodies.append(declaration("boot_input.odin", "publish_input"))
         (root / "dispatch_test.odin").write_text(REPLAY + "\n".join(bodies))
-        (root / "scrollback_test.odin").symlink_to(Path("tools/scrollback_test.odin").resolve())
+        (root / "scrollback_test.odin").symlink_to(Path("tests/fixtures/compositor/scrollback_test.odin").resolve())
         base = [
             "odin", "test", str(root), "-collection:os=shared", "-define:GPU_GRID=true",
             "-define:OFFLINE_KIT=true", "-define:ODIN_TEST_THREADS=1",
