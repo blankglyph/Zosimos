@@ -86,6 +86,7 @@ sequenceDiagram
 
 ## Missing and open
 
+- **Spurious vector 255.** [Timer setup](../../../../kernel/clock.odin) selects it, but the idle return and trap dispatcher currently omit it. [The paired checks](../../../manual/18-roadmap-and-limits.md#paired-kernel-checks) require an interrupted application to survive and the next real wakeup to work.
 - **Fast entry.** SYSCALL/SYSRET is not used.
 - **Modern controllers.** No x2APIC or interrupt remapping. COM1 still routes through the legacy PIC on Q35.
 - **Multicore.** All handlers share one kernel stack with interrupts masked. Entry from several CPUs at once needs per-CPU stacks and locking ([8 · Synchronization](08-synchronization-and-concurrency.md)).
@@ -118,6 +119,7 @@ sequenceDiagram
 - [162 · Retire a persistently unresponsive primary keyboard driver](../../decisions.md#162--retire-a-persistently-unresponsive-primary-keyboard-driver)
 - [164 · Acknowledge host input interruptions independently](../../decisions.md#164--acknowledge-host-input-interruptions-independently)
 - [165 · Warn outside a failed guest display](../../decisions.md#165--warn-outside-a-failed-guest-display)
+- [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
 

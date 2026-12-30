@@ -194,7 +194,7 @@ The scheduler test init verifies that 20 rounds of CREATE, MAP and CLOSE return 
 
 ### Growth and memory pressure
 
-**Required for v0.2.0, pending.** [ADR 166](../design/decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) requires ordinary Odin applications to acquire backed memory after launch, handle a refused resize and return pages before exit. The [release exercise](18-roadmap-and-limits.md#runtime-memory-exercise) checks accounting and recovery with swap off. Approved residency and idle cache discard remain later work.
+**Required for v0.2.0, pending.** [ADR 166](../design/decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) requires ordinary Odin applications to acquire backed memory after launch, handle a refused resize and return backing before exit. Require page-aligned interior return even at zero spare capacity. The hole stays reserved and inaccessible until successfully recommitted. Check allocator return separately while two other allocations stay live. The [release exercise](18-roadmap-and-limits.md#runtime-memory-exercise) checks accounting and recovery with swap off. Approved residency and idle cache discard remain later work.
 
 In the [accepted design](../design/decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement), an application can reserve addresses, commit memory as it grows and return unused memory. Only commitment secures backing for the contents. A separately approved residency request keeps specified pages in RAM. The minimum desktop must work with swap disabled. These operations remain unimplemented.
 

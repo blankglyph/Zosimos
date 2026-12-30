@@ -8,7 +8,7 @@ This chapter describes the [v0.1.0](https://github.com/blankglyph/Zosimos/releas
 |---|---|
 | Published v0.1.0 | Two fixed-size terminals, keyboard control, the built-in `edit` command and installed output-only commands. |
 | Current `make run-mvp` or a kit built from source | [Two floating terminals](../guides/desktop.md) with scrollback, overlap, move, resize, minimize, maximize and restore. Use the keyboard or the absolute pointer in Vulkan and Zosimos GTK. QEMU’s own GTK window is keyboard only. |
-| v0.2.0 goal | Use an independently installed Odin Notepad alongside both terminals. The [editor](#release-exercise) and [runtime memory](#runtime-memory-exercise) exercises are both required and open. |
+| v0.2.0 goal | Use an independently installed Odin Notepad alongside both terminals. The [editor](#release-exercise), [runtime memory](#runtime-memory-exercise) and [paired kernel checks](#paired-kernel-checks) are required and open. |
 
 The banner and native ABI version alone cannot distinguish these builds. Keep each [workspace with its own launcher](../guides/getting-started.md).
 
@@ -164,14 +164,24 @@ The [desktop controls](../guides/desktop.md) and the experimental [Field client]
 | M11 · Graphical applications | Build and install Notepad separately. Use common interfaces to draw, receive scoped input, resize, close and access selected files. Each instance has one main window and one current document. | Field exercises [selected document access](../../tools/test_window_document.py). Its [save](../../examples/field/selected.odin) waits for storage. The full editor and recovery exercise remain open. |
 | M12 · Toolkit and desktop | Use the launcher, menus, file picker, shortcuts and keyboard-accessible dialogs. See focus and unsaved changes. Scroll, select, cut, copy, paste and undo multiline edits. Copy and paste stay within the instance. | The [native controls](#native-controls-for-notepad) are planned. Field paints its own content. |
 
+### Paired kernel checks
+
+Both requirements are open for v0.2.0. Use the normal paired launcher with an unsaved edit and a second active terminal. Keep controlled fault tests separate from ordinary desktop results.
+
+- **Fatal kernel stop.** After the first prompt, check that the launcher reports a handled fatal stop even with COM1 disconnected. The last image is stale. Do not assume that an outstanding save succeeded or retry it automatically. Verify the last acknowledged work after a deliberate restart. Compare a [display failure](../design/decisions.md#165--warn-outside-a-failed-guest-display) with the guest still running.
+- **Spurious interrupt.** Verify that local APIC vector 255 during startup, editing and idle neither ends a task nor advances a timer falsely. Check the next real wakeup, device input and ordinary fault reporting. Finish the edit, save and reopen the file after restart.
+
 ### Runtime memory exercise
 
 **Required for v0.2.0 and still open.** Run this exercise and the [Notepad exercise](#release-exercise) on the same paired kit. Keep swap off. Today the [launch allocation](04-memory.md#growth-and-memory-pressure) is fixed. The following checks require a program to acquire and return additional backing after it starts.
 
 1. Install an ordinary Odin command. In another terminal, edit a document and leave it unsaved. Use the application allocator to build a small line index and then grow it to 600,000 eight-byte offsets (4,800,000 bytes). Generate the input inside the command. Compare every offset with an independent reference and demonstrate live backing beyond 4 MiB.
 2. Exhaust the permitted allocation. A failed resize must explain the limit and preserve the original table. Interrupt a partially prepared increase separately and check that its provisional resources return. Release part of the table while the process continues. Verify returned capacity at the OS, retry and check the result.
-3. Repeat under cancellation, application failure and normal exit. Check frame and page-table balances, reserved capacity and cleared pages on reassignment. Confirm that another application cannot read the first application's private data. While under pressure, recover a supervised service and keep both terminals usable.
-4. Verify that the neighboring edit stays visible and editable. Save it, reboot, compare the saved document and an unrelated file byte for byte, and rerun the installed command.
+3. Control placement inside one private growth reservation. Fill both ends and the middle with distinct data. At zero spare allocation capacity return one eligible interior page. Also return a span that leaves one page table partly occupied and empties another. Verify inaccessible holes in a disposable client, retained addresses, intact neighbors, actual returned backing and correct table charges. Check that returning a mix of backed pages and holes skips the holes. Repeat the return without a second refund.
+4. Refuse a fresh commitment spanning live pages and holes without changing either. Separately force insufficient capacity for a valid recommit. Restore capacity and retry at the same addresses. Verify zeroes and writable pages, reject an obsolete return and regenerate the original contents. Decommit the entire range and demonstrate reuse of the same reservation before explicitly releasing it.
+5. Separately use the ordinary installed allocator to make three large allocations. Fill all three. Free the second and verify that eligible pages return to the OS while the other two keep their addresses and contents. Exercise the allocator’s documented trim or pressure path if needed. Allocation order alone cannot prove that a hole was created in one reservation.
+6. Exercise an ordinary launch and a fitting ticketed command with protected launch credit. Verify each charge returns to its own budget. Repeat under cancellation, application failure and normal exit, including a crash and an exit with a hole still open. Check frame and page-table balances, reserved capacity and cleared pages on reassignment. Confirm that another application cannot read the first application's private data. While under pressure, recover a supervised service and keep both terminals usable.
+7. Verify that the neighboring edit stays visible and editable. Save it, reboot, compare the saved document and an unrelated file byte for byte, and rerun the installed command.
 
 The 4 MiB threshold exceeds the current extra launch allowance. It specifies a test workload. The future allocation ceiling remains open. Keep [the rest of the memory policy](../design/decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement), including cache discard and protected residency, for later qualification.
 
@@ -198,6 +208,8 @@ Run the following five steps with the installed editor. The [runtime memory exer
 3. Edit the note and save in place. Make another change and use **Save As** to create `copy.txt`. Check that the original still contains the first edit.
 4. Make an unsaved edit. Cancel a close request and verify the draft remains. Try opening an unsupported file and choose **Discard**. Verify that the failed Open leaves the current draft editable and able to save to its original file. If a save fails, explain why and keep the draft available for retry or **Save As**.
 5. Stall and crash another application while the note is unsaved. Finish editing in Notepad and save. Reboot Zosimos, relaunch Notepad without reinstalling it and verify the exact contents of both files.
+
+**Allocation during editing.** With a save delayed, make another edit and request a larger working buffer through an ordinary editor action. Force the increase to fail. Check the explanation, draft, selection, undo and keyboard control. Only the submitted revision may become saved. Free capacity, retry the edit, save and verify the exact file after restart. Repeat under pressure from the independent [indexer](#runtime-memory-exercise). Include the [paired kernel checks](#paired-kernel-checks) on the same candidate.
 
 Preserve the [v0.1.0 workflow](#185-acceptance-test) as regression coverage. Verify [focus and recovery](../design/hardware-profiles.md#window-focus-and-keyboard-input) during interrupted gestures and service replacement. The previous keyboard timing results do not establish pointer performance.
 
