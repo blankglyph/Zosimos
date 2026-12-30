@@ -77,6 +77,8 @@ stateDiagram-v2
 
 ## Intended memory policy
 
+The kernel controls physical backing, page tables, access and memory charges. User-space policy assigns capacity. A program's runtime can manage its own heap and grow within existing rules without consulting a policy service. The [accounting rules](../e-programs/25-resource-limits-and-accounting.md#memory-pressure) cover work that services do for the program.
+
 [ADR 166](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) requires backed growth, resize, refusal and return after launch through the ordinary Odin runtime for v0.2.0. The [integrated memory exercise](../../../manual/18-roadmap-and-limits.md#runtime-memory-exercise) is open. Existing launch and protected object checks do not establish runtime growth.
 
 [ADR 175](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement) separates three requests. Reserving a range keeps addresses available. Committing memory secures backing for the contents. Approved residency keeps specified memory in RAM for the agreed period. Applications can grow and return memory after launch. Paging is optional and must preserve committed contents.

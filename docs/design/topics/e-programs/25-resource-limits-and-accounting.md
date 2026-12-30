@@ -55,6 +55,8 @@ Suppose a game has a 6 GiB memory guarantee and currently uses 2 GiB. Its remain
 
 ## Memory pressure
 
+Private memory draws automatically on the application's default account. Prefer a supplied buffer or approval for one operation when costs are predictable. A service that chooses allocations independently can receive a bounded share assigned in advance for that work. Count the share against its parent once. Closing it returns unused allowance and stops new spending. Existing charges survive through actual release. Transferring access leaves the payer unchanged. See the [decoder example](../../../manual/04-memory.md#growth-and-memory-pressure). These are design rules. The first memory exercise covers private growth, refusal, return and accounting. Delegation follows later.
+
 Under [ADR 175](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement), bounded notifications let applications free memory voluntarily. The OS can also reclaim [explicitly discardable idle entries](../a-kernel-core/06-memory-management.md#intended-memory-policy) without waiting for a reply. Keep ordinary committed data intact and approved resident pages in RAM. Count physical storage once and keep it charged until safe retirement, even after cancellation.
 
 When optional growth cannot fit, unwind the request and report the limiting resource. Keep existing work, promised capacity and recovery available. The application can retry with a smaller request. Leave unrelated applications running.
