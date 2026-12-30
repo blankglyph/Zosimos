@@ -108,7 +108,7 @@ flowchart TD
 
 ## Missing and open
 
-- **Asynchronous submission.** The second request uses bounded shared capacity. Further expansion needs a concrete use ([ADR 052](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations)).
+- **Asynchronous submission.** Every task has capacity for two submissions to different servers, subject to local handle space. Further expansion needs a concrete use ([ADR 052](../../decisions.md#052--combine-synchronous-calls-with-waitable-operations)).
 - **Bulk transfer.** Every message is copied. The paired grid lends [protected images](../../decisions.md#088--transfer-window-damage-in-bulk) read-only, but there is no general bulk transport.
 - **Not decided.** Call timeouts and priority donation.
 - **By design.** No global service registry. Programs reach services only through grants.
@@ -170,6 +170,7 @@ flowchart TD
 - [170 · Protect complete RGB24 application images and recovery capacity](../../decisions.md#170--protect-complete-rgb24-application-images-and-recovery-capacity)
 - [171 · Account for work in hierarchical resource groups](../../decisions.md#171--account-for-work-in-hierarchical-resource-groups)
 - [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
+- [186 · Protect interactive progress during slow operations](../../decisions.md#186--protect-interactive-progress-during-slow-operations)
 
 **Design**
 
@@ -184,7 +185,6 @@ flowchart TD
 - [183 · Keep the terminal editor open on Save](../../decisions.md#183--keep-the-terminal-editor-open-on-save)
 - [184 · Combine exact filename entry with optional browsing](../../decisions.md#184--combine-exact-filename-entry-with-optional-browsing)
 - [185 · Run the system picker independently of the file manager](../../decisions.md#185--run-the-system-picker-independently-of-the-file-manager)
-- [186 · Protect interactive progress during slow operations](../../decisions.md#186--protect-interactive-progress-during-slow-operations)
 - [189 · Compose capabilities per application action](../../decisions.md#189--compose-capabilities-per-application-action)
 
 **Tentative**

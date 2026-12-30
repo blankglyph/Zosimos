@@ -30,7 +30,7 @@ next_part :: proc "contextless" (s: ^Replacement, reply: Header, rc: int) -> boo
 		s.packet, s.part = {action=.Discard}, ""
 		return true
 	}
-	if s.packet.action == .Commit {
+	if s.packet.action == .Commit || s.packet.action == .Recover_Save {
 		s.info = reply
 		return false
 	}
@@ -87,17 +87,84 @@ replacement_reply :: proc "contextless" (s: ^Replacement, result: abi.Request_Re
 	return h, 0
 }
 
-// Call after readiness. Process one completion per turn, so a stream of
-// ready writes and a stream of keystrokes can both make progress.
-advance_replace :: proc "contextless" (s: ^Replacement) {
-	if s.request <= 0 { return }
+collect_part :: proc "contextless" (s: ^Replacement) -> (Header, int) {
 	result, rc := rt.collect(s.request)
-	if rc == abi.WOULD_BLOCK { return }
+	if rc == abi.WOULD_BLOCK { return {}, rc }
 	if rc != 0 {
 		rt.close(s.request)
 		result = {.Unknown, rc}
 	}
 	s.request = 0
-	info, status := replacement_reply(s, result, rt.message())
-	if next_part(s, info, status) { submit_part(s) }
+	return replacement_reply(s, result, rt.message())
+}
+
+// Call after readiness. Process one completion per turn, so a stream of
+// ready writes and a stream of keystrokes can both make progress.
+advance_replace :: proc "contextless" (s: ^Replacement) {
+	if s.request <= 0 { return }
+	info, status := collect_part(s)
+	if s.request == 0 && next_part(s, info, status) { submit_part(s) }
+}
+
+// Interactive replacement under a live, selected, durable document grant.
+// Keep data immutable through the last check. The operation borrows no
+// directory or peer authority. It can only recheck this publication.
+Selected_Save :: struct {
+	tx: Replacement,
+	volume, object: u64,
+	receipt: Header,
+}
+
+start_selected_save :: proc "contextless" (doc: int, volume, object, revision: u64, data: string) -> Selected_Save {
+	s := Selected_Save{tx=replacement(doc,revision,data,0),volume=volume,object=object}
+	s.tx.packet.action = .Begin_Save
+	submit_part(&s.tx)
+	return s
+}
+
+valid_receipt :: proc "contextless" (s: ^Selected_Save, r: Header) -> bool {
+	return r.action == .Begin_Save && r.durable == 1 && r.writable == 0 && r.directory == 0 &&
+	       r.offset != 0 && r.token & SAVE_TOKEN != 0 && r.id == s.object && r.volume == s.volume &&
+	       r.revision != 0 && r.revision == s.tx.revision && r.length == u64(len(s.tx.data))
+}
+
+selected_saved :: proc "contextless" (s: ^Selected_Save) -> bool {
+	h,r := s.tx.info,s.receipt
+	return s.tx.status == 0 && s.tx.request == 0 && valid_receipt(s,r) &&
+	       (h.action == .Commit || h.action == .Recover_Save) &&
+	       h.id == r.id && h.volume == r.volume && h.writable == 1 && h.durable == 1 &&
+	       h.directory == 0 && h.revision != 0 && h.revision == r.revision+1 &&
+	       h.length == r.length && h.token == r.token
+}
+
+// A single check after an uncertain Commit. Never replay Begin, Write
+// or Commit. A closed grant or failed check leaves the save unconfirmed.
+selected_part :: proc "contextless" (s: ^Selected_Save, reply: Header, status: int) -> bool {
+	tx := &s.tx
+	action := tx.packet.action
+	if action == .Begin_Save && status == 0 {
+		if !valid_receipt(s,reply) {
+			tx.status,tx.packet = abi.INVALID,{action=.Discard}
+			return true
+		}
+		s.receipt = reply
+	}
+	if next_part(tx,reply,status) { return true }
+	if action == .Commit && (status == UNCERTAIN || status == 0 && !selected_saved(s)) {
+		tx.packet,tx.part,tx.status = s.receipt,"",UNCERTAIN
+		tx.packet.action = .Recover_Save
+		return true
+	}
+	if action == .Recover_Save && !selected_saved(s) { tx.status = UNCERTAIN }
+	return false
+}
+
+advance_selected_save :: proc "contextless" (s: ^Selected_Save) {
+	tx := &s.tx
+	if tx.request <= 0 { return }
+	info,status := collect_part(tx)
+	if tx.request == 0 && selected_part(s,info,status) {
+		submit_part(tx)
+		if tx.request == 0 && tx.packet.action == .Recover_Save { tx.status = UNCERTAIN }
+	}
 }

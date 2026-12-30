@@ -10,6 +10,7 @@ Window :: struct {
 	instance: u64,
 	requested: u32,
 	sequence: u64,
+	frame: int, // Positive while the writer is on loan.
 	event: protocol.Window_Event,
 }
 
@@ -35,6 +36,7 @@ window_endpoint :: proc "contextless" (w: ^Window, document: bool) -> int {
 }
 
 connect_window :: proc "contextless" (w: ^Window, request: u32) -> int {
+	if w.frame > 0 { return abi.BUSY }
 	if w.link == 0 {
 		w.requested = request
 		if !protocol.window_request(request) { return abi.INVALID }
@@ -59,6 +61,7 @@ connect_window :: proc "contextless" (w: ^Window, request: u32) -> int {
 // This is still a synchronous scene call. It never waits for a future event.
 // Choose the same reply form on each read until reconnecting.
 try_next_window :: proc "contextless" (w: ^Window, input: ^protocol.Window_Input = nil) -> int {
+	if w.frame > 0 { return abi.BUSY }
 	c := protocol.window_call(.Next_Input if input != nil else .Next,&w.event,0)
 	c.instance = w.instance
 	packet := transmute([size_of(c)]u8)c
@@ -85,6 +88,7 @@ try_next_window :: proc "contextless" (w: ^Window, input: ^protocol.Window_Input
 }
 
 next_window :: proc "contextless" (w: ^Window, input: ^protocol.Window_Input = nil) -> int {
+	if w.frame > 0 { return abi.BUSY }
 	for {
 		if rc := wait_any([]int{w.stream}); rc <= 0 { return rc }
 		rc := try_next_window(w,input)
@@ -107,10 +111,11 @@ answer_close :: proc "contextless" (w: ^Window, accept: bool) -> int {
 	return request(w.stream,protocol.WINDOW_STREAM,string(packet[:]))
 }
 
-// A returned success is the release of this loan only. The client can
-// resume writing once the exact writer mapping has returned, even when
-// the next presentation is still in flight.
-submit_window :: proc "contextless" (w: ^Window, offset,stride,limit: u64) -> int {
+// Successful submission returns a positive handle. Wait for w.frame
+// alongside independent work. The frame and input stream share a server,
+// so finish the loan before reading that stream or touching the writer.
+start_window_frame :: proc "contextless" (w: ^Window, offset,stride,limit: u64) -> int {
+	if w.frame > 0 { return abi.BUSY }
 	if w.sequence == max(u64) { return abi.NO_SPACE }
 	p := protocol.Window_Submit{call=protocol.window_call(.Submit,&w.event,w.sequence+1),
 	                           proposal=w.event.proposal,size=w.event.size,offset=offset,
@@ -119,13 +124,30 @@ submit_window :: proc "contextless" (w: ^Window, offset,stride,limit: u64) -> in
 	m^ = {op=protocol.WINDOW_STREAM,length=size_of(p)}
 	copy(m.bytes[:],(cast(^[size_of(p)]u8)&p)[:])
 	ticket := invoke(abi.BUFFER_SUBMIT,w.stream)
-	if ticket <= 0 { return ticket }
-	_,status := wait_events([]int{ticket})
-	result,rc := collect(ticket,status != 0)
-	if rc != 0 { close(ticket); return rc }
+	if ticket > 0 { w.frame = ticket }
+	return ticket
+}
+
+// A replied submission releases this loan only. Presentation is separate.
+// An abandoned loan can still have a reader. Never infer writable access
+// from cancellation. Reacquire through BUFFER_SELF before painting.
+finish_window_frame :: proc "contextless" (w: ^Window, cancel := false) -> int {
+	if w.frame <= 0 { return abi.INVALID }
+	result,rc := collect(w.frame,cancel)
+	if rc == abi.WOULD_BLOCK { return rc }
+	if rc != 0 { close(w.frame) }
+	w.frame = 0
+	if rc != 0 { return rc }
 	if result.kind != .Replied { return abi.CLOSED }
 	if result.value == 0 { w.sequence += 1 }
 	return result.value
+}
+
+submit_window :: proc "contextless" (w: ^Window, offset,stride,limit: u64) -> int {
+	ticket := start_window_frame(w,offset,stride,limit)
+	if ticket <= 0 { return ticket }
+	_,status := wait_events([]int{ticket})
+	return finish_window_frame(w,status != 0)
 }
 
 // Pick up only the selection announced on this instance's current stream.

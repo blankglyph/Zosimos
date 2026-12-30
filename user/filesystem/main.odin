@@ -110,6 +110,12 @@ serve :: proc "contextless" (source: ^Binding, m: ^abi.Message) -> (int, int) {
 		if source.role == .Picker && session.write && volume.read_only { return abi.DENIED,0 }
 		if source.role == .Selected && h.action != .Discard {
 			if selected_index(source) < 0 { return fs.CONFLICT,0 }
+			if h.action == .Recover_Save {
+				if data != "" { return abi.INVALID,0 }
+				if rc := store.check_selected_save(&volume,session,&h); rc != 0 { return rc,0 }
+				if !fs.encode(m,h) { return abi.INVALID,0 }
+				return 0,0
+			}
 			if h.action != .Stat && h.action != .Read && h.action != .Begin_Save &&
 			   h.action != .Write && h.action != .Commit { return abi.DENIED,0 }
 		}

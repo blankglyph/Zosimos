@@ -14,6 +14,8 @@ Session :: struct {
 	listed: u16,
 	pos: int,
 	epoch, boundary: u64,
+	// Local to this writer. Opening the same revision starts a new session.
+	published_token: u64,
 	staged: Entry,
 	filled, cached, cached_rev: u64,
 	page: Page,
@@ -368,7 +370,12 @@ request :: proc "contextless" (v: ^Volume, s: ^Session, h: ^fs.Header, data: str
 		dest.revision += 1
 		dest.size, dest.first, dest.checksum, dest.token = e.size, e.first, e.checksum, e.token
 		rc := publish(v, after_save(v.root.next, e.token))
-		if rc == 0 { describe(v, f, h) }
+		if rc == 0 {
+			// Record success before replying. A discarded staging buffer
+			// or a missing reply must not erase the last publication.
+			s.published_token = e.token
+			describe(v, f, h)
+		}
 		return "", rc
 	}
 	return "", abi.INVALID

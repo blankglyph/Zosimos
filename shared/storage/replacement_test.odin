@@ -52,3 +52,59 @@ replacement_reports_uncertainty_only_at_publication :: proc(t: ^testing.T) {
 	info, status := replacement_reply(&s, {.Replied, 0}, &m)
 	testing.expect(t, status == 0 && info.revision == 8)
 }
+
+@(test)
+selected_publication_requires_the_receipt_and_never_replays :: proc(t: ^testing.T) {
+	begin := Header{action=.Begin_Save, durable=1, offset=3, length=4, revision=7, id=8, volume=9, token=SAVE_TOKEN|10}
+	ack := Header{action=.Commit, durable=1, writable=1, length=4, revision=8, id=8, volume=9, token=SAVE_TOKEN|10}
+	first := Selected_Save{tx=replacement(1,7,"test",0),object=8,volume=9}
+	first.tx.packet.action = .Begin_Save
+	for i in 0..<9 {
+		s := first
+		bad := begin
+		switch i {
+		case 0: bad.volume += 1
+		case 1: bad.id += 1
+		case 2: bad.revision += 1
+		case 3: bad.length -= 1
+		case 4: bad.token = 0
+		case 5: bad.offset = 0
+		case 6: bad.durable = 0
+		case 7: bad.directory = 1
+		case 8: bad.writable = 1
+		}
+		testing.expect(t,selected_part(&s,bad,0) && s.tx.packet.action == .Discard)
+		testing.expect(t,!selected_part(&s,{},0) && s.tx.status == abi.INVALID && !selected_saved(&s))
+	}
+	testing.expect(t,selected_part(&first,begin,0) && first.tx.packet.action == .Write && first.tx.part == "test")
+	testing.expect(t,selected_part(&first,{},0) && first.tx.packet.action == .Commit)
+	s := first
+	testing.expect(t,!selected_part(&s,ack,0) && selected_saved(&s))
+	s = first
+	testing.expect(t,!selected_part(&s,{},CONFLICT) && s.tx.status == CONFLICT && !selected_saved(&s))
+	check := begin
+	check.action = .Recover_Save
+	for i in 0..<8 {
+		s = first
+		bad := ack
+		switch i {
+		case 0: bad.volume += 1
+		case 1: bad.id += 1
+		case 2: bad.revision += 1
+		case 3: bad.length -= 1
+		case 4: bad.token += 1
+		case 5: bad.durable = 0
+		case 6: bad.directory = 1
+		case 7: bad.writable = 0
+		}
+		testing.expect(t,selected_part(&s,bad,0) && s.tx.packet == check && !selected_saved(&s))
+		bad.action = .Recover_Save
+		testing.expect(t,!selected_part(&s,bad,0) && s.tx.status == UNCERTAIN && !selected_saved(&s))
+	}
+	s = first
+	testing.expect(t,selected_part(&s,{},UNCERTAIN) && s.tx.packet == check && s.tx.part == "")
+	lost := s
+	testing.expect(t,!selected_part(&lost,{},abi.CLOSED) && lost.tx.status == UNCERTAIN && !selected_saved(&lost))
+	ack.action = .Recover_Save
+	testing.expect(t,!selected_part(&s,ack,0) && selected_saved(&s))
+}

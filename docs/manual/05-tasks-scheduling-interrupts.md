@@ -16,7 +16,7 @@ Source: [`kernel/task.odin`](../../kernel/task.odin), [`kernel/syscall.odin`](..
 | `state` | One of the states below |
 | `caps`, `generations` | The capability table and one generation counter per slot (see [Capabilities](06-capabilities-and-ipc.md#61-handles)) |
 | `peer`, `caller` | The server a blocked caller waits on, or the child a waiter waits for; the client whose call a server has accepted |
-| `request`, `extra` | A [waitable submission](../code/abi.md#waitable-requests) with a protected message, peer, guard and result, plus an optional borrowed record for another server |
+| `request`, `extra` | A [waitable submission](../code/abi.md#waitable-requests) with a protected message, peer, guard and result, plus capacity for a second record for another server |
 | `abandoned` | An accepted caller died or cancelled. The server can consume the late reply without transferring a handle. |
 | `last_ticket`, `call_ticket` | Last ticket issued for incoming calls and the task’s own place in another receiver’s queue. Zero means no outgoing ticket. |
 | `reply_slot`, `call_slot`, `offers`, `offer_count` | State of an outstanding CALL |

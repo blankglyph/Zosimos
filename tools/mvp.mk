@@ -407,3 +407,9 @@ test-sata: mvp-paired-image
 test-window-detail: mvp-paired-image window-packages
 	$(MAKE) local-app APP=examples/field APP_DEFINES=-define:FIELD_INPUT=true PACKAGE=build/field-input.pkg
 	python3 -Bu tools/test_window_detail.py
+
+.PHONY: test-window-progress
+test-window-progress: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(MAKE) local-app APP=examples/field APP_DEFINES="-define:FIELD_INPUT=true -define:FIELD_PROGRESS=true" PACKAGE=build/field-progress.pkg
+	python3 -Bu tools/test_window_progress.py

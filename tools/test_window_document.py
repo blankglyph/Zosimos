@@ -52,7 +52,8 @@ def exercise(g,scope):
     g.key("ctrl","s")
     expect(g,"no-grant",lines,2,content="Low tide today",notice="No edit access. F4 to open")
     choose(g,"tide",True,"new-base")
-    expect(g,"reopened",lines,2,content="Low tide today",notice="Ctrl+S saves")
+    notice = "New selection. Receipt refused" if scope else "Ctrl+S saves"
+    expect(g,"reopened",lines,2,content="Low tide today",notice=notice)
     g.key("z")
     expect(g,"local",lines,2,content="Low tide todayz",notice="Modified")
     g.key("ctrl","bracket_right")

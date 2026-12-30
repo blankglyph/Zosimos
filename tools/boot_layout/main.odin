@@ -99,3 +99,9 @@ import hw "os:drivers"
 #assert(offset_of(k.Growth,work)+offset_of(k.Growth_Work,held) == 2032)
 #assert(offset_of(k.Growth,steps) == 2080 && offset_of(k.Growth,longest_ns) == 2088)
 #assert(offset_of(k.Growth,prepare_ns) == 2096 && offset_of(k.Growth,remove_ns) == 2104)
+
+// Interactive progress schedule. Six inert completions represent the
+// previous ordinary borrowing limit on a disposable paired guest.
+#assert(size_of(k.Request) == 584 && offset_of(k.Request,result) == 568)
+#assert(int(abi.Request_Kind.Replied) == 1 && abi.CANCELLED == -12)
+#assert(offset_of(protocol.Window_Submit,proposal) == 26)

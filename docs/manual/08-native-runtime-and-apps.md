@@ -77,6 +77,14 @@ After the first event, a window v1 client with selected file access can call `rt
 
 On trusted selection, `rt.selected_file` returns the announced file and mode for this instance. Check its identity and revision before reading or replacing. Treat revocation, a changed file or scene loss as loss of authority. [Field](../../examples/field/selected.odin) shows the guarded save and error paths. A reader that can only preserve the registration may still save unrelated documents, while refusing launch and registry maintenance.
 
+#### Keeping a window responsive while saving
+
+[Field's progress variant](../../examples/field/progress.odin) copies a snapshot and calls `fs.start_selected_save` on a writable selected document. Keep the snapshot alive and immutable. While `save.tx.request` is positive, include it in `rt.wait_events` and call `fs.advance_selected_save` on readiness. Rebuild the wait list after each completion. Only `fs.selected_saved` confirms the submitted revision. Keep subsequent edits dirty. An uncertain commit can cause one check on the same live grant. Bound this check with `rt.wait_until` and preserve the draft if the grant or reply is lost.
+
+Keep the unresolved outcome separate from notices that typing can clear. [Field](../../examples/field/main.odin) includes it in the discard question even if Close arrived before the check ended. Escape keeps the draft and warning. Wait for a fresh answer to the displayed question. Distinguish confirmed success, edits made after submission, a refused save and interrupted typing. A close request during a save alone says nothing about whether a key was cancelled.
+
+Use `rt.start_window_frame` with the same arguments as `rt.submit_window`. A positive return is the frame ticket. Watch that ticket in place of the stream while the scene owns the writer. Call `rt.finish_window_frame` on readiness. While `window.frame` remains positive the loan is outstanding. Reacquire the writer before painting. Keep the latest draft on refusal and redraw on a fresh scene event. When the loan ends, watch the stream and use `rt.try_next_window` to take ordered input. The scene read is a synchronous call to a ready service. It shares a server with frame submission. Neither a returned buffer nor a save completion proves that a close question was displayed.
+
 #### Ordered window input
 
 The [optional window-v1 read](../../shared/protocol/window_events.odin) keeps the same grant and startup checks. Choose the reply form on the first successful read and repeat it until the stream closes. On a new scene start again. A previous scene can reject the initial extension request. [Field](../../examples/field/main.odin) can then use the original interface. An application that requires extended input must explain if it is unavailable.

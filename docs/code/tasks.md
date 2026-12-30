@@ -551,7 +551,7 @@ Task :: struct #align(16) {
 | [`Task.caller`](../../kernel/task.odin#L29) | Incoming reply obligation. `deliver` records the client here and `reply` consumes it. This can remain set while the server sleeps. |
 | [`Task.generations`](../../kernel/task.odin#L28) | Slot generations used to reject stale handles. |
 | [`Task.request`](../../kernel/task.odin#L30) | One [waitable request](abi.md#waitable-requests), with its own message, ticket and reply. |
-| [`Task.extra`](../../kernel/task.odin#L31) | An optional [second request record](../../kernel/request.odin) borrowed from a shared pool. Both requests must target different servers. |
+| [`Task.extra`](../../kernel/task.odin#L31) | An optional [second request record](../../kernel/request.odin) from a table sized for every task slot. Both requests must target different servers. |
 | [`Task.abandoned`](../../kernel/task.odin#L32) | The accepted client died or cancelled. REPLY consumes this state without transferring a handle. |
 | [`Task.last_ticket`](../../kernel/task.odin#L34) | Counter for queued calls to this receiver. At the limit, [compact live tickets](../../kernel/events.odin#L64) before assigning the next one. |
 | [`Task.call_ticket`](../../kernel/task.odin#L34) | This task’s outgoing queue position. Zero after delivery, on cancellation or when no call is queued. Independent of the incoming counter. |

@@ -73,3 +73,22 @@ recover_save :: proc "contextless" (v: ^Volume, root: ^Session, h: fs.Header, ke
 	}
 	return {kind=.Document, id=f.id, write=true}, 0
 }
+
+// Check only the still-selected document. No lookup by spelling, new
+// session or transferred root. A different revision or token proves
+// nothing about the requested save. Reconfirm durability before replying.
+check_selected_save :: proc "contextless" (v: ^Volume, s: ^Session, h: ^fs.Header) -> int {
+	if s.kind != .Document || !s.write || s.staging || v.read_only || !v.device.durable ||
+	   h.action != .Recover_Save || h.durable != 1 || h.writable != 0 || h.directory != 0 ||
+	   h.id != s.id || h.volume != v.device.id || h.revision == 0 || h.revision == max(u64) ||
+	   h.token & fs.SAVE_TOKEN == 0 || h.token != s.published_token ||
+	       h.offset == 0 || save_root(v,h.id) != h.offset { return abi.DENIED }
+	i := by_id(&v.files,h.id)
+	if i < 0 || v.damaged[i] { return fs.CONFLICT }
+	f := &v.files[i]
+	if f.directory != 0 || f.revision != s.epoch || f.revision != h.revision+1 ||
+	   f.token != h.token || f.size != h.length { return fs.CONFLICT }
+	if !transfer(v,.Flush,0,nil) { return fs.IO }
+	describe(v,f,h)
+	return 0
+}

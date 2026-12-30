@@ -46,7 +46,7 @@ when abi.BULK {
 		testing.expect(t, owner_pd == before && reader_pd == {} && loans[0] == {})
 		testing.expect_value(t, collect_request(owner, u64(h), 0), 0)
 
-		// The borrowed request owns this loan. Collecting an unrelated
+		// The secondary request owns this loan. Collecting an unrelated
 		// request must never restore write access or end the reader's grant.
 		other: Task
 		owner.caps[5] = {kind=.Endpoint,target=&other,op=55}
@@ -257,5 +257,66 @@ when abi.BULK {
 		bulk_store.last_id = max(int)
 		testing.expect_value(t, read_buffer(reader, 513), abi.NO_SPACE)
 		testing.expect(t, owner_pd == before && reader_pd == {} && loans[0] == {})
+	}
+}
+
+when abi.BULK {
+	@(test)
+	frame_and_save_keep_the_last_pair :: proc(t: ^testing.T) {
+		// Model every other task using its full pair, including services.
+		busy := new([len(tasks)-1]Peer)
+		defer free(busy)
+		servers: [2]Task
+		defer {
+			for &p in busy^ {
+				for cap,i in p.task.caps {
+					if cap.kind == .Request { drop_request(&p.task,u64(i)) }
+				}
+			}
+			loan_peers,bulk_store,loans = {},{},{}
+		}
+		for &p in busy^ {
+			c := setup_peer(&p)
+			for &server,i in servers {
+				c.caps[4+i] = {kind=.Endpoint,target=&server}
+				testing.expect(t,submit(c,4+u64(i),abi.REPLY_VALUE,0) > 0)
+			}
+		}
+		a,b,file: Peer
+		owner,reader := request_pair(loan_peers[:],&a,&b)
+		writer_pd,reader_pd: Table
+		owner.space.user_pd,reader.space.user_pd = u64(uintptr(&writer_pd)),u64(uintptr(&reader_pd))
+		o := &bulk_store.objects[0]
+		o^ = {owner=&owner.space,id=1,pages=1,first_pd=OBJECT_PD,leaves={0x1000,0,0,0}}
+		bulk_store.last_id = 1
+		testing.expect_value(t,map_object(&bulk_store,o.owner,1,o.owner,abi.R|abi.W),2)
+		before := writer_pd
+		storage := setup_peer(&file)
+		owner.caps[5] = {kind=.Endpoint,target=storage,op=55}
+		// One slot cannot cover both tickets. Refusal must leave the writer
+		// mapped. With exactly two free slots, no third handle is needed.
+		for &cap in owner.caps[6:] { cap.kind = .Closed }
+		owner.caps[3].kind = .Closed
+		storage.state = .Receiving
+		save := submit(owner,5,abi.REPLY_VALUE,5)
+		testing.expect(t,save > 0 && storage.caller == owner)
+		reader.state = .Receiving
+		testing.expect_value(t,submit_buffer(owner,4),abi.NO_SPACE)
+		testing.expect(t,writer_pd == before && loans[0] == {} && reader.caller == nil)
+		owner.caps[3] = {}
+		for _ in 0..<2 {
+			message(owner).op = 55
+			frame := submit_buffer(owner,4)
+			testing.expect(t,frame > 0 && reader.caller == owner && writer_pd == {})
+			testing.expect_value(t,read_buffer(reader,1),OBJECT_BASE)
+			testing.expect_value(t,reply(reader,0,0),0)
+			testing.expect_value(t,collect_request(owner,u64(frame),0),0)
+			testing.expect(t,writer_pd == before && owner.extra == nil && loans[0] == {})
+			testing.expect(t,owner.request.peer == storage && owner.request.result.kind == .None)
+			reader.state = .Receiving
+		}
+		testing.expect_value(t,reply(storage,17,0),0)
+		testing.expect_value(t,collect_request(owner,u64(save),0),0)
+		testing.expect(t,request_result(owner)^ == abi.Request_Result{.Replied,17})
 	}
 }
