@@ -96,7 +96,7 @@ look :: proc(t: ^testing.T, d: ^Desk, event: string, p: ^Picture, want: Targets,
 
 // Two real terminal documents. The painter and its write path are the
 // production ones. Only the tile endpoint is replaced by a slice.
-canvas: ^ui.Surface
+@(thread_local) canvas: ^ui.Surface
 tile :: proc "contextless" (endpoint: int, m: ^abi.Message) -> int {
 	r,colors,ok := protocol.decode_rect(m,{canvas.area.width,canvas.area.height})
 	return 0 if ok && ui.paint(canvas,r,colors) else abi.INVALID
