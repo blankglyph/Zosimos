@@ -154,6 +154,6 @@ On a **serial boot** the console service owns COM1, and the shell talks to it. O
 
 ## 1.6 Language and conventions in the code
 
-Guest Odin code is compiled freestanding: there is no hosted runtime, no heap (the default allocator is nil), no thread-local storage and no reflection. Procedures are `contextless` or use an explicit C calling convention. Bounds checks stay enabled. State lives in fixed arrays, explicit frames or static variables. The loader targets the Win64 freestanding ABI that UEFI requires, while the kernel and programs target System V. See [Building and running](02-build-and-run.md#22-compiler-and-linker-configuration) for the exact flags.
+Guest Odin code is compiled freestanding: there is no hosted runtime, a nil default allocator with an [optional application heap](../guides/local-applications.md#using-the-odin-heap), no thread-local storage and no reflection. Application entry uses the C calling convention. Initialize the context before calling ordinary Odin procedures. Bounds checks stay enabled. State lives in fixed arrays, explicit frames or static variables. The loader targets the Win64 freestanding ABI that UEFI requires, while the kernel and programs target System V. See [Building and running](02-build-and-run.md#22-compiler-and-linker-configuration) for the exact flags.
 
 The source favours short procedures that validate a whole request before changing anything. A recurring pattern in services is: copy the incoming message, check every field, stage the change, then commit it in one step and reply.

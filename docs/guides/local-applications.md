@@ -16,6 +16,44 @@ make test-local-app
 
 The first command builds `build/greet.pkg` independently of the boot image. The second checks the packaged bytes without executing them. The [Q35 tests](../../tools/test_application.py) use disposable volumes. They cover transfer, validation, staging, installation, recovery, execution from persistent storage and uninstall. Your graphical workspace stays untouched.
 
+## Using the Odin heap
+
+To use ordinary Odin allocation in an output-only command, keep the same manifest and entry convention. Select the [application context](../../shared/native/heap.odin) before the first ordinary call. This example builds a complete result before writing it.
+
+```odin
+package sample
+
+import rt "os:native"
+
+@(export)
+user_main :: proc "c" () -> ! {
+	context = rt.app_context()
+	rt.exit(run())
+}
+
+run :: proc() -> int {
+	message: [dynamic]byte
+	defer delete(message)
+	text := "Ready.\r\n"
+	n, err := append(&message, ..transmute([]byte)text)
+	if err != nil || n != len(text) { return 1 }
+	written, status := rt.write(string(message[:]))
+	if status != 0 || written != n { return 2 }
+	return 0
+}
+```
+
+The build still defaults to a nil allocator. Keep `context = runtime.default_context()` with an import of `base:runtime` to manage your own storage. The supplied heap takes its first private reservation on demand. Temporary allocation stays separate. The current implementation assumes a single task with exclusive access to its own heap.
+
+- **Ownership.** A dynamic array retains its allocator, potentially even after a failed first request. Changing the context affects later defaults. For a slice, save the owner and release with `delete(slice, owner)`. Passing a slice to a nil allocator can silently leave it allocated. The supplied heap rejects detectable mismatches. An address reused for a new block cannot identify an old pointer.
+- **Stable storage.** Pass `owner := rt.app_allocator(true)` to `make([]byte, 4096, owner)` for an address that cannot move on resize. Growth may fail. Request a private region directly if you need specific address room. For movable storage, reacquire pointers after growth. Neither option promises real-time performance.
+- **Return.** Reducing length alone can keep capacity. Check both results from `shrink(&array)` after shortening. Whole unused pages of a large block return immediately. Small blocks can share pages. `rt.trim_heap()` returns the number of idle small-block pages released. Final free releases the empty reservation.
+- **Refusal.** Check the operation's result first. Append can accept a prefix. Use `map_insert` for a checked insertion. A fixed buffer can fill without an allocator call. Keep the original document and undo state until the new result is complete. A failed resize preserves the original block. A later retry can succeed.
+
+For diagnostics, compare `rt.allocation_failure().sequence` before and after the operation. A changed sequence identifies a new failure in the supplied heap. The last report survives cleanup and successful retries. With `import "os:heap"`, use `heap.advice(rt.allocation_failure().cause)` for an allocation-free explanation. This provisional helper cannot report errors from a different allocator or establish that output is complete. Heap statistics count payload and metadata pages separately from kernel mapping and record charges.
+
+See [the installed index example](../../tools/memory_index/allocator.odin) and run `make test-memory-heap` on a development host to exercise growth and return beside a live edit.
+
 ## Bring a package to the graphical terminal
 
 The [kit and `make run-mvp`](getting-started.md) already include `@downloads/greet.pkg`. Skip to [checking it in the guest](#check-a-package-in-the-guest) to use that copy. To import another build, shut down first. The current importer requires a [recognized workspace](storage.md#workspace-files-and-recovery). For a source build, substitute `.zosimos-mvp-paired` for `.zosimos-grid` below and use a fresh destination such as `@downloads/greet2.pkg`. Keep the published kit with its matching tools. Restart with the same launcher and use the new name throughout.

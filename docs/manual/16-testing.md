@@ -116,6 +116,7 @@ Run the suites one after another from the repository root. They share `build/` a
 | Command | Runs | Machine |
 |---|---|---|
 | `make test-activation` | [Selection](../../tools/test_activation.py) interrupted at four boundaries, executable and ring verification, withdrawal, polling at minimum capacity and a bridged keyboard | Paired Q35 TCG, GDB, GNU binutils |
+| `make test-memory-heap` | [Hosted allocator checks](../../shared/heap/heap_test.odin) and [installed application](../../tools/test_memory_heap.py) using the Odin context. Check movable and stable resize, partial results, exhaustion, page refunds before exit, cancellation, concurrent edits and cold files | Paired Q35 TCG, 2 GiB, GNU binutils |
 | `make test-memory-growth` | [Explicit private growth](../../tools/test_memory_growth.py), an installed 600,000-entry index, charged mapping tables, a decommitted middle, concurrent editing and forced stop, fault, exit, release, cold save and a ticketed launch at physical exhaustion | Paired Q35 TCG, 2 GiB and 96 MiB |
 | `make test-memory-baseline` | [Install a line index command](../../tools/test_memory_baseline.py), check all stored offsets, damaged data, image and allocation refusals, streaming, cancellation and cold files beside an edited draft | Paired Q35 TCG, GNU binutils |
 | `make test-pressure` | [Normal desktop](../../tools/test_pressure.py) with no spare frames, a held display read, retained focus after coordinator loss, refocus after scene loss, save and cold reopen | Paired Q35 TCG, GDB, GNU binutils |

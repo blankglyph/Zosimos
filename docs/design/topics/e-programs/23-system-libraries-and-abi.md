@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [E · Running programs](README.md) · Previous: [22 · Program loading](22-program-loading.md) · Next: [24 · Application platform](24-application-platform.md)
 
-**Status: Partial.** The Odin native runtime and ABI 22 work, but the ABI is unstable by policy and the SDK heap remains pending.
+**Status: Partial.** The Odin native runtime and ABI 22 work, including the optional Odin heap. The ABI is unstable by policy.
 
 ## Overview
 
@@ -34,7 +34,7 @@ flowchart TB
 
 **Versioning.** The [native ABI](../../../../shared/abi/abi.odin) is currently 22. Init checks it at boot. Under [ADR 169](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately), a breaking change to the binary contract requires a new ABI. Version service interfaces separately. A private change requires matching internal participants while preserving unaffected application binaries. The [project policy](../../decisions.md#project-policy) makes no general promise of backward compatibility during experimentation. See [ABI migration](../../../guides/abi-migration.md).
 
-**Writing a program today.** Applications may use static buffers or build an allocator on [private regions](../../../manual/07-system-call-reference.md#private-memory-extension). They must copy IPC results before the next call and reacquire grants after a service restart ([manual 8.12](../../../manual/08-native-runtime-and-apps.md#812-what-the-platform-does-for-you-and-what-it-does-not-yet)). Pure logic can be tested on the host with `odin test`.
+**Writing a program today.** Applications may use static buffers, select the [SDK heap](../../../guides/local-applications.md#using-the-odin-heap) or build an allocator on [private regions](../../../manual/07-system-call-reference.md#private-memory-extension). They must copy IPC results before the next call and reacquire grants after a service restart ([manual 8.12](../../../manual/08-native-runtime-and-apps.md#812-what-the-platform-does-for-you-and-what-it-does-not-yet)). Pure logic can be tested on the host with `odin test`.
 
 ## Design decisions
 
@@ -50,7 +50,7 @@ flowchart TB
 ## Missing and open
 
 - **Stability.** No stable ABI commitment.
-- **Memory.** [ADR 175](../../decisions.md#choosing-an-application-allocator) calls for an explicitly selected Odin heap with lazy backing. The SDK helper and its installed tests are pending. Keep allocator values out of the OS ABI.
+- **Memory.** [ADR 175](../../decisions.md#choosing-an-application-allocator) calls for an explicitly selected Odin heap with lazy backing. The [installed test](../../../../tools/test_memory_heap.py) exercises both resize policies. Keep allocator values out of the OS ABI.
 - **Languages.** Only Odin. No runtimes for other languages.
 - **CPU features.** x86-64-v3 state is not enabled. Only FXSAVE is ([HW-02](../../hardware-profiles.md#accepted-choices)).
 - **Foreign APIs.** A C library or POSIX layer would belong to an optional compatibility environment ([37 · Virtualization and compatibility](../g-lifecycle/37-virtualization-and-compatibility.md)).

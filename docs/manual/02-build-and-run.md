@@ -36,7 +36,7 @@ ELF := $(COMMON) -target:freestanding_amd64_sysv -reloc-mode:static -debug
 | `-no-entry-point -no-crt` | There is no C runtime. The loader exports `efi_main`, the kernel is entered at `_start` (assembly) and calls `kernel_main`, and each program exports `user_main`. |
 | `-no-rtti -no-thread-local` | No reflection or TLS support exists in this environment. |
 | `-disable-red-zone` | Interrupts and exceptions arrive on the current stack in ring 0, so the System V red zone would be clobbered. |
-| `-default-to-nil-allocator` | There is no heap. Any accidental allocation fails instead of silently using a hosted allocator. |
+| `-default-to-nil-allocator` | Allocation through the nil default fails. Applications can select the [Odin heap](../guides/local-applications.md#using-the-odin-heap) or another allocator. |
 | `-target:freestanding_amd64_win64` | Loader only. UEFI uses the Microsoft x64 calling convention. |
 | `-target:freestanding_amd64_sysv -reloc-mode:static -debug` | Kernel and programs: System V, static addresses, DWARF for GDB. |
 

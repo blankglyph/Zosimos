@@ -55,7 +55,7 @@ USER_OBJECTS := build/syscall.o build/memcpy.o
 LINK_USER = $(LINK_ELF) -T arch/x86_64/user.ld -o $@ $(@:.elf=.o) $(USER_OBJECTS)
 
 CORE := $(wildcard shared/abi/*.odin shared/image/*.odin)
-SHARED := $(CORE) $(wildcard shared/drivers/*.odin shared/sha256/*.odin shared/application/*.odin shared/native/*.odin shared/virtio/*.odin shared/protocol/*.odin shared/gesture/*.odin shared/render/*.odin shared/catalog/*.odin shared/storage/*.odin shared/store/*.odin)
+SHARED := $(CORE) $(wildcard shared/drivers/*.odin shared/sha256/*.odin shared/application/*.odin shared/native/*.odin shared/heap/*.odin shared/virtio/*.odin shared/protocol/*.odin shared/gesture/*.odin shared/render/*.odin shared/catalog/*.odin shared/storage/*.odin shared/store/*.odin)
 PROGRAMS := init console display shell echo filesystem files grid grid-view keyboard appcheck appstage appload
 APPS := $(addprefix build/,$(addsuffix .elf,$(PROGRAMS)))
 

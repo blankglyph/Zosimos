@@ -106,7 +106,7 @@ An application may release an idle cache entry for discard. The OS can then recl
 
 - **Paging.** No demand paging, swap or copy-on-write process memory.
 - **Sharing.** No memory-mapped files or general shared memory between processes.
-- **Growth.** The [explicit operations](../../../../kernel/region.odin) check [the captured revision](../../decisions.md#freshness-within-a-private-reservation) before updating private backing. Applications still need an ordinary heap ([manual 8.12](../../../manual/08-native-runtime-and-apps.md#812-what-the-platform-does-for-you-and-what-it-does-not-yet)). Residency and cache operations remain unimplemented.
+- **Growth.** The [explicit operations](../../../../kernel/region.odin) check [the captured revision](../../decisions.md#freshness-within-a-private-reservation) before updating private backing. Applications can select the supplied Odin heap ([manual 8.12](../../../manual/08-native-runtime-and-apps.md#812-what-the-platform-does-for-you-and-what-it-does-not-yet)). Residency and cache operations remain unimplemented.
 - **Capacity.** The direct map spans one 512 GiB slot. Table and stack backing need low frames. No NUMA awareness.
 
 ## Related topics
