@@ -65,7 +65,7 @@ gantt
 
 ## Intended scheduling policy
 
-[ADR 173](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference) gives eligible users, applications and jobs fair shares at each level after [approved commitments](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity). Count actual CPU time. An editor handling a keystroke may use some of its share earlier while builds continue. Bound the preference across the system and within each group. An application cannot get extra CPU time by starting workers, repeatedly waking up or switching focus.
+[ADR 173](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference) gives eligible users, resource groups and jobs fair shares at each level after [approved commitments](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity). Count actual CPU time. An editor handling a keystroke may use some of its share earlier while builds continue. Bound the preference across the system and within each group. An application cannot get extra CPU time by starting workers, repeatedly waking up or switching focus.
 
 The current single-CPU implementation still uses round robin. Compare visible response and completed background work against ordinary fair sharing before relying on a benefit from earlier dispatch.
 
@@ -133,7 +133,7 @@ For multicore execution, [ADR 174](../../decisions.md#174--balance-work-automati
 
 **Design**
 
-- [171 · Account for jobs within each application](../../decisions.md#171--account-for-jobs-within-each-application)
+- [171 · Account for work in hierarchical resource groups](../../decisions.md#171--account-for-work-in-hierarchical-resource-groups)
 - [172 · Guarantee approved minimums and share spare capacity](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity)
 - [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
 - [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)

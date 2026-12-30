@@ -216,7 +216,7 @@ Without a reservation, another worker can take the former shell slot during retr
 
 ### Application guarantees
 
-[ADR 172](../design/decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity) extends the design beyond the current role reservations. Ordinary applications would use resources on demand. An approved minimum would let a job count on a stated amount within its [application's allocation](05-tasks-scheduling-interrupts.md#application-and-job-accounting). The job could grow beyond that amount when capacity and limits permit.
+[ADR 172](../design/decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity) extends the design beyond the current role reservations. Ordinary applications would use resources on demand. An approved minimum would let a job count on a stated amount within its [parent group's allocation](05-tasks-scheduling-interrupts.md#application-and-job-accounting). The job could grow beyond that amount when capacity and limits permit.
 
 For example, an exporter could use a game's idle memory for disposable cache entries if the memory owner could reclaim them in time even when the exporter stalls. A device transfer could prevent timely return. The owner would have to secure other backing or refuse that transfer before pinning the pages. Ordinary work cannot borrow the desktop's recovery reserves. The current system offers no general application guarantees.
 

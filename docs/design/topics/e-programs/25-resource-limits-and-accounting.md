@@ -43,13 +43,13 @@ flowchart TD
 
 ## Application and job accounting
 
-[ADR 171](../../decisions.md#171--account-for-jobs-within-each-application) groups ordinary work by user, application and job. A simple application gets one default job. A game can manage play and a background asset build separately. The build's workers count toward the build and the game's total. Starting more workers cannot give the game a larger claim against another application.
+[ADR 171](../../decisions.md#171--account-for-work-in-hierarchical-resource-groups) assigns work to hierarchical resource groups. On the desktop a simple application gets its own group and one default job. An authorized project group can span several programs, and separate projects can use the same tool without sharing its budget. A game can manage play and a background asset build separately. The build's workers count toward the build and the game's total. Starting more workers cannot give the game a larger claim against another application.
 
-An application counts a cache shared by its jobs once. If the user cancels the build while a reader still holds a buffer, the buffer stays charged until its last use ends. The jobs keep separate access rights. The design preserves [session limits](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations) and [protected capacity](../../decisions.md#130--secure-capacity-through-resource-owners).
+Charge a shared cache once and roll the charge up through its owning group. Application and job reports can describe the same work without duplicating the cost. If the user cancels the build while a reader still holds a buffer, the buffer stays charged until its last use ends. The jobs keep separate access rights. The design preserves [session limits](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations) and [protected capacity](../../decisions.md#130--secure-capacity-through-resource-owners).
 
 ## Guarantees and spare capacity
 
-Ordinary applications use resources on demand in the [intended design](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity). A limit sets the most a job may use. An approved minimum sets what it can rely on for an agreed period. The job can use spare resources up to its limit. A child job's guarantee comes out of the application's allocation.
+Ordinary applications use resources on demand in the [intended design](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity). A limit sets the most a job may use. An approved minimum sets what it can rely on for an agreed period. The job can use spare resources up to its limit. A child job's guarantee comes out of its parent group's allocation.
 
 Suppose a game has a 6 GiB memory guarantee and currently uses 2 GiB. Its remaining 4 GiB can serve as disposable cache only if the owner can reclaim those pages in time without the borrower's cooperation. A request to pin them for a device can therefore fail even when the memory appears idle. This example illustrates the rule. No sizes have been selected.
 
@@ -88,7 +88,7 @@ If neither choice fits, report the limiting resource and preserve the current mo
 | [ADR 049](../../decisions.md#049--charge-system-calls-to-the-calling-task) | Charge CPU time for user code and direct system calls to the caller. |
 | [ADR 056](../../decisions.md#056--reserve-recovery-capacity-for-each-supervised-role) | Reserve each supervised role's task, memory and handle needs before launch. Application-wide quotas remain a separate question. |
 | [ADR 066](../../decisions.md#066--protect-one-foreground-command-per-terminal) | Protect capacity for one foreground command per terminal. |
-| [ADR 171](../../decisions.md#171--account-for-jobs-within-each-application) | Group independently managed jobs within each application. |
+| [ADR 171](../../decisions.md#171--account-for-work-in-hierarchical-resource-groups) | Group jobs by application by default. Support authorized groups across applications. |
 | [ADR 172](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity) | Protect approved minimums and share spare capacity within limits. |
 | [ADR 175](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement) | Allow growth within commitments and limits. Reclaim only safe storage under pressure. |
 | [ADR 176](../../decisions.md#176--share-accelerators-fairly-and-bound-interactive-preference) | Bound accelerator interference and charge earlier execution against the usual share. |
@@ -167,7 +167,7 @@ If neither choice fits, report the limiting resource and preserve the current mo
 **Design**
 
 - [167 · Use a custom Odin compiler for applications only](../../decisions.md#167--use-a-custom-odin-compiler-for-applications-only)
-- [171 · Account for jobs within each application](../../decisions.md#171--account-for-jobs-within-each-application)
+- [171 · Account for work in hierarchical resource groups](../../decisions.md#171--account-for-work-in-hierarchical-resource-groups)
 - [172 · Guarantee approved minimums and share spare capacity](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity)
 - [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
 - [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)
