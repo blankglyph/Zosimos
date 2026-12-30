@@ -65,6 +65,17 @@ class DecisionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Touches"):
             d.manual(d.rules())
 
+    def test_private_regions_and_independent_objects_are_discoverable(self):
+        entries, areas, _ = d.load()
+        for term in ("topic:3", "topic:6", "topic:19", "topic:22", "topic:23",
+                     "topic:35", "Identity", "Authority", "State", "Interfaces",
+                     "kernel/task.odin", "kernel/memory.odin", "kernel/memory_object.odin",
+                     "kernel/syscall.odin", "shared/abi/abi.odin", "user/init/main.odin"):
+            with self.subTest(term=term):
+                direct, related = d.lookup(entries, areas, [term])
+                self.assertIn("175", direct | related)
+        d.check_links(d.INDEX, "[Regions](../design/decisions.md#private-regions-and-independent-memory-objects)")
+
     def test_new_topic_package_and_decision(self):
         root = Path("user/future_fixture")
         root.mkdir()

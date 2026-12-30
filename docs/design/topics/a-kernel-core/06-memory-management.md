@@ -90,7 +90,7 @@ An application may release an idle cache entry for discard. The OS can then recl
 | [ADR 002](../../decisions.md#002--one-reproducible-machine-shape) | Shared supervisor mappings with page zero unmapped and independently placed kernel backing. |
 | [ADR 004](../../decisions.md#004--allocate-at-launch-and-take-turns) | Eager zeroed 4 KiB frames. W^X page permissions, enforced on aliases. A guarded 64 KiB stack. |
 | [ADR 039](../../decisions.md#039--allocate-private-memory-separately-at-launch) | An authorized process can receive a bounded private region at launch, separate from its image. |
-| [ADR 175](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement) | Back commitments, allow approved residency and reclaim idle caches by agreement. |
+| [ADR 175](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement) | Back commitments, allow approved residency and reclaim idle caches by agreement. Use [private regions and independent objects](../../decisions.md#private-regions-and-independent-memory-objects) with checked lifetimes and interior return. |
 | [HW-07, HW-08](../../hardware-profiles.md#capacity-targets) | Support unified, discrete and hybrid memory. Use checked 64-bit physical addresses and discontiguous memory. Target an 8 GiB desktop without mandatory swap. |
 | [Shared buffers](../../hardware-profiles.md#implications-for-implementation) | Grant CPU and device mappings independently, charge physical bytes once and require completion before reuse. |
 
