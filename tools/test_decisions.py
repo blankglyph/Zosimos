@@ -43,6 +43,16 @@ class DecisionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No mapping"):
             d.lookup(entries, areas, ["unknown/package"])
 
+    def test_memory_charges_follow_service_work_and_retirement(self):
+        entries, areas, _ = d.load()
+        for term in ("topic:6", "topic:7", "topic:11", "topic:25", "topic:35",
+                     "Identity", "Authority", "Capacity", "Recovery", "Interfaces",
+                     "kernel/memory_object.odin", "kernel/reservation.odin",
+                     "kernel/bulk.odin", "user/init/main.odin", "shared/abi/abi.odin"):
+            with self.subTest(term=term):
+                direct, related = d.lookup(entries, areas, [term])
+                self.assertIn("175", direct | related)
+
     def test_missing_duplicate_and_bad_links(self):
         pages = d.topic_pages()
         row = next(line for line in d.COVERAGE.read_text().splitlines() if line.startswith("| [071]"))
