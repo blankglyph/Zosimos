@@ -317,7 +317,7 @@ The [serial diagnostic](#129-the-terminal-diagnostic) still registers a CONTROL 
 
 **Rendering** ([`display.odin`](../../shared/terminal/display.odin)):
 
-- The window starts at 660 × 344 pixels. Terminal and application windows share a 40-pixel title bar with the ☿ icon on the left. Floating windows also have three controls on the right. The terminal title reads `Zosimos Terminal`. The focused terminal has a lighter teal title bar and a text cursor. An inactive terminal has a dark title bar and no text cursor. The two-pixel top edge changes from grey to teal on focus. If selection is delayed or input is lost, the header shows an amber accent and recovery instructions.
+- The window starts at 660 × 344 pixels. Terminal and application windows share a 40-pixel title bar with the ☿ icon on the left. Floating windows also have three controls on the right. The terminal title reads `Zosimos Terminal`. The focused window has a teal frame. The other frames are blue-grey. The title and the eight-pixel sides and bottom of each floating window change colour together. Only the focused terminal shows its text cursor. If selection is delayed or input is lost, the header shows an amber accent and recovery instructions.
 - The grid starts with 44 × 8 cells. Each cell stays 13 × 28 pixels as the grid [changes size](#resizing-a-grid). Printable ASCII uses the console's glyph masks. Any other cluster is drawn as compact hexadecimal digits of its first code point, inside its cells.
 - A three-pixel underline caret at the editing position, hidden when inactive.
 - Flow sessions wrap each paragraph to the view's width using per-glyph advances. Wrapping is local to the view and never changes the session.

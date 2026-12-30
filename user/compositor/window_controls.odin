@@ -161,7 +161,7 @@ when abi.OFFLINE_KIT {
 		}
 		if c.refused { return "Cannot adjust  Esc to leave" }
 		if c.mode == .Menu {
-			term.fill(t,term.TITLE_X+int(c.item)*6*term.CELL_W,term.TITLE_Y+term.CELL_H+1,5*term.CELL_W,3,t.accent)
+			term.fill(t,term.TITLE_X+int(c.item)*6*term.CELL_W,term.TITLE_Y+term.CELL_H,5*term.CELL_W,3,t.accent)
 			return "Move  Size  Open  Other Close"
 		}
 		return "Move   Arrows  Enter OK  Esc"

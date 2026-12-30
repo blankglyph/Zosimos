@@ -30,14 +30,14 @@ visible_end :: proc "contextless" (img: Client_Image, offer: protocol.Extent, gr
 // destination, chrome or padding. The caller clears the whole withdrawn
 // slot (including unused page bytes) before composing a fresh picture.
 body_row :: proc "contextless" (slot: []protocol.RGB, size: protocol.Extent, y: int) -> []protocol.RGB {
-	start := (y+protocol.TITLE_HEIGHT)*(int(size[0])+8)+4
+	start := (y+protocol.TITLE_HEIGHT)*(int(size[0])+protocol.FRAME_WIDTH)+protocol.FRAME_EDGE
 	return slot[start:][:size[0]]
 }
 
 copy_client :: proc "contextless" (slot: []protocol.RGB, offer: protocol.Extent,
                                   img: Client_Image, source: []u8) -> bool {
 	_,ok := visible_end(img,offer,u64(len(source)))
-	if !ok || len(slot) != int((offer[0]+8)*(offer[1]+protocol.CLIENT_FRAME_HEIGHT)) { return false }
+	if !ok || len(slot) != int((offer[0]+protocol.FRAME_WIDTH)*(offer[1]+protocol.FRAME_HEIGHT)) { return false }
 	for y in 0..<int(offer[1]) {
 		row := body_row(slot,offer,y)
 		start := img.offset+u64(y)*img.stride
@@ -52,7 +52,7 @@ copy_client :: proc "contextless" (slot: []protocol.RGB, offer: protocol.Extent,
 mirror_rows :: proc "contextless" (slot, private_body: []protocol.RGB, size: protocol.Extent,
                                    first, end: int, restore: bool) -> bool {
 	if !protocol.client_size(size) || first < 0 || first >= end || end > int(size[1]) ||
-	   len(slot) != int((size[0]+8)*(size[1]+protocol.CLIENT_FRAME_HEIGHT)) || len(private_body) < int(size[0]*size[1]) { return false }
+	   len(slot) != int((size[0]+protocol.FRAME_WIDTH)*(size[1]+protocol.FRAME_HEIGHT)) || len(private_body) < int(size[0]*size[1]) { return false }
 	for y in first..<end {
 		dst := body_row(slot,size,y)
 		src := private_body[y*int(size[0]):][:size[0]]
@@ -70,16 +70,16 @@ client_crop :: proc "contextless" (size: protocol.Extent, x,y: i32, viewport: pr
 	right := min(i64(x)+i64(size[0]),i64(viewport.x)+i64(viewport.width),i64(display[0]))
 	bottom := min(i64(y)+i64(size[1]),i64(viewport.y)+i64(viewport.height),i64(display[1]))
 	if left >= right || top >= bottom { return {},false }
-	stride := size[0]+8
+	stride := size[0]+protocol.FRAME_WIDTH
 	return {area={u32(left),u32(top),u32(right-left),u32(bottom-top)},stride=u16(stride),
-	        offset=(protocol.TITLE_HEIGHT+u32(top-i64(y)))*stride+4+u32(left-i64(x))},true
+	        offset=(protocol.TITLE_HEIGHT+u32(top-i64(y)))*stride+protocol.FRAME_EDGE+u32(left-i64(x))},true
 }
 
 // Fit the entire frame, even when opening the guide. Clipping alone
 // cannot keep a modal button or a close control reachable.
 place_client :: proc "contextless" (size, work: protocol.Extent, x,y: i32) -> (protocol.Rect,bool) {
 	if !protocol.client_size(size) { return {},false }
-	w,h := size[0]+8,size[1]+protocol.CLIENT_FRAME_HEIGHT
+	w,h := size[0]+protocol.FRAME_WIDTH,size[1]+protocol.FRAME_HEIGHT
 	if w > work[0] || h > work[1] { return {},false }
 	return {min(u32(max(x,0)),work[0]-w),min(u32(max(y,0)),work[1]-h),w,h},true
 }

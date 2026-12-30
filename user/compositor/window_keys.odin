@@ -194,7 +194,7 @@ reopen_area :: proc "contextless" (extent: protocol.Extent) -> protocol.Rect {
 title_hit :: proc "contextless" (slot: int, size: protocol.Extent, local: Point) -> Window_Command {
 	owner := Window_Owner.Application if slot == CLIENT_INDEX else Window_Owner.Terminal
 	if !frame_fits(owner,size) { return .None }
-	r := title_buttons(size[0],frame_shape(owner).edge)
+	r := title_buttons(size[0])
 	if !point_in(local,r) { return .None }
 	switch (local[0]-r.x)/TITLE_STEP {
 	case 0: return .Minimize

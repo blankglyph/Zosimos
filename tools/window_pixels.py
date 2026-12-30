@@ -2,17 +2,15 @@
 from functools import lru_cache
 from hashlib import sha256
 
-from desktop_pixels import FONT, MERCURY, label, strip, title_icons, window_edges
+from desktop_pixels import FOCUSED_TITLE, INACTIVE_TITLE, FONT, MERCURY, label, strip, title_icons, window_edges
 from test_cursor import overlay
 from test_grid import editor_caret
 from test_floating import LEFT, RIGHT, redraw
 
 START = "Field notes\n\nLow tide at North Pier.\nThree gulls above the bay."
-INITIAL = (556,224,808,556)
-MAXIMUM = (476,210,968,620)
+INITIAL = (552,224,816,560)
+MAXIMUM = (472,208,976,624)
 PAPER, INK, TEAL = (253,251,245), (28,46,56), (0,99,83)
-DARK, LIGHT = (36,54,78), (229,238,248)
-ACTIVE, IDENT = (104,221,207),(9,39,48)
 
 
 def rect(frame, x, y, w, h, color):
@@ -29,6 +27,10 @@ def put(frame,x,y,rows):
         frame[pos:pos+len(row)] = row
 
 
+def panel_pixels(text,*,third=False):
+    return (402 if third else 590), 1012, label(text,(23,37,53),(240,243,249))
+
+
 @lru_cache(maxsize=160)
 def client_text(text,paper,ink):
     # The app rounds its glyphs. Trusted chrome uses the terminal palette.
@@ -39,15 +41,17 @@ def client_text(text,paper,ink):
 
 def field(frame,area,active,content,*,notice="",closing=False,edition="One",caret=None,title=None,restore=False,body_active=None,pressed=None):
     x,y,w,h = area
-    paper,ink = (ACTIVE,IDENT) if active else (DARK,LIGHT)
+    paper = FOCUSED_TITLE if active else INACTIVE_TITLE
+    ink = (224,234,245)
+    accent = (91,228,197) if active else (119,140,158)
     rect(frame,x,y,w,h,paper)
-    window_edges(frame,area,paper)
+    window_edges(frame,area,paper,accent)
     title_icons(frame,area,restore,pressed)
-    put(frame,x+12,y+8,[b"".join(bytes(ink if c == "#" else paper) for c in row) for row in MERCURY])
+    put(frame,x+12,y+8,[b"".join(bytes(accent if c == "#" else paper) for c in row) for row in MERCURY])
     put(frame,x+36,y+6,label(title or "App field",paper,ink))
     if closing and not title:
-        put(frame,x+13*((w-132)//13-11),y+6,label("Closing...",paper,ink))
-    x,y,w,h = x+4,y+40,w-8,h-44
+        put(frame,x+13*((w-110)//13-11),y+6,label("Closing...",paper,ink))
+    x,y,w,h = x+8,y+40,w-16,h-48
     assert 640 <= w <= 960 and 384 <= h <= 576
     # The trusted title can move focus before a stalled client repaints.
     if body_active is not None:
@@ -87,7 +91,7 @@ def field(frame,area,active,content,*,notice="",closing=False,edition="One",care
 
 
 def three(lines,focus,*,area=INITIAL,content=START,order=(2,1,0),parked=(),enlarged=(),
-          highlight=None,tip=None,resize=None,beam=False,areas=(LEFT,RIGHT),**options):
+          highlight=None,tip=None,resize=None,beam=False,areas=(LEFT,RIGHT),panel=None,**options):
     frame=redraw([],slots=())
     assert set(order)=={0,1,2} and len(order)==3
     live=[i for i,r in enumerate((*areas,area)) if r]
@@ -103,6 +107,9 @@ def three(lines,focus,*,area=INITIAL,content=START,order=(2,1,0),parked=(),enlar
             pos=(row*1920+x)*3
             frame[pos:pos+3*w]=terminal[pos:pos+3*w]
     strip(frame,live,focus,parked=parked,highlight=highlight,third=True)
+    if panel is not None:
+        # The open panel paints two full task slots, including trailing blanks.
+        put(frame,*panel_pixels(panel.ljust(56),third=True))
     if tip:
         frame=overlay(frame,*tip,text=beam,resize=resize)
     return frame

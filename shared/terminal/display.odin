@@ -179,8 +179,9 @@ BACKGROUND :: protocol.RGB{14,21,32}
 FOREGROUND :: protocol.RGB{224,234,245}
 
 title_background :: proc "contextless" (mode: Input_Mode) -> protocol.RGB {
+	if mode == .Serial { return BACKGROUND }
 	if mode == .Focused { return {19,110,111} }
-	return BACKGROUND
+	return {52,72,94}
 }
 
 GRID_CHROME_HEIGHT :: 120
@@ -189,11 +190,14 @@ dimensions :: proc "contextless" (extent: protocol.Extent) -> (int, int) {
 	return min(len(Line), (int(extent[0])-80)/CELL_W), min(len(Terminal{}.lines), (int(extent[1])-GRID_CHROME_HEIGHT)/CELL_H)
 }
 
+title_accent :: proc "contextless" (mode: Input_Mode) -> protocol.RGB {
+	if mode == .Inactive || mode == .Stopped { return {119,140,158} }
+	if mode == .Interrupted || mode == .Waiting || mode == .Retry_Shell { return {255,180,72} }
+	return {91,228,197}
+}
+
 set_accent :: proc "contextless" (t: ^Terminal, mode: Input_Mode) {
-	t.mode = mode
-	t.accent = {91, 228, 197}
-	if mode == .Inactive || mode == .Stopped { t.accent = {119,140,158} }
-	if mode == .Interrupted || mode == .Waiting || mode == .Retry_Shell { t.accent = {255,180,72} }
+	t.mode,t.accent = mode,title_accent(mode)
 }
 
 status_text :: proc "contextless" (mode: Input_Mode) -> string {

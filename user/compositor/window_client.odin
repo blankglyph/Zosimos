@@ -77,7 +77,7 @@ when abi.OFFLINE_KIT {
 	}
 
 	client_slot :: proc "contextless" (size: protocol.Extent) -> []protocol.RGB {
-		return floating.storage[protocol.CLIENT_SLOT:][:(size[0]+8)*(size[1]+protocol.CLIENT_FRAME_HEIGHT)]
+		return floating.storage[protocol.CLIENT_SLOT:][:(size[0]+protocol.FRAME_WIDTH)*(size[1]+protocol.FRAME_HEIGHT)]
 	}
 
 	clear_slot :: proc "contextless" () {
@@ -92,28 +92,19 @@ when abi.OFFLINE_KIT {
 		require(render.mirror_rows(client_slot(size),previous,size,0,int(size[1]),restore))
 	}
 
-	client_header :: proc "contextless" (s: ^Surface) -> protocol.RGB {
-		size := client_extent(s.area)
+	client_header :: proc "contextless" (s: ^Surface, mode: term.Input_Mode, paper: protocol.RGB) {
 		width := int(s.area.width)
-		image := client_slot(size)
-		paper,ink := protocol.RGB{36,54,78},protocol.RGB{229,238,248}
-		if indicators[CLIENT_INDEX] == .Focused { paper,ink = {104,221,207},{9,39,48} }
-		for &p in image[:FRAME_HEADER*width] { p = paper }
-		for &p in image[len(image)-4*width:] { p = paper }
-		for y in FRAME_HEADER..<int(s.area.height)-4 {
-			for i in 0..<4 { image[y*width+i],image[(y+1)*width-1-i] = paper,paper }
-		}
-		columns := int(title_buttons(s.area.width,CLIENT_EDGE).x)/term.CELL_W
-		// Supply the same caption canvas as every other desktop window.
+		for &p in s.pixels[:FRAME_HEADER*width] { p = paper }
+		columns := int(title_buttons(s.area.width).x)/term.CELL_W
 		origin,header_target = s.area,s
 		defer header_target = nil
-		t := term.Terminal{submit=chrome_tile,extent={s.area.width,s.area.height},accent=ink}
-		term.set_ink(&t,paper,ink)
+		t := term.Terminal{submit=chrome_tile}
+		term.prepare_display(&t,{s.area.width,s.area.height},mode,paper)
 		if scene_app.lost {
 			text := "Input lost. F5 then Enter"
 			if scene_app.event.interrupted != 0 { text = "Input lost. Waiting for app" }
 			term.draw_caption(&t,text)
-			return paper
+			return
 		}
 		c := window_controls.cue
 		if c.window == scene_app.turn.confirmed.window.id && c.mode != .None {
@@ -123,14 +114,13 @@ when abi.OFFLINE_KIT {
 				text = "Resize  Tab edge  Arrows  Enter / Esc"
 			}
 			term.draw_caption(&t,text)
-			return paper
+			return
 		}
-		if floating.windows[CLIENT_INDEX].notice == .Capacity { term.draw_caption(&t,"Size unavailable. Try smaller."); return paper }
+		if floating.windows[CLIENT_INDEX].notice == .Capacity { term.draw_caption(&t,"Size unavailable. Try smaller."); return }
 		term.draw_caption(&t,"App")
 		n := min(int(scene_app.identity.length),columns-19)
 		term.title_text(&t,term.TITLE_X+4*term.CELL_W,term.TITLE_Y,string(scene_app.identity.name[:n]))
 		if scene_app.event.close != 0 { term.title_text(&t,(columns-11)*term.CELL_W,term.TITLE_Y,"Closing...") }
-		return paper
 	}
 
 	bind_client :: proc "contextless" (cmd: Client_Control, windows: ^Grid_Windows, s: ^Surface) -> int {
@@ -144,7 +134,7 @@ when abi.OFFLINE_KIT {
 		}
 		work := task_extent(floating.extent,strip.guide)
 		size := protocol.CLIENT_INITIAL
-		a,ok := render.place_client(size,work,556,224)
+		a,ok := render.place_client(size,work,552,224)
 		saved := strip.recovery.frames[CLIENT_INDEX]
 		if saved.id != 0 && fits_client(saved.area,work) { a,size,ok = saved.area,client_extent(saved.area),true }
 		if !ok { return protocol.NO_SURFACE }
@@ -426,9 +416,9 @@ when abi.OFFLINE_KIT {
 			if !ok || key != scene_app.turn.confirmed.window || result.hit.frame ||
 			   result.hit.mapping != floating.windows[CLIENT_INDEX].mapping { continue }
 			local := result.hit.local
-			if local[0] < CLIENT_EDGE || local[1] < FRAME_HEADER { continue }
+			if local[0] < FRAME_EDGE || local[1] < FRAME_HEADER { continue }
 			client_generation(receipt.generation)
-			e.point,e.click,e.click_at = {local[0]-CLIENT_EDGE,local[1]-FRAME_HEADER},1,e.count
+			e.point,e.click,e.click_at = {local[0]-FRAME_EDGE,local[1]-FRAME_HEADER},1,e.count
 			notify_client()
 		}
 	}

@@ -159,13 +159,15 @@ when abi.OFFLINE_KIT {
 			if i >= len(surfaces) { continue }
 			s := &surfaces[i]
 			if !s.visible || floating.windows[i].parked { continue }
-			paper := term.title_background(indicators[i])
-			if i == CLIENT_INDEX { paper = client_header(s) }
+			mode := indicators[i]
+			if mode == .Serial { mode = .Inactive }
+			paper := term.title_background(mode)
+			if i == CLIENT_INDEX { client_header(s,mode,paper) }
 			// A failure panel has no actionable title.
 			w := &floating.windows[i]
 			if w.geometry.window != 0 && (i == CLIENT_INDEX || frames[i].caret.version != 0) {
 				pressed := pressed_title.command if pressed_title.window == w.geometry.window else Window_Command.None
-				draw_window_frame(s.pixels,s.area,i,paper,frame_normal(w,s.area) != {},pressed)
+				draw_window_frame(s.pixels,s.area,i,paper,term.title_accent(mode),frame_normal(w,s.area) != {},pressed)
 			}
 			if i == CLIENT_INDEX {
 				require(render.append_layer(job,{area=s.area,offset=protocol.CLIENT_SLOT}))

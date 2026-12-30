@@ -88,26 +88,25 @@ paired_placement_retrieves_both_edges_and_keeps_the_actual_size :: proc(t: ^test
 @(test)
 title_buttons_stay_inside_the_confirmed_frame :: proc(t: ^testing.T) {
 	desktop := protocol.Extent{1920,1080}
-	a := Point_Answer{windows={11,12,90},sizes={{652,316},{1152,600},{648,428}}}
+	a := Point_Answer{windows={11,12,90},sizes={{652,316},{1152,600},{656,432}}}
 	menu := Window_Menu{tasks={ids=a.windows},tasks_at=50,changed_at=43}
 	for size,i in a.sizes {
-		start := size[0]-132
+		start := size[0]-110
 		top,bottom := u32(5),u32(35)
 		edge := u32(FRAME_EDGE)
-		if i == CLIENT_INDEX { top,bottom,edge = 4,36,CLIENT_EDGE }
-		for x in start..<start+120 {
-			testing.expect(t,edge_cursor({x,top-1},size,edge) == protocol.CURSOR_NS)
-			testing.expect(t,edge_cursor({x,top},size,edge) == protocol.CURSOR_ARROW)
+		for x in start..<start+102 {
+			testing.expect(t,edge_cursor({x,top-1},size) == protocol.CURSOR_NS)
+			testing.expect(t,edge_cursor({x,top},size) == protocol.CURSOR_ARROW)
 		}
-		testing.expect(t,edge_cursor({start-1,edge-1},size,edge) == protocol.CURSOR_NS)
-		testing.expect(t,edge_cursor({start+120,edge-1},size,edge) == protocol.CURSOR_NS)
+		testing.expect(t,edge_cursor({start-1,edge-1},size) == protocol.CURSOR_NS)
+		testing.expect(t,edge_cursor({start+102,edge-1},size) == protocol.CURSOR_NE_SW)
 		closes := [3]Window_Command{.Shut_First,.Shut_Second,.Shut_Third}
 		close := closes[i]
 		for sample in ([?]struct{x,y: u32, cmd: Window_Command}{
 			{start-1,top,.None},{start,top-1,.None},{start,top,.Minimize},
-			{start+39,bottom-1,.Minimize},{start+40,top,.Maximize},
-			{start+79,bottom-1,.Maximize},{start+80,top,close},
-			{start+119,bottom-1,close},{start+120,top,.None},{start+100,bottom,.None},
+			{start+33,bottom-1,.Minimize},{start+34,top,.Maximize},
+			{start+67,bottom-1,.Maximize},{start+68,top,close},
+			{start+101,bottom-1,close},{start+102,top,.None},{start+100,bottom,.None},
 		}) {
 			local := Point{sample.x,sample.y}
 			r := Point_Result{slot=u32(i+1),pixel=local,hit={window=a.windows[i],local=local,frame=true}}
@@ -129,7 +128,7 @@ title_buttons_stay_inside_the_confirmed_frame :: proc(t: ^testing.T) {
 
 @(test)
 stale_button_cannot_close_a_new_owner :: proc(t: ^testing.T) {
-	a := Point_Answer{windows={11,12,90},sizes={{660,344},{660,344},{648,428}}}
+	a := Point_Answer{windows={11,12,90},sizes={{660,344},{660,344},{656,432}}}
 	p := Point_Stream{generations={1,2,3}}
 	services := [3]Input_Service{{generation=1,active=true,focused=true},{generation=2},{generation=3}}
 	publish_tasks(services[:],{ids=a.windows})
@@ -149,7 +148,7 @@ stale_button_cannot_close_a_new_owner :: proc(t: ^testing.T) {
 title_release_needs_the_original_button_and_owner :: proc(t: ^testing.T) {
 	for change in ([]string{"click","escape","lost","other button","uncertain","moved","replaced","new grant"}) {
 		a := Point_Answer{version=POINT_VERSION,ticket=1,revision=1,count=1,
-		                  windows={11,12,90},sizes={{660,344},{660,344},{648,428}}}
+		                  windows={11,12,90},sizes={{660,344},{660,344},{656,432}}}
 		services := [3]Input_Service{{generation=1,active=true,focused=true},{generation=2},{generation=3}}
 		publish_tasks(services[:],{ids=a.windows})
 		g := Input_Group{desktop=1,scene=1,targets=services[:]}
@@ -166,7 +165,7 @@ title_release_needs_the_original_button_and_owner :: proc(t: ^testing.T) {
 		case "escape": p.asked = 1
 		case "lost": withdraw_points(&p)
 		case "other button":
-			r.command,r.pixel,r.hit.local = .Maximize,{576,24},{576,24}
+			r.command,r.pixel,r.hit.local = .Maximize,{597,24},{597,24}
 		case "uncertain": r.command = .Block
 		case "moved": a.origins[2][0],r.pixel[0] = 1,617
 		case "replaced":
@@ -191,8 +190,8 @@ title_release_needs_the_original_button_and_owner :: proc(t: ^testing.T) {
 a_title_release_checks_the_visible_scene_again :: proc(t: ^testing.T) {
 	m := new(Mixed)
 	defer free(m)
-	mixed_scene(m,{{0,0,652,316},{700,0,660,344},{400,400,648,428}},{2,0,1})
-	rest_at(m,{976,424}) // Maximize on the installed client.
+	mixed_scene(m,{{0,0,652,316},{700,0,660,344},{400,400,656,432}},{2,0,1})
+	rest_at(m,{997,424}) // Maximize on the installed client.
 	menu := Window_Menu{focus=3,tasks={ids=m.scene.windows.ids}}
 	services := [3]Input_Service{{generation=1},{generation=2},{generation=3,active=true,focused=true}}
 	publish_tasks(services[:],menu.tasks)
@@ -220,7 +219,7 @@ a_title_release_checks_the_visible_scene_again :: proc(t: ^testing.T) {
 	m.scene.disputed[4*2] = m.surfaces[2].area
 	testing.expect(t,resolve_points(&m.cursor,{1920,1080},&m.scene,2,&q,&m.reply,menu))
 	for result in m.reply.results[:q.count] {
-		testing.expect(t,result.command == .None && result.pixel == {976,424})
+		testing.expect(t,result.command == .None && result.pixel == {997,424})
 	}
 }
 

@@ -17,8 +17,8 @@ WRITER,SCENE,OUTPUT :: 70,80,2 // allocation names
 APP :: 2 // slots 0 and 1 stay with the terminals
 OWNERS :: ui.FLOATING_LIMIT
 Reply :: ui.Point_Reply(OWNERS)
-APP_AT :: 2*protocol.GRID_CAPACITY+4096+protocol.CLIENT_STRIP
-APP_PIXELS :: 968*628
+APP_AT :: protocol.CLIENT_SLOT
+APP_PIXELS :: 976*624
 SCENE_PIXELS :: APP_AT+APP_PIXELS
 #assert(SCENE_PIXELS*size_of(RGB) == protocol.CLIENT_SCENE_BYTES)
 DESK :: RGB{14,21,32}
@@ -151,8 +151,8 @@ clear_slot :: proc(d: ^Desk, view: View) -> []RGB {
 	w,h := view.area.width,view.area.height
 	slot = slot[:w*h]
 	fill(slot,int(w),{0,0,w,h},BORDER)
-	fill(slot,int(w),{4,4,w-8,protocol.TITLE_HEIGHT-4},HEADER)
-	fill(slot,int(w),{w-36,(protocol.TITLE_HEIGHT-28)/2,28,28},CLOSE)
+	fill(slot,int(w),{8,8,w-16,32},HEADER)
+	fill(slot,int(w),{w-36,12,28,28},CLOSE)
 	return slot
 }
 

@@ -65,6 +65,11 @@ import "os:protocol"
 #assert(offset_of(k.Task, space) == 688 && offset_of(k.Space, root) == 0)
 #assert(size_of(k.Memory_Object) == 840 && offset_of(k.Object_Store, objects) == 8)
 #assert(k.OBJECT_SLOTS == 12 && offset_of(k.Memory_Object, leaves) == 40)
+when abi.BULK {
+	#assert(size_of(k.Buffer_Loan) == 96 && offset_of(k.Buffer_Loan, reader) == 32)
+	#assert(offset_of(k.Buffer_Loan, request) == 24 && offset_of(k.Request, message) == 40)
+	#assert(size_of(protocol.Window_Submit) == 70 && protocol.CLIENT_PAGES == 405)
+}
 #assert(abi.USER_BASE == 0x40000000 && abi.DIRECT_BASE == 0xffff800000000000)
 #assert(abi.KERNEL_BASE == 0x4000000 && abi.PAGE == 4096)
 #assert(size_of(abi.Physical_Range) == 24 && offset_of(abi.Physical_Map, count) == 24576)

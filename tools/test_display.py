@@ -11,7 +11,7 @@ import time
 
 import regression_frames as frames
 from bundle import make_image
-from desktop_pixels import label as header_text
+from desktop_pixels import FOCUSED_TITLE, INACTIVE_TITLE, label as header_text
 from fixture_io import scratch
 from mvp_vm import FUNCTIONAL, cpu_flags
 from test import BUILD, boot
@@ -311,9 +311,6 @@ def check_scene_recovery():
         step(b"A", "focused", scene_pixels(initial[0], ord("z"), ord("A")))
 
 
-FOCUSED_TITLE = (19, 110, 111)
-
-
 def terminal_grid(lines, focused, *, flow=False, caret=None, lost=False, waiting=False, stopped=False, area=(630, 368, 660, 344), title=None, standalone=False, historical=False):
     # Build the expected grid independently, including all unused cells,
     # the cursor and the title bar. No guest transcript supplies the text.
@@ -322,7 +319,9 @@ def terminal_grid(lines, focused, *, flow=False, caret=None, lost=False, waiting
     accent = bytes((91, 228, 197) if focused else (119, 140, 158))
     if lost or waiting or stopped and focused:
         accent = bytes((255, 180, 72))
-    paper = bytes(FOCUSED_TITLE) if focused and not (historical or lost or waiting or stopped) else ink[0]
+    paper = bytes(FOCUSED_TITLE if focused and not (lost or waiting or stopped) else INACTIVE_TITLE)
+    if historical:
+        paper = ink[0]
     x, y, width, height = area
     columns, rows = (width-80)//13, (height-120)//28
     margin = (width-columns*13)//2
@@ -409,13 +408,16 @@ def terminal_grid(lines, focused, *, flow=False, caret=None, lost=False, waiting
     if historical:
         header_at(x+width-margin-13*len(label), y+(19 if standalone else 34), label)
     elif label:
-        header_at(x+width-132-13*len(label), title_top, label)
+        header_at(x+width-110-13*len(label), title_top, label)
     elif standalone:
         # The whole former status area, including its dot, is now clear.
         for scan in range(6, 34):
             expected.append((((y+scan)*1920+x+width-margin-125)*3, paper*125))
     expected.append(((y*1920+x)*3, accent*width))
-    expected.append((((y+2)*1920+x+1)*3, paper*(width-2)))
+    if historical:
+        expected.append((((y+2)*1920+x+1)*3, paper*(width-2)))
+    else:
+        expected.append((((y+3)*1920+x+3)*3, paper*(width-6)))
     if historical:
         expected.extend(mercury_pixels(1920, x+margin, y, accent, paper))
     else:

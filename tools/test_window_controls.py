@@ -44,7 +44,7 @@ def expect(g, step, panes, pos=None, *, item=None, text=False, slots=None):
         assert active
         x += 36+78*item
         for row in range(3):
-            at = 3*((y+35+row)*1920+x)
+            at = 3*((y+34+row)*1920+x)
             frame[at:at+195] = bytes((91, 228, 197))*65
     if pos:
         frame = overlay(frame, *pos, text=text)

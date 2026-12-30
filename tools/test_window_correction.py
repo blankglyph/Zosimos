@@ -26,7 +26,7 @@ def observe(plan,start,n,name):
 
 
 def body(raw,w,h):
-    return b"".join(raw[3*(w*i+4):3*(w*(i+1)-4)] for i in range(40,h-4))
+    return b"".join(raw[3*(w*i+8):3*(w*(i+1)-8)] for i in range(40,h-8))
 
 
 def pixels(lines,content):
@@ -49,7 +49,7 @@ def same_size(g,folder,img):
     live=capture(g,folder,img["kernel"],"before-submit",ready=settled)
     [slot]=[o["slot"] for o in live["objects"].values() if o["owner"]=="scene"]
     turn=img["grid"]["compositor::scene_app"]
-    region=0x41000000+slot*(8<<20)+3*1635200
+    region=0x41000000+slot*(8<<20)+3*1633664
     _,_,w,h=INITIAL
     plan=Schedule(img)
     plan.stop("grid",SUBMIT+f" && *(long long*){turn+96} != 0","scene")
@@ -118,7 +118,7 @@ def across(g,folder,img,case):
     state=capture(g,folder,img["kernel"],"before-maximum",ready=settled)
     [slot]=[o["slot"] for o in state["objects"].values() if o["owner"]=="scene"]
     base=0x41000000+slot*(8<<20)
-    tail=base+3*(1635200+INITIAL[2]*INITIAL[3])
+    tail=base+3*(1633664+INITIAL[2]*INITIAL[3])
     count=base+1643*4096-tail
     plan=Schedule(img)
     plan.stop("grid",SUBMIT+f" && *(unsigned int*){turn+136} == 960","scene")

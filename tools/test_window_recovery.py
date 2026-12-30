@@ -14,7 +14,7 @@ from test_hardware_move import A, profile
 from test_offline import machine
 from test_grid import BANNER, PROMPT, recovery_panel, terminal_grid
 from test_input_reuse import Witness, verify_owners
-from test_recovery import Schedule
+from test_recovery import Schedule, label
 from test_registration_versions import visit
 from test_selection import media, wait
 from test_tasks import LEFT, RIGHT, scene
@@ -123,6 +123,45 @@ def app_reader(data,owner):
     return [o for o in data["objects"].values() if o["owner"]==owner and o["reading"] and o["pages"]==405]
 
 
+def hold_client_read(plan, live):
+    # The scene may already be reading when the writer enters WAIT_ANY.
+    # Arm both boundaries before submitting. Delay whichever arrives first,
+    # then the other, while the real loan still belongs to this submission.
+    [number]=[n for n,o in live["objects"].items() if o["owner"]=="window" and o["pages"]==405]
+    [scene_slot]=[i for i,t in live["tasks"].items() if t[0]=="scene"]
+    k=plan.images["kernel"]
+    loan=k["kernel::loans"]+96*live["objects"][number]["slot"]
+    scene_task=k["kernel::tasks"]+3424*scene_slot
+    reply=f"$rdi == 4 && *(unsigned long long*){loan+32} == {scene_task}"
+    wait_call="$rdi == 17"
+    window=plan.images["window"]["invoke"]
+    grid=plan.images["grid"]["invoke"]
+
+    def delay_writer():
+        plan.commands.extend(["set $rdi = 1","set $rsi = 77"])
+        plan.delay(2)
+
+    def delay_reader():
+        # Compare the actual pending request payload with the captured submit.
+        plan.commands.extend([f"set $req = *(unsigned long long*){loan+24}",
+                              "if !$req", "quit 4", "end",
+                              "dump binary memory accepted $req+56 $req+126"])
+        plan.delay(6)
+
+    plan.commands.extend([f"thbreak *{window} if {label('window')} && ({wait_call})",
+                          f"thbreak *{grid} if {label('scene')} && ({reply})",
+                          "continue", "delete breakpoints", f"if $pc == {window}"])
+    delay_writer()
+    plan.stop("grid",reply,"scene")
+    delay_reader()
+    plan.commands.extend(["else",f"if $pc != {grid}", "quit 5", "end"])
+    delay_reader()
+    plan.stop("window",wait_call)
+    delay_writer()
+    plan.commands.append("end")
+    return number
+
+
 def client_loss(g,folder,img):
     lines=drafts(g)
     def at(step,ready=settled):
@@ -139,26 +178,25 @@ def client_loss(g,folder,img):
     plan=Schedule(img)
     plan.stop("window","$rdi == 0x425506")
     plan.commands.append("dump binary memory submitted 0x401fe010 0x401fe056")
-    plan.stop("window","$rdi == 17")
-    plan.commands.extend(["set $rdi = 1","set $rsi = 77"])
-    plan.delay(2)
-    plan.stop("grid","$rdi == 0x425503 && $rsi == 405","scene")
-    plan.stop("grid","$rdi == 4","scene")
-    plan.delay(6)
+    number=hold_client_read(plan,live)
     plan.commands.append("shell touch retained")
     with trace_plan(folder,plan,"read") as (trace,done):
         g.key("a")
         wait(trace/"retained")
         done()
-    assert struct.unpack_from("<II",(trace/"submitted").read_bytes(),34)==(960,576)
+    packet=(trace/"submitted").read_bytes()
+    assert len(packet)==70 and packet==(trace/"accepted").read_bytes()
+    assert struct.unpack_from("<II",packet,34)==(960,576)
     reading=at("writer-withdrawn",lambda d: app_reader(d,"window"))
     [writer]=app_reader(reading,"window")
+    assert writer is reading["objects"][number] and writer["loan"]
     [(who,_,write)]=writer["mappings"]
     assert who=="scene" and write==0 and writer["writer"]
     slept(reading)
     lost=at("retained",lambda d: app_reader(d,"retained") and task_signature(d)==task_signature(before)
             and d["init_free"]==before["init_free"])
     [orphan]=app_reader(lost,"retained")
+    assert orphan is lost["objects"][number] and not orphan["loan"]
     assert not orphan["writer"] and orphan["mappings"]==writer["mappings"]
     assert lost["available"]+406==before["available"]
     assert lost["init_free"]==before["init_free"]

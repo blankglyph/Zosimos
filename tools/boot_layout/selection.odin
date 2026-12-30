@@ -65,7 +65,7 @@ import c "../../user/compositor"
 #assert(size_of(c.Client_Offer) == 48 && size_of(c.Client_Turn) == 216)
 #assert(offset_of(c.Client_Turn,pending) == 96 && offset_of(c.Client_Turn,output) == 168)
 #assert(offset_of(c.Client_Turn,withdrawn) == 208 && offset_of(c.Client_Turn,correction) == 209)
-#assert(protocol.CLIENT_SLOT == 1635200)
+#assert(protocol.CLIENT_SLOT == 1633664)
 #assert(size_of(protocol.Window_Event) == 142 && offset_of(protocol.Window_Event,active) == 65)
 #assert(size_of(protocol.Window_Submit) == 70 && offset_of(protocol.Window_Submit,offset) == 42)
 #assert(offset_of(protocol.Window_Submit,size) == 34 && size_of(protocol.Window_Call) == 26)

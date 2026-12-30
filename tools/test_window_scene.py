@@ -2,22 +2,21 @@
 from hashlib import sha256
 
 from bundle import BUILD
-from desktop_pixels import label, title_point
+from desktop_pixels import title_point
 from mvp_vm import FUNCTIONAL, select_profile
 from test_cursor import NW_SE
 from test_grid import BANNER, PROMPT, move_pointer
 from test_tasks import LEFT, RIGHT, scene
 from test_registration_versions import visit
-from test_system import button, check_relief
+from test_system import button, check_relief, check_window_relief
 from test_start_menu import open_menu, press, menu_text
 from test_window_app import workspace, register, registration
-from window_pixels import expect, three, START, INITIAL, MAXIMUM
+from window_pixels import expect, panel_pixels, three, START, INITIAL, MAXIMUM
 
 
 def panel(g,step,text,*,third=False):
-    x=402 if third else 590
-    rows=label(text,(23,37,53),(240,243,249))
-    f=g.verify_pixels(step,[(((1012+y)*1920+x)*3,p) for y,p in enumerate(rows)])
+    x,top,rows=panel_pixels(text,third=third)
+    f=g.verify_pixels(step,[(((top+y)*1920+x)*3,p) for y,p in enumerate(rows)])
     print("Panel",step,text,sha256(f).hexdigest(),flush=True)
 
 
@@ -58,9 +57,12 @@ def lifetime(g):
     g.key("esc")
     scene(g,"cancelled",lines,[LEFT,RIGHT],None)
     launch(g)
-    check_relief(expect(g,"appeared",lines,None),None,(402,778,1154))
-    select_app(g)
-    check_relief(expect(g,"active",lines,2),2,(402,778,1154))
+    for step,focus in (("appeared",None), ("active",2)):
+        if focus is not None:
+            select_app(g)
+        frame=expect(g,step,lines,focus)
+        check_relief(frame,focus,(402,778,1154))
+        check_window_relief(frame,INITIAL,focus == 2)
     g.type("test")
     edited=START+"test"
     observed=expect(g,"edited",lines,2,content=edited,notice="Modified")
@@ -104,19 +106,19 @@ def lifetime(g):
     expect(g,"title",lines,2,tip=(650,245))
     button(g,True)
     move_pointer(g,550,205)
-    area=(456,184,808,556)
+    area=(452,184,816,560)
     expect(g,"moved",lines,2,area=area,tip=(550,205))
     button(g,False)
-    move_pointer(g,1262,738)
-    expect(g,"corner",lines,2,area=area,tip=(1262,738),resize=NW_SE)
+    move_pointer(g,1266,742)
+    expect(g,"corner",lines,2,area=area,tip=(1266,742),resize=NW_SE)
     button(g,True)
     move_pointer(g,1510,880)
     # The trusted geometry clamps the handle before making any offer.
     # The separate applicant check rejects actual oversized submissions.
-    expect(g,"bounded",lines,2,area=(456,184,968,620),tip=(1510,880))
-    move_pointer(g,1102,610)
-    area=(456,184,648,428)
-    expect(g,"minimum",lines,2,area=area,tip=(1102,610),resize=NW_SE)
+    expect(g,"bounded",lines,2,area=(452,184,976,624),tip=(1510,880))
+    move_pointer(g,1106,614)
+    area=(452,184,656,432)
+    expect(g,"minimum",lines,2,area=area,tip=(1106,614),resize=NW_SE)
     button(g,False)
     move_pointer(g,100,100)
     expect(g,"small",lines,2,area=area,tip=(100,100))

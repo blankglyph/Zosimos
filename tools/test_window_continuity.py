@@ -259,8 +259,8 @@ def during(g, lines, snap):
     finally:
         throttle(g, 0)
     submitted = FIRST+"b"
-    draft = three(lines, None, content=submitted, notice="Saved (durable)")
-    g.verify_pixels("saved-during", [(0, draft[:1024*1920*3])])
+    draft = three(lines, None, content=submitted, notice="Saved (durable)", panel=mode)
+    g.verify_pixels("saved-during", [(0, draft)])
     panel(g, "still-open", mode, third=True)
     end = writes(g)
     print("Two actual publications", start, issued, boundary, mid, end)

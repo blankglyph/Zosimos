@@ -2,11 +2,10 @@ package compositor
 
 import "os:protocol"
 
-// The trusted outer frame uses four-pixel borders with a shared
-// title. The client owns only the rectangular body inside.
+// An application owns only the rectangular body inside the shared frame.
 client_extent :: proc "contextless" (r: protocol.Rect) -> protocol.Extent {
-	if r.width < 8 || r.height < protocol.CLIENT_FRAME_HEIGHT { return {} }
-	return {r.width-8,r.height-protocol.CLIENT_FRAME_HEIGHT}
+	if r.width < protocol.FRAME_WIDTH || r.height < protocol.FRAME_HEIGHT { return {} }
+	return {r.width-protocol.FRAME_WIDTH,r.height-protocol.FRAME_HEIGHT}
 }
 
 fits_client :: proc "contextless" (r: protocol.Rect,work: protocol.Extent) -> bool {
@@ -15,7 +14,7 @@ fits_client :: proc "contextless" (r: protocol.Rect,work: protocol.Extent) -> bo
 }
 
 client_maximum :: proc "contextless" (work: protocol.Extent) -> protocol.Rect {
-	w,h := min(work[0],protocol.CLIENT_MAX[0]+2*CLIENT_EDGE),min(work[1],protocol.CLIENT_MAX[1]+protocol.CLIENT_FRAME_HEIGHT)
+	w,h := min(work[0],protocol.CLIENT_MAX[0]+protocol.FRAME_WIDTH),min(work[1],protocol.CLIENT_MAX[1]+protocol.FRAME_HEIGHT)
 	return {(work[0]-w)/2,(work[1]-h)/2,w,h}
 }
 

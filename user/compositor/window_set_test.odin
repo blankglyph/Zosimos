@@ -11,7 +11,7 @@ third_owner_waits_for_confirmation_and_never_refills_a_hole :: proc(t: ^testing.
 	set := Window_Set{order=initial_stack}
 	ids := [3]Window_Id{11,12,13}
 	frames: [3]Task_Frame
-	a := protocol.Rect{100,100,808,564}
+	a := protocol.Rect{100,100,816,560}
 	surfaces: [3]Surface
 	for id,i in ids {
 		testing.expect(t,attach_window(&set,i,{id,.Application if i == 2 else .Terminal,i+50}))
@@ -73,7 +73,7 @@ three_buttons_and_one_proposal_fit_the_bounded_job :: proc(t: ^testing.T) {
 		testing.expect(t,task_hit(menu,extent,{r.x+r.width-1,r.y},41) == open[i])
 		testing.expect(t,r.x+r.width <= plan.hint.x && render.append_layer(&job,{area=r}))
 	}
-	edges,valid := outline_edges({952,396,968,628},extent)
+	edges,valid := outline_edges({944,400,976,624},extent)
 	_,bad := outline_edges({0xffff_ffff,0,50,1},extent)
 	testing.expect(t,valid && !bad && edges[1].y == 1023 && edges[3].x == 1919)
 	for r in edges { testing.expect(t,render.append_layer(&job,{area=r})) }

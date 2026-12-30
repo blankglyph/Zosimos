@@ -14,32 +14,57 @@ from regression_timeline import phase as report_phase
 from bundle import BUILD
 from decisions import load, lookup
 from desk import CHECKING, Desk
-from desktop_pixels import bar, blend, task_rows
+from desktop_pixels import FOCUSED_TITLE, INACTIVE_TITLE, bar, blend, task_rows
 from mvp import ARCHIVE
 from mvp_vm import boot_channel
 from test import recorded_drive
 from test_mvp import extract_kit, report_kit
 from test_hardware_move import A, B, profile, verify_machine
-from test_display import FOCUSED_TITLE, configure_q35, monitor, terminal_grid
+from test_display import configure_q35, monitor, terminal_grid
 from test_cursor import native_pixels, reopen_cursor
 from test_grid import (Grid, BANNER, PROMPT, check_save_as, editor_caret, editor_rows, move_pointer, picker_rows,
                        pointer_tip, slow_data_disk)
 from volume import Volume, append, create
 
 
+def check_window_relief(frame, area, active):
+    # Measure the light direction independently of the reference painter.
+    x, y, w, h = area
+    def light(col, row):
+        at = (1920*(y+row)+x+col)*3
+        return sum(frame[at:at+3])
+    # Follow both flat side rails from the title to the bottom corners.
+    # A split colour or different frame thickness fails on either owner.
+    margin = 8
+    paper = bytes(FOCUSED_TITLE if active else INACTIVE_TITLE)
+    for row in range(3, h-3):
+        for col in (3, w-5):
+            at = (1920*(y+row)+x+col)*3
+            assert frame[at:at+6] == paper*2, (area, col, row)
+    for row in (h-5, h-4):
+        at = (1920*(y+row)+x+3)*3
+        assert frame[at:at+3*(w-6)] == paper*(w-6)
+    mid = h//2
+    assert light(1, mid) > light(w-2, mid) + 100
+    assert light(w-margin, mid) > light(margin-1, mid) + 100
+    assert light(w//2, h-margin) > light(w//2, 39) + 100
+
+
 def check_terminal_focus(frame, active):
     # The same frame that passed both caret and draft checks must have
     # clear space around the title buttons and beside both task names.
     for i, x in enumerate((270, 990)):
-        paper = bytes(FOCUSED_TITLE if i == active else (14, 21, 32))
-        for row in (3, 4, 35, 36, 37, 38):
-            start = (1920*(368+row)+x+528)*3
-            assert frame[start:start+120*3] == paper*120, (i, row)
-        edge = blend(paper if i == active else (52,72,94), (4,13,25), 210)
-        for row, color in ((39, edge), (40, (14, 21, 32))):
-            start = (1920*(368+row)+x+3)*3
-            assert frame[start:start+654*3] == bytes(color)*654, (i, row)
-        for col in (548, 588, 628):
+        paper = bytes(FOCUSED_TITLE if i == active else INACTIVE_TITLE)
+        check_window_relief(frame, (x, 368, 660, 344), i == active)
+        for row in (3, 4, 35, 36):
+            start = (1920*(368+row)+x+550)*3
+            assert frame[start:start+102*3] == paper*102, (i, row)
+        edge = blend(paper, (4,13,25), 210)
+        for row, color in ((37, edge), (38, edge), (39, edge), (40, (14, 21, 32))):
+            start = (1920*(368+row)+x+8)*3
+            assert frame[start:start+644*3] == bytes(color)*644, (i, row)
+        # Four clear pixels between square faces and ten to the right edge.
+        for col in (567, 601, 635):
             def sample(row):
                 start = (1920*(368+row)+x+col-12)*3
                 return frame[start:start+72]

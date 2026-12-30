@@ -96,7 +96,7 @@ one_answer_settles_a_batch_across_the_correction :: proc(t: ^testing.T) {
 		testing.expectf(t,hits == want,"stable %v: got %v, expected %v",stable,hits,want)
 		testing.expect(t,d.cursor.last == {protocol.CURSOR_TEXT,{x,y+7}})
 		testing.expect(t,reply.windows == {11,12,90} && reply.mappings == {21,22,1})
-		testing.expect(t,reply.origins == {{700,560},{1100,300},{400,150}} && reply.sizes == {{660,344},{660,344},{808,556}})
+		testing.expect(t,reply.origins == {{700,560},{1100,300},{400,150}} && reply.sizes == {{660,344},{660,344},{816,560}})
 		// The release belongs to the same queue. The next press is fresh.
 		show_cursor(d)
 		report(t,in_,tick(d),UP,DOWN,UP)
@@ -153,7 +153,7 @@ raised_terminal_takes_only_fresh_presses :: proc(t: ^testing.T) {
 	defer { end_story(s); free(s) }
 	start_story(t,s,RECEIPT)
 	d := &s.desk
-	app,left := s.old.body[(650-190)*800+(800-404)],s.old.left[(650-560)*660+(800-700)]
+	app,left := s.old.body[(650-190)*800+(800-408)],s.old.left[(650-560)*660+(800-700)]
 	testing.expect(t,pixel_at(d,800,650) == app && press(d,800,650,tick(d)) == {.App,{400,500},1,false})
 	ui.raise_window(&d.members.order,0)
 	refused,ok := redraw(d)
@@ -233,7 +233,7 @@ a_hit_selects_or_delivers_and_grants_nothing :: proc(t: ^testing.T) {
 		{600,189,90,app,.Frame},       // last header row
 		{600,190,90,app,.Deliver},
 		{1180,170,90,app,.Frame},      // close control
-		{403,400,90,app,.Frame},
+		{407,400,90,app,.Frame},
 		{1600,500,90,app,.Select},
 		{200,900,90,app,.Ignore},      // desktop
 	}) {

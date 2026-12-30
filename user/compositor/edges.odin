@@ -2,29 +2,15 @@ package compositor
 
 import "os:protocol"
 
-FRAME_EDGE :: 8
+FRAME_EDGE :: protocol.FRAME_EDGE
 FRAME_HEADER :: protocol.TITLE_HEIGHT
-CLIENT_EDGE :: protocol.CLIENT_EDGE
 
-// Trusted controls around the content. Choose them from the owner in the
-// caller's own window record, never from a size or a message.
-Frame_Shape :: struct { header, edge: u32 }
-frame_shape :: proc "contextless" (owner: Window_Owner) -> Frame_Shape {
-	#partial switch owner {
-	case .Terminal: return {FRAME_HEADER,FRAME_EDGE}
-	case .Application: return {FRAME_HEADER,CLIENT_EDGE}
-	}
-	return {}
-}
-
-// The outer size of a frame this kind of owner can really have. The
-// smallest application is narrower than any terminal.
+// The trusted frame is common. Check the content limits against the
+// receiver's own owner record, never a size or an incoming message.
 frame_fits :: proc "contextless" (owner: Window_Owner, size: protocol.Extent) -> bool {
 	#partial switch owner {
 	case .Terminal: return protocol.grid_fits(size)
-	case .Application:
-		w,h := u32(2*CLIENT_EDGE),u32(FRAME_HEADER+CLIENT_EDGE)
-		return size[0] > w && size[1] > h && protocol.client_size({size[0]-w,size[1]-h})
+	case .Application: return protocol.client_size(client_extent({0,0,size[0],size[1]}))
 	}
 	return false
 }
@@ -45,7 +31,8 @@ inner_limit :: proc "contextless" (extent: protocol.Extent) -> protocol.Extent {
 
 // The same half-open strips supply the directional sprite, validation
 // and the pressed control. A title between side grips keeps the arrow.
-edge_cursor :: proc "contextless" (local: Point, size: protocol.Extent, edge: u32 = FRAME_EDGE) -> u64 {
+edge_cursor :: proc "contextless" (local: Point, size: protocol.Extent) -> u64 {
+	edge :: FRAME_EDGE
 	left,top := local[0] < edge,local[1] < edge
 	right,bottom := local[0]+edge >= size[0],local[1]+edge >= size[1]
 	if left || right {
@@ -54,7 +41,7 @@ edge_cursor :: proc "contextless" (local: Point, size: protocol.Extent, edge: u3
 		}
 		return protocol.CURSOR_EW
 	}
-	if top && point_in(local,title_buttons(size[0],edge)) { return protocol.CURSOR_ARROW }
+	if top && point_in(local,title_buttons(size[0])) { return protocol.CURSOR_ARROW }
 	if top || bottom { return protocol.CURSOR_NS }
 	return protocol.CURSOR_ARROW
 }
@@ -83,8 +70,9 @@ scene_hover :: proc "contextless" (c: ^Scene_Cursor($N), scene: ^Hit_Scene(N), p
 TITLE_STEP :: protocol.TITLE_STEP
 TITLE_SIDE :: 30
 #assert(TITLE_SIDE <= TITLE_STEP && TITLE_SIDE+2*3 <= FRAME_HEADER)
-title_buttons :: proc "contextless" (width, edge: u32) -> protocol.Rect {
+#assert(protocol.TITLE_CONTROLS-3*TITLE_STEP >= FRAME_EDGE)
+title_buttons :: proc "contextless" (width: u32) -> protocol.Rect {
 	if width < protocol.TITLE_CONTROLS { return {} }
-	padding := min(edge,(FRAME_HEADER-TITLE_SIDE)/2)
+	padding :: (FRAME_HEADER-TITLE_SIDE)/2
 	return {width-protocol.TITLE_CONTROLS,padding,3*TITLE_STEP,FRAME_HEADER-2*padding}
 }

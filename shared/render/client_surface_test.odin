@@ -46,11 +46,11 @@ bounded_client_rows_and_private_rollback :: proc(t: ^testing.T) {
 	bytes := make([]u8,protocol.CLIENT_BYTES)
 	defer delete(bytes)
 	for &b in bytes { b = 0xfe }
-	slot := make([]protocol.RGB,968*620)
+	slot := make([]protocol.RGB,976*624)
 	defer delete(slot)
 	keep := make([]protocol.RGB,960*576)
 	defer delete(keep)
-	frame := slot[:808*556]
+	frame := slot[:816*560]
 	for y in 0..<512 {
 		for x in 0..<800 {
 			pixel := protocol.RGB{17,83,211}
@@ -65,7 +65,7 @@ bounded_client_rows_and_private_rollback :: proc(t: ^testing.T) {
 	testing.expect(t,!copy_client(frame,initial,img,bytes[:end-1]) && body_row(frame,initial,0)[0] == trusted)
 	testing.expect(t,copy_client(frame,initial,img,bytes[:end]))
 	for p,i in frame {
-		x,y := i%808-4,i/808-40
+		x,y := i%816-8,i/816-40
 		expected := trusted
 		if x >= 0 && x < 800 && y >= 0 && y < 512 {
 			expected = {17,83,211}
@@ -88,21 +88,21 @@ trusted_viewport_and_minimum_controls :: proc(t: ^testing.T) {
 	size := protocol.CLIENT_MIN
 	screen := protocol.Extent{1920,1024}
 	r,ok := place_client(size,screen,-176,985)
-	testing.expect(t,ok && r == {0,596,648,428})
+	testing.expect(t,ok && r == {0,592,656,432})
 	// Centred 552 x 208 confirmation between a 56 px header and a
 	// 76 px footer. Three complete 160 x 52 actions including Save.
 	for i in 0..<3 {
-		x := r.x+4+(size[0]-552)/2+22+u32(i)*174
+		x := r.x+8+(size[0]-552)/2+22+u32(i)*174
 		y := r.y+40+56+(size[1]-56-76-208)/2+100
-		testing.expect(t,x >= r.x+4 && x+160 <= r.x+r.width-4 && y+52 <= r.y+r.height-4)
+		testing.expect(t,x >= r.x+8 && x+160 <= r.x+r.width-8 && y+52 <= r.y+r.height-8)
 	}
-	_,small := place_client(size,{647,427},0,0)
+	_,small := place_client(size,{655,431},0,0)
 	testing.expect(t,!small)
-	v := protocol.Rect{4,40,640,384}
+	v := protocol.Rect{8,40,640,384}
 	crop,valid := client_crop(size,-10,-20,v,screen)
-	testing.expect(t,valid && crop.area == {4,40,626,324} && crop.offset == 100*648+18)
+	testing.expect(t,valid && crop.area == {8,40,622,324} && crop.offset == 100*656+26)
 	right,shown := client_crop(size,600,400,v,screen)
-	testing.expect(t,shown && right.area == {600,400,44,24})
+	testing.expect(t,shown && right.area == {600,400,48,24})
 	for pos in ([]i32{min(i32),-800,1920,max(i32)}) {
 		_,hit := client_crop(size,pos,pos,v,screen)
 		testing.expect(t,!hit)

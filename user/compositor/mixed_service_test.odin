@@ -11,10 +11,10 @@ delivery_at_client_minimum :: proc(t: ^testing.T) {
 	m := new(Mixed)
 	defer free(m)
 	for test in ([?]struct { local: Point, frame: bool }{
-		{{100,39},true}, {{100,40},false}, {{3,104},true}, {{4,104},false},
-		{{643,104},false}, {{644,104},true}, {{120,423},false}, {{120,424},true},
+		{{100,39},true}, {{100,40},false}, {{7,104},true}, {{8,104},false},
+		{{647,104},false}, {{648,104},true}, {{120,423},false}, {{120,424},true},
 	}) {
-		mixed_scene(m,{{0,0,652,316},{700,0,660,344},{400,400,648,428}},{2,0,1})
+		mixed_scene(m,{{0,0,652,316},{700,0,660,344},{400,400,656,432}},{2,0,1})
 		rest_at(m,{400+test.local[0],400+test.local[1]})
 		services := [3]Input_Service{{generation=3},{generation=4},{generation=5,active=true,focused=true}}
 		g := Input_Group{desktop=1,scene=1,targets=services[:],selected=2}
@@ -40,7 +40,7 @@ delivery_at_client_minimum :: proc(t: ^testing.T) {
 later_order_only_blocks_a_changed_target :: proc(t: ^testing.T) {
 	m := new(Mixed)
 	defer free(m)
-	mixed_scene(m,{{100,100,660,344},{200,150,660,344},{300,200,648,428}},{0,1,2})
+	mixed_scene(m,{{100,100,660,344},{200,150,660,344},{300,200,656,432}},{0,1,2})
 	m.scene.next = {0,2,1}
 	m.scene.later = {2,0,1}
 	m.scene.reordering = true
@@ -56,7 +56,7 @@ later_order_only_blocks_a_changed_target :: proc(t: ^testing.T) {
 unknown_owner_only_falls_back_in_a_pair :: proc(t: ^testing.T) {
 	m := new(Mixed)
 	defer free(m)
-	mixed_scene(m,{{100,100,660,344},{200,150,660,344},{300,200,648,428}},{0,1,2})
+	mixed_scene(m,{{100,100,660,344},{200,150,660,344},{300,200,656,432}},{0,1,2})
 	m.scene.header = 40
 	m.scene.owners[0] = .None
 	testing.expect(t,mixed_action(t,m,{120,139},20).slot == 0)

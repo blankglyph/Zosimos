@@ -35,6 +35,10 @@ Grid_Frame :: struct {
 // An input job lends only complete retained snapshots. Reserve a small
 // strip at the end for solid caret and outline layers, task buttons and
 // the optional keyboard guide. Charged only on large-grid admission.
+// Pack the caret, longest outline and Start before the strip. The smaller
+// prefix leaves room for the full application frame in the same page budget.
+SCENE_AUX :: 2560
+TASK_SLOT :: GRID_WINDOWS*GRID_CAPACITY+SCENE_AUX
 SCENE_PIXELS :: GRID_WINDOWS*GRID_CAPACITY+4096+49152
 RENDER_ROLE :: 0x534722
 RENDER_LIFETIME :: 0x534723

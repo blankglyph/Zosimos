@@ -147,10 +147,12 @@ def pointing(g):
 
     # Leave the close button and return while held. Neither this nor an
     # escaped press should reach a draft, move the window or act on release.
-    for name, which in (("leave", 2), ("escape", 0)):
+    for name, which in (("leave", 2), ("escape", 0), ("neighbor", 1)):
         cx, cy = title_point(RIGHT, which)
         # First and last painted rows must press the button, even beside the resize grip.
         point = cx, cy-15 if name == "leave" else cy+14
+        if name == "neighbor":
+            point = cx+14, cy
         move_pointer(g, *point)
         scene(g, name+"-raised", lines, pair, 1, cursor=point)
         button(g, True)
@@ -158,6 +160,10 @@ def pointing(g):
         if name == "leave":
             move_pointer(g, *pos)
             scene(g, "off-button", lines, pair, 1, cursor=pos)
+            move_pointer(g, *point)
+        elif name == "neighbor":
+            # Cross the narrow gap and release on Close. Neither button acts.
+            point = title_point(RIGHT, 2)[0]-15, cy
             move_pointer(g, *point)
         else:
             g.key("esc")

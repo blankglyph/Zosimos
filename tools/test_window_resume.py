@@ -79,7 +79,7 @@ def batch(g, lines, plan, folder, case):
                     record = (path/"pending").read_bytes()
                     assert record[65:70] == bytes([1, 0, 2, 1, 2])
                     assert record[70:134] == b"b\x13"+bytes(62)
-                    assert struct.unpack_from("<II", record, 134) == (46, 32)
+                    assert struct.unpack_from("<II", record, 134) == (46, 40)
                 else:
                     packet(path, "pending", "b\x13\rc\x13")
         second = writes(g)

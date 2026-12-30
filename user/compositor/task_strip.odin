@@ -57,7 +57,7 @@ when abi.OFFLINE_KIT {
 		t := &strip.flight
 		t^ = {order=floating.members.order,front=floating.members.order[0],guide=strip.guide}
 		strip.flight_focus = 0
-		base :: protocol.GRID_WINDOWS*protocol.GRID_CAPACITY+4096
+		base :: protocol.TASK_SLOT
 		step :: TASK_WIDTH*term.CELL_H
 		#assert(base+4*step+20*term.CELL_W*term.CELL_H <= protocol.SCENE_PIXELS)
 		count := FLOATING_LIMIT if surfaces[CLIENT_INDEX].visible else protocol.GRID_WINDOWS

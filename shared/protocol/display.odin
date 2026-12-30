@@ -16,10 +16,14 @@ PRESENT_COMMIT :: "\x03\x01" when abi.BULK else "\x01\x01"
 // Empty payload, one value-reply PRESENT offer. Reply before querying it.
 DISPLAY_SETUP :: "os.display_setup"
 DISPLAY_READY :: 6
-// The trusted title ends at this row for every desktop window.
+// Every desktop window uses this trusted surround, independent of its content.
+FRAME_EDGE :: 8
 TITLE_HEIGHT :: 40
-TITLE_STEP :: 40
-TITLE_CONTROLS :: 3*TITLE_STEP+12
+FRAME_WIDTH :: 2*FRAME_EDGE
+FRAME_HEIGHT :: TITLE_HEIGHT+FRAME_EDGE
+// Each 30-pixel square has two pixels of hit padding on either side.
+TITLE_STEP :: 34
+TITLE_CONTROLS :: 3*TITLE_STEP+8
 Extent :: [2]u32
 Rect :: struct { x, y, width, height: u32 }
 RGB :: [3]u8

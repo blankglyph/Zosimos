@@ -219,7 +219,7 @@ class ScriptGrid(Grid):
     def key(self, *codes):
         self.send_key(*codes)
 
-    def verify_pixels(self, step, expected, timeout=15):
+    def verify_pixels(self, step, expected, timeout=15, *, alternative=None, bottoms=()):
         assert expected
 
     def verify_pair(self, step, active, left, right, lost=None, **kwargs):
@@ -273,11 +273,16 @@ class ScriptChecks(unittest.TestCase):
         journey.shell_case(g, None, None, "other")
         _, _, left, right = g.frames["right-once"]
         grid = Grid(Mock(), "offline", single=False)
-        frame = bytearray(1920*1080*3)
-        with patch.object(grid, "verify_pixels") as draw:
-            grid.verify_pair("reference", 1, left, right)
-            for pos, pixels in draw.call_args.args[1]:
-                frame[pos:pos+len(pixels)] = pixels
+        from test_floating import LEFT, RIGHT, redraw
+        panes = [(LEFT, left, False, None), (RIGHT, right, True, None)]
+        for floating in (True, False):
+            frame = redraw(panes, floating=floating)
+            with patch("test_grid.capture", return_value=frame):
+                grid.verify_pair("complete", 1, left, right, timeout=0)
+                frame[(711*1920+1649)*3] ^= 1
+                with self.assertRaises(AssertionError):
+                    grid.verify_pair("incomplete", 1, left, right, timeout=0)
+        frame = redraw(panes)
         with patch("test_grid.capture", return_value=frame):
             grid.verify_pair("match", 1, left, right, timeout=0)
             for focus, a, b in ((0, left, right), (1, left+["left", PROMPT], right),

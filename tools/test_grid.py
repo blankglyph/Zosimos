@@ -11,6 +11,7 @@ from pairing import new_serial
 from storage import GRID_APPS, GRID_DEVICES as DEVICES, encode_drive, encode_mounts, exclusive, prepare, prepare_display
 from volume import DATA, NAMES, Volume, append, create
 from test_display import BUILD, boot, capture, configure_q35, monitor, terminal_grid
+from desktop_pixels import blend
 
 BANNER = "Zosimos v0.1"
 PROMPT = "zosimos> "
@@ -92,6 +93,18 @@ def pointer_tip(x, y, *, text=False, floating=False):
     return samples
 
 
+def complete_bottom(frame, x):
+    # The last row distinguishes a complete redraw from a recovered title
+    # and text over a stale panel. The fixed fallback has no bevel.
+    def pixel(col, row):
+        at = ((368+row)*1920+x+col)*3
+        return frame[at:at+3]
+    floating = pixel(5, 2) == pixel(5, 0)
+    color = blend(pixel(5, 3), (4, 13, 25), 210) if floating else bytes((55, 72, 92))
+    start = (711*1920+x)*3
+    return frame[start:start+660*3] == color*660
+
+
 class Grid:
     def __init__(self, execute, name, *, single=True, stages=None):
         self.execute = execute
@@ -119,29 +132,24 @@ class Grid:
             x = 270 + 720*i
             expected = terminal_grid(text, active == i, lost=lost == i, waiting=waiting == i, stopped=i in stopped,
                                      caret=caret or editor_caret(text), area=(x, 368, 660, 344))
-            # Composition scans top to bottom. The title and text may
-            # already match while the recovered frame is still incomplete.
-            expected.append(((711*1920+x)*3, bytes((55, 72, 92))*660))
             return expected
 
         sibling = panel(1, right)
         expected = panel(0, left) + sibling
-        if left_after is None:
-            return self.verify_pixels(step, expected, timeout)
         # The left command can complete while focus is changing. Require
         # either complete pair in one capture under the same deadline.
-        return self.verify_pixels(step, expected, timeout, alternative=panel(0, left_after) + sibling)
+        alternative = panel(0, left_after) + sibling if left_after is not None else None
+        return self.verify_pixels(step, expected, timeout, alternative=alternative, bottoms=(270,990))
 
     def centered(self, step, lines, active):
         self.lines = lines
         expected = terminal_grid(lines, active, caret=editor_caret(lines))
-        expected.append(((711*1920+630)*3, bytes((55, 72, 92))*660))
         for row in range(368, 712):
             for x in (270, 1290):
                 expected.append(((row*1920+x)*3, bytes((27, 40, 57))*360))
-        return self.verify_pixels(step, expected)
+        return self.verify_pixels(step, expected, bottoms=(630,))
 
-    def verify_pixels(self, step, expected, timeout=15, *, alternative=None, interval=0.06):
+    def verify_pixels(self, step, expected, timeout=15, *, alternative=None, interval=0.06, bottoms=()):
         deadline = time.monotonic() + timeout
         while True:
             try:
@@ -151,10 +159,11 @@ class Grid:
                 if step != "boot" or "bad screendump header" not in str(error):
                     raise
             else:
-                if all(frame[at:at+len(pixels)] == pixels for at, pixels in expected):
-                    return frame
-                if alternative is not None and all(frame[at:at+len(pixels)] == pixels for at, pixels in alternative):
-                    return frame
+                if all(complete_bottom(frame, x) for x in bottoms):
+                    if all(frame[at:at+len(pixels)] == pixels for at, pixels in expected):
+                        return frame
+                    if alternative is not None and all(frame[at:at+len(pixels)] == pixels for at, pixels in alternative):
+                        return frame
             if time.monotonic() > deadline:
                 raise AssertionError(f"{self.name} {step}: expected {self.lines!r}")
             time.sleep(interval)

@@ -36,15 +36,15 @@ grid_hit :: proc "contextless" (scene: ^Hit_Scene($N), pixel: Point) -> Pointer_
 	if slot < 0 || slot >= len(scene.windows.ids) { return {} }
 	id := scene.windows.ids[slot]
 	if id == 0 { return {} }
-	shape := Frame_Shape{scene.header,FRAME_EDGE}
-	if owner := scene.owners[slot]; owner != .None { shape = frame_shape(owner) }
-	else {
-		// A shared title height does not identify the owner or its grips.
+	header := u32(FRAME_HEADER)
+	if scene.owners[slot] == .None {
+		// Only the legacy terminal pair can omit an explicit owner.
+		header = scene.header
 		when N > protocol.GRID_WINDOWS { if slot >= protocol.GRID_WINDOWS || len(scene.surfaces) > protocol.GRID_WINDOWS { return {} } }
 	}
 	r := scene.surfaces[slot].area
 	local := Point{pixel[0]-r.x, pixel[1]-r.y}
-	if local[1] < shape.header || scene.floating && edge_cursor(local,{r.width,r.height},shape.edge) != protocol.CURSOR_ARROW { return {id, local, true, 0} }
+	if local[1] < header || scene.floating && edge_cursor(local,{r.width,r.height}) != protocol.CURSOR_ARROW { return {id, local, true, 0} }
 	if scene.layouts[slot] == 0 { return {} }
 	return {id, local, false, scene.layouts[slot]}
 }

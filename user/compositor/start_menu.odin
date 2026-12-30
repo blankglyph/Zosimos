@@ -8,7 +8,7 @@ START_SIDE :: 32
 START_INSET :: (TASK_BAR_HEIGHT-START_SIDE)/2
 // The button shares the solid-pixel reservation with the caret and
 // resize outline. The popup reuses the guide while the menu is open.
-START_OFFSET :: 4096-START_SIDE*START_SIDE
+START_OFFSET :: protocol.SCENE_AUX-START_SIDE*START_SIDE
 #assert(START_OFFSET >= 36+protocol.GRID_MAX[0])
 
 start_button :: proc "contextless" (extent: protocol.Extent) -> protocol.Rect {

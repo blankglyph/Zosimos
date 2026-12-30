@@ -9,8 +9,8 @@ import zipfile
 from mvp import ARCHIVE
 from mvp_vm import FUNCTIONAL, select_profile
 from test_cursor import DESKTOP, EW, NS, NW_SE, NE_SW, overlay
-from test_display import FOCUSED_TITLE, terminal_grid
-from desktop_pixels import strip, title_icons, window_edges
+from test_display import terminal_grid
+from desktop_pixels import FOCUSED_TITLE, INACTIVE_TITLE, strip, title_icons, window_edges
 from test_grid import BANNER, PROMPT, editor_caret, editor_rows, move_pointer
 from test_hardware_move import A, profile
 from test_boot import symbols
@@ -39,7 +39,7 @@ def redraw(panes, title="Zosimos Terminal", *, slots=None, maximized=(), floatin
         cols = (w-80)//13
         assert all(len(line) <= cols for line in lines)
         accent = bytes((91, 228, 197) if active else (119, 140, 158))
-        paper = bytes(FOCUSED_TITLE) if active else BG
+        paper = bytes(FOCUSED_TITLE if active else INACTIVE_TITLE)
         header = BORDER + paper*(w-2) + BORDER
         body = BORDER + BG*(w-2) + BORDER
         for row in range(h):
@@ -51,7 +51,7 @@ def redraw(panes, title="Zosimos Terminal", *, slots=None, maximized=(), floatin
         for at, run in terminal_grid(lines, active, caret=caret, area=area, title=label):
             frame[at:at+len(run)] = run
         if floating:
-            window_edges(frame, area, tuple(paper), terminal=True)
+            window_edges(frame, area, paper, accent)
             button = pressed[1] if pressed and index == pressed[0] else None
             title_icons(frame, area, index in maximized, button)
     # Older journeys leave the first slot on the left. Tests that

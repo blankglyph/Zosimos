@@ -21,7 +21,7 @@ Each button sinks briefly on a quick click and stays down while you hold it. Rel
 
 To [shut down the guest](getting-started.md#restart-and-shut-down), click **☿** at the bottom left and choose **Shut down**. This works even with every window closed. Press **Escape** or click outside to dismiss the menu. The ☿ in a terminal title opens that window’s controls.
 
-The strip keeps the two terminals in number order even when they overlap. The button for the focused window looks pressed in. The other buttons stay raised, including those for minimized windows. The terminal with the lighter teal title bar and the underline cursor receives your typing. Other terminals have a dark title bar and no text cursor. Moving the pointer over another window leaves keyboard focus alone.
+The strip keeps the two terminals in number order even when they overlap. The button for the focused window looks pressed in. The other buttons stay raised, including those for minimized windows. The window with the teal frame receives your typing. Other windows have blue-grey frames. Only the focused terminal shows its underline cursor. Moving the pointer over another window leaves keyboard focus alone.
 
 | What you see | How to get back to work |
 |---|---|

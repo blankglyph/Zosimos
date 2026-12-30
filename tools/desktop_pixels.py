@@ -112,31 +112,42 @@ def strip(frame, live, active, *, parked=(), highlight=None, guide=False, warnin
 
 def title_point(area, button):
     x, y, width, _ = area
-    return x+width-112+40*button, y+20
+    return x+width-93+34*button, y+20
 
 
-def window_edges(frame, area, paper, terminal=False):
+FOCUSED_TITLE = (19, 110, 111)
+INACTIVE_TITLE = (52, 72, 94)
+
+
+def window_edges(frame, area, paper, accent):
     x, y, w, h = area
-    # Terminals retain the accent above their title and the last border row.
-    base = (52,72,94) if terminal and paper == (14,21,32) else paper
-    top, left = (blend(base, (222,246,255), n) for n in (140,90))
-    bottom, right = (blend(base, (4,13,25), n) for n in (210,154))
+    top, left = bytes(accent), blend(paper, (222,246,255), 90)
+    bottom, right = (blend(paper, (4,13,25), n) for n in (210,154))
     def paint(col, row, run):
         at = ((y+row)*1920+x+col)*3
         frame[at:at+len(run)] = run
-    for row in range(h-terminal):
-        d = min(row, h-terminal-1-row, 3)
-        if terminal and row < 3:
-            if row == 2:
-                paint(0, row, left)
-                paint(w-1, row, right)
-            continue
+
+    for row in range(h):
+        d = min(row, h-1-row, 3)
         if d < 3:
             paint(d, row, (top if row < 3 else bottom)*(w-2*d))
         if d:
             paint(0, row, left*d)
             paint(w-d, row, right*d)
-    paint(3, 39, bottom*(w-6))
+    for row in range(37, h-5):
+        paint(3, row, bytes(paper)*2)
+        paint(w-5, row, bytes(paper)*2)
+    for row in (h-5, h-4):
+        paint(3, row, bytes(paper)*(w-6))
+    # Walk outwards from the content bounds, reversing each facet's light.
+    for layer in range(1, 4):
+        col = 8-layer
+        first, last = 40-layer, h-1-col
+        paint(col, first, bottom*(w-2*col))
+        paint(col, last, top*(w-2*col))
+        for row in range(first+1, last):
+            paint(col, row, right)
+            paint(w-1-col, row, left)
 
 
 @lru_cache(maxsize=2)

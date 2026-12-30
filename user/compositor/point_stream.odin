@@ -295,16 +295,15 @@ point_size :: proc "contextless" (reply: ^Point_Reply($N), slot: int) -> protoco
 	return reply.sizes[slot] if reply.sizes[slot] != {} else protocol.GRID_DEFAULT
 }
 
-// The receiver names the owner from its own record. A reply that used
-// another kind's frame then disagrees about size, controls or content.
+// Check the size against the receiver's own owner record, then apply
+// the same trusted frame boundaries as the scene.
 current_hit :: proc "contextless" (result: Point_Result, reply: ^Point_Reply($N), slot: int,
                                    owner := Window_Owner.Terminal) -> bool {
 	hit := result.hit
 	size := point_size(reply,slot)
 	if !frame_fits(owner,size) || hit.window != reply.windows[slot] ||
 	   hit.mapping != (0 if hit.frame else point_layout(reply,slot)) { return false }
-	shape := frame_shape(owner)
-	frame := hit.local[1] < shape.header || reply.sizes[slot] != {} && edge_cursor(hit.local,size,shape.edge) != protocol.CURSOR_ARROW
+	frame := hit.local[1] < FRAME_HEADER || reply.sizes[slot] != {} && edge_cursor(hit.local,size) != protocol.CURSOR_ARROW
 	local := local_pixel(result.pixel,reply.origins[slot])
 	return local[0] == i64(hit.local[0]) && local[1] == i64(hit.local[1]) &&
 	       hit.local[0] < size[0] && hit.local[1] < size[1] && hit.frame == frame
@@ -546,8 +545,7 @@ retire_order :: proc "contextless" (c: ^Scene_Cursor($N), old, new: Window_Order
 hover_point :: proc "contextless" (c: ^Scene_Cursor($N), pixel: Point, hit: Pointer_Hit, size: protocol.Extent = {},
                                    owner := Window_Owner.None) {
 	next := protocol.Cursor_Update{protocol.CURSOR_ARROW,pixel}
-	edge := u32(FRAME_EDGE) if owner == .None else frame_shape(owner).edge
-	if hit.window != 0 && hit.frame && size != {} { next.shape = edge_cursor(hit.local,size,edge) }
+	if hit.window != 0 && hit.frame && size != {} { next.shape = edge_cursor(hit.local,size) }
 	if hit.window != 0 && owner != .Application && !hit.frame && hit.mapping != 0 {
 		r := term.cell_area(size if size != {} else protocol.GRID_DEFAULT)
 		x,y := hit.local[0],hit.local[1]
