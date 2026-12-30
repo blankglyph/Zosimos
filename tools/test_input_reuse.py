@@ -265,7 +265,7 @@ def verify_edge(folder, name, down, *, late=False):
     q = raw(folder/(name+".q"), 144)
     version, count, mode, reset, ticket = struct.unpack_from("<4IQ", q)
     kind, code, value, received = struct.unpack_from("<HHIQ", q, 40)
-    assert (version, count, mode, reset) == (11, 1, 1, 0) and ticket and received
+    assert (version, count, mode, reset) == (12, 1, 1, 0) and ticket and received
     assert (kind, code, value) == (1, 0x110, int(down))
     before = state(folder, name+"-issued")
     assert (before["count"], before["issued"], before["ticket"], before["due"]) == (
@@ -274,7 +274,7 @@ def verify_edge(folder, name, down, *, late=False):
         assert before["reader"][8017] == before["head"]+1
     a = raw(folder/(name+".a"), 424)
     version, count, reply, revision = struct.unpack_from("<IIQQ", a)
-    assert (version, count, reply) == (11, 1, ticket) and revision
+    assert (version, count, reply) == (12, 1, ticket) and revision
     ax, ay, bx, by, left, right = struct.unpack_from("<4I8x2Q", a, 40)
     assert (ax, ay, bx, by) == (270, 368, 990, 368) and left and right and left != right
     x, y, hit, lx, ly, frame, mapping, slot = struct.unpack_from("<IIQII?7xQI", a, 88)

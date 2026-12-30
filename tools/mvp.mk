@@ -402,3 +402,8 @@ test-binding: mvp-paired-image
 test-sata: mvp-paired-image
 	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
 	python3 -u tools/test_sata.py
+
+.PHONY: test-window-detail
+test-window-detail: mvp-paired-image window-packages
+	$(MAKE) local-app APP=examples/field APP_DEFINES=-define:FIELD_INPUT=true PACKAGE=build/field-input.pkg
+	python3 -Bu tools/test_window_detail.py

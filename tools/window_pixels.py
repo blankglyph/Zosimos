@@ -39,7 +39,7 @@ def client_text(text,paper,ink):
     return [b"".join(colors[v] for cell in cells for v in cell[y:y+13]) for y in range(0,364,13)]
 
 
-def field(frame,area,active,content,*,notice="",closing=False,edition="One",caret=None,title=None,restore=False,body_active=None,pressed=None):
+def field(frame,area,active,content,*,notice="",closing=False,edition="One",caret=None,anchor=None,title=None,restore=False,body_active=None,pressed=None):
     x,y,w,h = area
     paper = FOCUSED_TITLE if active else INACTIVE_TITLE
     ink = (224,234,245)
@@ -71,9 +71,11 @@ def field(frame,area,active,content,*,notice="",closing=False,edition="One",care
     cx,cy = positions[-1 if caret is None else caret]
     rows=(h-80)//32
     top=max(0,cy+1-rows)
-    for (col,row),c in zip(positions,content):
-        if c > " " and top <= row < top+rows:
-            put(frame,x+20+13*col,y+20+(row-top)*32,client_text(c,PAPER,INK))
+    for i,((col,row),c) in enumerate(zip(positions,content)):
+        selected = anchor is not None and min(anchor,caret) <= i < max(anchor,caret)
+        if (c > " " or selected and c == " ") and top <= row < top+rows:
+            bg = (181,225,215) if selected else PAPER
+            put(frame,x+20+13*col,y+20+(row-top)*32,client_text(c,bg,INK))
     if active:
         rect(frame,x+19+cx*13,y+21+(cy-top)*32,2,24,TEAL)
     bg,fg = ((224,241,232),TEAL) if active else ((235,237,237),(78,88,97))

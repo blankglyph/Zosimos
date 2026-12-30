@@ -181,9 +181,9 @@ def unread(g,folder,img):
     move_pointer(g,*pos)
     draft("aim",position,pos)
     plan=Schedule(img)
-    plan.stop("grid","$rdi == 4 && *(long long*)0x401fe008 == 73 && "
+    plan.stop("grid","$rdi == 4 && *(long long*)0x401fe008 == 81 && "
               "*(unsigned short*)0x401fe018 == 0x0201","input")
-    plan.commands.append("dump binary memory arrow 0x401fe010 0x401fe059")
+    plan.commands.append("dump binary memory arrow 0x401fe010 0x401fe061")
     plan.stop("window","$rdi == 2 && *(long long*)0x401fe000 == 0x57490002 && "
               "*(unsigned char*)0x401fe011 == 0")
     plan.delay(2)

@@ -55,26 +55,40 @@ connect_window :: proc "contextless" (w: ^Window, request: u32) -> int {
 	}
 }
 
-next_window :: proc "contextless" (w: ^Window) -> int {
+// Use after wait_events when a window shares its loop with other work.
+// This is still a synchronous scene call. It never waits for a future event.
+// Choose the same reply form on each read until reconnecting.
+try_next_window :: proc "contextless" (w: ^Window, input: ^protocol.Window_Input = nil) -> int {
+	c := protocol.window_call(.Next_Input if input != nil else .Next,&w.event,0)
+	c.instance = w.instance
+	packet := transmute([size_of(c)]u8)c
+	rc := request(w.stream,protocol.WINDOW_STREAM,string(packet[:]))
+	if rc != 0 { return rc }
+	m := message()
+	n := size_of(protocol.Window_Batch) if input != nil else size_of(protocol.Window_Event)
+	if m.length != u64(n) { return abi.INVALID }
+	e: protocol.Window_Event
+	copy((cast(^[size_of(e)]u8)&e)[:],m.bytes[:size_of(e)])
+	if e.version != protocol.WINDOW_VERSION || e.instance != w.instance ||
+	   e.proposal == 0 || e.epoch == 0 || w.event.epoch != 0 && e.epoch != w.event.epoch ||
+	   e.count > len(e.keys) || e.click_at > e.count || e.click == 0 && e.click_at != 0 || e.active > 1 || e.interrupted > 1 || e.click > 1 ||
+	   !protocol.client_size(e.size) || e.settled > w.sequence || e.presented > e.settled ||
+	   e.active == 0 && (e.count != 0 || e.click != 0) { return abi.INVALID }
+	if input != nil {
+		d: protocol.Window_Input
+		copy((cast(^[size_of(d)]u8)&d)[:],m.bytes[size_of(e):m.length])
+		if !protocol.valid_window_input(&e,&d) { return abi.INVALID }
+		input^ = d
+	}
+	w.event = e
+	return 0
+}
+
+next_window :: proc "contextless" (w: ^Window, input: ^protocol.Window_Input = nil) -> int {
 	for {
 		if rc := wait_any([]int{w.stream}); rc <= 0 { return rc }
-		c := protocol.window_call(.Next,&w.event,0)
-		c.instance = w.instance
-		packet := transmute([size_of(c)]u8)c
-		rc := request(w.stream,protocol.WINDOW_STREAM,string(packet[:]))
-		if rc == abi.WOULD_BLOCK { continue }
-		if rc != 0 { return rc }
-		e: protocol.Window_Event
-		m := message()
-		if m.length != size_of(e) { return abi.INVALID }
-		copy((cast(^[size_of(e)]u8)&e)[:],m.bytes[:m.length])
-		if e.version != protocol.WINDOW_VERSION || e.instance != w.instance ||
-		   e.proposal == 0 || e.epoch == 0 || w.event.epoch != 0 && e.epoch != w.event.epoch ||
-		   e.count > len(e.keys) || e.click_at > e.count || e.click == 0 && e.click_at != 0 || e.active > 1 || e.interrupted > 1 || e.click > 1 ||
-		   !protocol.client_size(e.size) || e.settled > w.sequence || e.presented > e.settled ||
-		   e.active == 0 && (e.count != 0 || e.click != 0) { return abi.INVALID }
-		w.event = e
-		return 0
+		rc := try_next_window(w,input)
+		if rc != abi.WOULD_BLOCK { return rc }
 	}
 }
 

@@ -205,6 +205,8 @@ The 4 MiB threshold exceeds the current extra launch allowance. It specifies a t
 
 [ADR 180](../design/decisions.md#180--use-an-immediate-mode-api-with-selectively-retained-state) selects an event-driven, immediate-mode API. Each time the interface needs an update, the application describes its controls from the current document. The library keeps enough state to preserve focus and the editor's place. For example, changing the width of a menu must leave the same text selected.
 
+[Field with ordered input](08-native-runtime-and-apps.md#ordered-window-input) exercises the application boundary. The editor still needs to associate actions with stable controls in the displayed layout, keep editing through pending storage work and preserve selection on resize. Verify a queued activation during a same-size switch from Save to Discard. Reject the stale action and check the file after reboot.
+
 For v0.2.0, build only the controls needed for [the release exercise](#release-exercise).
 
 - **Commands and feedback.** Share actions between buttons, menus and keyboard shortcuts. Show focus, unavailable actions, unsaved changes, save progress and errors. Keep every operation reachable at the smallest supported size.

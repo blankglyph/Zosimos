@@ -167,7 +167,7 @@ def across(g,folder,img,case):
     q=(trace/"question").read_bytes()
     answer=(trace/"answer").read_bytes()
     version,count,_,reset,ticket=struct.unpack_from("<4IQ",q)
-    assert version==11 and count in (1,2) and reset==0 and ticket
+    assert version==12 and count in (1,2) and reset==0 and ticket
     assert struct.unpack_from("<HHi",q,40+16*(count-1))==(1,0x110,1)
     ix=88+48*(count-1)
     x,y,hit=struct.unpack_from("<IIQ",answer,ix)

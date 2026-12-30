@@ -141,12 +141,13 @@ def joint(g,folder,k,third):
 # The limits deliberately target three different allocation owners.
 # Changing the boot footprint may move a boundary. Verify the actual
 # visible reason and owner balances on each revision.
+# These paired guests have 6, 45 and 84 spendable frames respectively
+# on this build. The image case needs both the loader and child creation
+# to succeed first. Keep the stage-specific messages even if RAM changes.
 SHORT = {
-    "loader": ("115408K","Loader needs free memory or a task slot."),
-    # Leave 42 frames. At 36 the loader fits but child creation fails
-    # before the image owner gets a chance to refuse the executable.
-    "image": ("115568K","Not enough memory for the program."),
-    "writer": ("115728K","Not enough memory for the window."),
+    "loader": ("115448K","Loader needs free memory or a task slot."),
+    "image": ("115608K","Not enough memory for the program."),
+    "writer": ("115768K","Not enough memory for the window."),
 }
 
 
@@ -154,7 +155,8 @@ def shortage(g,folder,k,case):
     lines=drafts(g)
     before=capture(g,folder,k,"before-"+case,ready=settled)
     assert before["init_free"]==6 and before["standby"]
-    assert any(o["pages"]==1643 for o in before["objects"].values())
+    assert [o["pages"] for o in before["objects"].values() if o["owner"]=="scene"]==[1643]
+    assert 0 < before["available"] < 405  # A full application writer cannot fit.
     g.key("f5")
     panel(g,"name","Open app (Esc back): ")
     g.type("field\n")

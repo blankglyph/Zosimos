@@ -77,6 +77,37 @@ After the first event, a window v1 client with selected file access can call `rt
 
 On trusted selection, `rt.selected_file` returns the announced file and mode for this instance. Check its identity and revision before reading or replacing. Treat revocation, a changed file or scene loss as loss of authority. [Field](../../examples/field/selected.odin) shows the guarded save and error paths. A reader that can only preserve the registration may still save unrelated documents, while refusing launch and registry maintenance.
 
+#### Ordered window input
+
+The [optional window-v1 read](../../shared/protocol/window_events.odin) keeps the same grant and startup checks. Choose the reply form on the first successful read and repeat it until the stream closes. On a new scene start again. A previous scene can reject the initial extension request. [Field](../../examples/field/main.odin) can then use the original interface. An application that requires extended input must explain if it is unavailable.
+
+```odin
+detail: protocol.Window_Input
+rc := rt.next_window(&window, &detail)
+if rc != 0 { return rc }
+e := &window.event
+at := 0
+for i in 0..=int(e.count) {
+    for at < int(detail.count) && int(detail.points[at].after) == i {
+        on_pointer(detail.points[at])
+        at += 1
+    }
+    if i < int(e.count) { on_key(e.keys[i], detail.modifiers[i]) }
+}
+```
+
+The fragment illustrates ordering. The application supplies both handlers. Process interruption, deactivation, changed documents and close requests first. A pointer cancellation ends the hold and discards the pointer batch. Preserve separately authorized keys. If dispatch pauses, recheck with `rt.resume_window_input` before using the suffix. With several event sources, wait on the stream alongside the other handles. Use `rt.try_next_window` on readiness and return to waiting on `WOULD_BLOCK`. It makes a synchronous call to the scene. Storage and writer submission can still block.
+
+The packed little-endian reply is 497 bytes. The first 142 bytes are the usual event, with no legacy click. Input detail version 1 adds a cancellation flag, one modifier byte per key and up to ten points. Each point gives the number of preceding keys, a receipt time in guest nanoseconds, modifier bits and a displayed submission number. The scene combines only stationary drag samples with the same view, key position, modifiers and clipping. Reversals are retained. An unrepresentable sequence cancels the gesture.
+
+- Shift and Control are bits 0 and 1. Navigation retains the original byte codes, with Page Up and Page Down at 128 and 129. Shift+Tab carries Tab and Shift. Ctrl+A, C, F, N, O, V, X, Y and Z carry lowercase letters with Control. Save, Save As and the existing desktop commands retain their codes. Ctrl+C still interrupts a terminal command.
+- Only a focused content press starts a gesture. Down, Drag, Up and vertical Wheel use local pixels. Edge bits 1, 2, 4 and 8 mean left, right, above and below. A held pointer clips at the edge until release or cancellation. A focused wheel event has a signed delta. The client decides how to scroll and how two taps select a word.
+- Match `point.view` or the batch's `key_view` against the retained layout. Zero means uncertain. A client with a single layout can call `protocol.matches_window_view`. Recheck the document and enabled action too. A release can end a gesture without authorizing an action. Never turn a pending or withdrawn submission into a new hit target. Layout-independent text and navigation can still proceed.
+- For a discard prompt, retain its successful submission and the close serial. Require a fresh answer on that confirmed prompt. Check Control even when the letter matches. Recheck the delivered batch with `rt.resume_window_input` before discarding. The paired scene also checks the key view for this recheck on the original read during close. A batch containing automatic repeats cannot approve a new question. An older scene cannot supply the same evidence. Keep Escape available to stay.
+
+Build the [selection example](../../examples/field/gestures.odin) with `make local-app APP=examples/field APP_DEFINES=-define:FIELD_INPUT=true PACKAGE=build/field-input.pkg`. It uses a private clipboard, moves the caret one line with the wheel and keeps the 256-byte pad limit. The standard build uses ordinary window events. The [guest check](../../tools/test_window_detail.py) exercises the optional build on the paired kit.
+
+
 ## 8.3 Startup data
 
 The launcher's request ends up on the program's read-only [startup page](04-memory.md#46-the-startup-page). The runtime reads it without copying:

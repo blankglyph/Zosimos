@@ -23,6 +23,7 @@ Panel_Result :: struct #packed {
 // consumes immediately and does not borrow the application's prefix.
 CLIENT_ROOM :: len(protocol.Window_Event{}.keys)
 PANEL_ROOM :: CLIENT_ROOM+1
+Client_Focus :: struct #packed { version: u8, focus: protocol.Focus }
 Client_Receipt :: struct #packed {
 	version, count, click: u8,
 	generation: u64,
@@ -31,7 +32,13 @@ Client_Keys :: struct #packed {
 	generation: u64,
 	count: u8,
 	bytes: [CLIENT_ROOM]u8,
+	first_key_ns: u64,
+	modifiers: [CLIENT_ROOM]u8,
 }
+PLAIN_KEYS :: u64(offset_of(Client_Keys,modifiers))
+#assert(PLAIN_KEYS == 81 && PLAIN_KEYS != size_of(Point_Question) && PLAIN_KEYS != size_of(Window_Turn))
+#assert(size_of(Client_Keys) == 145 && size_of(Client_Keys) != size_of(Point_Question))
+#assert(size_of(Client_Keys) != size_of(Window_Turn))
 
 when abi.OFFLINE_KIT {
 	panel: struct {
@@ -136,7 +143,8 @@ when abi.OFFLINE_KIT {
 		// A device reset discards the previous generation at the owner.
 		q := Client_Keys{generation=s.generation}
 		if room != PANEL_ROOM {
-			q.count = u8(stage_client_keys(s,q.bytes[:room]))
+			q.first_key_ns = s.first_key_ns
+			q.count = u8(stage_client_keys(s,q.bytes[:room],q.modifiers[:]))
 		} else {
 			for q.count < len(q.bytes) && s.count > 0 {
 				key := read_input(s,s.generation)
@@ -146,8 +154,8 @@ when abi.OFFLINE_KIT {
 			}
 		}
 		if q.count == 0 { return abi.WOULD_BLOCK }
-		m.length = size_of(q)
-		copy(m.bytes[:],(cast(^[size_of(q)]u8)&q)[:])
+		m.length = size_of(q) if s.detailed && room != PANEL_ROOM else PLAIN_KEYS
+		copy(m.bytes[:],(cast(^[size_of(q)]u8)&q)[:m.length])
 		return 0
 	}
 
@@ -163,6 +171,11 @@ when abi.OFFLINE_KIT {
 		if k.target != CLIENT_INDEX+1 || e.active == 0 || e.instance == 0 { return }
 		client_generation(q.generation)
 		require(int(q.count) <= len(e.keys)-int(e.count))
+		d := &scene_app.input
+		view := client_view(q.first_key_ns)
+		if e.count == 0 { d.key_view = view }
+		else if d.key_view != view { d.key_view = 0 }
+		if scene_app.detailed { copy(d.modifiers[e.count:],q.modifiers[:q.count]) }
 		copy(e.keys[e.count:],q.bytes[:q.count])
 		e.count += q.count
 		notify_client()

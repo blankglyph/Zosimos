@@ -46,10 +46,10 @@ def press_during_highlight(g,folder,img,attempt,pos):
     assert (trace/"asleep").read_bytes()==struct.pack("<Q",6),"INCONCLUSIVE frame already resumed"
     q=(trace/"question").read_bytes()
     a=(trace/"answer").read_bytes()
-    assert struct.unpack_from("<4I",q)==(11,1,1,0)
+    assert struct.unpack_from("<4I",q)==(12,1,1,0)
     assert struct.unpack_from("<HHi",q,40)==(1,0x110,1)
     version,count,ticket=struct.unpack_from("<IIQ",a)
-    assert (version,count)==(11,1) and ticket and a[8:16]==q[16:24]
+    assert (version,count)==(12,1) and ticket and a[8:16]==q[16:24]
     x,y,hit,_,_,frame,_,slot=struct.unpack_from("<IIQII?7xQI",a,88)
     assert (x,y)==pos and hit and hit==struct.unpack_from("<Q",a,80)[0] and slot==3 and frame
     job=(trace/"job").read_bytes()

@@ -71,3 +71,39 @@ translate :: proc "contextless" (k: ^Keymap, event: protocol.Key) -> u8 {
 	}
 	return 0
 }
+
+key_modifiers :: proc "contextless" (k: ^Keymap) -> u8 {
+	return u8(k.held[42] || k.held[54])*protocol.KEY_SHIFT | u8(k.held[29] || k.held[97])*protocol.KEY_CONTROL
+}
+
+// Only for the extended application route. Keep all desktop chords and
+// the existing Save, Save As, Q and R codes. Ctrl+C on a terminal remains
+// an out-of-band interrupt. Modifier state belongs to each physical tap.
+window_symbol :: proc "contextless" (k: ^Keymap, code: u16, key: u8) -> u8 {
+	if k.held[56] || k.held[100] { return key }
+	if key_modifiers(k) & protocol.KEY_CONTROL != 0 {
+		switch code {
+		case 30: return 'a'
+		case 46: return 'c'
+		case 33: return 'f'
+		case 49: return 'n'
+		case 24: return 'o'
+		case 47: return 'v'
+		case 45: return 'x'
+		case 21: return 'y'
+		case 44: return 'z'
+		case 102: return 1
+		case 103: return protocol.KEY_UP
+		case 105: return 2
+		case 106: return 6
+		case 107: return 5
+		case 108: return protocol.KEY_DOWN
+		}
+	}
+	switch code {
+	case 15: return protocol.KEY_TAB
+	case 104: return protocol.KEY_PAGE_UP
+	case 109: return protocol.KEY_PAGE_DOWN
+	}
+	return key
+}

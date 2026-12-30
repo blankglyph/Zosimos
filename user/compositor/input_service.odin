@@ -107,6 +107,9 @@ Input_Service :: struct {
 	repeating: u16,
 	staged: u8, // Client keys still awaiting pickup in this generation.
 	staged_click: bool,
+	detailed: bool, // Only for the current application focus, never a panel.
+	modifiers: [64]u8,
+	taken, first_key_ns: u64,
 	due: int,
 }
 
@@ -180,17 +183,20 @@ drop_text :: proc "contextless" (s: ^Input_Service) {
 	s.switch_keys, s.switch_other, s.gesture = {},false,{}
 	s.head, s.count, s.repeating, s.due = 0, 0, 0, 0
 	s.staged,s.staged_click = 0,false
+	s.taken,s.first_key_ns = 0,0
 }
 
 // Walk only a bounded, validated snapshot. Examine releases as well so
 // the next tap of the same key is distinct. Never apply discarded input.
-interrupted_typing :: proc "contextless" (layout: ^Keymap, generation: u64, m: ^abi.Message, snapshot: bool) -> bool {
+interrupted_typing :: proc "contextless" (layout: ^Keymap, generation: u64, m: ^abi.Message, snapshot: bool, detailed := false) -> bool {
 	batch: protocol.Key_Batch
 	n := protocol.decode_keys(m,snapshot,&batch)
 	if n == 0 || batch.generation != generation { return true }
 	for key in batch.keys[:n] {
 		if key.value == 2 { continue }
-		if translate(layout,key) != 0 { return true }
+		fresh := key.value == 1 && key.code < len(layout.held) && !layout.held[key.code]
+		ch := translate(layout,key)
+		if ch != 0 || detailed && fresh && window_symbol(layout,key.code,ch) != 0 { return true }
 	}
 	return false
 }
@@ -256,15 +262,19 @@ claim_client_input :: proc "contextless" (s: ^Input_Service, generation: u64, co
 
 // The scene advertises its actual free suffix. Retain an equal debit
 // here until the same generation's pickup, including the last key.
-stage_client_keys :: proc "contextless" (s: ^Input_Service, dst: []u8) -> int {
+stage_client_keys :: proc "contextless" (s: ^Input_Service, dst: []u8, mods: []u8 = nil) -> int {
 	if !s.active || !s.focused || s.lost || s.paused { return 0 }
 	n := min(len(dst),len(s.bytes)-int(s.staged),s.count)
-	for i in 0..<n { dst[i] = u8(read_input(s,s.generation)) }
+	for i in 0..<n {
+		if len(mods) > i { mods[i] = s.modifiers[s.head] }
+		dst[i] = u8(read_input(s,s.generation))
+	}
+	s.taken += u64(n)
 	s.staged += u8(n)
 	return n
 }
 
-queue_input :: proc "contextless" (s: ^Input_Service, key: u8, repeat: bool) {
+queue_input :: proc "contextless" (s: ^Input_Service, key: u8, repeat: bool, now := 0) {
 	// Leave headroom for physical taps. A lost intentional action cancels
 	// pending Enter as well as repeats and requires deliberate refocus.
 	if repeat && s.count+int(s.staged) >= len(s.bytes)/2 { return }
@@ -274,7 +284,13 @@ queue_input :: proc "contextless" (s: ^Input_Service, key: u8, repeat: bool) {
 		s.action = .Input_Lost
 		return
 	}
-	s.bytes[(s.head+s.count)%len(s.bytes)] = key
+	at := (s.head+s.count)%len(s.bytes)
+	// A repeat is continuation of an earlier press. It cannot authorize
+	// an action on a newly displayed image. Still deliver ordinary text.
+	if s.count == 0 { s.first_key_ns = u64(now) }
+	if repeat { s.first_key_ns = 0 }
+	if s.detailed { s.modifiers[at] = key_modifiers(&s.keys) }
+	s.bytes[at] = key
 	s.count += 1
 }
 
@@ -367,6 +383,7 @@ input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report,
 			return
 		}
 	}
+	if fresh && s.detailed { key = window_symbol(&s.keys,event.code,key) }
 	if page && s.action == .None && s.active {
 		s.repeating, s.due = 0, 0
 		reader_key(s,SCROLL_BACK if event.code == 104 else SCROLL_FORWARD,false,now)
@@ -374,7 +391,7 @@ input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report,
 	}
 	if key == protocol.KEY_ESCAPE && stream != nil && stream.primary {
 		press := undecided_press(stream)
-		if press != 0 || stream.frame_down {
+		if press != 0 || stream.frame_down || s.detailed && stream.buttons[0] {
 			// Cancellation remains available during a selection handoff and
 			// for a new reader. It changes nothing if the press is refused.
 			stream.escape_tail = true
@@ -445,7 +462,7 @@ input_key :: proc "contextless" (s: ^Input_Service, report: protocol.Key_Report,
 	}
 	if s.paused || !s.active { return }
 	if s.reader != nil { reader_key(s,u16(key),false,now) }
-	else { queue_input(s, key, false) }
+	else { queue_input(s, key, false,now) }
 	// Only the latest repeatable press owns the timer. Control chords,
 	// Enter and Tab act once per press.
 	s.repeating, s.due = 0, 0
@@ -465,8 +482,11 @@ repeat_input :: proc "contextless" (s: ^Input_Service, now: int) {
 		return
 	}
 	key := translate(&s.keys, {s.repeating, 2})
+	if s.detailed && key_modifiers(&s.keys) & protocol.KEY_CONTROL == 0 {
+		key = window_symbol(&s.keys,s.repeating,key)
+	}
 	if key != 0 {
 		if s.reader != nil { reader_key(s,u16(key),true,now) }
-		else { queue_input(s, key, true) }
+		else { queue_input(s, key, true,now) }
 	}
 }

@@ -27,6 +27,7 @@ when abi.OFFLINE_KIT {
 	}
 
 	revoke_points :: proc "contextless" (g: ^Input_Group, host := false) {
+		if g.selected == CLIENT_INDEX { interrupt_client_keys(&points,&g.targets[g.selected]) }
 		for &s in g.targets {
 			// An ordinary failure cannot restore the retired key interval.
 			// A host boundary below can establish a fresh one.
@@ -78,7 +79,7 @@ when abi.OFFLINE_KIT {
 			if result.kind != .Replied && result.kind != .Rejected { rt.exit(1) }
 			if result.kind == .Replied && result.value != abi.WOULD_BLOCK {
 				unconfirmed = unconfirmed || result.value != 0 ||
-				              interrupted_typing(&map_at_loss,s.generation,rt.message(),snapshot)
+				              interrupted_typing(&map_at_loss,s.generation,rt.message(),snapshot,s.detailed)
 			}
 		}
 		next := reset_keys(reset,true)
@@ -87,7 +88,7 @@ when abi.OFFLINE_KIT {
 			next = reset_keys(reset,true)
 		}
 		if next <= 0 || u64(next) <= s.generation { rt.exit(1) }
-		if rt.message().length > 0 && interrupted_typing(&map_at_loss,s.generation,rt.message(),true) {
+		if rt.message().length > 0 && interrupted_typing(&map_at_loss,s.generation,rt.message(),true,s.detailed) {
 			unconfirmed = true
 		}
 		if s.active && unconfirmed { lose_reader_keys(s) }

@@ -68,7 +68,15 @@ apply_focus :: proc "contextless" (target: int) -> int {
 	}
 	arg := transmute([size_of(f)]u8)f
 	if scene_focus > 0 {
-		rc := rt.request(scene_focus, protocol.INPUT_FOCUS, string(arg[:]))
+		rc := abi.INVALID
+		// A panel uses the same slot but always asks for ordinary focus.
+		when abi.OFFLINE_KIT {
+			if target == CLIENT_INDEX+1 && panel.request.mode == .None && scene_app.detailed {
+				route := Client_Focus{POINT_VERSION,f}
+				packet := transmute([size_of(route)]u8)route
+				rc = rt.request(scene_focus,protocol.INPUT_FOCUS,string(packet[:]))
+			} else { rc = rt.request(scene_focus,protocol.INPUT_FOCUS,string(arg[:])) }
+		} else { rc = rt.request(scene_focus,protocol.INPUT_FOCUS,string(arg[:])) }
 		if rc != abi.CLOSED { return rc }
 		rt.close(scene_focus)
 		scene_focus = 0

@@ -294,9 +294,9 @@ def observed(folder, case, one):
 
 
 def key_batch(plan, name, key):
-    plan.stop("grid", "$rdi == 4 && $rsi == 0 && *(long long*)0x401fe008 == 73 && "
+    plan.stop("grid", "$rdi == 4 && $rsi == 0 && *(long long*)0x401fe008 == 81 && "
               f"*(unsigned short*)0x401fe018 == {1+256*ord(key)}", "input")
-    plan.commands.append(f"dump binary memory {name} 0x401fe010 0x401fe059")
+    plan.commands.append(f"dump binary memory {name} 0x401fe010 0x401fe061")
 
 
 def event(plan, name, n=None):
@@ -318,7 +318,7 @@ def packet(trace, name, text, *, interrupted=False, close=False):
 
 def generation(trace, name, key):
     raw = (trace/name).read_bytes()
-    assert len(raw) == 73 and raw[8:] == bytes([1, ord(key)])+bytes(63)
+    assert len(raw) == 81 and raw[8:73] == bytes([1, ord(key)])+bytes(63) and any(raw[73:])
     value, = struct.unpack_from("<Q", raw)
     print("Service packet", name, value, repr(key), flush=True)
     assert value

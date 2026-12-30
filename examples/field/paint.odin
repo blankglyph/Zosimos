@@ -84,7 +84,7 @@ place_caret :: proc "contextless" (w: ^Window,width,height,x,y: int) {
 	}
 }
 
-paint :: proc "contextless" (w: ^Window, c: Canvas) -> Result {
+paint :: proc "contextless" (w: ^Window, c: Canvas, anchor := -1) -> Result {
 	if !w.open { return .Closed }
 	if c.width < MIN_WIDTH || c.height < MIN_HEIGHT { return .Too_Small }
 	// Prove the final addressed pixel exists without multiplying caller sizes.
@@ -96,8 +96,10 @@ paint :: proc "contextless" (w: ^Window, c: Canvas) -> Result {
 	fill(c,0,0,c.width,c.height-BAR,PAPER)
 	for ch,i in w.bytes[:w.count] {
 		p := pos[i]
-		if ch <= ' ' || p.row < top || p.row-top >= rows { continue }
-		glyph(c,PAD+p.column*CW,PAD+(p.row-top)*STEP,ch,INK,PAPER)
+		if ch == '\n' || p.row < top || p.row-top >= rows { continue }
+		bg := PAPER
+		if anchor >= 0 && i >= min(anchor,w.caret) && i < max(anchor,w.caret) { bg = {181,225,215} }
+		glyph(c,PAD+p.column*CW,PAD+(p.row-top)*STEP,ch,INK,bg)
 	}
 	if w.focused {
 		fill(c,PAD+caret.column*CW-1,PAD+(caret.row-top)*STEP+1,2,CH-4,TEAL)

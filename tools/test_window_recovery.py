@@ -227,13 +227,18 @@ def stopped_counts(plan,name):
     k=plan.images["kernel"]
     regions={}
     for label,n,skip in (("tasks",32*3424,0),("reservations",32*32,0),("loans",12*96,0),
-                         ("bulk_store",12*840,8),*((s,8,0) for s in
+                         ("growth_owners",32*24,0),("bulk_store",12*840,8),*((s,8,0) for s in
                          ("free_count","held_frames","reserved_slots","key_hold"))):
         at=k["kernel::"+label]+skip
         path=name+"-"+label
         plan.commands.append(f"dump binary memory {path} {at:#x} {at+n:#x}")
         regions[at,n]=path
     def get(trace):
+        # These Field schedules use fixed storage. Verify that no private
+        # ledger is live before decoding only the fixed regions at this stop.
+        owners=(trace/(name+"-growth_owners")).read_bytes()
+        assert len(owners)==32*24
+        assert all(not book for _,_,book in struct.iter_unpack("<3Q",owners))
         data=accounting(lambda a,n: (trace/regions[a,n]).read_bytes(),k)
         print("Owners",name,json.dumps(data,separators=(",",":")),flush=True)
         assert data["held"]==data["accounted"]
