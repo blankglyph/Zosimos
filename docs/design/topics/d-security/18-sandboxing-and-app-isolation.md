@@ -107,7 +107,7 @@ Each box is a separate process. A parsing bug in any worker is confined to that 
 
 **Design**
 
-- [171 · Account for jobs within each application](../../decisions.md#171--account-for-jobs-within-each-application)
+- [171 · Account for work in hierarchical resource groups](../../decisions.md#171--account-for-work-in-hierarchical-resource-groups)
 - [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)
 - [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
 - [176 · Share accelerators fairly and bound interactive preference](../../decisions.md#176--share-accelerators-fairly-and-bound-interactive-preference)

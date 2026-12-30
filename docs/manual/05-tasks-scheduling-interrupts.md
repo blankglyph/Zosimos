@@ -123,9 +123,9 @@ There are no priorities, no priority donation through IPC and no scheduling clas
 
 ### Application and job accounting
 
-The scheduler currently gives turns to individual tasks. [ADR 171](../design/decisions.md#171--account-for-jobs-within-each-application) defines the intended hierarchy. Applications compete within the user's available capacity. Each application starts with a default job and can account for independently managed work separately.
+The scheduler currently gives turns to individual tasks. [ADR 171](../design/decisions.md#171--account-for-work-in-hierarchical-resource-groups) defines the intended hierarchy. Resource groups divide the user's capacity. Desktop applications get a group and a default job automatically. A trusted manager can instead group work by project or service.
 
-For example, a compiler running two builds could use sixteen workers for one and four for the other. Both builds would share the compiler's allocation. Starting more helpers would give the compiler no additional claim against a video export in another application.
+For example, a compiler running two builds could use sixteen workers for one and four for the other. Under desktop defaults both builds would share the compiler's allocation. With independent project groups each build would charge its own project, including its linker and test processes. In both cases extra workers create no additional claim against a video export.
 
 [ADR 173](../design/decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference) calls for equal shares by default among eligible peers at each level, accounting for CPU time actually used. A trusted response such as displaying a typed letter could run earlier within its normal share. Holding a key would not renew that preference indefinitely. Once the allowance runs out, ordinary fair scheduling resumes. This policy has yet to be implemented or compared with plain fair sharing.
 

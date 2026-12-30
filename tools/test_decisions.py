@@ -108,6 +108,16 @@ class DecisionTests(unittest.TestCase):
         self.assertIn(f"{next_id} · Future rule", topic.read_text())
         self.assertIn(next_id, d.lookup(entries, areas, [str(root)])[1])
 
+    def test_resource_groups_follow_work_across_subsystems(self):
+        entries, areas, _ = d.load()
+        for term in ("topic:4", "topic:5", "topic:6", "topic:13", "topic:25", "topic:27",
+                     "Authority", "Capacity", "Recovery", "kernel/task.odin",
+                     "user/init/process.odin", "shared/render/budget.odin",
+                     "user/filesystem/main.odin", "shared/native/events.odin"):
+            with self.subTest(term=term):
+                direct, related = d.lookup(entries, areas, [term])
+                self.assertIn("171", direct | related)
+
     def test_review_rotation(self):
         folder = Path("audit")
         folder.mkdir()
