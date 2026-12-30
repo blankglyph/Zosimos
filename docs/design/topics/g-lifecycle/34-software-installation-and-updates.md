@@ -156,5 +156,6 @@ The current development reader distinguishes a [known newer request from damaged
 - [167 · Use a custom Odin compiler for applications only](../../decisions.md#167--use-a-custom-odin-compiler-for-applications-only)
 - [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
 - [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
+- [189 · Compose capabilities per application action](../../decisions.md#189--compose-capabilities-per-application-action)
 
 <!-- /decision-index -->

@@ -211,5 +211,6 @@ The [scene](../../../../user/compositor/composition.odin) uses a separate size g
 - [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
 - [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
 - [183 · Keep the terminal editor open on Save](../../decisions.md#183--keep-the-terminal-editor-open-on-save)
+- [189 · Compose capabilities per application action](../../decisions.md#189--compose-capabilities-per-application-action)
 
 <!-- /decision-index -->
