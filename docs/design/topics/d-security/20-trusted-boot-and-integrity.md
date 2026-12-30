@@ -98,5 +98,6 @@ No trusted-boot decision exists. These records already set boundaries:
 - [122 · Keep system updates voluntary](../../decisions.md#122--keep-system-updates-voluntary)
 - [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
 - [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
+- [189 · Compose capabilities per application action](../../decisions.md#189--compose-capabilities-per-application-action)
 
 <!-- /decision-index -->

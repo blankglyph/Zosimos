@@ -243,6 +243,7 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 - [184 · Combine exact filename entry with optional browsing](../../decisions.md#184--combine-exact-filename-entry-with-optional-browsing)
 - [185 · Run the system picker independently of the file manager](../../decisions.md#185--run-the-system-picker-independently-of-the-file-manager)
 - [186 · Protect interactive progress during slow operations](../../decisions.md#186--protect-interactive-progress-during-slow-operations)
+- [189 · Compose capabilities per application action](../../decisions.md#189--compose-capabilities-per-application-action)
 - [HW-07 · Unified memory · Design objective](../../hardware-profiles.md#accepted-choices)
 - [HW-15 · Hardware acceleration](../../hardware-profiles.md#accepted-choices)
 

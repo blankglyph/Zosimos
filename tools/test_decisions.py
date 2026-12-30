@@ -43,6 +43,18 @@ class DecisionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No mapping"):
             d.lookup(entries, areas, ["unknown/package"])
 
+    def test_action_grants_follow_the_whole_launch_path(self):
+        # A design can surface through its topic until it has a live caller.
+        entries, areas, _ = d.load()
+        for term in ("topic:17", "topic:22", "topic:24", "topic:34", "Authority", "Interfaces",
+                     "tools/application.py", "shared/application/package.odin",
+                     "shared/protocol/package.odin", "shared/store/registration.odin",
+                     "user/shell/namespace.odin", "user/init/main.odin", "user/init/window.odin",
+                     "user/compositor/chosen_file.odin"):
+            with self.subTest(term=term):
+                direct, related = d.lookup(entries, areas, [term])
+                self.assertIn("189", direct | related)
+
     def test_missing_duplicate_and_bad_links(self):
         pages = d.topic_pages()
         row = next(line for line in d.COVERAGE.read_text().splitlines() if line.startswith("| [071]"))

@@ -107,6 +107,7 @@ flowchart LR
 - [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
 - [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
 - [187 · Recover recording segments independently of the selected edit](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit)
+- [189 · Compose capabilities per application action](../../decisions.md#189--compose-capabilities-per-application-action)
 
 **Tentative**
 
