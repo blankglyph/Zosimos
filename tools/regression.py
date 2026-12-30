@@ -81,12 +81,29 @@ def observations(batch, text):
     return match_observations(batch, text, expected)
 
 
+def pressure_evidence(key, lines):
+    if not lines or len(lines) != 5 or lines[:2] != ["boot", "kit"]:
+        return False
+    cost, reader = (334, "display") if key.startswith("pressure-96M-") else (1647, "renderer")
+    held, outcome, refund = lines[2:]
+    front = re.fullmatch(rf"Held front ([1-9]\d*) overlap {cost}", held)
+    if not front:
+        return False
+    ident = int(front[1])
+    if key.endswith("-coordinator"):
+        return (outcome == f"Restored writer {ident} grant {ident+1} focus retained" and
+                refund == f"Returned credit {cost} frames to {reader}")
+    live = re.fullmatch(rf"Live old and replacement fronts {ident} ([1-9]\d*) disjoint, overlap {cost}", outcome)
+    return (live is not None and int(live[1]) != ident and
+            refund == f"Returned overlap {cost} frames after last read")
+
+
 def match_observations(batch, text, expected):
     """Match a fixed script inventory without scheduling any Make targets."""
     commands, records, identities, kits, errors = [], [], {}, {}, []
     script = None
     started = {}
-    pressure = []
+    pressure = None
     for number, line in enumerate(text.splitlines(), 1):
         command = timeline.command_line(line)
         if command:
@@ -96,11 +113,13 @@ def match_observations(batch, text, expected):
         if script in ("test_activation.py", "test_recovery.py", "test_pressure.py"):
             if line.startswith("Starting "):
                 key = line.removeprefix("Starting ").removeprefix("activation ")
+                if script == "test_pressure.py":
+                    if pressure is not None:
+                        errors.append(f"overlapping pressure cases on line {number}")
+                    pressure = []
                 if (script, key) in started:
                     errors.append(f"duplicate start on line {number}")
                 started[script, key] = number
-        if script == "test_pressure.py" and line.startswith(("Held front ", "Live old and replacement fronts ")):
-            pressure.append(line.split()[0])
         if re.match(r"^(Traceback|AssertionError|FAIL[: ]|make(?:\[\d+\])?: \*\*\*)", line):
             errors.append(f"line {number}: {line}")
         identity = re.fullmatch(r"Boot SHA-256 ([0-9a-f]{64}),? volume (\d+)", line)
@@ -109,6 +128,13 @@ def match_observations(batch, text, expected):
         kit = re.fullmatch(r"Shipped kit ([0-9a-f]{64}) volume (\d+)", line)
         if kit and script in expected:
             kits.setdefault(script, []).append(dict(boot=kit[1], volume=kit[2]))
+        if script == "test_pressure.py" and (identity or kit or line.startswith(
+                ("Held front ", "Live old and replacement fronts ", "Returned overlap ",
+                 "Restored writer ", "Returned credit "))):
+            if pressure is None:
+                errors.append(f"pressure evidence outside a case on line {number}")
+            else:
+                pressure.append("boot" if identity else "kit" if kit else line)
         if line.startswith("PASS "):
             if script not in expected:
                 errors.append(f"unexpected result on line {number}")
@@ -118,10 +144,10 @@ def match_observations(batch, text, expected):
             if script in ("test_activation.py", "test_recovery.py", "test_pressure.py"):
                 key = case
                 if script == "test_pressure.py":
-                    key = case.split()[0]
-                    if pressure != (["Held", "Live"] if key == "pressure-512M-split" else ["Held"]):
+                    key = case.partition(" ")[0]
+                    if not pressure_evidence(key, pressure):
                         errors.append(f"missing or unexpected pressure evidence for {key}")
-                    pressure.clear()
+                    pressure = None
                 elif script == "test_recovery.py":
                     key = case.split()[1]
                 entry["start_line"] = started.get((script, key))
@@ -151,7 +177,7 @@ def match_observations(batch, text, expected):
             errors.append("the kit installations share an identity or report the wrong count")
     if batch == "ordinary":
         boots = [tuple(kit.values()) for found in kits.values() for kit in found]
-        if len(boots) != 7 or len(set(boots)) != 1:
+        if len(boots) != 9 or len(set(boots)) != 1:
             errors.append("missing or inconsistent ordinary boot identity")
     return dict(cases=records, identities=identities, kits=kits, errors=errors)
 

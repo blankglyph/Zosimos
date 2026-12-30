@@ -1,4 +1,4 @@
-"""Read the paired guest's actual translations while a display loan is held."""
+"""Read the paired guest’s translations during a display loan and after writer restoration."""
 import struct
 from test_boot import memory
 
@@ -8,7 +8,7 @@ NX = 1 << 63
 GIB = 1 << 30
 
 
-def inspect_loan(g, folder, k, grants, high, occupied):
+def inspect_loan(g, folder, k, grants, high, occupied, state):
     def read(addr, size, physical=False):
         return memory(g, folder, addr, size, physical=physical)
 
@@ -82,22 +82,69 @@ def inspect_loan(g, folder, k, grants, high, occupied):
     tasks = read(k["kernel::tasks"], 32*3424)
     live = {tasks[i+3088:i+3120].rstrip(b"\0"): i for i in range(0, len(tasks), 3424)
             if word(tasks, i+728)}
-    scene = k["kernel::tasks"] + live[b"scene"] + 688
     objects = read(k["kernel::bulk_store"]+8, 12*840)
-    obj, = [i for i in range(0, len(objects), 840) if word(objects, i) == scene]
-    owner, ident, pages, first, pending, table = struct.unpack_from("<6Q", objects, obj)
-    assert pages == 333 and not pending and ident
-    va = 0x40000000+(first << 21)
-    writer, reader, worker = [word(tasks, live[n]+688) for n in (b"scene", b"display", b"compute")]
-    assert walk(worker, va) == walk(writer, va) == (0, 0)
+    loans = read(k["kernel::loans"], 12*96)
+    roots = {name.decode(): word(tasks, at+688) for name, at in live.items()}
+    worker = roots["compute"]
     assert walk(worker, 0x48010000) == (0, 0)
-    leaves = struct.unpack("<333Q", read(table, pages*8, True))
-    frames = [e & ADDRESS for e in leaves]
-    assert len(set(frames)) == pages and pinned.isdisjoint(frames)
-    assert all((p >= 4*GIB) == high for p in [writer, reader, worker, table, *frames])
-    for i in (0, 166, 332):
-        frame = frames[i]
-        assert walk(reader, va+4096*i) == (frame, NX | 5)
-        assert walk(worker, DIRECT+frame) == (frame, NX | 1)
-    print("Held front", hex(va), "table", hex(table), "physical", hex(min(frames)),
-          "through", hex(max(frames)), "DMA ceiling observed", hex(max(pinned)+4096), flush=True)
+    assert (b"renderer" in live) == (not occupied)
+    # Bind each protected key to the actual task and its Space, not
+    # merely a matching credit somewhere in the reservation table.
+    roles = {5: "display", 7: "scene"}
+    if not occupied:
+        roles[20] = "renderer"
+    for key, role in roles.items():
+        slot = state["reserves"][key][0]
+        assert live[role.encode()] == slot*3424
+        assert word(tasks, slot*3424+720) == k["kernel::reservations"]+32*slot
+
+    bundles = {}
+    for ident, item in state["objects"].items():
+        owner = item["owner"]
+        if owner not in ("scene", "retained", "renderer"):
+            continue
+        slot, pages = item["slot"], item["pages"]
+        offset = slot*840
+        assert word(objects, offset+8) == ident and not item["pending"]
+        first = word(objects, offset+24)
+        assert first == 8+4*slot
+        va = 0x40000000+(first << 21)
+        # The asynchronous scene has a reader pointer. A synchronous
+        # staging call has only its withdrawn writer and read mapping.
+        [(role, grant, write)] = item["mappings"]
+        assert grant and (not write or (owner == role and owner in ("scene", "renderer")))
+        reader = word(loans, slot*96+32)
+        expected = k["kernel::tasks"]+live[role.encode()] if item["reading"] else 0
+        assert reader == expected
+        if item["writer"]:
+            assert word(loans, slot*96) == word(objects, offset)
+            assert word(loans, slot*96+8) == ident+1
+            assert word(loans, slot*96+16) == 1
+        tables = struct.unpack_from("<4Q", objects, offset+40)
+        count = (pages+511)//512
+        assert all(tables[:count]) and not any(tables[count:])
+        frames = []
+        for table in tables[:count]:
+            assert table % 4096 == 0
+            n = min(512, pages-len(frames))
+            entries = struct.unpack(f"<{n}Q", read(table, 8*n, True))
+            assert all(e & 1 for e in entries)
+            frames.extend(e & ADDRESS for e in entries)
+        backing = (*tables[:count], *frames)
+        assert len(set(backing)) == pages+count and pinned.isdisjoint(backing)
+        assert all((p >= 4*GIB) == high for p in [worker, roots["scene"], roots[role], *backing])
+        assert all(set(backing).isdisjoint(previous) for previous in bundles.values())
+        bundles[ident] = backing
+        # Check every leaf boundary as well as the middle and last page.
+        for i in sorted({0, pages//2, pages-1, *range(512, pages, 512)}):
+            addr = va+4096*i
+            for task in ("scene", "renderer", "display", "compute"):
+                if task in roots:
+                    want = (frames[i], NX | (7 if write else 5)) if task == role else (0, 0)
+                    assert walk(roots[task], addr) == want, (ident, task, i, want)
+            assert walk(worker, DIRECT+frames[i]) == (frames[i], NX | 1)
+        print("Buffer", ident, owner, pages, "pages", count, "tables", hex(va),
+              "mapped by", role, grant, "write" if write else "read",
+              "physical", hex(min(frames)), "through", hex(max(frames)),
+              "DMA ceiling observed", hex(max(pinned)+4096), flush=True)
+    return bundles

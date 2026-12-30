@@ -63,10 +63,17 @@ import "os:protocol"
 
 // Walk the ordinary guest's own page tables during the held display read.
 #assert(offset_of(k.Task, space) == 688 && offset_of(k.Space, root) == 0)
+#assert(offset_of(k.Space, user_pd) == 16 && offset_of(k.Space, reservation) == 32)
+#assert(size_of(k.Reservation) == 32 && offset_of(k.Reservation, held) == 16)
+#assert(abi.LAUNCH_FRAMES == 22 && abi.PRIVATE_BASE == 0x40400000 && abi.PRIVATE_MAX_PAGES == 1024)
 #assert(size_of(k.Memory_Object) == 840 && offset_of(k.Object_Store, objects) == 8)
+#assert(offset_of(k.Memory_Object, first_pd) == 24 && offset_of(k.Memory_Object, mappings) == 72)
 #assert(k.OBJECT_SLOTS == 12 && offset_of(k.Memory_Object, leaves) == 40)
 when abi.BULK {
+	#assert(offset_of(k.Buffer_Loan, writer) == 0 && size_of(k.Object_Mapping) == 24)
+	#assert(offset_of(k.Object_Mapping, id) == 8 && offset_of(k.Object_Mapping, write) == 16)
 	#assert(size_of(k.Buffer_Loan) == 96 && offset_of(k.Buffer_Loan, reader) == 32)
+	#assert(offset_of(k.Buffer_Loan, reader_credit) == 48 && offset_of(k.Buffer_Loan, orphan) == 56)
 	#assert(offset_of(k.Buffer_Loan, request) == 24 && offset_of(k.Request, message) == 40)
 	#assert(size_of(protocol.Window_Submit) == 70 && protocol.CLIENT_PAGES == 405)
 }

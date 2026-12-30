@@ -19,7 +19,7 @@ import regression as r
 
 
 # How many times each script of the ordinary batch names its kit.
-KITS = {"test_boot.py": 1, "test_startup_memory.py": 1, "test_activation.py": 1, "test_pressure.py": 3, "test_recovery.py": 1}
+KITS = {"test_boot.py": 1, "test_startup_memory.py": 1, "test_activation.py": 1, "test_pressure.py": 5, "test_recovery.py": 1}
 
 
 def transcript(batch):
@@ -42,7 +42,7 @@ class ReportingTests(unittest.TestCase):
         targets = [t for name in (*sum(r.LANES, ()), *r.QUIET) for t in r.BATCHES[name].split()]
         self.assertEqual(len(set(targets)), 30)
         self.assertCountEqual(targets, " ".join(r.BATCHES.values()).split())
-        self.assertEqual(sum(map(len, r.plan().values())), 942)
+        self.assertEqual(sum(map(len, r.plan().values())), 944)
         self.assertEqual(r.command("kit")[-3:], ["test-system", "test-offline", "test-retirement"])
 
     def test_reuse_inventory(self):
@@ -84,9 +84,9 @@ class ReportingTests(unittest.TestCase):
         errors = lambda log: [e for e in r.observations("ordinary", log)["errors"] if "boot identity" in e]
         log = transcript("ordinary")
         self.assertEqual(errors(log), [])
-        self.assertEqual(log.count("Shipped kit "), 7)
+        self.assertEqual(log.count("Shipped kit "), 9)
         line = "Shipped kit "+"a"*64+" volume 42\n"
-        for at in range(7):
+        for at in range(9):
             before, after = line.join(log.split(line)[:at+1]), line.join(log.split(line)[at+1:])
             for other in ("", line*2, line.replace("a", "b"), line.replace("42", "43")):
                 with self.subTest(at=at, other=other):
@@ -100,17 +100,63 @@ class ReportingTests(unittest.TestCase):
         self.assertEqual(r.label("test_startup_memory.py", "boundary 80K refused, 88K starts"), "boundary")
 
     def test_pressure_requires_distinct_observations(self):
-        log = transcript("ordinary")
-        for case in ("512M-split", "96M-flat", "256M-flat"):
-            prefix = "pressure-"+case
-            evidence = "Starting "+prefix+"\nHeld front 1\n"
-            if case == "512M-split":
-                evidence += "Live old and replacement fronts 1 102 disjoint\n"
-            log = log.replace("PASS "+prefix, evidence+"PASS "+prefix)
-        with patch.object(r, "plan", return_value=r.plan()), patch.dict(r.BATCHES, {"pressure": "test-pressure"}):
-            section = "python3 tools/test_pressure.py"+log.split("tools/test_pressure.py")[1].split("python3")[0]
-            self.assertFalse(r.observations("pressure", section)["errors"])
-            self.assertTrue(r.observations("pressure", section.replace("Live old", "Skipped old"))["errors"])
+        labels = r.plan()["test-pressure", "test_pressure.py"]
+        cases = ("512M-split", "96M-flat", "256M-flat", "96M-flat-coordinator", "256M-flat-coordinator")
+        self.assertEqual([label.split()[0] for label in labels], ["pressure-"+name for name in cases])
+        expected = {"test_pressure.py": ("test-pressure", labels)}
+        def errors(text):
+            return r.match_observations("pressure", text, expected)["errors"]
+
+        log = "python3 -u tools/test_pressure.py\n"
+        blocks = []
+        for index, (variant, label) in enumerate(zip(cases, labels), 1):
+            cost, reader = (334, "display") if variant.startswith("96M-") else (1647, "renderer")
+            held = f"Held front 1 overlap {cost}\n"
+            if variant.endswith("-coordinator"):
+                effect = "Restored writer 1 grant 2 focus retained\n"
+                refund = f"Returned credit {cost} frames to {reader}\n"
+            else:
+                effect = f"Live old and replacement fronts 1 102 disjoint, overlap {cost}\n"
+                refund = f"Returned overlap {cost} frames after last read\n"
+            start = f"Starting pressure-{variant}\n"
+            boot = "Boot SHA-256 "+str(index)*64+f" volume {index}\n"
+            kit = "Shipped kit "+"a"*64+" volume 42\n"
+            finish = "PASS "+label+"\n"
+            blocks.append((start, boot, kit, held, effect, refund, finish))
+            log += "".join(blocks[-1])
+        self.assertFalse(errors(log))
+        for i, block in enumerate(blocks):
+            whole = "".join(block)
+            start, boot, kit, held, effect, refund, finish = block
+            wrong = blocks[3 if i < 3 else 1]
+            for omit in block:
+                with self.subTest(case=i, omit=omit):
+                    self.assertTrue(errors(log.replace(whole, whole.replace(omit, ""))))
+            for other in (whole*2, whole.replace(effect, effect*2), whole.replace(effect+refund, refund+effect),
+                          whole.replace(effect+refund, wrong[4]+wrong[5]), whole.replace(held, held.replace("1 ", "2 ")),
+                          whole.replace(effect, effect.replace("102", "1").replace("grant 2", "grant 3")),
+                          whole.replace(refund, refund.replace("334", "0").replace("1647", "0"))):
+                with self.subTest(case=i, other=other):
+                    self.assertTrue(errors(log.replace(whole, other)))
+            if i:
+                # Move the start up. Everything else, including both PASS
+                # lines and all measurements, remains present and ordered.
+                prior = blocks[i-1][0]
+                overlap = log.replace(start, "").replace(prior, prior+start)
+                self.assertTrue(any("overlap" in e for e in errors(overlap)))
+        self.assertTrue(errors(log+blocks[-1][5]))
+        self.assertTrue(errors(log.replace("frames to renderer", "frames to display")))
+
+    def test_pressure_frame_inventory(self):
+        required = set()
+        for name in ("512M-split", "96M-flat", "256M-flat"):
+            required.add(f"display-offline-pressure-{name}-restored.ppm")
+            variants = (name,) if name.endswith("split") else (name, name+"-coordinator")
+            for variant in variants:
+                for step in ("retained", "repaint", "saved"):
+                    required.add(f"display-offline-pressure-{variant}-{step}.ppm")
+                required.add(f"display-pressure-{variant}-cold-saved.ppm")
+        self.assertCountEqual(r.frames.PRESSURE, required)
 
     def test_failed_exit_retry_and_interruption(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
@@ -566,7 +612,7 @@ class FrameTests(unittest.TestCase):
             (build/"grid-storage.img").write_bytes(b"make")
             stdout.write(transcript(batch).encode())
             if batch == "ordinary":
-                stdout.write((("Shipped kit "+"a"*64+" volume 42\n")*7).encode())
+                stdout.write((("Shipped kit "+"a"*64+" volume 42\n")*9).encode())
             failed = batch == "kit" and cwd.parent.name == "attempt-0001"
             return subprocess.CompletedProcess(command, 2 if failed else 0)
         def evidence(work, batch):

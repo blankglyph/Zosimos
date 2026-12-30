@@ -13,12 +13,14 @@ ARCHIVE = "display-frames.zip"
 
 
 # These are independent evidence, hashed at their original paths by the reporter.
+SCENE_LOSS = ("512M-split", "96M-flat", "256M-flat")
+COORDINATOR_ONLY = ("96M-flat-coordinator", "256M-flat-coordinator")
 PRESSURE = tuple(
     name
-    for variant in ("512M-split", "96M-flat", "256M-flat")
+    for variant in (*SCENE_LOSS, *COORDINATOR_ONLY)
     for name in (*(f"display-offline-pressure-{variant}-{step}.ppm" for step in ("retained", "repaint", "saved")),
                  f"display-pressure-{variant}-cold-saved.ppm")
-)
+) + tuple(f"display-offline-pressure-{variant}-restored.ppm" for variant in SCENE_LOSS)
 
 
 def save(path, picture):

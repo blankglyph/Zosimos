@@ -326,6 +326,11 @@ test-offline: mvp-paired-image
 	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
 	python3 -u tools/test_offline.py
 
+.PHONY: test-memory-baseline
+test-memory-baseline: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	python3 -u tools/test_memory_baseline.py
+
 .PHONY: test-pressure
 test-pressure: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true

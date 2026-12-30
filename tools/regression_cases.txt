@@ -69,6 +69,8 @@ bridge 0
 pressure-512M-split repaint, replacement, sibling, escape and cold save under pressure
 pressure-96M-flat repaint, replacement, sibling, escape and cold save under pressure
 pressure-256M-flat repaint, replacement, sibling, escape and cold save under pressure
+pressure-96M-flat-coordinator repaint, original writer and focus, sibling, escape and cold save under pressure
+pressure-256M-flat-coordinator repaint, original writer and focus, sibling, escape and cold save under pressure
 
 [test-recovery test_recovery.py]
 recovery submit

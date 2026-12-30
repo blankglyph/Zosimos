@@ -1,0 +1,4 @@
+id = "11ca4c39-4707-4f82-b671-6b92dcf7abd8"
+command = "lineidx"
+abi = 22
+capabilities = ["os.output"]
