@@ -91,6 +91,23 @@ While saving, keep Field selected if you want it to receive further typing. Chan
 
 If the desktop reports a memory or connection limit, the two terminal slots remain available. A fixed desktop cannot open Field. An update changes the next launch. To try a second build use `make local-app APP=examples/field APP_DEFINES=-define:FIELD_EDITION=2 PACKAGE=build/field-two.pkg`, import it under a new name and follow the [update steps](#install-and-check-a-build). The open window still reads **One** until you close it. The replacement reads **Two**. Reinstall the exact first package with approval to return to **One**.
 
+## Try Notepad
+
+Use a disposable [paired workspace](#open-field-beside-two-terminals) with the current source build. With the guest shut down, run
+
+```sh
+make local-app APP=examples/notepad PACKAGE=build/notepad.pkg
+python3 tools/storage.py --folder .zosimos-mvp-paired import build/notepad.pkg @downloads/notepad.pkg
+make run-mvp
+```
+
+1. Run `install @downloads/notepad.pkg`. Check the fingerprint, window permission and selected-file editing request. Confirm with `yes` and **Enter**. Create a small sample with `write @projects/tide hello` in a fresh workspace.
+2. Press **F5**, type `notepad`, press **Enter**, check the name and press **Enter** again. Press **F4**, choose **R** to read or **E** to edit, enter `tide` and confirm the file and mode. Only a selected editable file can be saved.
+3. Type text. Use **Left**, **Right**, **Home**, **End**, **Enter**, **Backspace** and **Delete**. A star marks changes. Click **Save**, use **File** then **Save**, or press **Ctrl+S**. **Tab** moves between text, File and Save. **Enter** activates a focused control. You can also press **Space**. Saving with Space leaves focus on Save or the File menu. Clicking back into the text while holding Space keeps its repeats out of your draft. Release Space and wait for text focus before typing another space. A space in an ambiguous input batch can still count as part of the old press. **Esc** returns to the text. Unsupported Control shortcuts leave the text unchanged.
+4. Check the status at the bottom. You can keep typing during a save. Save later edits separately. If a save is unconfirmed, check the file before taking further action. **Ctrl+W** closes the window. At a pending close, **Esc** keeps editing. **Y** can discard changes once saving has ended.
+
+This first [Notepad package](../../examples/notepad/) accepts existing files up to 256 bytes of printable ASCII and line feeds. It declines a new selection while changes or a save are pending. Save before revoking access with **F3**. After withdrawal a draft can be stranded. There is no Save As, undo or clipboard yet. The [desktop exercise](../manual/18-roadmap-and-limits.md#release-exercise) describes the full goal.
+
 ## Check a package in the guest
 
 From the graphical terminal, run

@@ -39,7 +39,7 @@ def client_text(text,paper,ink):
     return [b"".join(colors[v] for cell in cells for v in cell[y:y+13]) for y in range(0,364,13)]
 
 
-def field(frame,area,active,content,*,notice="",closing=False,edition="One",caret=None,anchor=None,title=None,restore=False,body_active=None,pressed=None):
+def chrome(frame,area,active,title,closing,restore,pressed,command="field"):
     x,y,w,h = area
     paper = FOCUSED_TITLE if active else INACTIVE_TITLE
     ink = (224,234,245)
@@ -48,9 +48,14 @@ def field(frame,area,active,content,*,notice="",closing=False,edition="One",care
     window_edges(frame,area,paper,accent)
     title_icons(frame,area,restore,pressed)
     put(frame,x+12,y+8,[b"".join(bytes(accent if c == "#" else paper) for c in row) for row in MERCURY])
-    put(frame,x+36,y+6,label(title or "App field",paper,ink))
+    put(frame,x+36,y+6,label(title or "App "+command,paper,ink))
     if closing and not title:
         put(frame,x+13*((w-110)//13-11),y+6,label("Closing...",paper,ink))
+
+
+def field(frame,area,active,content,*,notice="",closing=False,edition="One",caret=None,anchor=None,title=None,restore=False,body_active=None,pressed=None):
+    chrome(frame,area,active,title,closing,restore,pressed)
+    x,y,w,h = area
     x,y,w,h = x+8,y+40,w-16,h-48
     assert 640 <= w <= 960 and 384 <= h <= 576
     # The trusted title can move focus before a stalled client repaints.
@@ -93,7 +98,7 @@ def field(frame,area,active,content,*,notice="",closing=False,edition="One",care
 
 
 def three(lines,focus,*,area=INITIAL,content=START,order=(2,1,0),parked=(),enlarged=(),
-          highlight=None,tip=None,resize=None,beam=False,areas=(LEFT,RIGHT),panel=None,**options):
+          highlight=None,tip=None,resize=None,beam=False,areas=(LEFT,RIGHT),panel=None,client=field,**options):
     frame=redraw([],slots=())
     assert set(order)=={0,1,2} and len(order)==3
     live=[i for i,r in enumerate((*areas,area)) if r]
@@ -101,7 +106,7 @@ def three(lines,focus,*,area=INITIAL,content=START,order=(2,1,0),parked=(),enlar
         if i not in live or i in parked:
             continue
         if i == 2:
-            field(frame,area,focus==2,content,restore=2 in enlarged,**options)
+            client(frame,area,focus==2,content,restore=2 in enlarged,**options)
             continue
         x,y,w,h=areas[i]
         terminal=redraw([(areas[i],lines[i],i==focus,editor_caret(lines[i]))],slots=(),maximized=(0,) if i in enlarged else ())
