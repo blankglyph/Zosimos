@@ -213,6 +213,10 @@ A commitment checks every page and secures all required data and table frames be
 
 The v0.2.0 x86-64 design starts the new window at 4 GiB, separate from the current image and device windows. A 256 MiB guest can use such virtual addresses. Applications must use the returned address and check refusal even if physical memory is plentiful.
 
+**[Choosing an allocator](../design/decisions.md#choosing-an-application-allocator) · planned.** The Odin application template will select the supplied heap explicitly before ordinary code runs. It will obtain backing on demand. An application can keep the nil default, pass its own allocator or work with private regions directly. All draw on the same application account. Changing the default leaves existing allocations with their original owners.
+
+**[Supplied heap layout](../design/decisions.md#organizing-the-supplied-heap) · planned.** Pack small blocks and allow larger ones room to grow. An unrelated allocation may use that space. If a new block cannot fit any contiguous gap, another reservation can provide room. Reclaim idle pages before refusing a request that could fit after a refund.
+
 **[Planned resizing](../design/decisions.md#growing-and-shrinking-private-allocations).** The default allocator can grow a block in spare space or copy it to a replacement. Use the returned pointer and rebuild views after a move. Choose stable allocation when a library retains a pointer. Growth then fails if the block cannot stay put. Either policy preserves the original block on refusal. A stable address alone gives no timing guarantee.
 
 An array can reduce its length while retaining all its capacity. A capacity shrink can return whole unused pages without moving the retained elements or allocating a replacement. With other small allocations on the same page, the allocator may keep it until they too are free. A later increase can still fail even if the reservation retained the addresses.

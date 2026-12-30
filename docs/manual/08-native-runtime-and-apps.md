@@ -26,7 +26,7 @@ user_main :: proc "c" () -> ! {
 ```
 
 - **Entry.** Export `user_main` with the C calling convention. It takes no arguments and must never return. End with `rt.exit(code)`. The code is a signed 64-bit word that the waiting parent receives exactly.
-- **No hosted runtime.** There is no heap, no `context` allocator, no file handles and no environment. Write `proc "contextless"` helpers. Use fixed arrays, stack values and package-level variables.
+- **No hosted runtime.** The build supplies a nil default allocator, no hosted file handles and no environment. Use fixed arrays, stack values, [private regions](07-system-call-reference.md#private-memory-extension) or a custom allocator. Initialize the context before calling ordinary Odin procedures from the C entry point.
 - **Stack.** 64 KiB with a guard page. Put large buffers in package-level variables. For example, the terminal session keeps its text buffer in a global (`session_state`) rather than on the stack.
 - **Image size.** Code plus data plus BSS must fit in the 2,019,328-byte image window, and every page, including zero-initialized ones, is allocated at launch.
 - **Line endings.** Terminals treat `\n` as a line break. Programs in the tree write `\r\n` so the same output works on the serial console.
@@ -54,6 +54,8 @@ Try `greet --wait` in one terminal. In the other, `ps` shows the running job. Cl
 For the current command target, the [build recipe](../../tools/application.mk) fixes freestanding AMD64 System V, baseline x86-64 with SSE2, static code, no red zone, no CRT, TLS, automatic entry point or default allocator. The [linker script](../../arch/x86_64/user.ld) starts at 0x40000000 with separate executable, read-only and writable segments. Export a C-convention `user_main` taking no arguments and leaving through the [native exit call](../../shared/native/native.odin). Link the [system call stub](../../arch/x86_64/syscall.asm) and [copy routine](../../arch/x86_64/memcpy.asm). Use the versioned startup record and named grants below. Only x87 and SSE state are [preserved](05-tasks-scheduling-interrupts.md). Do not target AVX or host-specific extensions. The future [compiler](../design/decisions.md#167--use-a-custom-odin-compiler-for-applications-only) must preserve this published boundary independently of its internal runtime.
 
 A package that declares another ABI is refused before approval. On launch, “Needs ABI” means the loader checked the whole registered package and confirmed the same selection at the end. Choose a matching build. A failed verification or a change of selection calls for checking the installation first. No implicit rollback or permission change occurs.
+
+**Planned Odin heap.** The [allocator decision](../design/decisions.md#choosing-an-application-allocator) keeps this entry point. The proposed template line `context = rt.app_context()` selects the supplied heap before the first ordinary call. That helper is pending. Today `context = runtime.default_context()` retains the nil allocator. It can refuse an allocation and report success for a slice release without freeing its storage. Pass the original allocator to `delete(slice, owner)`. Check both the error and accepted count on batch operations.
 
 ### Installed window applications
 
@@ -357,7 +359,7 @@ See [Storage](14-storage.md) for sessions, revisions, tokens and recovery.
 
 | The runtime and services already | Applications still have to |
 |---|---|
-| Parse the launch vector into string views without copying | Live without a heap and keep large buffers static |
+| Parse the launch vector into string views without copying | Choose storage and manage any custom allocator until the SDK heap ships |
 | Resolve grants by name and protect names against slot reuse | Copy IPC results before the next call |
 | Split output at UTF-8 boundaries and retry partial writes | Check every handle and report missing grants |
 | Require value replies for byte counts | Reacquire grants after a service restart (old ones return CLOSED) |
