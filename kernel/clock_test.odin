@@ -5,6 +5,19 @@ import "core:testing"
 import "os:abi"
 
 @(test)
+pic_routes_leave_irq7_and_cascade_masked :: proc(t: ^testing.T) {
+	for line in Pic_Line {
+		testing.expect(t, line == .Host_Notice || line == .Serial)
+		bit := u8(0x08) if line == .Host_Notice else u8(0x10)
+		for i in 0..<256 {
+			old := u8(i)
+			testing.expect_value(t, pic_mask(old, line, false), old &~ bit)
+			testing.expect_value(t, pic_mask(old, line, true), old | bit)
+		}
+	}
+}
+
+@(test)
 clock_conversion_bounds_and_alarm_range :: proc(t: ^testing.T) {
 	// A narrow sample may straddle the 24-bit PM wrap. A slow counter
 	// read must be discarded even when the resulting rate looks plausible.

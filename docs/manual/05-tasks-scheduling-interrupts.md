@@ -111,7 +111,7 @@ The scheduler uses equal-priority round robin over 32 task slots with [bounded s
 - Before selecting a task the scheduler [checks all watches and sleepers](#58-readiness-and-timeouts). It records the earliest remaining deadline.
 - A task has a 375 µs allowance on Q35 and 10 ms on PC. Exhaustion rotates the queue. A newly expired absolute wait can also trigger one early rotation per quantum.
 - System calls charge the caller until completion or parking. Blocking preserves any unused balance.
-- If no task is Ready, `idle` enables interrupts and halts until one arrives. The interrupt's vector is handled and the scan repeats.
+- If no task is Ready, `idle` enables interrupts and halts until one arrives. A real IRQ returns its vector for service and another scan. A spurious wake alone repeats the wait.
 
 There are no priorities, no priority donation through IPC and no scheduling classes. A server that never replies stalls its callers. Scheduling is best effort and single-CPU. Kernel handlers run with interrupts masked on one shared 64 KiB ring 0 stack. Multicore support needs per-CPU stacks, locking and TLB shootdown first (see [Roadmap](18-roadmap-and-limits.md)).
 
@@ -154,7 +154,11 @@ The kernel saves floating-point state on entry from user space and restores it w
 
 ## 5.6 Traps and interrupts
 
-Every vector stub pushes a normalized error code and the vector number, then jumps to `trap_entry`:
+Two privileged [x86 stubs](../../arch/x86_64/cpu.asm#L143) return directly. Vector 39 is the primary PIC fallback with IRQ7 masked. Vector 255 is the configured local APIC spurious vector. Each increments its own counter and executes `iretq`. Neither issues an acknowledgement, changes an alarm, advances the legacy clock or enters the scheduler. From user mode a software attempt to invoke these gates still faults. From idle or the boot probe a spurious return leaves RAX zero. A genuine IRQ can still supply a vector.
+
+Keep the IRQ2 cascade masked. A spurious interrupt from the secondary PIC would require acknowledging the primary controller. The [runtime mask helper](../../kernel/clock.odin) accepts only the host notice and serial lines.
+
+The remaining stubs provide a normalized error code and vector number, then jump to `trap_entry`:
 
 1. **Kernel interrupts.** A timer or device interrupt (32, 35, 36, 48–55) from ring 0 can occur during `idle` or the [paired boot timer check](03-boot.md#310-interrupt-controllers-and-timers). The stub [clears IF in the saved flags](../../arch/x86_64/cpu.asm) before returning the vector in RAX. This keeps a second interrupt from overwriting it. User flags are unchanged.
 2. **Everything else.** Push the general registers, align the stack, `fxsave64` and call [`trap`](../../kernel/task.odin) with pointers to both.
@@ -194,7 +198,7 @@ On Q35 the timestamp counter measures elapsed time while the APIC timer is stopp
 
 [ADR 048](../design/decisions.md#048--preserve-the-cpu-allowance-across-blocking) keeps both the balance and the flag across sleep, input waits and service calls. On PC an editor that has used 9 ms and its early rotation resumes with 1 ms and the flag still set, however long the reply took. The service uses its own allowance. After exhaustion the editor gets 10 ms and a fresh opportunity on its next ordinary turn.
 
-[ADR 049](../design/decisions.md#049--charge-system-calls-to-the-calling-task) charges the task for user execution and its direct system calls, including rejected requests and the work of blocking. Time in hardware interrupt handlers, scheduler scans and idle is excluded. A call that exhausts the allowance finishes safely before ordinary rotation. For example, 6 ms of user code plus 2 ms of system calls leave 2 ms even if a device handler takes another millisecond.
+[ADR 049](../design/decisions.md#049--charge-system-calls-to-the-calling-task) charges the task for user execution and its direct system calls, including rejected requests and the work of blocking. Interrupt service after the entry sample, scheduler scans and idle are excluded. Low-level entry and exit work outside the samples and a direct spurious return during user execution count toward the running interval. A call that exhausts the allowance finishes safely before ordinary rotation. For example, 6 ms of user code plus 2 ms of system calls leave 2 ms even if a device handler takes another millisecond.
 
 The [wait and deadline tests](../../kernel/events_test.odin) cover the clock, deadlines and [per-endpoint closure](06-capabilities-and-ipc.md#69-readiness-and-waiting). The [two-worker trace](../../tools/test_contention.py) distinguishes a deadline becoming due, the scheduler observing it and the task getting CPU time. An editor can then compare those times with the delay before its ordinary read returns. Rendering can take longer still when each display call blocks.
 

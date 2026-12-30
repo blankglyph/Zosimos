@@ -226,6 +226,10 @@ test-kernel-stop: mvp-paired-image
 	python3 -u tools/test_kernel_stop.py
 	python3 -u tools/test_critical_stop.py
 
+.PHONY: test-spurious
+test-spurious: mvp-paired-image
+	python3 -u tools/test_spurious.py
+
 .PHONY: test-retirement
 test-retirement: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true

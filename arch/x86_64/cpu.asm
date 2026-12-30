@@ -117,9 +117,14 @@ fault_address:
     mov rax, cr2
     ret
 idle:
+    ; Only a serviced IRQ replaces RAX. A spurious wake leaves zero, so
+    ; wait again with the original alarm and no synthetic timer tick.
+    xor eax, eax
     sti
     hlt
     cli
+    test eax, eax
+    jz idle
     ret
 
 ; Before paired init there is no independent wakeup for a failed timer.
@@ -136,12 +141,23 @@ boot_irq_window:
 %assign vector 0
 %rep 256
 isr%+vector:
+    ; No error code or in-service bit. Preserve every register, including
+    ; the zero in boot_irq_window and idle. IRETQ restores the saved flags.
+    ; IRQ7 must stay masked. The slave's IRQ15 requires a different EOI.
+%if vector == 39
+    inc qword [rel spurious_pic_count]
+    iretq
+%elif vector == 255
+    inc qword [rel spurious_apic_count]
+    iretq
+%else
     ; Normalize the stack for exceptions that already push an error code.
 %if vector != 8 && vector != 10 && vector != 11 && vector != 12 && vector != 13 && vector != 14 && vector != 17 && vector != 21 && vector != 29 && vector != 30
     push 0
 %endif
     push vector
     jmp trap_entry
+%endif
 %assign vector vector+1
 %endrep
 
@@ -217,6 +233,7 @@ resume:
     pop rbx
     pop rax
     add rsp, 16
+.user_return:
     iretq
 
 section .rodata
@@ -246,6 +263,10 @@ alignb 16
 idt: resb 4096
 emergency: resb 16384
 emergency_top:
+; Diagnostic only. The paired profile runs a single CPU.
+alignb 8
+spurious_pic_count: resq 1
+spurious_apic_count: resq 1
 
 section .text
 global pci_read, pci_write, pci_command

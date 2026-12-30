@@ -271,6 +271,7 @@ These are the default or diagnostic addresses. The paired guest discovers device
 | 32 | Scheduler timer |
 | 35 | [Paired host window notices](../../kernel/host_notice.odin) on IRQ3 |
 | 36 | COM1 on IRQ4 |
+| 39 | Primary PIC spurious vector (IRQ7 reserved, IRQ2 cascade masked) |
 | 48–50 | Storage roles 5, 6 and 7 |
 | 51–53 | Primary keyboard, GPU and primary pointer, respectively |
 | 54–55 | [Standby keyboard and pointer](../../kernel/device.odin), respectively |

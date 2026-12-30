@@ -11,4 +11,4 @@ How Zosimos finds and controls devices, protects memory from them, manages power
 | 12 | [Power and thermal](12-power-and-thermal.md) | Partial | Q35 guest power-off, reset and idle halt. No sleep, battery or thermal handling. |
 | 39 | [Firmware and platform tables](39-firmware-and-platform-tables.md) | Partial | Static ACPI tables read at boot. No ACPI bytecode, microcode or device firmware. |
 | 40 | [Processor features and topology](40-processor-features-and-topology.md) | Partial | Required features accepted. Only NX is checked and one CPU runs. |
-| 41 | [Hardware errors and device health](41-hardware-errors-and-device-health.md) | Not started | No policy. Hardware errors are treated as software faults. |
+| 41 | [Hardware errors and device health](41-hardware-errors-and-device-health.md) | Partial | Direct returns for spurious vectors 39 and 255. Wider attribution and recovery remain open. |

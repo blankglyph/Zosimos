@@ -71,9 +71,9 @@ Most topics are partly built. Topic 30 counts as Partial here because its text d
 pie showData
     title Topics by status
     "Implemented" : 5
-    "Partial" : 26
+    "Partial" : 27
     "Accepted design" : 1
-    "Not started" : 8
+    "Not started" : 7
     "Tentative" : 1
 ```
 
@@ -103,7 +103,7 @@ flowchart TB
     end
     subgraph GB["B · Hardware"]
         direction TB
-        t10["10 · Devices and drivers<br/>Partial"]:::part ~~~ t11["11 · DMA and IOMMU<br/>Accepted design"]:::acc ~~~ t12["12 · Power and thermal<br/>Partial"]:::part ~~~ t39["39 · Firmware and tables<br/>Partial"]:::part ~~~ t40["40 · Processor features<br/>Partial"]:::part ~~~ t41["41 · Hardware errors<br/>Not started"]:::none
+        t10["10 · Devices and drivers<br/>Partial"]:::part ~~~ t11["11 · DMA and IOMMU<br/>Accepted design"]:::acc ~~~ t12["12 · Power and thermal<br/>Partial"]:::part ~~~ t39["39 · Firmware and tables<br/>Partial"]:::part ~~~ t40["40 · Processor features<br/>Partial"]:::part ~~~ t41["41 · Hardware errors<br/>Partial"]:::part
     end
     subgraph GA["A · Kernel core"]
         direction TB
@@ -136,7 +136,7 @@ flowchart TB
 | 12 | [Power and thermal](b-hardware/12-power-and-thermal.md) | Partial | Q35 guest power-off, reset and idle halt. No sleep, battery or thermal handling. |
 | 39 | [Firmware and platform tables](b-hardware/39-firmware-and-platform-tables.md) | Partial | Static ACPI tables read at boot. No ACPI bytecode, microcode or device firmware. |
 | 40 | [Processor features and topology](b-hardware/40-processor-features-and-topology.md) | Partial | Required features accepted. Only NX is checked and one CPU runs. |
-| 41 | [Hardware errors and device health](b-hardware/41-hardware-errors-and-device-health.md) | Not started | No policy. Hardware errors are treated as software faults. |
+| 41 | [Hardware errors and device health](b-hardware/41-hardware-errors-and-device-health.md) | Partial | Direct returns for spurious vectors 39 and 255. Wider attribution and recovery remain open. |
 | | **[C · Data](c-data/README.md)** | | |
 | 13 | [Storage stack](c-data/13-storage-stack.md) | Partial | Bounded Virtio, AHCI and NVMe requests with placement policy. Separate boot and data images, no GPT. |
 | 14 | [File systems](c-data/14-file-systems.md) | Partial | Crash-safe v1 in user-space providers. v2 is design and host codec only. |

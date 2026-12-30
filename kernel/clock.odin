@@ -43,7 +43,7 @@ local_timer :: proc "contextless" (boot: ^abi.Boot) {
 	table(kernel_pd)[APIC>>21] = leaf|PRESENT|WRITABLE
 	table(leaf)[0] = boot.local_apic|PRESENT|WRITABLE|NX|0x18
 	flush_page(u64(APIC))
-	lapic(0xf0, 0x1ff)
+	lapic(0xf0, 0x100 | 255) // Enable with the dedicated isr255 in cpu.asm.
 	lapic(0x350, 0x700)
 	lapic(0x3e0, 3)
 	lapic(0x320, 0x10020)
@@ -166,12 +166,19 @@ arm :: proc "contextless" (now, due: int, running: bool) {
 }
 
 serial_mask :: proc "contextless" (masked: bool) {
-	mask_pic_line(4,masked)
+	mask_pic_line(.Serial, masked)
 }
 
-// Shared PIC. Neither serial device owns the other's mask or the PIT.
-mask_pic_line :: proc "contextless" (line: uint, masked: bool) {
-	old := port_in(0x21)
-	bit := u8(1)<<line
-	port_out(0x21, old|bit if masked else old &~ bit)
+// IRQ7 is reserved for spurious vector 39. Leave the IRQ2 cascade masked
+// until slave routing and the distinct spurious IRQ15 acknowledgement exist.
+Pic_Line :: enum uint { Host_Notice = 3, Serial = 4 }
+
+pic_mask :: proc "contextless" (old: u8, line: Pic_Line, masked: bool) -> u8 {
+	bit := u8(1)<<uint(line)
+	return old|bit if masked else old &~ bit
+}
+
+// Neither serial device owns the other's mask or the PIT.
+mask_pic_line :: proc "contextless" (line: Pic_Line, masked: bool) {
+	port_out(0x21, pic_mask(port_in(0x21), line, masked))
 }

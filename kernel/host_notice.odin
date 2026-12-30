@@ -76,7 +76,7 @@ when abi.OFFLINE_KIT {
 		port_out(NOTICE_PORT+4,0x0b)
 		notices.present = true
 		port_out(NOTICE_PORT+1,1)
-		mask_pic_line(3,false)
+		mask_pic_line(.Host_Notice, false)
 		// OVMF also writes boot text here. End it with a distinct
 		// version marker that cannot be a cancellation acknowledgement.
 		port_out(NOTICE_PORT,0xf4)
@@ -87,7 +87,7 @@ when abi.OFFLINE_KIT {
 		line := port_in(NOTICE_PORT+5)
 		if line & 0x1e != 0 || line & 1 != 0 && notices.pending {
 			notices.failed,notices.pending = true,true
-			mask_pic_line(3,true)
+			mask_pic_line(.Host_Notice, true)
 		} else if line & 1 != 0 {
 			notices.byte = port_in(NOTICE_PORT)
 			notices.stale = notices.owner == nil

@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [B · Hardware](README.md) · Previous: [40 · Processor features and topology](40-processor-features-and-topology.md) · Next: [13 · Storage stack](../c-data/13-storage-stack.md)
 
-**Status: Not started.** General hardware error handling is open. The paired profile has a requirement for spurious vector 255, but the kernel still treats it as a fault.
+**Status · Partial.** Paired Q35 handles two spurious vectors. General hardware error handling is open.
 
 ## Overview
 
@@ -29,15 +29,15 @@ An error of this kind is nobody's bug. If the OS blames whichever program was ru
 
 ## How it works
 
-Nothing runs yet. Existing paths decide what happens by default ([manual 5.6](../../../manual/05-tasks-scheduling-interrupts.md#56-traps-and-interrupts)):
+Current handling depends on the source ([manual 5.6](../../../manual/05-tasks-scheduling-interrupts.md#56-traps-and-interrupts)):
 
 | Event | CPU idle or in the kernel | A program is running |
 |---|---|---|
 | NMI (vector 2) | The kernel prints the vector and halts. | The kernel ends that program as faulted. |
 | Machine check (vector 18), if enabled | Same | Same |
-| Spurious interrupt from the local APIC (vector 255) or the PIC (vector 39) | Same | Same |
+| Local APIC spurious vector 255 or primary PIC spurious vector 39 | Count and return. Keep the alarm and retry an idle wait. | Count and resume the interrupted program. |
 
-If the running program is an [essential service](../../../manual/05-tasks-scheduling-interrupts.md#essential-tasks), the whole system halts. The kernel leaves the machine-check enable bit as firmware set it.
+If a fault terminates an [essential service](../../../manual/05-tasks-scheduling-interrupts.md#essential-tasks), the whole system halts. The kernel leaves the machine-check enable bit as firmware set it.
 
 **Stacks.** Only a double fault switches to a [separate emergency stack](../../../manual/03-boot.md#39-cpu-setup). An NMI or machine check that arrives inside the kernel uses the stack already in use.
 
@@ -45,9 +45,9 @@ If the running program is an [essential service](../../../manual/05-tasks-schedu
 
 ### What a design must decide
 
-These questions extend beyond the paired vector 255 requirement in [ADR 166](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor).
+These questions extend beyond the paired vector 39 and 255 requirements in [ADR 166](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor).
 
-- **Attribution.** How does the kernel tell a hardware event from a program's fault, so an NMI or spurious interrupt never ends an unrelated program? What does it do with an NMI it cannot explain?
+- **Attribution.** How does the kernel tell a hardware event from a program's fault, so an NMI or other unexpected interrupt never ends an unrelated program? What does it do with an NMI it cannot explain?
 - **Safe entry.** Which events need their own stacks? An NMI can arrive during another handler or, with a SYSCALL entry path, before the kernel stack is loaded.
 - **Containment.** When the processor identifies the damaged memory, can only its owner be stopped? What if it belongs to the kernel, a shared buffer or unsaved work?
 - **Stopping.** When is halting safer than continuing, and what must never be written to disk after an uncorrected error?
@@ -68,16 +68,16 @@ General hardware error policy remains open. The paired profile has a narrower re
 | [ADR 012](../../decisions.md#012--separate-wait-errors-from-process-outcomes) | A fault becomes a tagged record for whoever waits on the program. The record keeps the vector but has no separate kind for a hardware error. |
 | [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Treat an uncertain save separately from a definite failure. |
 | [ADR 076](../../decisions.md#076--verify-document-blocks-before-use) | Verify document blocks before use. |
-| [ADR 166](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) | Handle the local APIC spurious vector separately on paired Q35 and report a fatal kernel stop through the launcher. The [paired stop check](../../../../tools/test_kernel_stop.py) uses an NMI during kernel idle as a controlled fatal exception. General NMI handling and the spurious interrupt check remain open. |
+| [ADR 166](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) | Handle [both spurious vectors](../../../../tools/test_spurious.py) separately on paired Q35 and report a fatal kernel stop through the launcher. The [paired stop check](../../../../tools/test_kernel_stop.py) uses an NMI during kernel idle as a controlled fatal exception. General NMI handling remains open. |
 | [Isolation](../../hardware-profiles.md#processor-and-platform-requirements) | Require fault reporting from DMA and interrupt isolation. |
 | [Driver exit](../../hardware-profiles.md#processor-and-platform-requirements) | Quiesce or contain the device, then quarantine anything that cannot be safely reclaimed. |
 
 ## Missing and open
 
-- **Interrupt handling.** No separate path for NMIs, machine checks or spurious interrupts.
+- **Interrupt handling.** Classify NMIs, machine checks and other unexpected interrupts. Before enabling IRQ7 or the IRQ2 cascade, review genuine IRQ7 service and the distinct primary acknowledgement on spurious IRQ15.
 - **Reporting.** No machine-check records, PCIe error reports, memory error counts or drive health.
 - **Recovery.** AHCI and NVMe volumes have no reset or retry after a failure.
-- **Tests.** No regression test injects a processor or PCIe error.
+- **Tests.** Physical spurious wakeups, machine checks and PCIe error recovery remain unverified.
 
 ## Related topics
 

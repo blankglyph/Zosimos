@@ -180,7 +180,7 @@ The kernel is linked at virtual address 64 MiB. [`_start`](../../arch/x86_64/cpu
 
 **Task state segment.** RSP0 points at the top of the 64 KiB kernel stack, so every entry from ring 3 lands there. IST1 points at a separate 16 KiB emergency stack. The I/O permission bitmap offset lies beyond the segment limit, so user code has no direct port access.
 
-**Interrupt table.** All 256 vectors are interrupt gates with privilege 0, so interrupts are masked on entry. Vector 128 (`int 0x80`) is callable from ring 3. The double fault (vector 8) switches to IST1. Each vector has a small stub that pushes a zero error code when the CPU does not supply one, pushes the vector number and jumps to the common [`trap_entry`](05-tasks-scheduling-interrupts.md#56-traps-and-interrupts).
+**Interrupt table.** All 256 interrupt gates mask interrupts on entry. Only vector 128 (`int 0x80`) is callable from ring 3. The double fault (vector 8) switches to IST1. The [two spurious vectors](05-tasks-scheduling-interrupts.md#56-traps-and-interrupts) return directly. Every other stub pushes a zero error code when the CPU does not supply one, pushes the vector number and jumps to the common [`trap_entry`](05-tasks-scheduling-interrupts.md#56-traps-and-interrupts).
 
 **Control registers.** EFER.NXE enables no-execute pages. CR0.WP makes the kernel honour read-only pages. CR0.MP is set and CR0.EM and CR0.TS are cleared. CR4.OSFXSR and CR4.OSXMMEXCPT enable `fxsave`/`fxrstor` and SSE exceptions. `fninit` resets the x87 unit.
 
@@ -205,7 +205,7 @@ The kernel sets up its clock before building init. PC uses 10 ms turns. Q35 with
 4. Masks all PIC lines, including IRQ0, and configures the APIC timer in one-shot mode on vector 32. The paired kernel tests delivery before the scheduler takes over.
 5. Logs `Zosimos kernel: Q35 local timer`.
 
-**Paired Q35 admission.** The paired kernel requires calibration and [an interrupt from a real one-shot alarm](../../kernel/clock.odin) before starting init. It arms a 1 ms alarm, opens short interrupt windows with the PIC masked and checks for vector 32, a drained count and a later counter value. A 100 ms reference check and a finite loop prevent a dead timer from hanging the probe. A long host pause can cause refusal. A successful test establishes one wakeup, with no guarantee against subsequent hardware failure.
+**Paired Q35 admission.** The paired kernel requires calibration and [an interrupt from a real one-shot alarm](../../kernel/clock.odin) before starting init. It arms a 1 ms alarm, opens short interrupt windows with the PIC masked and checks for vector 32, a drained count and a later counter value. Spurious vectors 39 and 255 preserve the zero result and leave the original alarm and timeout in place. A 100 ms reference check and a finite loop prevent a dead timer from hanging the probe. A long host pause can cause refusal. A successful test establishes one wakeup, with no guarantee against subsequent hardware failure.
 
 **Without COM1.** The [paired launcher](../../tools/mvp_vm.py) receives fixed guest stage bytes through QEMU's diagnostic port at 0xe9. Two bytes, D8 and D9, are [requests about a protected disk](07-system-call-reference.md#private-build-extensions) and carry operands. D3 and D4 say that Zosimos itself is ending the VM. Clock calibration and wakeup failures stop before init or storage. A [display or keyboard refusal](11-graphics-and-display.md#paired-scanout) leaves storage under supervision. A [memory shortage](09-init-and-supervision.md#paired-startup-capacity) has its own code (CE) and normally refuses before the display is attached. Init requests BA with both driver controls before launching the input service or sessions. The kernel reports admission only if both grants are still active. The launcher continues watching until the [first focused prompt](../design/decisions.md#104--ship-one-paired-kit-with-two-host-windows) is confirmed with BD or a failure is reported. The watch remains active after BD. A kernel panic (D6), fatal kernel exception (D7) or essential service exit (BB) stops the session. Only the host draws that warning. A guest acknowledgement cannot establish delivery to the host monitor. See [the user instructions](../guides/getting-started.md#if-the-desktop-never-appears) for explicit refusals and a separate warning about silence.
 
@@ -219,8 +219,10 @@ The scheduler arms the timer for the earliest required wakeup or remaining quant
 | 32 | Scheduler tick: PIT IRQ0 or local APIC timer |
 | 35 | Paired host window notifications (IRQ3) when the [private link](10-devices-and-drivers.md#105-interrupts) is present |
 | 36 | COM1 (IRQ4) through the PIC, unmasked once the console first calls REARM_SERIAL |
+| 39 | Primary PIC spurious interrupt. Keep IRQ7 and the IRQ2 cascade masked. |
 | 48–55 | MSI or MSI-X for Q35 [device roles](appendix-a-reference-tables.md#interrupt-vectors), including the standby keyboard and pointer |
 | 128 | System call (`int 0x80`) |
+| 255 | Local APIC spurious interrupt on Q35 |
 
 ## 3.11 The first task
 
