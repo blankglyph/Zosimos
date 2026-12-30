@@ -23,7 +23,7 @@ import pairing
 import release
 import virtio_grid
 from test_display import verify_accel
-from test_fallback_retirement import Fallback
+from test_fallback_retirement import Fallback, nibbles
 from test_window_link import PauseTests, WindowLinkTests  # Run with both existing launcher suites.
 
 
@@ -131,7 +131,7 @@ class Profiles(unittest.TestCase):
                 guest.write(b"\xbd")
                 self.assertFalse(changed.wait(.25))
                 dialog.kill.assert_called_once()
-                guest.write(b"\xb0\xb3\xb6\xba")
+                guest.write(b"\xd4\xb0\xb3\xb6\xba")
                 self.assertTrue(changed.wait(2))
                 self.assertIn("first focused prompt", messages[1])
                 changed.clear()
@@ -151,12 +151,13 @@ class Profiles(unittest.TestCase):
         unlock.answer.return_value = (None, release.REFUSED)
         with redirect_stderr(StringIO()) as said, mvp_vm.boot_channel(messages.append, observe=stages.append, unlock=unlock) as args:
             with open(args[1].split("path=")[1]+".out", "wb", buffering=0) as guest:
-                for piece in (b"\xb0\xd0"+frame[:5], frame[5:9], frame[9:]+b"\xb3\xd0"+frame, b"\xd0"+frame[:11]):
+                data = nibbles(frame)
+                for piece in (b"\xb0\xd8"+data[:5], data[5:9], data[9:]+b"\xb3\xd8"+data, b"\xd8"+data[:-1]):
                     guest.write(piece)
                     time.sleep(.05)
         # A cut-off request is never answered, and nothing inside one is a boot stage.
         self.assertEqual([call.args[0] for call in unlock.answer.call_args_list], [frame, frame])
-        self.assertEqual(stages, [0xb0, 0xd0, 0xb3, 0xd0, 0xd0])
+        self.assertEqual(stages, [0xb0, 0xd8, 0xb3, 0xd8, 0xd8])
         self.assertEqual(said.getvalue().count("cannot unlock"), 2)
         self.assertEqual(messages, [None]*len(messages))
 
@@ -195,7 +196,7 @@ class Profiles(unittest.TestCase):
             folder = Path(tmp)
             workspace(folder, display="virtio-gpu-2d")
             for ran, expected in ((False, subprocess.CalledProcessError), (True, mvp_vm.Stopped)):
-                with patch("subprocess.run", side_effect=died), self.assertRaises(expected):
+                with patch("interactive.keyboard", side_effect=died), self.assertRaises(expected):
                     mvp_vm.run(folder, "tcg", frontend="qemu-gtk")
 
     def test_an_offline_disk_gets_advice_that_can_work(self):
@@ -207,7 +208,7 @@ class Profiles(unittest.TestCase):
         for keys, old, advice in (((), False, "The record command above can change that."), (("serial", "blocks"), False, "type storage use"),
                                   (("serial",), False, "Restore mounts.json and pairing.json together"), ((), True, "make a converted copy. See docs/")):
             with self.subTest(keys, old=old), tempfile.TemporaryDirectory() as tmp, patch.object(mvp_vm, "firmware", return_value="OVMF.fd"), \
-                    patch("subprocess.run", side_effect=refused), redirect_stdout(StringIO()), redirect_stderr(StringIO()) as said:
+                    patch("interactive.keyboard", side_effect=refused), redirect_stdout(StringIO()), redirect_stderr(StringIO()) as said:
                 folder = Path(tmp)
                 workspace(folder, display="virtio-gpu-2d")
                 state = json.loads((folder/"mounts.json").read_text())
@@ -259,7 +260,7 @@ class Profiles(unittest.TestCase):
 
     def test_persistent_display_is_bound_to_the_kit(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(mvp_vm, "firmware", return_value="OVMF.fd"), \
-                patch("subprocess.run") as start, redirect_stdout(StringIO()):
+                patch("subprocess.run") as start, patch("interactive.keyboard") as keyboard_vm, redirect_stdout(StringIO()):
             folder = Path(tmp)
             manifest = folder / "mounts.json"
             workspace(folder)
@@ -273,7 +274,7 @@ class Profiles(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "wrong MVP display"):
                 mvp_vm.run(folder, "tcg", bochs=True)
             mvp_vm.run(folder, "tcg", frontend="qemu-gtk")
-            candidate = start.call_args.args[0]
+            candidate = keyboard_vm.call_args.args[0]
             self.assertEqual(candidate[-2:], ["-display", "gtk,gl=off,show-menubar=off,zoom-to-fit=off"])
             baseline[baseline.index(mvp_vm.BOCHS)] = virtio_grid.GPU
             # The keyboard-only profile retains the marked standby keyboard.
@@ -286,7 +287,8 @@ class Profiles(unittest.TestCase):
             manifest.write_text('{"display":"unknown"}')
             with self.assertRaisesRegex(ValueError, "unknown MVP display"):
                 mvp_vm.run(folder, "tcg", frontend="qemu-gtk")
-            self.assertEqual(start.call_count, 2)
+            start.assert_called_once()
+            keyboard_vm.assert_called_once()
 
     def test_paired_launcher_keeps_its_volatile_device_set(self):
         with patch.object(mvp_vm, "firmware", return_value="OVMF.fd"), patch("subprocess.run") as start:
@@ -353,7 +355,7 @@ class Profiles(unittest.TestCase):
             shutil.copyfile("tools/mvp_vm.py", launcher)
             with patch.dict(os.environ, OVMF=str(launcher)), patch.object(sys, "argv", ["run.py", "--frontend", "qemu-gtk"]), \
                     patch("os.open", side_effect=without_kvm), \
-                    patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "qemu")) as start, \
+                    patch("interactive.keyboard", side_effect=subprocess.CalledProcessError(1, "qemu")) as start, \
                     redirect_stdout(StringIO()) as label:
                 with self.assertRaisesRegex(SystemExit, "Cannot start"):
                     runpy.run_path(str(launcher), run_name="__main__")
@@ -367,7 +369,7 @@ class Profiles(unittest.TestCase):
             workspace(Path(tmp), display="virtio-gpu-2d")
             shutil.copyfile("tools/mvp_vm.py", launcher)
             with patch.dict(os.environ, OVMF=str(launcher)), patch("os.open", wraps=os.open) as device, \
-                    patch("subprocess.run") as start, redirect_stdout(StringIO()) as label:
+                    patch("interactive.keyboard") as start, redirect_stdout(StringIO()) as label:
                 with patch.object(sys, "argv", ["run.py", "--accel", "auto"]), \
                         redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                     runpy.run_path(str(launcher), run_name="__main__")
@@ -380,7 +382,7 @@ class Profiles(unittest.TestCase):
 
     def test_paired_gtk_owns_input_and_never_downgrades_on_error(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(mvp_vm, "firmware", return_value="OVMF.fd"), \
-                patch("subprocess.run") as stock, patch("interactive.run", return_value=True) as launch:
+                patch("interactive.keyboard") as stock, patch("interactive.run", return_value=True) as launch:
             folder = Path(tmp)
             binary = folder / "presenter-gtk"
             workspace(folder, display="virtio-gpu-2d")
@@ -403,7 +405,7 @@ class Profiles(unittest.TestCase):
 
     def test_kvm_defaults_to_the_kit_presenter_and_never_retries_as_gtk(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(mvp_vm, "firmware", return_value="OVMF.fd"), \
-                patch("subprocess.run") as gtk, patch("interactive.run") as vulkan:
+                patch("interactive.keyboard") as gtk, patch("interactive.run") as vulkan:
             folder = Path(tmp)
             workspace(folder, display="virtio-gpu-2d")
             presenter = folder / "presenter-interactive"
@@ -462,10 +464,14 @@ class Profiles(unittest.TestCase):
         names = [field.split("=")[0].strip(" \t,") for field in fields if field]
         codes = {name: 0xb0+i for i, name in enumerate(names)}
         handled = {*mvp_vm.PROGRESS, *mvp_vm.FAILURES, *mvp_vm.STORAGE_NOTICES, mvp_vm.INTERACTIVE, 0xc1, 0xc4,
-                   release.REQUEST, release.KEEP_REQUEST, *release.CLEAN, mvp_vm.OUTPUT_STOPPED}
+                   release.REQUEST, release.KEEP_REQUEST, *release.CLEAN, mvp_vm.OUTPUT_STOPPED,
+                   *mvp_vm.STOP_CAUSES, *release.LEGACY_REQUESTS}
         self.assertEqual(codes["Output_Stopped"], mvp_vm.OUTPUT_STOPPED)
         # The answer goes the other way. No guest sends it on this port.
-        self.assertEqual((codes.pop("Release_Answer"), codes["Release_Disk"]), (release.ANSWERED, release.REQUEST))
+        self.assertEqual(codes.pop("Release_Answer"), release.ANSWERED)
+        self.assertEqual((codes["Release_Disk"], codes["Keep_Disk"]), release.LEGACY_REQUESTS)
+        self.assertEqual((codes["Kernel_Panic"], codes["Kernel_Exception"]), (mvp_vm.PANIC, mvp_vm.EXCEPTION))
+        self.assertEqual((codes["Release_Nibbles"], codes["Keep_Nibbles"]), (release.REQUEST, release.KEEP_REQUEST))
         self.assertEqual({codes["Shutdown"]: "guest-shutdown", codes["Restart"]: "guest-reset"}, release.CLEAN)
         self.assertEqual([n for n, code in codes.items() if code not in handled], [])
         self.assertEqual((codes["Storage_Memory"], codes["Startup_Memory"], codes["Disk_Unrecognized"]), (0xcd, 0xce, 0xcf))
@@ -538,6 +544,35 @@ class Notifications(unittest.TestCase):
         with patch("select.select", side_effect=ready), patch("os.read", side_effect=data):
             mvp_vm.watch_boot(stream, stop, mvp_vm.show_notice, 30, stages.append, unlock, None)
         return bytes(stages)
+
+    def test_every_torn_request_is_discarded_before_reporting_a_stop(self):
+        for kind, size in release.SIZES.items():
+            fields = nibbles(bytes(range(size)))
+            for n in range(len(fields)):
+                with self.subTest(kind=kind, n=n), redirect_stderr(StringIO()) as err:
+                    self.dialog.side_effect = OSError("headless")
+                    unlock = Mock()
+                    stages = self.deliver(b"\xb0\xba\xbd"+bytes([kind])+fields[:n],
+                                          b"\xd7"+fields[n:]+b"\xd3", unlock=unlock)
+                    self.assertEqual(stages, b"\xb0\xba\xbd"+bytes([kind])+b"\xd7")
+                    self.assertIn("fatal kernel exception", err.getvalue())
+                    self.assertFalse(unlock.mock_calls)
+
+    def test_legacy_and_malformed_frames_cannot_authorize_a_request(self):
+        for prefix in (b"\xd0", b"\xd2", b"\xd8\x10", b"\xd9\x80"):
+            with redirect_stderr(StringIO()):
+                self.dialog.side_effect = OSError("headless")
+                unlock = Mock()
+                self.deliver(prefix+bytes(32), unlock=unlock)
+                self.assertFalse(unlock.mock_calls)
+
+    def test_specific_boot_diagnosis_survives_another_fault(self):
+        self.dialog.side_effect = OSError("headless")
+        for code in mvp_vm.STARTUP_HALTS:
+            with redirect_stderr(StringIO()) as err:
+                self.deliver(bytes([code, mvp_vm.PANIC, 0xb0]))
+                self.assertIn(mvp_vm.FAILURES[code], err.getvalue())
+                self.assertNotIn("kernel panic", err.getvalue())
 
     def test_normal_delivery_and_a_dismissed_dialog(self):
         dismissed, active = Mock(), Mock()
@@ -621,10 +656,10 @@ class Notifications(unittest.TestCase):
         frame = release.FRAME.pack(1, 0, 0xd5bdd4d3)
         keep = release.KEEP_FRAME.pack(1, 0, 0xd5bdd4d3, release.KEEP)
         with redirect_stderr(failed):
-            stages = self.deliver(b"\xb0\xba\xbd\xd0"+frame, b"\xd2"+keep+b"\xd3", unlock=unlock)
+            stages = self.deliver(b"\xb0\xba\xbd\xd8"+nibbles(frame), b"\xd9"+nibbles(keep)+b"\xd3", unlock=unlock)
         unlock.answer.assert_called_once_with(frame)
         unlock.answer_keep.assert_called_once_with(keep)
-        self.assertEqual(stages, b"\xb0\xba\xbd\xd0\xd2\xd3")
+        self.assertEqual(stages, b"\xb0\xba\xbd\xd8\xd9\xd3")
         self.dialog.assert_not_called()
 
     def test_unavailable_stderr_cannot_change_a_disk_keep(self):
@@ -663,7 +698,7 @@ class Notifications(unittest.TestCase):
         dialog = self.dialog.return_value
         dialog.poll.return_value = None
         with redirect_stderr(StringIO()), self.assertRaisesRegex(OSError, "disk answer"):
-            self.deliver(b"\xb0\xba\xbd\xd5\xd0"+bytes(release.FRAME.size), unlock=unlock)
+            self.deliver(b"\xb0\xba\xbd\xd5\xd8"+bytes(2*release.FRAME.size), unlock=unlock)
         dialog.kill.assert_called_once_with()
         dialog.wait.assert_called_once_with()
 

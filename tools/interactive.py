@@ -39,6 +39,43 @@ def display_monitor(folder):
             yield command
 
 
+def keyboard(args, *, cwd, pass_fds, watch):
+    """The stock GTK widget delivers keys directly. Pause only this VM on an unexpected boot."""
+    with tempfile.TemporaryDirectory(prefix="zosimos-") as directory:
+        control = Path(directory).resolve()
+        endpoint = str(control/"present-control").replace(",", ",,")
+        cmd = [*args, "-qmp", f"unix:{endpoint},server=on,wait=off"]
+        # Boot reports arrive on a separate thread. Install the callback
+        # before spawn and publish the child before trying to stop it.
+        starting = threading.Lock()
+        vm = None
+
+        def pause():
+            with starting:
+                if vm is None or vm.poll() is not None:
+                    return
+                try:
+                    with display_monitor(control) as command:
+                        command("stop")
+                        if command("query-status")["status"] != "paused":
+                            raise RuntimeError("VM did not pause")
+                except (OSError, ValueError, KeyError, TypeError, AssertionError, RuntimeError):
+                    # Never leave a usable keyboard on a failed pause.
+                    vm.kill()
+
+        with starting:
+            watch.pause_keyboard_vm = pause
+            vm = subprocess.Popen(cmd, cwd=cwd, pass_fds=pass_fds)
+        with vm:
+            try:
+                status = vm.wait()
+            except BaseException:
+                vm.kill()
+                raise
+            if status:
+                raise subprocess.CalledProcessError(status, cmd)
+
+
 def attach(folder, peer):
     # Only the display peer goes to the UI. The launcher owns QMP.
     with display_monitor(folder) as command:
@@ -204,8 +241,9 @@ def window(binary, *, test=False, records=None, log=None, session=None, relative
         owner.enter_context(local)
         if session:
             if session.watch is not None:
-                cmd.extend(["--output-watch", str(session.watch)])
-                fds += (session.watch,)
+                output, terminal = session.watch.fileno(), session.watch.terminal.fileno()
+                cmd.extend(["--stop-watch", str(terminal), "--output-watch", str(output)])
+                fds += (output, terminal)
             cmd.extend(["--window-fd", str(client.fileno())])
             fds += (client.fileno(),)
         with subprocess.Popen(cmd, stdin=local, stdout=subprocess.PIPE, stderr=log, pass_fds=fds, bufsize=0) as ui:
@@ -239,6 +277,9 @@ class Session:
         self._parked = False
         self._listener = None
 
+    def interrupted(self):
+        return getattr(self.watch, "reason", None) is not None
+
     def output_stopped(self):
         return self.watch is not None and bool(select.select([self.watch], [], [], 0)[0])
 
@@ -259,6 +300,8 @@ class Session:
 
     def resume(self):
         with self._monitor:
+            if self.interrupted():
+                return
             if self._starting:
                 # Only the initial attach owns QEMU's -S startup stop.
                 with display_monitor(self.control) as command:
@@ -272,7 +315,7 @@ class Session:
         # error or a shutdown never gives us permission to continue.
         with display_monitor(self.control) as command:
             state = command("query-status")
-            if state["status"] == "paused":
+            if state["status"] == "paused" and not self.interrupted():
                 command("cont")
                 # The monitor accepted the continue. Any subsequent stop
                 # belongs to someone else, even if the next query fails.
@@ -287,6 +330,9 @@ class Session:
                 self._parked = False
 
     def _resume_on_warning(self):
+        # Only display loss can justify unpausing a save without a window.
+        if self.interrupted():
+            return
         try:
             self._resume(warning=True)
         except (OSError, ValueError, AssertionError) as exc:
@@ -312,6 +358,8 @@ class Session:
             self._listener = None
 
     def warning_state(self):
+        if self.interrupted():
+            return "Session interrupted. Check the launcher warning."
         with self._monitor:
             try:
                 with display_monitor(self.control) as command:
@@ -358,7 +406,7 @@ class Session:
             if self.relay:
                 self.relay.join()
                 # One bounded attempt while the guest can still answer.
-                if self.vm.poll() is None:
+                if self.vm.poll() is None and not self.interrupted():
                     self.link.finish_reset()
                 result = self.vm.poll()
             if result is None:
@@ -407,7 +455,10 @@ def run(folder, profile, binary, keep=(), *, watch=None):
             try:
                 with window(binary, session=session) as (ui, peer):
                     session.connect(ui, peer)
-                    ui.wait()
+                    # Only an explicit close on the stopped-session banner.
+                    # A crashed presenter still gets a replacement window.
+                    if ui.wait() == 42 and session.interrupted():
+                        return False
                     if session.finished(ui):
                         return True
             except (RuntimeError, OSError, AssertionError) as exc:
@@ -422,6 +473,8 @@ def run(folder, profile, binary, keep=(), *, watch=None):
                     try:
                         action = input("Press Enter to reconnect or type poweroff to force exit: ")
                     except EOFError:
+                        if session.interrupted():
+                            raise RuntimeError("Session interrupted. Check saved work on the next start.")
                         if not session.output_stopped():
                             raise
                         return session.vm.wait() == 0
@@ -430,6 +483,7 @@ def run(folder, profile, binary, keep=(), *, watch=None):
                     if not action:
                         break
             else:
-                print("Reopening the display warning." if lost else
+                print("Reopening the interrupted session warning." if lost and session.interrupted() else
+                      "Reopening the display warning." if lost else
                       "Presenter disconnected. Reconnecting to the paused VM.", file=sys.stderr)
             retries += 1

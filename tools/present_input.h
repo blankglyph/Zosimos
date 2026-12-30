@@ -10,7 +10,9 @@ static _Atomic int input_stopping, visible, redraw_queued;
 static _Atomic unsigned enable_from, completed;
 static int test_input, relative;
 static int window_fd = -1, window_live;
-static int output_fd = -1;
+static int output_fd = -1, stop_fd = -1;
+static _Atomic int session_stopped;
+enum { CLOSE_INTERRUPTED = 42 }; // interactive.run checks the independent watch too.
 static _Atomic int output_stopped;
 enum { HOST_LEAVE = 1, HOST_BLUR, HOST_RESET, ROOM_KEYS, ROOM_POINT,
        CAPTURE_ARM, CAPTURE_CHECK, HOST_UNSENT = 0x42 };
@@ -103,6 +105,17 @@ static int lost_output(void) {
     return output_fd >= 0 && poll(&watch, 1, 0) > 0;
 }
 
+// Peek without consuming. A replacement window must see the same reason.
+// Losing the launcher alone cannot establish a guest failure.
+static int stop_reason(void) {
+    if (stop_fd < 0 || session_stopped) return 0;
+    uint8_t reason;
+    ssize_t n;
+    do n = recv(stop_fd, &reason, 1, MSG_PEEK | MSG_DONTWAIT); while (n < 0 && errno == EINTR);
+    if (!n || (n < 0 && errno != EAGAIN)) stop_fd = -1;
+    return n == 1 ? reason : 0;
+}
+
 static int wait_window(int timeout) {
     struct pollfd wait[] = {{.fd=window_fd, .events=POLLIN}, {.fd=output_fd, .events=POLLIN}};
     int n = poll(wait, 2, timeout);
@@ -191,13 +204,20 @@ static void *input_loop(void *data) {
     while (!input_stopping) {
         xcb_generic_event_t *ev = next_input(peer);
         if (input_stopping) { free(ev); break; }
-        if (!output_stopped && lost_output()) {
+        int lost = !output_stopped && lost_output();
+        int reason = (lost || output_stopped) ? stop_reason() : 0;
+        if (reason || lost) {
             free(ev);
-            stop_window_input();
+            stop_window_input(reason);
             continue;
         }
         if (!ev) fail("lost X11 event connection");
         unsigned type = ev->response_type & 127;
+        if (session_stopped && type == XCB_CLIENT_MESSAGE) {
+            xcb_client_message_event_t *msg = (void *)ev;
+            if (msg->window == window && msg->format == 32 && msg->type == wm_protocols &&
+                msg->data.data32[0] == wm_delete) _exit(CLOSE_INTERRUPTED);
+        }
         if (output_stopped && type != XCB_EXPOSE && type != XCB_MAP_NOTIFY &&
             type != XCB_UNMAP_NOTIFY && type != XCB_DESTROY_NOTIFY) {
             free(ev);

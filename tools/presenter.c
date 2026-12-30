@@ -234,6 +234,10 @@ int main(int argc, char **argv) {
             output_fd = atoi(argv[argc-1]);
             if (output_fd < 3 || output_fd == window_fd) fail("invalid output watch");
             argc -= 2;
+            if (argc < 3 || strcmp(argv[argc-2], "--stop-watch")) fail("missing stop watch");
+            stop_fd = atoi(argv[argc-1]);
+            if (stop_fd < 3 || stop_fd == window_fd || stop_fd == output_fd) fail("invalid stop watch");
+            argc -= 2;
         }
     }
     if (argc > 1 && !strcmp(argv[argc-1], "--relative")) {

@@ -141,9 +141,11 @@ Three further stages serve [disk selection](14-storage.md#choosing-an-unrecogniz
 
 | Stage | Operands | Effect |
 |---|---|---|
-| D0 | Disk role slot, then `place << 32 \| token` with a nonzero token | Clears the answer port and emits D0 with three little-endian 32-bit words on 0xe9: the PCI address from the kernel’s own live claim, the drive’s [place behind its controller](../code/storage.md#selecting-an-unrecognized-drive), and the token |
+| D0 | Disk role slot, then `place << 32 \| token` with a nonzero token | Clears the answer port and emits D8 and three encoded 32-bit words on 0xe9 containing the PCI address from the kernel’s own live claim, the drive’s [place behind its controller](../code/storage.md#selecting-an-unrecognized-drive), and the token |
 | D1 | Both zero | Returns the next answer byte or WOULD_BLOCK. Never emitted |
-| D2 | As D0, with a verb in bits 8 to 15 of the slot: 1 asks, 2 [keeps](14-storage.md#keeping-a-chosen-disk), 3 cancels | As D0, with the verb as a fourth word |
+| D2 | As D0, with a verb in bits 8 to 15 of the slot: 1 asks, 2 [keeps](14-storage.md#keeping-a-chosen-disk), 3 cancels | Emits D9 with the same fields and the verb as a fourth word |
+
+D0 and D2 select kernel operations. On the wire, D8 takes 24 bytes and D9 takes 32. Send each word low nibble first, one byte per nibble in the range 0–15. Any control code interrupts an incomplete request. The launcher refuses the old raw D0 and D2 format. Rebuild both sides together.
 
 The launcher answers on a second serial port at 0x2e8 with six bytes: D1, the token and a result. Without that port, or for a role without a live driver, all three return NOT_FOUND. An application cannot use either port.
 
@@ -157,7 +159,7 @@ The launcher answers on a second serial port at 0x2e8 with six bytes: D1, the to
 | 9 | — | It will be recorded after a clean shutdown or reboot |
 | 10 | — | The launcher cannot record it |
 
-D3 and D4 announce a deliberate power-off or reset. The kernel emits them itself during [POWER](../code/abi.md). BOOT_STATUS refuses both.
+D3 and D4 announce a deliberate power-off or reset. The kernel emits them itself during [POWER](../code/abi.md). D5 reports display retirement, D6 a kernel panic and D7 a fatal kernel exception. BOOT_STATUS refuses D3 through D9 as caller-supplied stages.
 
 [`PCI_ACTIVATE(bar, bytes, dma_pages, vectors)`](../../shared/abi/pci.odin) at `0x504302` accepts the exact version 1 offer for the caller's [prepared device](10-devices-and-drivers.md#102-device-grants). Supply the register BAR index, mapped register size, total DMA page count and zero or one vector. It returns zero for polling or a positive Device_IRQ handle. A wrong caller or mode returns DENIED, repeated activation returns BUSY and a changed function or route returns NOT_FOUND. No operation accepts a driver-selected physical address.
 

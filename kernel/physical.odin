@@ -43,8 +43,7 @@ next_ram :: proc "contextless" (c: ^Boot_Cursor, limit: u64) -> u64 {
 }
 
 layout_failure :: proc "contextless" (reason: string) -> ! {
-	paired_status(.Memory_Layout)
-	panic_kernel(reason)
+	panic_kernel(reason, .Memory_Layout)
 }
 
 early_frame :: proc "contextless" (c: ^Boot_Cursor) -> u64 {

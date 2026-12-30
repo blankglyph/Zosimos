@@ -238,12 +238,14 @@ static xcb_generic_event_t *next_input(GDBusConnection *peer) {
         if (!output_stopped && lost_output()) return NULL;
         int timeout = relative && !output_stopped ? capture_wait(peer) : -1;
         if (!delivery.count && !moving) {
-            if ((output_fd < 0 && !delivery.asking && timeout < 0) || output_stopped)
+            if (output_stopped && stop_reason()) return NULL;
+            int watch = output_stopped ? stop_fd : output_fd;
+            if (session_stopped || (watch < 0 && !delivery.asking && timeout < 0))
                 return xcb_wait_for_event(display);
             xcb_generic_event_t *event = xcb_poll_for_event(display);
             if (event || xcb_connection_has_error(display)) return event;
             struct pollfd idle[] = {{.fd=xcb_get_file_descriptor(display), .events=POLLIN},
-                                    {.fd=output_fd, .events=POLLIN},
+                                    {.fd=watch, .events=POLLIN},
                                     {.fd=window_fd, .events=POLLIN}};
             if (delivery.asking && timeout < 0) timeout = 6500;
             if (poll(idle, delivery.asking ? 3 : 2, timeout) < 0 && errno != EINTR)

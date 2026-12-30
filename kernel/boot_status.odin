@@ -47,10 +47,13 @@ launcher_release :: proc "contextless" (task: ^Task, cap: Cap, stage, c, d: u64)
 		return int(port_in(ANSWER_PORT)) if line&1 != 0 else abi.WOULD_BLOCK
 	}
 	port_out(ANSWER_PORT+2, 7) // Keep a whole answer and drop an older one.
-	port_out(0xe9, u8(stage))
+	// A stop can interrupt any OUT. Keep every operand disjoint from
+	// control codes, even tokens containing the new fatal codes.
+	keep := stage == u64(abi.Boot_Stage.Keep_Disk)
+	paired_status(.Keep_Nibbles if keep else .Release_Nibbles)
 	words := [4]u32{address, u32(d>>32), u32(d), u32(c>>8)}
-	for word in words[:4 if stage == u64(abi.Boot_Stage.Keep_Disk) else 3] {
-		for shift in 0..<uint(4) { port_out(0xe9, u8(word>>(8*shift))) }
+	for word in words[:4 if keep else 3] {
+		for shift in 0..<uint(8) { port_out(0xe9, u8((word>>(4*shift))&15)) }
 	}
 	return 0
 }

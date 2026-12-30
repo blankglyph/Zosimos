@@ -85,7 +85,15 @@ QEMU may briefly show **Display output is not active** during normal startup. Ch
 - **Recovery copy** means startup used the second copy of the same build. Restore the complete boot image for this workspace before the next boot. **C2** means neither copy verified and startup stopped. With a current kit you can put back [`boot.img` from its ZIP](storage.md#set-up-back-up-and-repair-a-kit).
 - **Persistent storage offline** means the guest could not start the disk service. The desktop may still accept work in `@temporary`. `shutdown` and `reboot` still work. If `@temporary` holds anything, Zosimos [asks first](#shut-down-without-a-disk), because it is lost.
 - **Hardware coordinator stopped** means existing services may still work. Save accessible documents, shut down and check the boot kit.
-- **BB** means an essential service stopped. Check that the boot files came from the same build.
+- **BB** means an essential service stopped. During startup, check that the boot files came from the same build.
+
+### If Zosimos stops while you are working
+
+A **kernel panic**, **fatal kernel exception** or **essential service failure** stops the session. The picture is stale. A save you just started may or may not have reached disk. An **unexpected restart** means the previous session ended without a confirmed restart. The cause may be unknown. In the keyboard-only QEMU window the launcher pauses the VM after detecting an unexpected restart. If it cannot confirm the pause, it stops that VM.
+
+Close the interrupted VM window using its close button or the window manager’s keyboard shortcut. Start the same workspace manually. If storage is offline, run `storage`, check the disk identity and use `storage use` only for the disk you recognize. Read your saved files before trying another save. Unsaved drafts can be lost.
+
+A **display stopped** warning alone means the guest can still be working. Leave it running to let outstanding work finish. A slow or silent VM alone cannot confirm a failure.
 
 ### Storage messages
 

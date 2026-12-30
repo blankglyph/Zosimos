@@ -388,6 +388,16 @@ class PauseTests(unittest.TestCase):
             thread.join(timeout=3)
             self.assertFalse(thread.is_alive())
 
+    def test_terminal_warning_cannot_resume_a_parked_vm(self):
+        self.session.park()
+        self.observe(mvp_vm.EXCEPTION)
+        thread, _ = self.session._listener
+        thread.join(timeout=3)
+        self.assertFalse(thread.is_alive())
+        self.session.resume()
+        self.assertEqual(self.commands, ["stop"])
+        self.assertIn("interrupted", self.session.warning_state())
+
     def test_late_warning_during_manual_reconnect_prompt(self):
         @contextmanager
         def unavailable(*args, **kwargs):

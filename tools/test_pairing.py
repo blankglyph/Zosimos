@@ -71,7 +71,7 @@ class Workspace(unittest.TestCase):
         self.kit(self.folder)
 
     def kit(self, folder):
-        for source, name in (("mvp_vm.py", "run.py"), ("pairing.py", "pairing.py"), ("provision.py", "provision.py"), ("release.py", "release.py")):
+        for source, name in (("mvp_vm.py", "run.py"), ("pairing.py", "pairing.py"), ("provision.py", "provision.py"), ("release.py", "release.py"), ("interactive.py", "interactive.py")):
             shutil.copyfile(Path("tools")/source, folder/name)
         (folder/"boot.img").touch()
 
@@ -768,7 +768,7 @@ class Workspace(unittest.TestCase):
                             self.assertEqual((self.folder/pairing.RECORD).read_bytes(), before)
                             self.assertEqual("was not made permanent" in said, pending)
                             self.assertNotIn("is now", said)
-                        self.assertEqual(self.again, None if fails or reason not in release.REBOOT else
+                        self.assertEqual(self.again, None if fails or reason != "guest-reset" or last != [0xd4] else
                                          mvp_vm.RESTARTED if good else mvp_vm.RESTARTED_PROTECTED)
 
     def test_a_kept_disk_is_recorded_completely_or_not_at_all(self):
@@ -800,7 +800,7 @@ class Workspace(unittest.TestCase):
                         with patch.object(owner, name, step):
                             said = self.session([0xb0, 0xd3], "guest-shutdown")
                         self.assertEqual(sorted(p.name for p in self.folder.iterdir()),
-                                         sorted(["boot.img", "mounts.json", "other.txt", "pairing.json", "pairing.py", "provision.py", "release.py", "run.py", "volume-0.img"]))
+                                         sorted(["boot.img", "interactive.py", "mounts.json", "other.txt", "pairing.json", "pairing.py", "provision.py", "release.py", "run.py", "volume-0.img"]))
                     now = (self.folder/pairing.RECORD).read_bytes()
                     if (name, at) == ("fsync", 2):
                         # The new record is in place. Only its folder entry might not survive a power cut, and nobody claims otherwise.

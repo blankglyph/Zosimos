@@ -4,9 +4,9 @@ The firmware loader lands in `_start` in `arch/x86_64/cpu.asm`. Once the kernel 
 
 ## [kernel/main.odin](../../kernel/main.odin)
 
-### [`kernel_main`](../../kernel/main.odin#L60)
+### [`kernel_main`](../../kernel/main.odin#L71)
 
-After setting up the CPU, the kernel [checks](../../kernel/main.odin#L54) the magic and [boot version](../../shared/abi/origin.odin) before inspecting the rest of the handoff. The boot version includes both the native ABI and a separate loader layout number. The optional display must be entirely zero or pass the same range and layout checks used by the loader. Invalid records halt startup.
+After setting up the CPU, the kernel [checks](../../kernel/main.odin#L65) the magic and [boot version](../../shared/abi/origin.odin) before inspecting the rest of the handoff. The boot version includes both the native ABI and a separate loader layout number. The optional display must be entirely zero or pass the same range and layout checks used by the loader. Invalid records halt startup.
 
 [`memory_init`](memory.md#memory_init) reserves any RAM occupied by the framebuffer and switches to kernel mappings. [`log_display`](../../kernel/main.odin#L33) reports the copied dimensions, stride and format or the absence of a direct display. It never dereferences the framebuffer. The kernel walks PCI, initializes timers, prepares `init` and dispatches the first task.
 
@@ -40,12 +40,15 @@ Only init can request the slot 8 grant for a building child. The [versioned desc
 
 Direct COM1 I/O lets boot and exception handlers report problems before the console task runs. Each byte gets up to 65,536 polls of bit `0x20` in the status register at `0x3fd`. If the UART stays busy the kernel abandons the rest of that message. Otherwise it writes the byte to `0x3f8`. Callers provide their own line endings.
 
-### [`panic_kernel`](../../kernel/main.odin#L47)
+### [`panic_kernel`](../../kernel/main.odin#L58)
+
+[Report the first fatal cause](../../kernel/main.odin#L51) before logging. On the single active CPU, a second entry halts without overwriting the reason. Startup can supply a specific refusal. The [kernel exception handler](../../kernel/task.odin#L405) and essential service exit use the same guard and distinct causes. Only COM1 gets diagnostic text and addresses.
 
 Prints `PANIC: `, the supplied reason and a carriage return plus newline. Then `halt` stops execution. Boot code uses this when it cannot safely continue, for example if `boot_frame` cannot allocate a required page table.
 
 ```odin
-panic_kernel :: proc "contextless" (s: string) -> ! {
+panic_kernel :: proc "contextless" (s: string, reason: abi.Boot_Stage = .Kernel_Panic) -> ! {
+	report_fatal(reason)
 	log("PANIC: ")
 	log(s)
 	log("\r\n")

@@ -24,7 +24,9 @@ import pairing
 
 # Private bytes shared with user/init/launcher.odin. A request names the drive by
 # its PCI address and its place behind that controller. The token ties the answer to that request.
-REQUEST, ANSWERED, KEEP_REQUEST = 0xd0, 0xd1, 0xd2
+# Raw v1 messages are incompatible. The answer port keeps its own format.
+LEGACY_REQUESTS = (0xd0, 0xd2)
+REQUEST, ANSWERED, KEEP_REQUEST = 0xd8, 0xd1, 0xd9
 FRAME = struct.Struct("<III")
 KEEP_FRAME = struct.Struct("<IIII")  # and a verb
 SIZES = {REQUEST: FRAME.size, KEEP_REQUEST: KEEP_FRAME.size}

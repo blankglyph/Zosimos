@@ -27,6 +27,7 @@ static void painted(GdkFrameClock *clock, gpointer unused) {
 }
 
 static gboolean request_close(GtkWidget *widget, GdkEvent *event, gpointer unused) {
+    if (session_stopped) _exit(CLOSE_INTERRUPTED);
     if (output_stopped) return TRUE;
     gtk_window_set_title(GTK_WINDOW(widget), "Zosimos - type shutdown in the guest to exit safely");
     return TRUE;

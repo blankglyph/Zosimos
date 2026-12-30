@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import select
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -70,9 +71,23 @@ PROGRESS = {None: "firmware", 0xb0: "UEFI loader", 0xb3: "kernel startup", 0xb6:
             ADMITTED: "first focused prompt"}
 INTERACTIVE = 0xbd
 OUTPUT_STOPPED = 0xd5
+LOADER, RESTART, ESSENTIAL = 0xb0, 0xd4, 0xbb
+PANIC, EXCEPTION = 0xd6, 0xd7
+UNEXPECTED_BOOT = 256  # Host observation only. No guest byte has this value.
+STOP_CAUSES = {
+    PANIC: "Zosimos stopped after a kernel panic.",
+    EXCEPTION: "Zosimos stopped after a fatal kernel exception.",
+    ESSENTIAL: "Zosimos stopped because an essential service failed.",
+    UNEXPECTED_BOOT: "Zosimos restarted unexpectedly. The previous session ended without a confirmed restart.",
+}
+RECOVERY = ("The last picture is stale. A pending save may not have completed. "
+            "Close the window to end this session. Start Zosimos manually and check your files. "
+            "If the disk is offline, check storage and confirm the correct disk with storage use.")
 OUTPUT_WARNING = ("The Zosimos display stopped. The last picture is stale and input is disabled. "
                   "Work can continue without a picture. A save may still be in progress. "
                   "Forcing an exit can lose unsaved work.")
+# The kernel reports these specific boot diagnoses before halting.
+STARTUP_HALTS = (0xb4, 0xb5, 0xc5, 0xc6, 0xc7)
 FAILURES = {
     0xc2: "Both boot sets failed verification. Restore the complete paired boot image for this workspace.",
     0xb1: "The CPU lacks NX protection. Use a CPU profile with NX enabled.",
@@ -172,17 +187,43 @@ KEEP_NOTICES = {
 }
 
 
+class OutputWatch:
+    """Two persistent notifications. A stopped session overrides display loss."""
+    def __init__(self, output, terminal):
+        self.output = output
+        self.terminal = terminal
+        self.reason = None
+        self.pause_keyboard_vm = None
+
+    def fileno(self):
+        return self.output.fileno()
+
+
 @contextmanager
 def output_watch(stages):
-    # One private, one-way latch per VM. Nobody consumes the byte, so a
-    # replacement presenter sees the same loss before accepting input.
+    # The first pipe wakes a blocked presenter or reconnect listener. A
+    # presenter already showing display loss waits on the second channel.
+    # Neither consumes the signals. Reattachments see the same state.
     reader, writer = os.pipe()
-    with os.fdopen(reader, "rb", buffering=0) as watch, os.fdopen(writer, "wb", buffering=0) as signal:
-        def observe(code):
-            if code == OUTPUT_STOPPED and code not in stages:
-                signal.write(b"x")
-            stages.append(code)
-        yield watch.fileno(), observe
+    with os.fdopen(reader, "rb") as output, os.fdopen(writer, "wb", buffering=0) as signal:
+        seen, send = socket.socketpair()
+        with seen, send:
+            watch = OutputWatch(output, seen)
+
+            def observe(code):
+                stopped = code in STOP_CAUSES or code in release.LEGACY_REQUESTS or code in STARTUP_HALTS
+                if stopped and watch.reason is None:
+                    watch.reason = code
+                    # A reset, unlike a halted CPU, leaves a new guest running.
+                    # Contain it before showing the notice to the user.
+                    if watch.pause_keyboard_vm and (code == UNEXPECTED_BOOT or code in release.LEGACY_REQUESTS):
+                        watch.pause_keyboard_vm()
+                    send.sendall(bytes([LOADER if code == UNEXPECTED_BOOT else code]))
+                if (stopped or code == OUTPUT_STOPPED) and OUTPUT_STOPPED not in stages:
+                    signal.write(b"x")
+                stages.append(LOADER if code == UNEXPECTED_BOOT else code)
+
+            yield watch, observe
 
 
 def answer_request(unlock, kind, frame):
@@ -207,7 +248,8 @@ def answer_request(unlock, kind, frame):
 def read_stages(stream, stop, notify, timeout, observe, unlock=None, unrecorded=None):
     stage, deadline = None, time.monotonic() + timeout
     warned = False
-    kind, request = None, None  # a request and its bytes so far
+    kind, request = None, None
+    live = restarting = terminal = False
     while True:
         wait = None if deadline is None else max(0, deadline - time.monotonic())
         ready, _, _ = select.select([stream, stop], [], [], wait)
@@ -218,14 +260,39 @@ def read_stages(stream, stop, notify, timeout, observe, unlock=None, unrecorded=
             deadline, warned = None, True
         if stream in ready:
             for code in os.read(stream, 256):
+                if terminal:
+                    continue  # Drain the VM without clearing a warning or authorizing more work.
                 if request is not None:
-                    request.append(code)
-                    if len(request) == release.SIZES[kind]:
-                        answer_request(unlock, kind, bytes(request))
-                        request = None
-                    continue
+                    if code < 16:
+                        request.append(code)
+                        if len(request) == 2 * release.SIZES[kind]:
+                            frame = bytes(lo | hi << 4 for lo, hi in zip(request[::2], request[1::2]))
+                            answer_request(unlock, kind, frame)
+                            request = None
+                        continue
+                    # Interrupted or malformed. Never let a control byte
+                    # finish a request, even at the final half-byte.
+                    request = None
+                if code == LOADER:
+                    if live and not restarting:
+                        code = UNEXPECTED_BOOT
+                    live = False
+                restarting = code == RESTART
                 if observe:
                     observe(code)
+                if code in release.LEGACY_REQUESTS:
+                    notify("Incompatible disk request. Close this session and use the launcher supplied with the boot kit.")
+                    terminal = True
+                    deadline = None
+                    continue
+                if code in STOP_CAUSES or code in STARTUP_HALTS:
+                    terminal = True
+                    deadline = None
+                    if code in STARTUP_HALTS or (code == ESSENTIAL and not live):
+                        notify(f"Zosimos Q35 ({code:02X}) · {FAILURES[code]} Close the window and keep the data disk.")
+                    else:
+                        notify(f"{STOP_CAUSES[code]} {RECOVERY}")
+                    continue
                 if code in release.SIZES and unlock:
                     kind, request = code, bytearray()
                     continue
@@ -236,6 +303,7 @@ def read_stages(stream, stop, notify, timeout, observe, unlock=None, unrecorded=
                     if code == 0xb0 or not warned:
                         deadline, warned = time.monotonic() + timeout, False
                 elif code == INTERACTIVE and stage == ADMITTED:
+                    live = True
                     notify()
                     if warned:
                         say("Zosimos confirmed the first focused prompt.", stdout=True)
@@ -424,7 +492,7 @@ def session(folder, state, accel, qemu, paired, binary, lock, foreign=None, cont
         # QEMU's own GTK widget cannot certify loss of pointer ownership.
         profile = flags(accel, paired=paired, image=image, controller=controller, pointing=binary is not None)
         keep = tuple(fd for fd in (image.fd, lock and lock.fileno()) if fd is not None)
-        # A recognized disk needs none of this, so its VM starts exactly as before.
+        # Only a protected disk gets the release monitor and answer port.
         locked = paired and image.reason and image.fd is not None
         drives = {data_place(controller): release.Drive("data0", image, state["disks"][0].get("blocks"))} if locked else {}
         with release.Release(drives, disks.renew) if locked else nullcontext() as unlock:
@@ -438,7 +506,12 @@ def session(folder, state, accel, qemu, paired, binary, lock, foreign=None, cont
                     disks.begin()
                     finished = launch(folder, qemu, paired, [*channel, *extra, *profile], binary,
                                       (*keep, *private), watch=watch)
+                # Drain the last status before trusting even a zero exit.
                 reason = unlock and unlock.finish()
+                clean = finished and bool(stages) and release.CLEAN.get(stages[-1], "") == reason
+                if watch.reason is not None or (reason in release.REBOOT and not clean):
+                    finished = clean = False
+                    raise Stopped("Session interrupted. No automatic restart. Check the disk and saved files on the next start.")
                 if finished:
                     try:
                         disks.finish()
@@ -449,8 +522,6 @@ def session(folder, state, accel, qemu, paired, binary, lock, foreign=None, cont
                         ) from error
                     except ValueError as error:
                         raise Stopped(f"Zosimos ended, but {error}. The next start asks about its disk.") from error
-                # A normal exit of QEMU alone proves nothing. A closed window ends that way too.
-                clean = finished and bool(stages) and release.CLEAN.get(stages[-1], "") == reason
             except (subprocess.CalledProcessError, RuntimeError) as exc:
                 # The Vulkan session wraps the same error in its own.
                 ended = exc if isinstance(exc, subprocess.CalledProcessError) else exc.__cause__
@@ -557,7 +628,11 @@ def launch(folder, qemu, paired, profile, binary, keep, *, watch=None):
             raise RuntimeError(f"{title} session failed. {exc}. {advice}") from exc
     if paired:
         say("Paired Virtio-GPU 2D · QEMU GTK · keyboard only · no performance guarantee", stdout=True)
-    subprocess.run([qemu, *profile], cwd=folder, check=True, pass_fds=keep)
+    if paired and watch is not None:
+        import interactive
+        interactive.keyboard([qemu, *profile], cwd=folder, pass_fds=keep, watch=watch)
+    else:
+        subprocess.run([qemu, *profile], cwd=folder, check=True, pass_fds=keep)
     return True
 
 

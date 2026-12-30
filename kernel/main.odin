@@ -44,7 +44,18 @@ log_display :: proc "contextless" (fb: abi.Framebuffer) {
 	log(" RGBX\r\n" if fb.format == abi.RGBX else " BGRX\r\n")
 }
 
-panic_kernel :: proc "contextless" (s: string) -> ! {
+// The paired profile has one active CPU. A second fault while writing
+// diagnostics must neither recurse nor replace a more specific diagnosis.
+fatal_reporting: bool
+
+report_fatal :: proc "contextless" (reason: abi.Boot_Stage) {
+	if fatal_reporting { halt() }
+	fatal_reporting = true
+	paired_status(reason)
+}
+
+panic_kernel :: proc "contextless" (s: string, reason: abi.Boot_Stage = .Kernel_Panic) -> ! {
+	report_fatal(reason)
 	log("PANIC: ")
 	log(s)
 	log("\r\n")
@@ -61,16 +72,14 @@ kernel_main :: proc "c" (boot: ^abi.Boot) -> ! {
 	paired_status(.Kernel)
 	log("Zosimos kernel: firmware exited\r\n")
 	setup_cpu()
-	if !valid_handoff(boot) { paired_status(.Memory_Layout); panic_kernel("bad handoff") }
+	if !valid_handoff(boot) { panic_kernel("bad handoff", .Memory_Layout) }
 	when abi.OFFLINE_KIT {
 		if boot.ecam == 0 {
-			paired_status(.Missing_ECAM)
-			panic_kernel("no complete PCI configuration aperture")
+			panic_kernel("no complete PCI configuration aperture", .Missing_ECAM)
 		}
 		paired_ecam = boot.ecam
 		if !paired_root(paired_ecam,pci_read) {
-			paired_status(.Root_Mismatch)
-			panic_kernel("PCI root disagrees with firmware")
+			panic_kernel("PCI root disagrees with firmware", .Root_Mismatch)
 		}
 	}
 	memory_init(boot)
@@ -81,12 +90,10 @@ kernel_main :: proc "c" (boot: ^abi.Boot) -> ! {
 	local_timer(boot)
 	when abi.GPU_GRID {
 		if ticks_per_slice == 0 {
-			paired_status(.Clock)
-			panic_kernel("paired clock calibration failed")
+			panic_kernel("paired clock calibration failed", .Clock)
 		}
 		if !boot_timer_interrupt() {
-			paired_status(.Wakeup)
-			panic_kernel("paired timer wakeup failed")
+			panic_kernel("paired timer wakeup failed", .Wakeup)
 		}
 		paired_status(.Init)
 	}

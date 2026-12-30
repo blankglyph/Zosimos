@@ -198,8 +198,8 @@ release_request_names_only_a_granted_disk :: proc(t: ^testing.T) {
 	expect(t, &claim, root, factory, keep, PAIRED_DISK, 7, 0, abi.INVALID)
 	expect(t, &claim, root, factory, keep, PAIRED_DISK|1<<16, 7, 0, abi.INVALID)
 	expect(t, &claim, root, factory, ask, PAIRED_DISK|1<<8, 7, 0, abi.INVALID)
-	// Only the kernel reports deliberate power-off, reboot or GPU retirement.
-	for stage in ([3]abi.Boot_Stage{.Shutdown, .Restart, .Output_Stopped}) {
+	// Only the kernel emits power, retirement, fatal and encoded disk tags.
+	for stage in ([]abi.Boot_Stage{.Shutdown, .Restart, .Output_Stopped, .Kernel_Panic, .Kernel_Exception, .Release_Nibbles, .Keep_Nibbles}) {
 		testing.expect_value(t, check_boot_status(root, factory, u64(stage), 0, 0), abi.INVALID)
 	}
 	claim.slots[PAIRED_DISK].quarantined = true

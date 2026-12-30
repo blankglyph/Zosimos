@@ -166,10 +166,12 @@ The [desktop controls](../guides/desktop.md) and the experimental [Field client]
 
 ### Paired kernel checks
 
-Both requirements are open for v0.2.0. Use the normal paired launcher with an unsaved edit and a second active terminal. Keep controlled fault tests separate from ordinary desktop results.
+Repeat both checks on the v0.2.0 release kit. Use the normal paired launcher with an unsaved edit and a second active terminal. Keep controlled fault tests separate from ordinary desktop results.
 
-- **Fatal kernel stop.** After the first prompt, check that the launcher reports a handled fatal stop even with COM1 disconnected. The last image is stale. Do not assume that an outstanding save succeeded or retry it automatically. Verify the last acknowledged work after a deliberate restart. Compare a [display failure](../design/decisions.md#165--warn-outside-a-failed-guest-display) with the guest still running.
+- **Fatal kernel stop.** In the [paired test](../../tools/test_kernel_stop.py) after the first prompt, check that the launcher reports a handled fatal stop even with COM1 disconnected. The last image is stale. Do not assume that an outstanding save succeeded or retry it automatically. Verify the last acknowledged work after a deliberate restart. Compare a [display failure](../design/decisions.md#165--warn-outside-a-failed-guest-display) with the guest still running.
 - **Spurious interrupt.** Verify that local APIC vector 255 during startup, editing and idle neither ends a task nor advances a timer falsely. Check the next real wakeup, device input and ordinary fault reporting. Finish the edit, save and reopen the file after restart.
+
+**Later recovery work.** Detection of an unexpected reset cannot prevent it. Review control of the full reboot lifecycle separately, including a recognized disk and a one-boot disk. If the handler cannot run, even a fatal stop may go unreported. Independent hardware reporting, hang detection, crash reports, dumps, traces with symbols and restoration of application state require their own recovery and privacy policies. See [hardware errors](../design/topics/b-hardware/41-hardware-errors-and-device-health.md).
 
 ### Runtime memory exercise
 

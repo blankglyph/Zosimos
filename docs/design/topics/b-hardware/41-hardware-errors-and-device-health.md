@@ -68,7 +68,7 @@ General hardware error policy remains open. The paired profile has a narrower re
 | [ADR 012](../../decisions.md#012--separate-wait-errors-from-process-outcomes) | A fault becomes a tagged record for whoever waits on the program. The record keeps the vector but has no separate kind for a hardware error. |
 | [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Treat an uncertain save separately from a definite failure. |
 | [ADR 076](../../decisions.md#076--verify-document-blocks-before-use) | Verify document blocks before use. |
-| [ADR 166](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) | Handle the local APIC spurious vector separately on paired Q35 and report a fatal kernel stop through the launcher. Both checks remain open. |
+| [ADR 166](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) | Handle the local APIC spurious vector separately on paired Q35 and report a fatal kernel stop through the launcher. The [paired stop check](../../../../tools/test_kernel_stop.py) uses an NMI during kernel idle as a controlled fatal exception. General NMI handling and the spurious interrupt check remain open. |
 | [Isolation](../../hardware-profiles.md#processor-and-platform-requirements) | Require fault reporting from DMA and interrupt isolation. |
 | [Driver exit](../../hardware-profiles.md#processor-and-platform-requirements) | Quiesce or contain the device, then quarantine anything that cannot be safely reclaimed. |
 

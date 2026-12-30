@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from fixture_io import copy_image, write_image
+import interactive
 import mvp_vm
 import pairing
 import release
@@ -22,14 +23,18 @@ PROMPT = b"\xb0\xb3\xb6\xba\xbd"
 LOSS = b"\xd5"
 
 
+def nibbles(frame):
+    return bytes(part for byte in frame for part in (byte & 15, byte >> 4))
+
+
 class Fallback(unittest.TestCase):
-    def exercise(self, codes, *, status=0, dialog=None, reason=None, accel="tcg"):
+    def exercise(self, codes, *, status=0, dialog=None, reason=None, accel="tcg", interrupted=False):
         """One explicit stock VM. Feed the real boot FIFO through to session cleanup."""
         protected = reason is not None
         out, err, notices = StringIO(), StringIO(), []
         failure, waiting = [], threading.Event()
         real_watch = mvp_vm.output_watch
-        expected = (subprocess.CalledProcessError if not codes else mvp_vm.Stopped) if status else None
+        expected = (subprocess.CalledProcessError if not codes else mvp_vm.Stopped) if status else mvp_vm.Stopped if interrupted else None
 
         @contextmanager
         def watch(stages):
@@ -41,7 +46,7 @@ class Fallback(unittest.TestCase):
                 finally:
                     # boot_channel has drained the stream and joined the reader.
                     self.stages = bytes(stages)
-                    self.signal = os.read(fd, 2) if select.select([fd], [], [], 0)[0] else b""
+                    self.signal = os.read(fd.fileno(), 2) if select.select([fd], [], [], 0)[0] else b""
 
         def popen(args, **options):
             notices.append(args)
@@ -63,9 +68,9 @@ class Fallback(unittest.TestCase):
                 replies.append((token, result))
                 return result
 
-        def stock(args, *, cwd, check, pass_fds):
+        def stock(args, *, cwd, pass_fds, watch):
             self.assertEqual(launch.call_count, 1, "unexpected VM replacement")
-            self.assertTrue(check)
+            self.assertIs(watch, self.watch)
             self.assertEqual((args[0], cwd), (os.devnull, folder))
             self.assertEqual(args[args.index("-accel")+1], accel)
             self.assertEqual(args[args.index("-display")+1], "gtk,gl=off,show-menubar=off,zoom-to-fit=off")
@@ -103,7 +108,7 @@ class Fallback(unittest.TestCase):
                 patch.object(mvp_vm.shutil, "which", return_value=os.devnull), \
                 patch.object(mvp_vm, "firmware", return_value="OVMF.fd"), \
                 patch.object(mvp_vm, "output_watch", watch), patch.object(release, "Release", Scripted), \
-                patch.object(subprocess, "run", side_effect=stock) as launch, patch.object(subprocess, "Popen", popen), \
+                patch("interactive.keyboard", side_effect=stock) as launch, patch.object(subprocess, "Popen", popen), \
                 patch.object(threading, "excepthook", failure.append):
             folder = Path(tmp)
             disk = folder/"volume-0.img"
@@ -129,7 +134,7 @@ class Fallback(unittest.TestCase):
             after = pairing.load(folder)[disk.name]
             self.changed = before["file"] != after["file"]
             if not protected:
-                self.assertEqual(after["state"], "in use" if status else "closed")
+                self.assertEqual(after["state"], "in use" if status or interrupted else "closed")
             if dialog:
                 self.assertEqual(len(notices), 1)
                 self.assertEqual(notices[0][:3], [sys.executable, "-I", "-c"])
@@ -142,6 +147,30 @@ class Fallback(unittest.TestCase):
                 self.assertFalse(notices)
             self.replies = replies
             return err.getvalue()
+
+    def test_keyboard_pause_is_terminal_and_failure_ends_only_this_vm(self):
+        for response in ({"status": "paused"}, {"status": "running"}, TimeoutError()):
+            with self.subTest(response=response), mvp_vm.output_watch([]) as (watch, observe), \
+                    patch("interactive.display_monitor") as monitor, patch("subprocess.Popen") as spawn:
+                child = spawn.return_value
+                child.poll.return_value = None
+                command = monitor.return_value.__enter__.return_value
+                command.side_effect = [{}, response]
+
+                def wait():
+                    observe(mvp_vm.OUTPUT_STOPPED)
+                    monitor.assert_not_called()
+                    observe(mvp_vm.UNEXPECTED_BOOT)
+                    return 0
+
+                child.wait.side_effect = wait
+                interactive.keyboard(["qemu"], cwd=Path("."), pass_fds=(), watch=watch)
+                self.assertEqual([call.args for call in command.call_args_list], [("stop",), ("query-status",)])
+                if response == {"status": "paused"}:
+                    child.kill.assert_not_called()
+                else:
+                    child.kill.assert_called_once_with()
+                self.assertEqual(watch.reason, mvp_vm.UNEXPECTED_BOOT)
 
     def test_status_and_exit_ready_together(self):
         # Make both descriptors ready in one select. A pending warning wins.
@@ -192,9 +221,31 @@ class Fallback(unittest.TestCase):
             self.assertEqual(self.signal, b"")
 
     def test_repeated_reports_signal_once_per_vm(self):
-        said = self.exercise((PROMPT+LOSS)*2)
-        self.assertEqual((self.stages, self.signal), ((PROMPT+LOSS)*2, b"x"))
+        said = self.exercise(PROMPT+LOSS*2)
+        self.assertEqual((self.stages, self.signal), (PROMPT+LOSS*2, b"x"))
         self.assertEqual(said.count(mvp_vm.OUTPUT_WARNING), 2)
+
+    def test_unexpected_boot_and_terminal_failure_cannot_close_a_disk(self):
+        for code, message in ((b"\xd6", "kernel panic"), (b"\xd7", "fatal kernel exception"),
+                              (b"\xbb", "essential service"), (b"\xb0", "restarted unexpectedly")):
+            with self.subTest(code=code):
+                said = self.exercise(PROMPT+LOSS+code+PROMPT+b"\xd3", interrupted=True)
+                self.assertEqual((self.stages, self.signal), (PROMPT+LOSS+code, b"x"))
+                self.assertIn(message, said)
+                self.assertIn("pending save", said)
+                self.assertNotIn("same build", said)
+        self.assertEqual(self.exercise(PROMPT+b"\xd4"+PROMPT+b"\xd3"), "")
+
+    def test_confirmed_stop_cannot_keep_or_restart_a_chosen_disk(self):
+        place = mvp_vm.data_place("virtio")
+        token = 0xd6d7d8d9
+        requests = (b"\xd8"+nibbles(release.FRAME.pack(*place, token))+
+                    b"\xd9"+nibbles(release.KEEP_FRAME.pack(*place, token, release.KEEP)))
+        for reason in ("guest-reset", "guest-shutdown", "host-ui"):
+            said = self.exercise(PROMPT+requests+b"\xd6\xd4", reason=reason, interrupted=True)
+            self.assertEqual(self.replies, [(token, release.RELEASED), (token, release.DONE)])
+            self.assertIn("was not made permanent", said)
+            self.assertFalse(self.changed)
 
     def test_unused_protected_drive_has_no_end_report(self):
         # No disk request means no negotiated QMP, even though it was attached.
@@ -207,8 +258,8 @@ class Fallback(unittest.TestCase):
     def test_release_payload_and_closure_are_not_display_loss(self):
         place = mvp_vm.data_place("virtio")
         token = 0xd5bdd4d3  # Includes loss, prompt, reboot and shutdown bytes.
-        frames = (b"\xd0"+release.FRAME.pack(*place, token) +
-                  b"\xd2"+release.KEEP_FRAME.pack(*place, token, release.KEEP))
+        frames = (b"\xd8"+nibbles(release.FRAME.pack(*place, token)) +
+                  b"\xd9"+nibbles(release.KEEP_FRAME.pack(*place, token, release.KEEP)))
         for reason, suffix, ending, kept in (
                 ("host-ui", b"", mvp_vm.CLOSED, False),
                 ("host-qmp-quit", LOSS, mvp_vm.CLOSED, False),
@@ -218,7 +269,7 @@ class Fallback(unittest.TestCase):
             with self.subTest(reason=reason, suffix=suffix):
                 said = self.exercise(PROMPT+frames+suffix, reason=reason)
                 self.assertEqual(self.replies, [(token, release.RELEASED), (token, release.DONE)])
-                self.assertEqual(self.stages, PROMPT+b"\xd0\xd2"+suffix)
+                self.assertEqual(self.stages, PROMPT+b"\xd8\xd9"+suffix)
                 self.assertEqual(self.signal, b"x" if LOSS in suffix else b"")
                 self.assertEqual(said.count(mvp_vm.OUTPUT_WARNING), int(LOSS in suffix))
                 self.assertIn(ending, said)

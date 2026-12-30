@@ -327,8 +327,9 @@ A saved document marked `durable` survives every row. Unsaved work and `@tempora
 |---|---|---|---|
 | `shutdown` | The VM exits. The launcher does not start another. | Recognized | Asks again. [Recognized](#keeping-a-chosen-disk) if you kept it |
 | `reboot` | Zosimos restarts in the same VM. After a disk was chosen, that VM exits and the launcher opens a new one with the disk protected, or in use if you kept it. | Recognized | Asks again. [Recognized](#keeping-a-chosen-disk) if you kept it |
-| Closing the GTK window | QEMU exits normally without a Zosimos shutdown. | Recognized | Asks again |
+| Closing QEMU’s own GTK window during normal use | QEMU exits normally without a Zosimos shutdown. | Recognized | Asks again |
 | Vulkan or Zosimos GTK window closed or lost | The close button shows advice. If the window process ends, the launcher pauses the VM and reconnects. It lifts this pause on confirmed guest display failure so a save can continue. | Same session | Same session |
+| Confirmed kernel or essential service stop, unexpected restart | The warning survives a replacement window. End the interrupted session manually. Never infer save completion from the last frame. | Offline until chosen | Asks again |
 | VM crash or forced stop | The launcher reports that the VM stopped without a shutdown. | Offline until chosen | Asks again |
 | Launcher killed | The VM keeps running. A disk already in use stays usable. An unrecognized one can no longer be chosen. A reboot after a choice ends the VM. | Offline until chosen | Asks again |
 

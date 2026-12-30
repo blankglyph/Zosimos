@@ -326,7 +326,15 @@ dispatch :: proc "contextless" (rotate: bool, preferred: ^Task = nil, change: Wa
 
 finish :: proc "contextless" (task: ^Task, completion: abi.Completion) -> ! {
 	if task.critical {
-		paired_status(.Essential_Exit)
+		report_fatal(.Essential_Exit)
+		if completion.kind == .Faulted {
+			fault := completion.fault
+			log("user exception vector="); hex(fault.vector)
+			log(" rip="); hex(fault.instruction_pointer)
+			log(" error="); hex(fault.error_code)
+			if fault.vector == abi.PAGE_FAULT { log(" cr2="); hex(fault.address) }
+			log("\r\n")
+		}
 		log("essential service failed: ")
 		log(string(task.label[:task.label_len]))
 		log("\r\n")
@@ -405,6 +413,7 @@ hex :: proc "contextless" (value: u64) {
 trap :: proc "c" (frame: ^Frame, fx: ^Fx_State) -> ! {
 	entry := monotonic_ns()
 	if frame.cs & 3 == 0 {
+		report_fatal(.Kernel_Exception)
 		log("kernel exception vector="); hex(frame.vector)
 		log(" rip="); hex(frame.rip)
 		log(" error="); hex(frame.error)
@@ -439,13 +448,6 @@ trap :: proc "c" (frame: ^Frame, fx: ^Fx_State) -> ! {
 		// CR2 can still refer to a different task after a non-page exception.
 		address: u64
 		if frame.vector == abi.PAGE_FAULT { address = fault_address() }
-		if task.critical {
-			log("user exception vector="); hex(frame.vector)
-			log(" rip="); hex(frame.rip)
-			log(" error="); hex(frame.error)
-			if frame.vector == abi.PAGE_FAULT { log(" cr2="); hex(address) }
-			log("\r\n")
-		}
 		finish(task, abi.Completion{
 			kind=.Faulted,
 			fault={vector=frame.vector, error_code=frame.error, instruction_pointer=frame.rip, address=address},

@@ -4,7 +4,8 @@ package abi
 // port carries only these bytes, never guest text or a host command.
 // Admitted takes both driver controls. A positive Display or Keyboard
 // result leaves the refusal report available after init rolls back.
-// Release_Disk and Keep_Disk carry operands and ask the launcher for something.
+// Release_Disk and Keep_Disk are init selectors only. The kernel emits the
+// distinct Nibbles tags so a raw-byte launcher cannot act on a partial frame.
 // Release_Answer only reads the launcher's reply and is never sent. Shutdown and
 // Restart come from the kernel itself in the step that ends the VM. Nothing else
 // can send them, so the launcher can tell a deliberate end from any other.
@@ -49,5 +50,10 @@ Boot_Stage :: enum u8 {
 	Restart,
 	// Kernel only. The one output has retired after a confirmed prompt.
 	Output_Stopped,
+	Kernel_Panic,
+	Kernel_Exception,
+	Release_Nibbles,
+	Keep_Nibbles,
 }
 #assert(u8(Boot_Stage.Output_Stopped) == 0xd5)
+#assert(u8(Boot_Stage.Keep_Nibbles) == 0xd9)

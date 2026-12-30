@@ -445,8 +445,8 @@ def fault(s):
 
 
 ENDINGS = dict(closed=(lambda s: monitor(s, "quit"), 0),  # QEMU reports a closed GTK window in the same way.
-               reset=(lambda s: monitor(s, "system_reset"), None),
-               fault=(fault, None),
+               reset=(lambda s: monitor(s, "system_reset"), 1),
+               fault=(fault, 1),
                vm=(lambda s: os.kill(s.vm, signal.SIGKILL), 1),
                stopped=(lambda s: os.kill(s.vm, signal.SIGTERM), 0),
                launcher=(lambda s: s.launcher.kill(), -signal.SIGKILL))
@@ -462,12 +462,10 @@ def ended(base, name, kind=Kept):
         s.g.submit("save", f"write {NOTE} second", "saved revision 2 (durable)")
         old = s.vm
         end(s)
-        if status is not None:
-            assert s.launcher.wait(timeout=20) == status, s.log.read_text()
-        else:
-            # The launcher starts Zosimos again and says that nothing became permanent.
-            rebooted(s, f"ended-{name}-next")
-            s.g.submit("asks", f"read {NOTE}", *OFFLINE)
+        assert s.launcher.wait(timeout=20) == status, s.log.read_text()
+        if name in ("reset", "fault"):
+            # Even a guest-reset event needs the kernel's deliberate restart byte.
+            assert len(s.started()) == 1 and "Session interrupted. No automatic restart." in s.log.read_text()
         if name == "launcher":
             assert alive(old)
             s.g.submit("unknown", "storage keep", *SILENT)
@@ -477,10 +475,12 @@ def ended(base, name, kind=Kept):
         else:
             text = s.log.read_text()
             assert "was not made permanent, because Zosimos did not shut down or restart by itself" in text and DONE not in text, text
-        if status is None:
-            s.finish()
     assert kit.same_record() and kit.text() == "second"
     with kit.start("next") as s:
+        if name in ("reset", "fault"):
+            held = kit.held_now()
+            s.g.submit("offline", f"write {NOTE} risky", *OFFLINE)
+            assert kit.held_now() == held
         kit.choose(s)
         s.g.submit("kept", f"read {NOTE}", "second")
         s.finish()

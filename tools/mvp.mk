@@ -221,6 +221,11 @@ test-standby-delays: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
 	python3 -u tools/test_standby_order.py --delays
 
+.PHONY: test-kernel-stop
+test-kernel-stop: mvp-paired-image
+	python3 -u tools/test_kernel_stop.py
+	python3 -u tools/test_critical_stop.py
+
 .PHONY: test-retirement
 test-retirement: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true
