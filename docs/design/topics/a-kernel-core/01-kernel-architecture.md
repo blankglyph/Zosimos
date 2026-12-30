@@ -128,6 +128,7 @@ The kernel took part only in steps 2 and 3, and only to check authority, build a
 - [150 · Separate kernel virtual addresses from boot placement](../../decisions.md#150--separate-kernel-virtual-addresses-from-boot-placement)
 - [151 · Check physical ranges and live claims together](../../decisions.md#151--check-physical-ranges-and-live-claims-together)
 - [153 · Map managed RAM through a sparse supervisor region](../../decisions.md#153--map-managed-ram-through-a-sparse-supervisor-region)
+- [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
 - [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
 

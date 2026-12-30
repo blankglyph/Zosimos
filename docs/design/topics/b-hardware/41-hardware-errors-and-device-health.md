@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [B · Hardware](README.md) · Previous: [40 · Processor features and topology](40-processor-features-and-topology.md) · Next: [13 · Storage stack](../c-data/13-storage-stack.md)
 
-**Status: Not started.** No policy covers errors reported by hardware. The kernel treats them like software faults.
+**Status: Not started.** General hardware error handling is open. The paired profile has a requirement for spurious vector 255, but the kernel still treats it as a fault.
 
 ## Overview
 
@@ -45,7 +45,7 @@ If the running program is an [essential service](../../../manual/05-tasks-schedu
 
 ### What a design must decide
 
-These questions are open. No decision has been recorded.
+These questions extend beyond the paired vector 255 requirement in [ADR 166](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor).
 
 - **Attribution.** How does the kernel tell a hardware event from a program's fault, so an NMI or spurious interrupt never ends an unrelated program? What does it do with an NMI it cannot explain?
 - **Safe entry.** Which events need their own stacks? An NMI can arrive during another handler or, with a SYSCALL entry path, before the kernel stack is loaded.
@@ -60,7 +60,7 @@ These questions are open. No decision has been recorded.
 
 ## Design decisions
 
-No hardware-error decision exists. These records already set boundaries:
+General hardware error policy remains open. The paired profile has a narrower requirement.
 
 | Record | Boundary already set |
 |---|---|
@@ -68,6 +68,7 @@ No hardware-error decision exists. These records already set boundaries:
 | [ADR 012](../../decisions.md#012--separate-wait-errors-from-process-outcomes) | A fault becomes a tagged record for whoever waits on the program. The record keeps the vector but has no separate kind for a hardware error. |
 | [ADR 025](../../decisions.md#025--publish-complete-saves-and-preserve-volume-bindings) | Treat an uncertain save separately from a definite failure. |
 | [ADR 076](../../decisions.md#076--verify-document-blocks-before-use) | Verify document blocks before use. |
+| [ADR 166](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) | Handle the local APIC spurious vector separately on paired Q35 and report a fatal kernel stop through the launcher. Both checks remain open. |
 | [Isolation](../../hardware-profiles.md#processor-and-platform-requirements) | Require fault reporting from DMA and interrupt isolation. |
 | [Driver exit](../../hardware-profiles.md#processor-and-platform-requirements) | Quiesce or contain the device, then quarantine anything that cannot be safely reclaimed. |
 
@@ -108,6 +109,7 @@ No hardware-error decision exists. These records already set boundaries:
 - [148 · Separate driver ownership from coordination](../../decisions.md#148--separate-driver-ownership-from-coordination)
 - [151 · Check physical ranges and live claims together](../../decisions.md#151--check-physical-ranges-and-live-claims-together)
 - [154 · Limit device addresses to verified paths](../../decisions.md#154--limit-device-addresses-to-verified-paths)
+- [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 
 **Design**
 
