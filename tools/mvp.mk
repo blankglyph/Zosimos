@@ -417,6 +417,8 @@ test-window-progress: mvp-paired-image
 .PHONY: test-notepad
 test-notepad: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(ODIN) test shared/controls -collection:os=shared -out:build/test-controls
 	$(ODIN) test examples/notepad -collection:os=shared -out:build/test-notepad
 	$(MAKE) local-app APP=examples/notepad PACKAGE=build/notepad.pkg
 	python3 -Bu tools/test_notepad.py
+	python3 -Bu tools/test_notepad_controls.py

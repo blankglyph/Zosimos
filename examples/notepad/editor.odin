@@ -1,6 +1,7 @@
 package notepad
 
 import "os:protocol"
+import ui "os:controls"
 
 // One document, sized to the checked preview. No partial file opens.
 Text :: struct {
@@ -9,11 +10,15 @@ Text :: struct {
 }
 
 Access :: enum { None, Read, Edit, Ended }
-Control :: enum { Body, File, Button, Item }
+Control :: enum { Body, File, Button, Item, Stay, Discard }
 Editor :: struct {
 	text, base: Text,
 	access: Access,
-	focus: Control,
+	focus, prior: Control,
+	place: ui.Selection,
+	drag: ui.Drag,
+	last: protocol.Window_Point,
+	width,height: int,
 	dirty, saving, uncertain, failed: bool,
 	notice: string,
 	closing: u64,
@@ -31,6 +36,14 @@ decode :: proc "contextless" (data: []u8) -> (Text,bool) {
 	return t,true
 }
 
+// Replacing a document retires its menu, selection and captured drag.
+// Retain only the window geometry and the repeat guard for a held key.
+open_text :: proc "contextless" (m: ^Editor, t: Text, access: Access) {
+	m^ = {text=t,base=t,place={anchor=t.caret},width=m.width,height=m.height,
+	      control_space=m.control_space,access=access}
+	follow(m)
+}
+
 same_text :: proc "contextless" (a,b: ^Text) -> bool {
 	return a.length == b.length && a.bytes == b.bytes
 }
@@ -44,6 +57,7 @@ can_save :: proc "contextless" (m: ^Editor) -> bool {
 activate :: proc "contextless" (m: ^Editor, control: Control) -> bool {
 	if m.closing != 0 { return false }
 	switch control {
+	case .Stay, .Discard: return false
 	case .Body: m.focus = .Body
 	case .File: m.focus = .Body if m.focus == .Item else .Item
 	case .Item, .Button:
@@ -64,33 +78,67 @@ activate :: proc "contextless" (m: ^Editor, control: Control) -> bool {
 	return false
 }
 
-edit_key :: proc "contextless" (m: ^Editor, k: u8) {
+metrics :: proc "contextless" (m: ^Editor, scratch: ^Positions) -> ui.Layout {
+	w,h := m.width,m.height
+	if w == 0 { w,h = 800,512 }
+	l,_ := ui.measure(body(w,h),m.text.bytes[:m.text.length],m.place.first,scratch[:])
+	return l
+}
+
+follow :: proc "contextless" (m: ^Editor) {
+	pos: Positions
+	ui.reveal(metrics(m,&pos),&m.place,m.text.caret)
+}
+
+resize :: proc "contextless" (m: ^Editor, w,h: int) {
+	pos: Positions
+	l := metrics(m,&pos)
+	r := l.pos[m.text.caret].row
+	m.width,m.height = w,h
+	m.last = {}
+	if r >= l.top && r < l.top+l.rows { follow(m) }
+}
+
+edit_key :: proc "contextless" (m: ^Editor, k: u8, extend := false) {
 	t := &m.text
 	at := t.caret
+	lo,hi := min(at,m.place.anchor),max(at,m.place.anchor)
 	switch k {
 	case 1: for t.caret > 0 && t.bytes[t.caret-1] != '\n' { t.caret -= 1 }
 	case 5: for t.caret < t.length && t.bytes[t.caret] != '\n' { t.caret += 1 }
-	case 2: t.caret = max(0,at-1)
-	case 6: t.caret = min(t.length,at+1)
+	case 2: t.caret = lo if !extend && lo != hi else max(0,at-1)
+	case 6: t.caret = hi if !extend && lo != hi else min(t.length,at+1)
+	case protocol.KEY_UP,protocol.KEY_DOWN,protocol.KEY_PAGE_UP,protocol.KEY_PAGE_DOWN:
+		pos: Positions
+		l := metrics(m,&pos)
+		p := l.pos[at]
+		step := l.rows if k >= protocol.KEY_PAGE_UP else 1
+		if k == protocol.KEY_UP || k == protocol.KEY_PAGE_UP { step = -step }
+		t.caret = ui.index(l,p.col,p.row+step)
 	case:
-		if k != 4 && k != 8 && k != 127 && k != 13 && (k < 32 || k > 126) { return }
+		del := k == 4 || k == 8 || k == 127
+		if !del && k != 13 && (k < 32 || k > 126) { return }
 		if m.access == .None { m.notice = "F4 to open a file"; return }
 		if m.access == .Read { m.notice = "Read only. File unchanged"; return }
-		if k == 4 || k == 8 || k == 127 {
-			if k != 4 { at -= 1 }
-			if at < 0 || at == t.length { return }
-			copy(t.bytes[at:],t.bytes[at+1:t.length])
-			t.length -= 1
-			t.bytes[t.length],t.caret = 0,at
-		} else {
-			if t.length == len(t.bytes) { m.notice = "Full at 256 bytes"; return }
-			for j := t.length; j > at; j -= 1 { t.bytes[j] = t.bytes[j-1] }
-			t.bytes[at] = '\n' if k == 13 else k
-			t.length += 1
-			t.caret += 1
+		if del && lo == hi {
+			if k == 4 { hi += 1 } else { lo -= 1 }
+			if lo < 0 || hi > t.length { return }
 		}
+		if !del && t.length == len(t.bytes) && lo == hi { m.notice = "Full at 256 bytes"; return }
+		n := t.length-(hi-lo)+int(!del)
+		if n > t.length {
+			for j := t.length; j > lo; j -= 1 { t.bytes[j] = t.bytes[j-1] }
+		} else {
+			copy(t.bytes[lo+int(!del):],t.bytes[hi:t.length])
+			for j in n..<t.length { t.bytes[j] = 0 }
+		}
+		if !del { t.bytes[lo] = '\n' if k == 13 else k }
+		t.caret,t.length = lo+int(!del),n
 		m.dirty,m.notice = !same_text(t,&m.base),""
+		m.place.anchor = t.caret
 	}
+	if !extend { m.place.anchor = t.caret }
+	follow(m)
 }
 
 status :: proc "contextless" (m: ^Editor) -> string {

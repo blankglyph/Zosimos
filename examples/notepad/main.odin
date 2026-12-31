@@ -24,7 +24,7 @@ App :: struct {
 
 view :: proc "contextless" (p: ^App, sequence: u64) -> View {
 	e,m := &p.ui.event,&p.editor
-	return {sequence=sequence,proposal=e.proposal,size=e.size,active=e.active==1,
+	return {sequence=sequence,epoch=e.epoch,draft=m.text,draft_dirty=m.dirty,place=m.place,proposal=e.proposal,size=e.size,active=e.active==1,
 	        selection=p.identity.serial,revision=p.identity.revision,access=m.access,
 	        closing=m.closing,focus=m.focus,enabled=can_save(m),saving=m.saving,message=status(m)}
 }
@@ -36,10 +36,11 @@ draw :: proc "contextless" (p: ^App) -> int {
 	if addr <= 0 { return addr }
 	pixels := (cast(^[protocol.CLIENT_BYTES/3]RGB)uintptr(addr))[:]
 	width,height := int(w.event.size[0]),int(w.event.size[1])
-	paint({width,height,pixels},&p.editor,w.event.active == 1)
+	ready := paint({width,height,pixels},&p.editor,w.event.active == 1)
 	ticket := rt.start_window_frame(w,0,u64(3*width),u64(3*width*height))
 	if ticket <= 0 { return ticket }
 	p.submitted,p.redraw = view(p,w.sequence+1),false
+	p.submitted.failed = !ready
 	return 0
 }
 
@@ -47,6 +48,7 @@ respond :: proc "contextless" (p: ^App, accept: bool) -> int {
 	if rc := rt.answer_close(&p.ui,accept); rc != 0 { return rc }
 	if accept { rt.exit(0) }
 	p.editor.closing,p.editor.interrupted,p.redraw = 0,false,true
+	p.editor.focus,p.held = p.editor.prior,{}
 	return 0
 }
 
@@ -68,7 +70,10 @@ read_input :: proc "contextless" (p: ^App) -> int {
 	if old.proposal != e.proposal || old.active != e.active || old.close != e.close ||
 	   old.document != e.document || old.interrupted != e.interrupted || d.cancelled != 0 {
 		p.held,p.redraw = {},true
-		if e.active == 0 || e.close != 0 { m.focus = .Body }
+		cancel(m)
+		if old.size != e.size { resize(m,int(e.size[0]),int(e.size[1])) }
+		if e.active == 0 && m.focus == .Item { m.focus = .File }
+		if m.closing != 0 && (e.active == 0 || e.interrupted != 0) { m.focus = .Stay }
 	}
 	if e.interrupted != 0 { m.interrupted = true }
 	else if e.close == 0 && e.count != 0 { m.interrupted = false }
@@ -76,7 +81,7 @@ read_input :: proc "contextless" (p: ^App) -> int {
 	if switched {
 		m.notice = receive(p)
 		p.shown,p.held = {},{}
-		m.focus = .Body
+		m.focus = .Stay if m.closing != 0 else .Body
 	}
 	// Never apply the previous document's queued input to a new target.
 	// Pending close answers require the actual confirmed question.
@@ -86,18 +91,36 @@ read_input :: proc "contextless" (p: ^App) -> int {
 			for at < int(d.count) && d.points[at].after == u8(i) {
 				q := d.points[at]
 				at += 1
-				if e.close != 0 { continue }
-				ok := matches(e,p.shown,view(p,p.shown.sequence),q.view)
+				ok := matches_point(e,p.shown,view(p,p.shown.sequence),q)
+				if e.close != 0 {
+					if m.closing != e.close { continue }
+					choice := clicked(m,&p.held,p.shown,q,ok)
+					if choice == id(.Stay) { return respond(p,false) }
+					if choice == id(.Discard) && !m.saving && rt.resume_window_input(w) { return respond(p,true) }
+					continue
+				}
 				if point(m,&p.held,p.shown,q,ok) { publish(p) }
-				if q.kind == .Up { p.redraw = true }
+				// A button press keeps its picture until release. A text
+				// drag must show each selection change, including cancellation.
+				if q.kind == .Up || m.drag.held || q.kind == .Wheel ||
+				   q.kind == .Down && p.held == {} { p.redraw = true }
 			}
 			if i == int(e.count) { break }
 			k := e.keys[i]
 			ok := matches(e,p.shown,view(p,p.shown.sequence),d.key_view,k == protocol.KEY_CTRL_S)
 			if m.closing != 0 {
 				if m.closing != e.close { continue }
+				p.held = {}
+				m.control_space = k == ' '
+				if k == protocol.KEY_TAB {
+					m.focus = .Stay if m.focus == .Discard else .Discard
+					p.redraw = true
+					continue
+				}
 				if k == protocol.KEY_ESCAPE { return respond(p,false) }
-				if !m.saving && ok && (k == 'y' || k == 'Y') &&
+				pressed := (k == 13 || k == ' ') && d.modifiers[i] & protocol.KEY_CONTROL == 0
+				if ok && pressed && m.focus == .Stay { return respond(p,false) }
+				if !m.saving && ok && (k == 'y' || k == 'Y' || pressed && m.focus == .Discard) &&
 				   d.modifiers[i] & protocol.KEY_CONTROL == 0 && rt.resume_window_input(w) {
 					return respond(p,true)
 				}
@@ -109,7 +132,8 @@ read_input :: proc "contextless" (p: ^App) -> int {
 	}
 	if e.close != 0 && m.closing == 0 {
 		if !m.dirty && !m.saving && !m.uncertain && !m.interrupted { return respond(p,true) }
-		m.closing,m.focus,p.redraw = e.close,.Body,true
+		m.prior = m.focus
+		m.closing,m.focus,p.redraw = e.close,.Stay,true
 	}
 	return 0
 }
@@ -167,6 +191,7 @@ user_main :: proc "c" () -> ! {
 	for {
 		if rc := rt.connect_window(&p.ui,protocol.WINDOW_EDIT); rc != 0 { rt.exit(rc) }
 		p.shown,p.submitted,p.held = {},{},{}
+		cancel(&p.editor)
 		p.editor.focus,p.editor.closing = .Body,0
 		p.redraw,p.retry = true,false
 		for {

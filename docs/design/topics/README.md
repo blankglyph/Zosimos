@@ -151,7 +151,7 @@ flowchart TB
 | | **[E · Running programs](e-programs/README.md)** | | |
 | 22 | [Program loading](e-programs/22-program-loading.md) | Implemented | Validated static ELF. No dynamic linking. |
 | 23 | [System libraries and ABI](e-programs/23-system-libraries-and-abi.md) | Partial | Odin runtime on ABI 22. Unstable by policy, optional application heap. |
-| 24 | [Application platform](e-programs/24-application-platform.md) | Partial | Terminal document actions and an experimental window API. Immediate-mode controls planned for Notepad. |
+| 24 | [Application platform](e-programs/24-application-platform.md) | Partial | Terminal document actions and an experimental window API. Notepad uses optional immediate-mode controls. |
 | 25 | [Resource limits and accounting](e-programs/25-resource-limits-and-accounting.md) | Partial | Recovery and foreground reservations. No general quotas. |
 | | **[F · User-facing](f-user-facing/README.md)** | | |
 | 26 | [Console, terminal and shell](f-user-facing/26-console-terminal-and-shell.md) | Implemented | Two supervised terminals with scrollback and session-controlled resizing on the paired desktop. |

@@ -15,8 +15,9 @@ from window_pixels import chrome, expect, put, rect, client_text
 
 
 def note(frame, area, active, content, *, notice, dirty=False, writable=True,
-         saving=False, control="body", closing=False, restore=False):
-    chrome(frame, area, active, None, closing, restore, None, "notepad")
+         saving=False, control="body", closing=False, restore=False, pending=False,
+         caret=None, anchor=None, top=0):
+    chrome(frame, area, active, None, closing or pending, restore, None, "notepad")
     x, y, w, h = area
     x, y, w, h = x+8, y+40, w-16, h-48
     white, paper, bar = (255,255,255), (255,254,250), (237,243,247)
@@ -27,7 +28,8 @@ def note(frame, area, active, content, *, notice, dirty=False, writable=True,
     def text(a,b,s,bg=bar,fg=ink):
         put(frame,x+a,y+b,client_text(s,bg,fg))
     def action(name,a,b,width,height,s):
-        enabled = name == "file" or (dirty and writable and not saving and not closing)
+        enabled = (name in ("file","stay") or name == "discard" and not saving
+                   or dirty and writable and not saving and not closing)
         edge = orange if active and name == control else line
         bg, fg = (accent,white) if enabled else (bar,muted)
         box(a,b,width,height,edge)
@@ -36,15 +38,44 @@ def note(frame, area, active, content, *, notice, dirty=False, writable=True,
     box(0,0,w,h,paper)
     box(0,0,w,59,bar)
     box(0,59,w,1,line)
-    text(144,16,"Notepad")
-    if dirty:
-        text(248,16,"*",bar,orange)
-    text(w-248,16,"Ctrl+S",bar,muted)
-    action("file",16,10,104,40,"File v")
-    action("button",w-120,10,104,40,"Save")
-    text(24,76,content,paper)
-    if active and writable and control == "body" and not closing:
-        box(23+13*len(content),78,2,24,accent)
+    if closing:
+        if control == "body":
+            control = "stay"
+        action("stay",16,10,104,40,"Stay")
+        text(144,16,"Close Notepad?")
+        action("discard",w-120,10,104,40,"Discard" if dirty else "Close")
+    else:
+        compact = w <= 704
+        title = 272 if compact else 144
+        text(title,16,"Notepad")
+        if dirty:
+            text(title+104,16,"*",bar,orange)
+        text(w-112 if compact else w-248,16,"Ctrl+S",bar,muted)
+        action("file",16,10,104,40,"File v")
+        action("button",144 if compact else w-120,10,104,40,"Save")
+    if caret is None:
+        caret = len(content)
+    if anchor is None:
+        anchor = caret
+    row = col = 0
+    for i,ch in enumerate(content+"\0"):
+        if ch not in ("\n","\0") and col >= (w-50)//13:
+            row,col = row+1,0
+        if i == caret:
+            cx,cy = col,row-top
+        if top <= row < top+(h-140)//32 and ch != "\0":
+            chosen = min(caret,anchor) <= i < max(caret,anchor)
+            bg = (181,225,215) if chosen else paper
+            if ch != "\n":
+                text(24+13*col,76+32*(row-top),ch,bg)
+            elif chosen:
+                box(24+13*col,76+32*(row-top),6,28,bg)
+        if ch == "\n":
+            row,col = row+1,0
+        else:
+            col += 1
+    if active and writable and control == "body" and not closing and 0 <= cy < (h-140)//32:
+        box(23+13*cx,78+32*cy,2,24,accent)
     box(0,h-48,w,1,line)
     box(0,h-47,w,47,bar)
     box(16,h-29,10,10,orange if dirty else accent)

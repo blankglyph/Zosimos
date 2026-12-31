@@ -41,7 +41,7 @@ receive :: proc "contextless" (p: ^App) -> string {
 	release(p)
 	if q != v.file { rt.close(h); return "Access changed. Text kept" }
 	p.file,p.identity = h,q
-	m^ = {text=t,base=t,access=.Edit if q.edit == 1 else .Read}
+	open_text(m,t,.Edit if q.edit == 1 else .Read)
 	return ""
 }
 

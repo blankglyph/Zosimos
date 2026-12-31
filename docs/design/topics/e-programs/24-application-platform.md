@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [E · Running programs](README.md) · Previous: [23 · System libraries and ABI](23-system-libraries-and-abi.md) · Next: [25 · Resource limits and accounting](25-resource-limits-and-accounting.md)
 
-**Status: Partial.** Terminal applications can open a user-selected document, edit it and save it. An installed example uses the experimental window interface on paired Q35. The native UI library is planned.
+**Status: Partial.** Terminal applications can open a user-selected document, edit it and save it. An installed example uses the experimental window interface on paired Q35. Notepad uses the first optional controls.
 
 ## Overview
 
@@ -70,7 +70,7 @@ sequenceDiagram
 
 **Graphical applications.** [Field](../../../../examples/field/main.odin) uses the [native window interface](../../../../shared/native/window.odin) directly. It waits for events, draws its own content and answers close requests. The compositor supplies the title bar and window controls. Ordinary applications can use software rendering ([HW-11](../../hardware-profiles.md#graphics-api-and-vulkan-baseline)). Essential desktop services stay the same when the user changes desktop shells ([HW-14](../../hardware-profiles.md#display-server-and-compositor)).
 
-**Native UI library · planned.** Applications can opt into an immediate-mode API. They describe the controls needed on each update and keep their own data. The library remembers selected details such as which control has focus and how far the user scrolled. A button and a shortcut can use the same action. Repeating layout or drawing cannot invoke that action again. The [first controls](../../../manual/18-roadmap-and-limits.md#native-controls-for-notepad) serve the installed Notepad.
+**[Native UI library](../../../../shared/controls/frame.odin) · partial.** Applications can opt into an immediate-mode API. They describe the controls needed on each update and keep their own data. The library remembers selected details such as which control has focus and how far the user scrolled. A button and a shortcut can use the same action. Repeating layout or drawing cannot invoke that action again. The [first controls](../../../manual/18-roadmap-and-limits.md#native-controls-for-notepad) serve the installed Notepad.
 
 ## Game developers
 
@@ -120,7 +120,7 @@ These questions guide reviews across subsystems. The [v0.2.0 application exercis
 
 ## Missing and open
 
-- **Graphical apps.** Complete the native controls and verify drag selection, scrolling, close cancellation and edits during a delayed save in the installed editor.
+- **Graphical apps.** Repeat the [installed controls exercise](../../../../tools/test_notepad_controls.py) with growing documents, undo and full document replacement.
 - **Compute.** No GPU compute backend or acceleration library yet.
 - **Resource requests.** The native library and service interfaces for job requirements, adaptation and pressure feedback remain unimplemented.
 - **Desktop services.** No clipboard, notifications or desktop search.

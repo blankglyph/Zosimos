@@ -3,6 +3,7 @@ package notepad
 
 import "core:testing"
 import "os:protocol"
+import ui "os:controls"
 
 @(test)
 one_action :: proc(t: ^testing.T) {
@@ -12,8 +13,8 @@ one_action :: proc(t: ^testing.T) {
 		switch target {
 		case .Button:
 			held: Press
-			v := View{sequence=3,size=protocol.CLIENT_MIN}
-			q := protocol.Window_Point{view=3,position={580,20},kind=.Down}
+			v := View{sequence=3,size=protocol.CLIENT_MIN,enabled=true}
+			q := protocol.Window_Point{view=3,position={180,20},kind=.Down}
 			testing.expect(t,!point(&m,&held,v,q,true))
 			q.kind = .Up
 			start = point(&m,&held,v,q,true)
@@ -23,7 +24,7 @@ one_action :: proc(t: ^testing.T) {
 			testing.expect(t,!key(&m,13,true) && m.focus == .Item)
 			start = key(&m,13,true)
 		case .Body: start = key(&m,protocol.KEY_CTRL_S,true)
-		case .File: testing.expect(t,false)
+		case .File,.Stay,.Discard: testing.expect(t,false)
 		}
 		testing.expect(t,start && m.saving && !can_save(&m) && status(&m) == "Saving...")
 		testing.expect(t,!key(&m,protocol.KEY_CTRL_S,true))
@@ -53,7 +54,7 @@ visible_action :: proc(t: ^testing.T) {
 	m := Editor{access=.Edit,dirty=true}
 	for i in 0..<4 {
 		held: Press
-		q := protocol.Window_Point{view=3,position={580,20},kind=.Down}
+		q := protocol.Window_Point{view=3,position={180,20},kind=.Down}
 		testing.expect(t,!point(&m,&held,v,q,true))
 		q.kind = .Up
 		switch i {
@@ -84,7 +85,7 @@ selection_and_limits :: proc(t: ^testing.T) {
 		edit_key(&m,8)
 		testing.expect(t,!key(&m,protocol.KEY_CTRL_S,true) && m.text == body && !m.dirty)
 	}
-	m := Editor{text=body,base=body,access=.Edit}
+	m := Editor{text=body,base=body,access=.Edit,place={anchor=body.caret}}
 	edit_key(&m,'x')
 	testing.expect(t,m.text == body && status(&m) == "Full at 256 bytes")
 	edit_key(&m,8)
@@ -172,5 +173,97 @@ click_during_space :: proc(t: ^testing.T) {
 			for i in 0..<3 { testing.expect(t,!key(&m,' ',false,0,false)) }
 			testing.expect(t,m.text.length == 5 && m.text.bytes[4]==' ')
 		}
+	}
+}
+
+@(test)
+resize_and_replace :: proc(t: ^testing.T) {
+	m := Editor{access=.Edit,width=800,height=512}
+	for i in 0..<150 { edit_key(&m,'x') }
+	edit_key(&m,2,true)
+	m.focus = .Button
+	first := describe(m.width,m.height,m.focus,true,false,false,true)
+	resize(&m,640,384)
+	next := describe(m.width,m.height,m.focus,true,false,false,true)
+	testing.expect(t,ui.find(&first,id(.Button)).box.x != ui.find(&next,id(.Button)).box.x)
+	testing.expect(t,m.place.anchor==150 && m.text.caret==149 && m.focus==.Button)
+	old := m.text
+	m.drag = {true,90,{anchor=5,first=10}}
+	m.last.time_ns = 33
+	new_doc,ok := decode([]u8{'n','e','w'})
+	open_text(&m,new_doc,.Read)
+	cancel(&m)
+	testing.expect(t,ok && m.text==new_doc && m.text!=old && m.focus==.Body && m.place==ui.Selection{anchor=3})
+	testing.expect(t,m.last=={} && m.drag=={} && m.width==640 && m.height==384)
+}
+
+@(test)
+scratch_failure_and_rebuild :: proc(t: ^testing.T) {
+	m := Editor{access=.Edit,width=640,height=384}
+	for i in 0..<18 { edit_key(&m,13) }
+	edit_key(&m,protocol.KEY_UP,true)
+	before := m
+	pixels := make([]RGB,640*384)
+	defer delete(pixels)
+	copy_of_pixels := make([]RGB,len(pixels))
+	defer delete(copy_of_pixels)
+	c := Canvas{640,384,pixels}
+	f := describe(640,384,m.focus,true,false,false,true)
+	scratch: Positions
+	testing.expect(t,draw_controls(c,&m,true,&f,scratch[:]))
+	copy(copy_of_pixels,pixels)
+	scratch = {}
+	testing.expect(t,!draw_controls(c,&m,true,&f,scratch[:2]))
+	testing.expect(t,m==before && m.dirty && m.place.first>0 && !m.saving)
+	visible := View{failed=true,sequence=1,active=true}
+	event := protocol.Window_Event{active=1,presented=1}
+	testing.expect(t,!matches(&event,visible,visible,1) && !matches(&event,visible,visible,1,true))
+	testing.expect(t,paint(c,&m,true) && m==before)
+	equal := true
+	for pixel,i in pixels { if pixel != copy_of_pixels[i] { equal = false } }
+	testing.expect(t,equal)
+}
+
+@(test)
+same_bounds_new_action :: proc(t: ^testing.T) {
+	m := Editor{access=.Edit,width=800,height=512}
+	edit_key(&m,'z')
+	v := View{active=true,sequence=42,size={800,512},enabled=true,draft_dirty=true}
+	p := protocol.Window_Point{kind=.Down,view=42,position={730,30}}
+	h: Press
+	testing.expect(t,clicked(&m,&h,v,p,true)==0 && h.key==id(.Button))
+	m.focus,m.closing = .Stay,1
+	p.kind = .Up
+	testing.expect(t,clicked(&m,&h,v,p,true)==0 && h=={})
+	v.focus,v.closing,v.enabled = .Stay,1,false
+	testing.expect(t,clicked(&m,&h,v,p,true)==0)
+	p.kind = .Down
+	testing.expect(t,clicked(&m,&h,v,p,true)==0)
+	p.kind = .Up
+	testing.expect(t,clicked(&m,&h,v,p,true)==id(.Discard))
+	testing.expect(t,clicked(&m,&h,v,p,true)==0 && !m.saving && m.dirty)
+}
+
+@(test)
+text_press_after_caret_change :: proc(t: ^testing.T) {
+	e := protocol.Window_Event{active=1,presented=12}
+	v := View{sequence=12,active=true,size={800,512},draft={length=8,caret=8},place={anchor=8}}
+	q := protocol.Window_Point{kind=.Down,view=12,position={50,88}}
+	for i in 0..<10 {
+		live,p := v,q
+		live.draft.caret,live.place.anchor = 2,2
+		switch i {
+		case 1: live.draft.bytes[0] = 'x'
+		case 2: live.place.first = 1
+		case 3: live.selection += 1
+		case 4: live.epoch += 1
+		case 5: live.closing += 1
+		case 6: p.position = {730,30}
+		case 7: p.view -= 1
+		case 8: live.size[0] = 640
+		case 9: p.view = 0
+		}
+		testing.expect(t,matches_point(&e,v,live,p) == (i==0))
+		testing.expect(t,!matches(&e,v,live,p.view))
 	}
 }
