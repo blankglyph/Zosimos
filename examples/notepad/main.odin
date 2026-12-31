@@ -71,7 +71,7 @@ read_input :: proc "contextless" (p: ^App) -> int {
 	   old.document != e.document || old.interrupted != e.interrupted || d.cancelled != 0 {
 		p.held,p.redraw = {},true
 		cancel(m)
-		if old.size != e.size { resize(m,int(e.size[0]),int(e.size[1])) }
+		if old.size != e.size { resize_view(m,int(e.size[0]),int(e.size[1])) }
 		if e.active == 0 && m.focus == .Item { m.focus = .File }
 		if m.closing != 0 && (e.active == 0 || e.interrupted != 0) { m.focus = .Stay }
 	}
@@ -188,6 +188,10 @@ user_main :: proc "c" () -> ! {
 	}
 	if count != 1 { rt.exit(3) }
 	p: App
+	context = rt.app_context()
+	history: History
+	history.entries.allocator = context.allocator
+	p.editor.history = &history
 	for {
 		if rc := rt.connect_window(&p.ui,protocol.WINDOW_EDIT); rc != 0 { rt.exit(rc) }
 		p.shown,p.submitted,p.held = {},{},{}

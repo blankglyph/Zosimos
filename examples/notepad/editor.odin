@@ -12,7 +12,8 @@ Text :: struct {
 Access :: enum { None, Read, Edit, Ended }
 Control :: enum { Body, File, Button, Item, Stay, Discard }
 Editor :: struct {
-	text, base: Text,
+	text, base, clip: Text,
+	history: ^History,
 	access: Access,
 	focus, prior: Control,
 	place: ui.Selection,
@@ -37,9 +38,10 @@ decode :: proc "contextless" (data: []u8) -> (Text,bool) {
 }
 
 // Replacing a document retires its menu, selection and captured drag.
-// Retain only the window geometry and the repeat guard for a held key.
+// Reuse the allocation but start a new, empty history.
 open_text :: proc "contextless" (m: ^Editor, t: Text, access: Access) {
-	m^ = {text=t,base=t,place={anchor=t.caret},width=m.width,height=m.height,
+	if h := m.history; h != nil { h.start,h.used,h.cursor = 0,0,0 }
+	m^ = {text=t,base=t,clip=m.clip,history=m.history,place={anchor=t.caret},width=m.width,height=m.height,
 	      control_space=m.control_space,access=access}
 	follow(m)
 }
@@ -90,7 +92,7 @@ follow :: proc "contextless" (m: ^Editor) {
 	ui.reveal(metrics(m,&pos),&m.place,m.text.caret)
 }
 
-resize :: proc "contextless" (m: ^Editor, w,h: int) {
+resize_view :: proc "contextless" (m: ^Editor, w,h: int) {
 	pos: Positions
 	l := metrics(m,&pos)
 	r := l.pos[m.text.caret].row
@@ -118,24 +120,13 @@ edit_key :: proc "contextless" (m: ^Editor, k: u8, extend := false) {
 	case:
 		del := k == 4 || k == 8 || k == 127
 		if !del && k != 13 && (k < 32 || k > 126) { return }
-		if m.access == .None { m.notice = "F4 to open a file"; return }
-		if m.access == .Read { m.notice = "Read only. File unchanged"; return }
 		if del && lo == hi {
 			if k == 4 { hi += 1 } else { lo -= 1 }
 			if lo < 0 || hi > t.length { return }
 		}
-		if !del && t.length == len(t.bytes) && lo == hi { m.notice = "Full at 256 bytes"; return }
-		n := t.length-(hi-lo)+int(!del)
-		if n > t.length {
-			for j := t.length; j > lo; j -= 1 { t.bytes[j] = t.bytes[j-1] }
-		} else {
-			copy(t.bytes[lo+int(!del):],t.bytes[hi:t.length])
-			for j in n..<t.length { t.bytes[j] = 0 }
-		}
-		if !del { t.bytes[lo] = '\n' if k == 13 else k }
-		t.caret,t.length = lo+int(!del),n
-		m.dirty,m.notice = !same_text(t,&m.base),""
-		m.place.anchor = t.caret
+		b := [1]u8{'\n' if k == 13 else k}
+		replace(m,lo,hi,b[:int(!del)])
+		return
 	}
 	if !extend { m.place.anchor = t.caret }
 	follow(m)

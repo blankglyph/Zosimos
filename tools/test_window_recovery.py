@@ -221,7 +221,7 @@ def client_loss(g,folder,img):
     scene(g,"worked",lines,[LEFT,RIGHT],1)
 
 
-def stopped_counts(plan,name):
+def stopped_counts(plan,name,*,private=None):
     # Use the schedule's existing stop. A separate QMP stop would also
     # interrupt GDB, invalidating a later observation in this same plan.
     k=plan.images["kernel"]
@@ -233,13 +233,23 @@ def stopped_counts(plan,name):
         path=name+"-"+label
         plan.commands.append(f"dump binary memory {path} {at:#x} {at+n:#x}")
         regions[at,n]=path
+    # Fixed-storage clients still require zero private books. An editor
+    # that has grown must keep exactly the account observed before Save.
+    expected = private if private is not None else {}
+    for slot in expected:
+        ptr = k["kernel::growth_owners"]+24*slot+16
+        plan.commands.extend([f"set $book = *(unsigned long long*){ptr:#x}",
+                              f"dump binary memory {name}-book-{slot} $book $book+2040"])
     def get(trace):
-        # These Field schedules use fixed storage. Verify that no private
-        # ledger is live before decoding only the fixed regions at this stop.
         owners=(trace/(name+"-growth_owners")).read_bytes()
         assert len(owners)==32*24
-        assert all(not book for _,_,book in struct.iter_unpack("<3Q",owners))
-        data=accounting(lambda a,n: (trace/regions[a,n]).read_bytes(),k)
+        books = {slot:book for slot,(_,_,book) in enumerate(struct.iter_unpack("<3Q",owners)) if book}
+        assert books.keys() == expected.keys()
+        captured = dict(regions)
+        for slot,book in books.items():
+            captured[book,2040] = f"{name}-book-{slot}"
+        data=accounting(lambda a,n: (trace/captured[a,n]).read_bytes(),k)
+        assert data["private"] == expected
         print("Owners",name,json.dumps(data,separators=(",",":")),flush=True)
         assert data["held"]==data["accounted"]
         return data

@@ -60,7 +60,12 @@ completed :: proc "contextless" (p: ^App) {
 		p.identity.revision = s.tx.info.revision
 		m.base = p.snapshot
 		m.dirty = !same_text(&m.text,&m.base)
-		m.notice = "Saved. Later edits unsaved" if m.dirty else "Saved"
+		// A late acknowledgement must not hide a refused edit.
+		if m.notice == NO_MEMORY {
+			m.notice = "Saved earlier. Free memory and retry edit"
+		} else {
+			m.notice = "Saved. Later edits unsaved" if m.dirty else "Saved"
+		}
 	} else if s.tx.status == abi.NO_SPACE {
 		m.failed,m.notice = true,"Storage full. Draft kept"
 	} else if s.tx.status == fs.CONFLICT {

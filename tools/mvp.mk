@@ -422,3 +422,5 @@ test-notepad: mvp-paired-image
 	$(MAKE) local-app APP=examples/notepad PACKAGE=build/notepad.pkg
 	python3 -Bu tools/test_notepad.py
 	python3 -Bu tools/test_notepad_controls.py
+	$(MAKE) local-app APP=tools/memory_index APP_DEFINES=-define:INDEX_CREDIT=true PACKAGE=build/credit.pkg
+	python3 -Bu tools/test_notepad_history.py

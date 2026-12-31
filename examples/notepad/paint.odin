@@ -72,7 +72,7 @@ draw_controls :: proc "contextless" (c: Canvas, m: ^Editor, active: bool, f: ^ui
 		if m.dirty { ui.word(c,title.box.x+104,16,"*",ui.FOCUS,ui.BAR) }
 		ui.word(c,w-112 if w <= 704 else w-248,16,"Ctrl+S",ui.MUTED,ui.BAR)
 	}
-	ui.paint_text(c,l,bytes,m.place,t.caret,active && m.focus == .Body && m.closing == 0 && (m.access == .Edit || m.access == .Ended))
+	ui.paint_text(c,l,bytes,m.place,t.caret,active && m.focus == .Body && m.closing == 0 && m.access != .None)
 	ui.fill(c,{0,h-48,w,48},ui.BAR)
 	ui.fill(c,{0,h-48,w,1},ui.LINE)
 	ui.fill(c,{16,h-29,10,10},ui.FOCUS if m.dirty else ui.ACCENT)

@@ -74,7 +74,7 @@ def note(frame, area, active, content, *, notice, dirty=False, writable=True,
             row,col = row+1,0
         else:
             col += 1
-    if active and writable and control == "body" and not closing and 0 <= cy < (h-140)//32:
+    if active and (writable or notice.startswith("Read only")) and control == "body" and not closing and 0 <= cy < (h-140)//32:
         box(23+13*cx,78+32*cy,2,24,accent)
     box(0,h-48,w,1,line)
     box(0,h-47,w,47,bar)
@@ -130,7 +130,7 @@ def keyboard(g, lines, case):
     if case == "modifiers":
         # The extended route delivers these shortcuts as letters plus
         # per-key modifiers. A fresh shifted edit fences the last chord.
-        for letter in "cvzoafnxy":
+        for letter in "cvofn":
             g.key("ctrl",letter)
         g.key("shift","b")
         expected = FIRST+"B"
@@ -193,7 +193,7 @@ def keyboard(g, lines, case):
                     g.key("esc")
                     if dirty:
                         show(g,lines,step+"-released",expected,"Saving...",dirty=True,saving=True)
-                        for letter in "cvzo":
+                        for letter in "cvo":
                             g.key("ctrl",letter)
                         assert start < progress(g,writes(g)) < start+23
                 finally:
@@ -270,7 +270,7 @@ def withdrawn(g, lines, folder, plan, live):
     plan.stop("grid","$rdi == 4 && (long long)$rsi == -12","scene")
     plan.commands.append("shell touch refused")
     plan.stop("grid",f"$rdi == 4 && *(long long*){reader} == {scene_task}","scene")
-    seen = stopped_counts(plan,"reading")
+    seen = stopped_counts(plan,"reading",private=live["private"])
     plan.delay(3)
     with trace_plan(folder,plan,"refused-save-frame") as (trace,done):
         g.key("ctrl","s")
@@ -339,7 +339,7 @@ def exercise(case):
             choose(g,"tide",True,"edit")
             show(g,lines,"file","Low tide","Ready")
             if case == "modifiers":
-                for letter in "cvzoafnxy":
+                for letter in "cvofn":
                     g.key("ctrl",letter)
                 g.key("tab")
                 show(g,lines,"still-clean","Low tide","Ready",control="file")
@@ -348,6 +348,8 @@ def exercise(case):
             g.key("a")
             show(g,lines,"dirty",FIRST,"Unsaved changes",dirty=True)
             live = owners(g,folder,plan.images["kernel"],"idle",ready=idle)
+            (slot,charge), = live["private"].items()
+            assert live["tasks"][slot][0] == "window" and charge[4] > 0 and charge[-1] == 0
             if case in ("modifiers","held-space","held-pointer"):
                 expected,tip = keyboard(g,lines,case)
             elif case == "routes":
@@ -368,7 +370,7 @@ def exercise(case):
                     recovery(g,lines,folder,plan)
                 elif case == "pressure":
                     plan.images["filesystem"] = symbols(folder,"filesystem")
-                    check = pressure(plan)
+                    check = pressure(plan,private=live["private"])
                     with trace_plan(folder,plan,case) as (trace,done):
                         busy(g,lines,trace)
                         done()

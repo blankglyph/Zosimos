@@ -128,7 +128,10 @@ key :: proc "contextless" (m: ^Editor, k: u8, valid: bool, modifiers: u8 = 0, sa
 		else if m.control_space { return false }
 	}
 	// Command letters are still printable bytes in the detailed stream.
-	if modifiers & protocol.KEY_CONTROL != 0 && k >= 32 && k <= 126 { return false }
+	if modifiers & protocol.KEY_CONTROL != 0 && k >= 32 && k <= 126 {
+		command(m,k,modifiers)
+		return false
+	}
 	switch k {
 	case protocol.KEY_ESCAPE:
 		if m.focus == .Body { m.place.anchor = m.text.caret }

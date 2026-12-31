@@ -91,7 +91,7 @@ def busy(g, lines, restore, trace=None):
         scene(g, "run-"+str(i), lines, [LEFT, RIGHT], i)
 
 
-def pressure(plan):
+def pressure(plan,*,private=None):
     # Previously six complete but uncollected ordinary requests excluded
     # all other ordinary borrowers. Occupy six idle records, without
     # touching live clients, from Begin_Save through the final reply.
@@ -102,7 +102,7 @@ def pressure(plan):
         plan.commands.extend([f"if *(long long*){at} || *(long long*){at+568}", "quit 6", "end",
                               f"set {{long long}}{at+568} = 1"])
     plan.stop("window", "$rdi == 17 && $rsi == 2")
-    check = stopped_counts(plan, "two")
+    check = stopped_counts(plan, "two", private=private)
     plan.stop("filesystem", "$rdi == 4 && $rsi == 0 && *(char*)0x401fe011 == 12", "persistent")
     # Discard just the successful reply payload. Require a value-only
     # check carrying the pre-write receipt on the existing document.

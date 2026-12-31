@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [E · Running programs](README.md) · Previous: [23 · System libraries and ABI](23-system-libraries-and-abi.md) · Next: [25 · Resource limits and accounting](25-resource-limits-and-accounting.md)
 
-**Status: Partial.** Terminal applications can open a user-selected document, edit it and save it. An installed example uses the experimental window interface on paired Q35. Notepad uses the first optional controls.
+**Status: Partial.** Terminal applications can open a user-selected document, edit it and save it. An installed example uses the experimental window interface on paired Q35. Notepad uses the first optional controls and grows its [undo history](../../../../examples/notepad/history.odin) with the ordinary application allocator.
 
 ## Overview
 
@@ -120,10 +120,10 @@ These questions guide reviews across subsystems. The [v0.2.0 application exercis
 
 ## Missing and open
 
-- **Graphical apps.** Repeat the [installed controls exercise](../../../../tools/test_notepad_controls.py) with growing documents, undo and full document replacement.
+- **Graphical apps.** Repeat the [installed controls exercise](../../../../tools/test_notepad_controls.py) with growing documents and full document replacement. Preserve [undo during a refused allocation](../../../../tools/test_notepad_history.py).
 - **Compute.** No GPU compute backend or acceleration library yet.
 - **Resource requests.** The native library and service interfaces for job requirements, adaptation and pressure feedback remain unimplemented.
-- **Desktop services.** No clipboard, notifications or desktop search.
+- **Desktop services.** No cross-application clipboard, notifications or desktop search. Copied text stays in one running Notepad.
 - **Associations.** No file associations beyond declared actions.
 - **Installed apps.** Keep output-only commands separate from the [window client's document grant](../../../../tools/test_window_document.py). The complete [release exercise](../../../manual/18-roadmap-and-limits.md#release-exercise) remains open.
 

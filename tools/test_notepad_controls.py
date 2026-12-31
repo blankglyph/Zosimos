@@ -301,6 +301,56 @@ def edges(g,lines,folder,plan):
     return "Lk",tip,23
 
 
+def clipboard(g,lines,folder,plan):
+    # Reverse selection across a line end. Undo and redo must carry
+    # both endpoints, even when a save changes the clean baseline.
+    g.type("\nbc")
+    draft = FIRST+"\nbc"
+    show(g,lines,"two",draft,DIRTY,dirty=True)
+    for _ in range(4):
+        g.key("shift","left")
+    ends = dict(caret=8,anchor=12)
+    show(g,lines,"reverse",draft,DIRTY,dirty=True,**ends)
+    g.key("ctrl","x")
+    show(g,lines,"cut","Low tide","Ready")
+    g.key("ctrl","z")
+    show(g,lines,"restored",draft,DIRTY,dirty=True,**ends)
+    g.key("ctrl","shift","z")
+    show(g,lines,"redone","Low tide","Ready")
+    g.key("ctrl","v")
+    show(g,lines,"pasted",draft,DIRTY,dirty=True)
+    g.key("ctrl","a")
+    show(g,lines,"all",draft,DIRTY,dirty=True,anchor=0)
+    g.key("ctrl","c")
+    g.type("\nx"*14)
+    show(g,lines,"scrolled","\nx"*14,DIRTY,dirty=True,top=4)
+    g.key("ctrl","a")
+    show(g,lines,"offscreen","\nx"*14,DIRTY,dirty=True,top=4,anchor=0)
+    g.key("ctrl","v")
+    show(g,lines,"short",draft,DIRTY,dirty=True)
+    g.key("ctrl","s")
+    show(g,lines,"saved",draft,"Saved")
+    g.key("ctrl","z")
+    show(g,lines,"earlier","\nx"*14,DIRTY,dirty=True,top=4,anchor=0)
+    g.key("ctrl","y")
+    show(g,lines,"clean",draft,"Ready")
+    choose(g,"other",False,"replace")
+    show(g,lines,"readonly","Keep me","Read only",writable=False)
+    g.key("ctrl","z")
+    g.key("ctrl","a")
+    g.key("ctrl","x")
+    show(g,lines,"no-cut","Keep me","Read only. File unchanged",writable=False,anchor=0)
+    g.key("ctrl","c")
+    choose(g,"tide",True,"return")
+    show(g,lines,"reopen",draft,"Ready")
+    g.key("ctrl","v")
+    show(g,lines,"local",draft+"Keep me",DIRTY,dirty=True)
+    g.key("ctrl","z")
+    show(g,lines,"original",draft,"Ready")
+    g.key("ctrl","w")
+    return draft,None,23
+
+
 def run(case):
     package = (BUILD/"notepad.pkg").read_bytes()
     with workspace({"one":package}) as folder:
@@ -328,7 +378,7 @@ def run(case):
         assert disk.read("projects/tide") == result.encode()
         assert disk.read("projects/other") == b"Keep me"
         with visit(folder,"cold-controls-"+case.__name__) as g:
-            g.submit("submitted-only","read @projects/tide",result)
+            g.submit("submitted-only","read @projects/tide",*result.split("\n"))
             g.submit("sibling","read @projects/other","Keep me")
     print("PASS controls",case.__name__,"exact cold bytes, sibling and both terminals")
 
@@ -337,5 +387,5 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run without -O")
     select_profile(FUNCTIONAL)
-    for test in (stale,keyboard,dragging,edges,resize,stalled,full):
+    for test in (stale,keyboard,dragging,edges,resize,stalled,full,clipboard):
         run(test)

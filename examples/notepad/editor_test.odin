@@ -85,7 +85,10 @@ selection_and_limits :: proc(t: ^testing.T) {
 		edit_key(&m,8)
 		testing.expect(t,!key(&m,protocol.KEY_CTRL_S,true) && m.text == body && !m.dirty)
 	}
-	m := Editor{text=body,base=body,access=.Edit,place={anchor=body.caret}}
+	log: History
+	log.entries.allocator = context.allocator
+	defer delete(log.entries)
+	m := Editor{history=&log,text=body,base=body,access=.Edit,place={anchor=body.caret}}
 	edit_key(&m,'x')
 	testing.expect(t,m.text == body && status(&m) == "Full at 256 bytes")
 	edit_key(&m,8)
@@ -105,7 +108,10 @@ selection_and_limits :: proc(t: ^testing.T) {
 
 @(test)
 repeat_paint :: proc(t: ^testing.T) {
-	m := Editor{access=.Edit}
+	log: History
+	log.entries.allocator = context.allocator
+	defer delete(log.entries)
+	m := Editor{history=&log,access=.Edit}
 	for i in 0..<256 { edit_key(&m,13) }
 	pixels := make([]RGB,640*384+2)
 	defer delete(pixels)
@@ -123,7 +129,10 @@ repeat_paint :: proc(t: ^testing.T) {
 
 @(test)
 commands_are_not_text :: proc(t: ^testing.T) {
-	m := Editor{access=.Edit}
+	log: History
+	log.entries.allocator = context.allocator
+	defer delete(log.entries)
+	m := Editor{history=&log,access=.Edit}
 	for k in ' '..='~' {
 		testing.expect(t,!key(&m,u8(k),true,protocol.KEY_CONTROL))
 		testing.expect(t,!key(&m,u8(k),true,protocol.KEY_CONTROL|protocol.KEY_SHIFT))
@@ -136,7 +145,10 @@ commands_are_not_text :: proc(t: ^testing.T) {
 @(test)
 space_stays_on_control :: proc(t: ^testing.T) {
 	for target in ([]Control{.File,.Button,.Item}) {
-		m := Editor{access=.Edit,focus=target}
+		log: History
+		log.entries.allocator = context.allocator
+		defer delete(log.entries)
+		m := Editor{history=&log,access=.Edit,focus=target}
 		edit_key(&m,'a')
 		testing.expect(t,key(&m,' ',true) == (target != .File))
 		expected := Control.Button
@@ -156,7 +168,10 @@ space_stays_on_control :: proc(t: ^testing.T) {
 click_during_space :: proc(t: ^testing.T) {
 	for target in ([]Control{.File,.Button,.Item}) {
 		for valid in ([]bool{false,true}) {
-			m := Editor{access=.Edit,focus=target}
+			log: History
+			log.entries.allocator = context.allocator
+			defer delete(log.entries)
+			m := Editor{history=&log,access=.Edit,focus=target}
 			edit_key(&m,'a')
 			testing.expect(t,key(&m,' ',valid,0,valid) == (valid && target != .File))
 			v := View{sequence=8,focus=m.focus,size=protocol.CLIENT_MIN}
@@ -178,12 +193,15 @@ click_during_space :: proc(t: ^testing.T) {
 
 @(test)
 resize_and_replace :: proc(t: ^testing.T) {
-	m := Editor{access=.Edit,width=800,height=512}
+	log: History
+	log.entries.allocator = context.allocator
+	defer delete(log.entries)
+	m := Editor{history=&log,access=.Edit,width=800,height=512}
 	for i in 0..<150 { edit_key(&m,'x') }
 	edit_key(&m,2,true)
 	m.focus = .Button
 	first := describe(m.width,m.height,m.focus,true,false,false,true)
-	resize(&m,640,384)
+	resize_view(&m,640,384)
 	next := describe(m.width,m.height,m.focus,true,false,false,true)
 	testing.expect(t,ui.find(&first,id(.Button)).box.x != ui.find(&next,id(.Button)).box.x)
 	testing.expect(t,m.place.anchor==150 && m.text.caret==149 && m.focus==.Button)
@@ -199,7 +217,10 @@ resize_and_replace :: proc(t: ^testing.T) {
 
 @(test)
 scratch_failure_and_rebuild :: proc(t: ^testing.T) {
-	m := Editor{access=.Edit,width=640,height=384}
+	log: History
+	log.entries.allocator = context.allocator
+	defer delete(log.entries)
+	m := Editor{history=&log,access=.Edit,width=640,height=384}
 	for i in 0..<18 { edit_key(&m,13) }
 	edit_key(&m,protocol.KEY_UP,true)
 	before := m
@@ -226,7 +247,10 @@ scratch_failure_and_rebuild :: proc(t: ^testing.T) {
 
 @(test)
 same_bounds_new_action :: proc(t: ^testing.T) {
-	m := Editor{access=.Edit,width=800,height=512}
+	log: History
+	log.entries.allocator = context.allocator
+	defer delete(log.entries)
+	m := Editor{history=&log,access=.Edit,width=800,height=512}
 	edit_key(&m,'z')
 	v := View{active=true,sequence=42,size={800,512},enabled=true,draft_dirty=true}
 	p := protocol.Window_Point{kind=.Down,view=42,position={730,30}}
