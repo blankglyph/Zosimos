@@ -29,6 +29,14 @@ def covered(path, allowed):
     return any(path.is_relative_to(p) for p in allowed)
 
 
+def locate(source, name):
+    """What an import or #load path names, or None in an unreviewed collection."""
+    collection, separator, rest = name.rpartition(":")
+    if not separator:
+        return (source.parent / name).resolve()
+    return (ROOT / "shared" / rest).resolve() if collection == "os" else None
+
+
 def problems(source, text, allowed):
     """Everything a source file brings into an application on other terms."""
     code = COMMENT.sub(lambda match: match[1] or " ", text)
@@ -38,18 +46,18 @@ def problems(source, text, allowed):
     if len(re.findall(r"#load", code)) != len(loads):
         yield "embeds a file whose name is not a literal"
     for name in map("".join, imports):
-        collection, separator, rest = name.rpartition(":")
-        if collection in {"base", "core"}:
+        if name.startswith(("base:", "core:")) and ".." not in name:
             continue
-        if separator and collection != "os":
+        target = locate(source, name)
+        if target is None:
             yield f"imports {name} from an unreviewed collection"
-            continue
-        target = ROOT / "shared" / rest if separator else (source.parent / name).resolve()
-        if not covered(target, allowed):
+        elif not covered(target, allowed):
             yield f"imports {name}, which is MPL-2.0"
     for name in map("".join, loads):
-        target = (source.parent / name).resolve()
-        if not covered(target, allowed) and not (target == FONT and source.parent in FONT_USERS):
+        target = locate(source, name)
+        if target == FONT and source.parent in FONT_USERS:
+            continue
+        if target is None or not covered(target, allowed):
             yield f"embeds {name}, which has other terms"
 
 
@@ -58,7 +66,9 @@ class LicensingTests(unittest.TestCase):
         self.allowed = permissive((ROOT / "LICENSING.md").read_text())
 
     def test_the_map_names_real_files(self):
-        self.assertIn(ROOT / "shared/abi", self.allowed)
+        # A reworded row would otherwise drop its files from the check and still pass.
+        for name in ("examples", "shared/abi", "shared/native", "shared/protocol", "shared/storage", "shared/tiling"):
+            self.assertIn(ROOT / name, self.allowed, f"LICENSING.md needs a plain MIT OR Apache-2.0 row for {name}")
         for path in self.allowed:
             self.assertTrue(path.exists(), path)
         for name in ("LICENSE", "LICENSES/MIT.txt", "LICENSES/Apache-2.0.txt", "LICENSES/Unicode-3.0.txt",
@@ -88,11 +98,14 @@ class LicensingTests(unittest.TestCase):
                      'import "os:abi"; import "os:shape"', "import `os:shape`", 'import "../shape"',
                      'import "vendor:sdl2"', 'foreign import lib "lib.a"', 'foreign import lib { "a.o", "b.o" }',
                      'F :: #load("../../user/console/ascii.bin")', 'F :: #load(NAME, string)',
-                     'F :: #load_directory("../shape")'):
+                     'F :: #load_directory("../shape")', 'import "os:abi/../shape"', 'import "core:../vendor/sdl2"',
+                     'F :: #load("os:shape/shape.odin")', 'F :: #load("os:abi/../shape/shape.odin")',
+                     'F :: #load("core:os/os.odin")', 'F :: #load_directory("os:shape")'):
             with self.subTest(text=text):
                 self.assertTrue(list(problems(source, text, self.allowed)))
         for text in ('import "os:abi"', 'import "core:fmt"', 'import "base:intrinsics"', '// import "os:shape"',
-                     '/* #load("x") */', 's := "https://example.org"\nimport "../abi"'):
+                     '/* #load("x") */', 's := "https://example.org"\nimport "../abi"',
+                     'import "os:native/../abi"', 'F :: #load("os:abi/abi.odin")'):
             with self.subTest(text=text):
                 self.assertEqual([], list(problems(source, text, self.allowed)))
         nested = ROOT / "shared/native/inner/example.odin"
