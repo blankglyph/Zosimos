@@ -94,3 +94,7 @@ Run targets in sequence because they share build products. The [testing manual](
 | `make test-mvp` | Two passes through the [graphical acceptance test](docs/manual/18-roadmap-and-limits.md#185-acceptance-test) on disposable disks |
 | `make mvp-image` | Build a new distributable kit at `build/zosimos-mvp.zip` |
 | `make clean` | Remove `build/` and keep the default persistent workspaces |
+
+## License
+
+Zosimos is available under [MPL-2.0](LICENSE). The code that applications build in, the [examples](examples) and the samples in the manual and guides are available under [MIT](LICENSES/MIT.txt) or [Apache-2.0](LICENSES/Apache-2.0.txt), whichever you choose, so you can license your own application however you like. [Licensing](LICENSING.md) lists the terms for each file and the third-party notices to include.

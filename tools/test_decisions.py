@@ -7,6 +7,8 @@ import unittest
 from unittest.mock import patch
 
 import decisions as d
+# Run with the decision checks. The saved evidence readers pin the Make recipe.
+from test_licensing import LicensingTests
 
 
 class DecisionTests(unittest.TestCase):
@@ -21,7 +23,7 @@ class DecisionTests(unittest.TestCase):
         for item in ("docs/design", "docs/manual", "docs/guides", "docs/code", *roots):
             shutil.copytree(d.ROOT / item, cls.root / item,
                             ignore=shutil.ignore_patterns("__pycache__", "*.private.md", "desktop-roadmap.md"))
-        for item in ("Makefile", "README.md", "CONTRIBUTING.md", "docs/README.md"):
+        for item in ("Makefile", "README.md", "CONTRIBUTING.md", "LICENSING.md", "docs/README.md"):
             shutil.copyfile(d.ROOT / item, cls.root / item)
         cls.enterClassContext(chdir(cls.root))
         cls.enterClassContext(patch.object(d, "ROOT", cls.root))
