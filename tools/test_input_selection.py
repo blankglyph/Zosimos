@@ -136,11 +136,11 @@ def verify_press(folder, *, left_hit, console=False):
     q = observation(folder, "question", 144)
     version, count, mode, reset, ticket = struct.unpack_from("<4IQ", q)
     kind, code, value, pressed = struct.unpack_from("<HHIQ", q, 40)
-    assert (version, count, mode, reset) == (12, 1, 2 if console else 1, 0) and ticket and pressed
+    assert (version, count, mode, reset) == (13, 1, 2 if console else 1, 0) and ticket and pressed
     assert (kind, code, value) == (1, 0x110, 1)
     a = observation(folder, "answer", 424)
     version, count, reply, revision = struct.unpack_from("<IIQQ", a)
-    assert (version, count, reply) == (12, 1, ticket) and revision
+    assert (version, count, reply) == (13, 1, ticket) and revision
     x, y, hit, local_x, local_y, frame, mapping, slot = struct.unpack_from("<IIQII?7xQI", a, 88)
     left, right = struct.unpack_from("<QQ", a, 64)
     assert left and right and left != right

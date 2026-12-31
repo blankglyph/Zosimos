@@ -3,19 +3,24 @@ package compositor
 
 import "os:abi"
 import "os:protocol"
+import sel "os:selection"
 import rt "os:native"
 
-Panel_Mode :: enum u8 { None, Name, Loading, Start, Running, Stop, Notice, Mode, Leaf, Confirm_File }
+Panel_Mode :: enum u8 { None, Name, Loading, Start, Running, Stop, Notice, Mode, Leaf, Confirm_File, Browse }
 Panel_Request :: struct #packed {
 	mode: Panel_Mode,
 	length: u8,
 	text: [2*TASK_CELLS]u8,
+	name: sel.Name,
+	row: u16,
+	overflow: bool,
 }
-Panel_Action :: enum u8 { None, Cancel, Launch, Start, Focus, Stop, Read, Edit, Pick, Grant }
+Panel_Action :: enum u8 { None, Cancel, Launch, Start, Focus, Stop, Read, Edit, Pick, Grant, Browse, Previous, Next, Choose, Back, Fill }
 Panel_Result :: struct #packed {
 	action: Panel_Action,
 	length: u8,
-	input: [protocol.WINDOW_NAME]u8,
+	input: [255]u8,
+	overflow: bool,
 	instance: u64,
 }
 // Private to the confirmed scene and input owner, never exposed to a
@@ -46,11 +51,14 @@ when abi.OFFLINE_KIT {
 		result: Panel_Result,
 		sequence, flight, shown: u64,
 		armed: bool,
+		field: sel.Field,
+		offset: int,
+		pressed: u8,
 	}
 
 	dismiss_panel :: proc "contextless" () {
 		if panel.request.mode == .None { return }
-		panel.armed,panel.result,panel.request = false,{},{}
+		panel.armed,panel.result,panel.request,panel.pressed = false,{},{},0
 		floating.dirty = true
 	}
 
@@ -62,6 +70,8 @@ when abi.OFFLINE_KIT {
 			if panel.sequence == max(u64) { return abi.NO_SPACE }
 			panel.sequence += 1
 			panel.request = request
+			panel.field,panel.offset = {name=request.name,at=int(request.name.count)},0
+			if request.overflow { panel.field.error = .Overflow }
 			panel.result.instance = scene_app.event.instance
 			floating.dirty = true
 		}
@@ -72,8 +82,12 @@ when abi.OFFLINE_KIT {
 		q := &panel.request
 		paper,ink := protocol.RGB{23,37,53},protocol.RGB{240,243,249}
 		line := task_line(area,offset,paper)
+		if q.mode == .Confirm_File || q.mode == .Browse || q.mode == .Leaf {
+			display_choice(line,q,ink)
+			return
+		}
 		task_text(line,0,string(q.text[:q.length]),ink)
-		if q.mode == .Name || q.mode == .Leaf {
+		if q.mode == .Name {
 			v := &panel.result
 			task_text(line,int(q.length),string(v.input[:v.length]),{104,221,207})
 			task_text(line,int(q.length+v.length),"_",ink)
@@ -91,6 +105,7 @@ when abi.OFFLINE_KIT {
 
 	panel_key :: proc "contextless" (key: u8) {
 		if !panel.armed { return }
+		panel.pressed = 0
 		v := &panel.result
 		if key == protocol.KEY_ESCAPE { v.action = .Cancel }
 		else {
@@ -98,16 +113,15 @@ when abi.OFFLINE_KIT {
 			case .Mode:
 				if key == 'r' || key == 'R' { v.action = .Read }
 				if key == 'e' || key == 'E' { v.action = .Edit }
-			case .Confirm_File:
-				if key == 13 { v.action = .Grant }
-			case .Name, .Leaf:
+			case .Confirm_File,.Browse,.Leaf:
+				choice_key(key)
+			case .Name:
 				if key == 8 && v.length > 0 {
 					v.length -= 1
 					v.input[v.length] = 0
-				} else if key == 13 && panel.request.mode == .Leaf && v.length > 0 { v.action = .Pick }
-				else if key == 13 && panel.request.mode == .Name && protocol.valid_selector(string(v.input[:v.length])) { v.action = .Launch }
+				} else if key == 13 && panel.request.mode == .Name && protocol.valid_selector(string(v.input[:v.length])) { v.action = .Launch }
 				else if key >= 32 && key < 127 {
-					if v.length == len(v.input) { v.action = .Cancel }
+					if int(v.length) == protocol.WINDOW_NAME { v.action = .Cancel }
 					else { v.input[v.length] = key; v.length += 1 }
 				}
 				floating.dirty = true

@@ -4,7 +4,7 @@ import "os:abi"
 
 // Window v1. Fixed little-endian packets. One full top-down sRGB image,
 // byte offsets relative to this writer. No control, device or peer data.
-Window_Action :: enum u8 { Next, Submit, Stay, Close, Preview, Decline, Resume, Next_Input }
+Window_Action :: enum u8 { Next, Submit, Stay, Close, Preview, Decline, Resume, Next_Input, Choose_Open, Choose_Save_As, Choose_Result, Choose_Cancel, Choose_Name, Choose_Clear }
 Window_Call :: struct #packed {
 	version: u8,
 	action: Window_Action,

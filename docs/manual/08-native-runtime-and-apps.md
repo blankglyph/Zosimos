@@ -77,6 +77,14 @@ After the first event, a window v1 client with selected file access can call `rt
 
 On trusted selection, `rt.selected_file` returns the announced file and mode for this instance. Check its identity and revision before reading or replacing. Treat revocation, a changed file or scene loss as loss of authority. [Field](../../examples/field/selected.odin) shows the guarded save and error paths. A reader that can only preserve the registration may still save unrelated documents, while refusing launch and registry maintenance.
 
+#### Choosing a document
+
+The optional [selection v1 messages](../../shared/protocol/selection.odin) extend the [window stream](../../shared/protocol/window_events.odin). The caller needs checked previews and the matching declared access. A direct client can keep the F4 workflow. No package header or kernel interface changes. A toolkit is optional.
+
+Call [`rt.choose_file`](../../shared/native/selection.odin) once for a user action, with `.Open` or `.Save_As`. Keep the entire returned identifier with that window. On window events, `rt.selection_result` returns `abi.WOULD_BLOCK` while waiting. Continue drawing and handling events. Use `rt.cancel_selection` to retire a request. Cancellation is distinct from a lookup error. Retire all identifiers when the window ends. Never use a saved ticket number against a different instance or scene.
+
+For Open, match the announced serial, [inspect the preview](../../examples/notepad/file.odin) and call `rt.proposal_name` for the approved name. The name is for display. Only the checked method gives access. Pick up or decline the proposal. A separate Save As can run while a proposal waits. The paired provider accepts an absent leaf under `@projects`. Obtain its one-use method with `rt.destination`, submit the snapshot with revision zero and check the receipt. Adopt with `rt.destination` and the confirmed object only after success. A refused adoption can leave a saved copy on disk. Check it before retrying. A confirmed switch retires the previous writer. An uncertain publication never authorizes replay.
+
 #### Keeping a window responsive while saving
 
 [Field's progress variant](../../examples/field/progress.odin) copies a snapshot and calls `fs.start_selected_save` on a writable selected document. Keep the snapshot alive and immutable. While `save.tx.request` is positive, include it in `rt.wait_events` and call `fs.advance_selected_save` on readiness. Rebuild the wait list after each completion. Only `fs.selected_saved` confirms the submitted revision. Keep subsequent edits dirty. An uncertain commit can cause one check on the same live grant. Bound this check with `rt.wait_until` and preserve the draft if the grant or reply is lost.

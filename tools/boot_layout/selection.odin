@@ -25,7 +25,7 @@ import c "../../user/compositor"
 #assert(offset_of(protocol.Key, value) == 2 && protocol.POINTER_LEFT == 0x110)
 #assert(size_of(protocol.Pointer_Change) == 8 && offset_of(protocol.Pointer_Change, code) == 2)
 #assert(offset_of(protocol.Pointer_Change, value) == 4)
-#assert(c.POINT_VERSION == 12 && c.POINT_LIMIT_NS == 100_000_000)
+#assert(c.POINT_VERSION == 13 && c.POINT_LIMIT_NS == 100_000_000)
 #assert(size_of(c.Point_Receipt) == 64 && offset_of(c.Point_Receipt, generation) == 16)
 #assert(size_of(c.Point_Question) == 144 && offset_of(c.Point_Question, count) == 4)
 #assert(offset_of(c.Point_Question, reset) == 12 && size_of(c.Point) == 8)
@@ -73,6 +73,7 @@ import c "../../user/compositor"
 #assert(abi.DENIED == -2 && abi.BUFFER_SUBMIT == 0x425506 && abi.BUFFER_READ == 0x425503)
 
 #assert(size_of(c.Point_Stream) == 3464 && offset_of(c.Point_Stream, modifiers) == 3400)
+#assert(offset_of(c.Point_Receipt, panel) == 49)
 #assert(offset_of(c.Point_Receipt, changes) == 52 && offset_of(c.Point_Receipt, modifiers) == 56)
 #assert(int(protocol.Window_Action.Next_Input) == 7 && size_of(protocol.Window_Batch) == 497)
 #assert(offset_of(protocol.Window_Batch, input) == 142 && offset_of(protocol.Window_Input, points) == 75)

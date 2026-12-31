@@ -92,3 +92,20 @@ check_selected_save :: proc "contextless" (v: ^Volume, s: ^Session, h: ^fs.Heade
 	describe(v,f,h)
 	return 0
 }
+
+// A creation receipt identifies a parent and an unpublished leaf. Only
+// this exact selected session can attest to the resulting object.
+check_created_save :: proc "contextless" (v: ^Volume,s: ^Session,h: ^fs.Header) -> int {
+	if h.id != fs.PROJECTS+1 || h.offset != h.id || h.revision != 0 || h.action != .Recover_Save ||
+	   s.kind != .Document || !s.write || s.staging || v.read_only || !v.device.durable ||
+	   h.durable != 1 || h.writable != 0 || h.directory != 0 || h.volume != v.device.id ||
+	   h.token & fs.SAVE_TOKEN == 0 || h.token != s.published_token { return abi.DENIED }
+	i := by_id(&v.files,s.id)
+	if i < 0 || v.damaged[i] { return fs.CONFLICT }
+	f := &v.files[i]
+	if f.directory != 0 || f.parent != h.id || f.revision != 1 || s.epoch != 1 ||
+	   f.token != h.token || f.size != h.length { return fs.CONFLICT }
+	if !transfer(v,.Flush,0,nil) { return fs.IO }
+	describe(v,f,h)
+	return 0
+}

@@ -189,3 +189,51 @@ check_receipt_lifetime :: proc(t: ^testing.T, checked: bool) {
 	testing.expect_value(t,check_selected_save(&v,&doc,&query),abi.DENIED)
 	testing.expect(t,m.step == before && query == receipt && v.root.generation == generation)
 }
+
+@(test)
+creation_check_requires_the_original_receipt_and_live_publication :: proc(t: ^testing.T) {
+	m := new(Medium)
+	defer free(m)
+	v: Volume
+	fixture(t,&v,m)
+	root := Session{kind=.Collection,id=fs.PROJECTS+1,write=true}
+	doc,rc := child(&v,&root,{action=.Prepare_Create,writable=1},"copy")
+	testing.expect_value(t,rc,0)
+	receipt := fs.Header{action=.Begin_Save,length=4}
+	_,rc = request(&v,&doc,&receipt,"")
+	testing.expect_value(t,rc,0)
+	receipt.action = .Recover_Save
+	testing.expect_value(t,check_created_save(&v,&doc,&receipt),abi.DENIED)
+	_,rc = request(&v,&doc,&fs.Header{action=.Write},"copy")
+	testing.expect_value(t,rc,0)
+	ack := fs.Header{action=.Commit}
+	_,rc = request(&v,&doc,&ack,"")
+	testing.expect_value(t,rc,0)
+	doc.epoch = ack.revision
+	other,err := child(&v,&root,{action=.Open,writable=1},"copy")
+	testing.expect_value(t,err,0)
+	other.epoch = ack.revision
+	before := m.step
+	testing.expect_value(t,check_created_save(&v,&other,&receipt),abi.DENIED)
+	for i in 0..<9 {
+		bad := receipt
+		switch i {
+		case 0: bad.id += 1
+		case 1: bad.offset += 1
+		case 2: bad.volume += 1
+		case 3: bad.revision += 1
+		case 4: bad.length += 1
+		case 5: bad.token += 1
+		case 6: bad.directory = 1
+		case 7: bad.action = .Begin_Save
+		case 8: bad.durable = 0
+		}
+		testing.expect(t,check_created_save(&v,&doc,&bad) != 0)
+	}
+	testing.expect_value(t,m.step,before)
+	q := receipt
+	testing.expect_value(t,check_created_save(&v,&doc,&q),0)
+	testing.expect(t,q.token == receipt.token && q.id == doc.id && q.revision == 1)
+	testing.expect_value(t,save(&v,&other,"next",1),0)
+	testing.expect_value(t,check_created_save(&v,&doc,&receipt),fs.CONFLICT)
+}

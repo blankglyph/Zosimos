@@ -7,7 +7,7 @@ import term "os:terminal"
 
 // Private to the service and the live scene. One outstanding collection.
 // Each reply refers to the same ordered prefix, never to a later position.
-POINT_VERSION :: 12
+POINT_VERSION :: 13
 // 0 relative, 1 tablet range, 2 display-pixel scale on the same tablet.
 POINT_CONSOLE :: 2
 POINT_TURN :: 6
@@ -25,7 +25,7 @@ Point_Question :: struct {
 	// sample. An idle hold can thus end without another device event.
 	escapes: u32,
 }
-#assert(POINT_TURN < 32)
+#assert(POINT_TURN <= 8)
 // The scene mirrors this visual state. Only the input owner can commit
 // a release, and only against the same lifetime and placement.
 Title_Button :: struct {
@@ -47,6 +47,7 @@ Point_Receipt :: struct {
 	pressed: Title_Button,
 	maximize: Window_Id, // A matched release, never a raw press.
 	cancelled: bool, // The client ran out of ordered input space.
+	panel: u8, // Press and release need the panel's own focus interval.
 	changes: u32, // Detailed client samples. Only the scene can start capture.
 	modifiers: [POINT_TURN]u8,
 }
@@ -396,6 +397,11 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 			p.buttons[button] = e.value == 1
 			if button != 0 { continue }
 			p.frame_down = false
+			if result.command == .Block && result.slot == 0 && receipt != nil && g.selected == CLIENT_INDEX &&
+			   s.active && !s.detailed && !s.lost && s.action == .None && s.cycle.pending == 0 &&
+			   point_grant_current(p,at,s,g.selected) {
+				receipt.panel |= u8(1)<<uint(i)
+			}
 			if e.value == 0 && p.title != {} {
 				held := p.title
 				p.title = {}
@@ -702,6 +708,11 @@ resolve_points :: proc "contextless" (c: ^Scene_Cursor($N), extent: protocol.Ext
 		frame_up := primary && sample.change.value == 0 && scene.floating && hit.frame
 		action := frame_up || sample.change.kind == 1 && sample.change.value == 1 ||
 		          sample.change.kind == 2 && sample.change.code == protocol.POINTER_WHEEL
+		if scene.floating && point_in(r.pixel,menu.panel) {
+			if primary && next.last == next.shown && (next.flight == {} || next.flight == next.last) &&
+			   sample.time_ns > menu.tasks_at { r.command = .Block }
+			continue
+		}
 		if action && (next.last != next.shown || next.flight != {} && next.flight != next.last) { continue }
 		// A start-menu press belongs to the desktop, even over an exposed
 		// window. Dismissing it must not activate the underlying control.

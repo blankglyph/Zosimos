@@ -108,3 +108,30 @@ selected_publication_requires_the_receipt_and_never_replays :: proc(t: ^testing.
 	ack.action = .Recover_Save
 	testing.expect(t,!selected_part(&s,ack,0) && selected_saved(&s))
 }
+
+@(test)
+new_selection_can_confirm_once_without_creating_a_second_file :: proc(t: ^testing.T) {
+	parent :: PROJECTS+1
+	begin := Header{action=.Begin_Save,durable=1,offset=parent,length=4,id=parent,volume=9,token=SAVE_TOKEN|10}
+	s := Selected_Save{tx=replacement(1,0,"test",0),object=parent,volume=9}
+	s.tx.packet.action = .Begin_Save
+	wrong := begin
+	wrong.offset += 1
+	testing.expect(t,!valid_receipt(&s,wrong))
+	testing.expect(t,selected_part(&s,begin,0) && s.tx.packet.action == .Write)
+	testing.expect(t,selected_part(&s,{},0) && s.tx.packet.action == .Commit)
+	testing.expect(t,selected_part(&s,{},UNCERTAIN) && s.tx.packet.action == .Recover_Save)
+	ack := Header{action=.Recover_Save,durable=1,writable=1,length=4,revision=1,id=8,volume=9,token=SAVE_TOKEN|10}
+	for i in 0..<5 {
+		next,bad := s,ack
+		switch i {
+		case 0: bad.id = parent
+		case 1: bad.revision += 1
+		case 2: bad.token += 1
+		case 3: bad.volume += 1
+		case 4: bad.length += 1
+		}
+		testing.expect(t,!selected_part(&next,bad,0) && next.tx.status == UNCERTAIN && !selected_saved(&next))
+	}
+	testing.expect(t,!selected_part(&s,ack,0) && selected_saved(&s))
+}

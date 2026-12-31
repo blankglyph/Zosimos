@@ -19,8 +19,10 @@ Binding :: struct {
 	method: u64,
 	session: store.Session,
 	group: u64,
-	role: enum { Access, Controller, Revoker, Picker, Selected },
-	leaf: [32]u8,
+	role: enum { Access, Controller, Revoker, Picker, Selected, Destination, Awaiting },
+	leaf: [255]u8,
+	create: bool,
+	partner: u64,
 	length: u8,
 }
 bindings: [24]Binding
@@ -105,17 +107,33 @@ serve :: proc "contextless" (source: ^Binding, m: ^abi.Message) -> (int, int) {
 		delay_operation(h.action, store.name(&session.staged) if session.kind == .Pending_Create else data)
 	}
 	when abi.OFFLINE_KIT {
-		if source.role == .Picker && (h != (fs.Header{version=fs.VERSION,action=.Open,writable=u8(session.write)}) ||
-		   !fs.valid_name(data) || len(data) > len(source.leaf) || !volume.device.durable) { return abi.DENIED,0 }
-		if source.role == .Picker && session.write && volume.read_only { return abi.DENIED,0 }
+		if source.role == .Awaiting { return abi.DENIED,0 }
+		if source.role == .Destination { return destination_part(source,m,h,data) }
+		if source.role == .Picker {
+			if !volume.device.durable { return abi.DENIED,0 }
+			if h.action != .List {
+				action := fs.Action.Prepare_Create if source.create else fs.Action.Open
+				if h != (fs.Header{version=fs.VERSION,action=action,writable=u8(session.write),revision=h.revision}) ||
+				   !fs.valid_name(data) || session.write && volume.read_only { return abi.DENIED,0 }
+				if h.revision != 0 {
+					// A listed row never follows a change of directory generation.
+					i := store.by_id(&volume.files,session.id)
+					if i < 0 || volume.files[i].revision != h.revision { return fs.CONFLICT,0 }
+					h.revision = 0
+				}
+			}
+		}
 		if source.role == .Selected && h.action != .Discard {
-			if selected_index(source) < 0 { return fs.CONFLICT,0 }
+			if !selection_live(source) { return fs.CONFLICT,0 }
 			if h.action == .Recover_Save {
 				if data != "" { return abi.INVALID,0 }
-				if rc := store.check_selected_save(&volume,session,&h); rc != 0 { return rc,0 }
+				if source.create && h.revision == 0 {
+					if rc := store.check_created_save(&volume,session,&h); rc != 0 { return rc,0 }
+				} else if rc := store.check_selected_save(&volume,session,&h); rc != 0 { return rc,0 }
 				if !fs.encode(m,h) { return abi.INVALID,0 }
 				return 0,0
 			}
+			if source.create && session.kind == .Document { return abi.DENIED,0 }
 			if h.action != .Stat && h.action != .Read && h.action != .Begin_Save &&
 			   h.action != .Write && h.action != .Commit { return abi.DENIED,0 }
 		}
@@ -152,7 +170,15 @@ serve :: proc "contextless" (source: ^Binding, m: ^abi.Message) -> (int, int) {
 				rt.startup().version = 0
 			}
 		}
-		if source.role == .Selected && h.action == .Commit { session.epoch = h.revision }
+		if source.role == .Selected {
+			if h.action == .Commit {
+				session.epoch = h.revision
+				if source.create { activate_destination(source) }
+			}
+			// The application already has the authorized name. Keep the
+			// value-only receipt format also for creation.
+			if h.action == .Begin_Save { out = "" }
+		}
 		if !fs.encode(m, h, out) { return abi.INVALID, 0 }
 		when #config(OPERATION_TEST, false) {
 			// Alter only the bytes in transit after a valid mount and plan.
@@ -176,7 +202,8 @@ serve :: proc "contextless" (source: ^Binding, m: ^abi.Message) -> (int, int) {
 		} else if h.action == .Revoker {
 			next.role = .Revoker
 		}
-		collection := h.action == .Directory || h.action == .Make || h.action == .View || h.action == .Ascend
+		collection := source.role == .Picker && source.create && h.action == .Prepare_Create ||
+		              h.action == .Directory || h.action == .Make || h.action == .View || h.action == .Ascend
 		root := rt.mint_endpoint(serial, collection)
 		if root < 0 { return root, 0 }
 		// Reserve both handles before committing any change.
@@ -204,13 +231,21 @@ serve :: proc "contextless" (source: ^Binding, m: ^abi.Message) -> (int, int) {
 		}
 		next.root = root
 		b = next
-		if source.role == .Picker { b.length = u8(copy(b.leaf[:],transmute([]u8)data)) }
+		// data borrows the request packet. Save the bytes before reuse.
+		if source.role == .Picker && h.action != .List {
+			b.role,b.create = .Selected,source.create
+			b.length = u8(copy(b.leaf[:],transmute([]u8)data))
+		}
 		m^={}
-		if source.role == .Picker {
-			b.role = .Selected
-			reply := fs.Header{action=.Open}
-			store.describe(&volume,&volume.files[store.by_id(&volume.files,b.session.id)],&reply)
-			b.session.epoch,reply.writable = reply.revision,u8(b.session.write)
+		if b.role == .Selected {
+			reply := fs.Header{action=h.action,volume=volume.device.id,durable=1,writable=h.writable,id=b.session.id}
+			if b.create {
+				b.role = .Destination
+				b.session.epoch = 1
+			} else {
+				store.describe(&volume,&volume.files[store.by_id(&volume.files,b.session.id)],&reply)
+				b.session.epoch,reply.writable = reply.revision,u8(b.session.write)
+			}
 			if rt.set_ready(b.method,true) != 0 {
 				rt.close(offer)
 				release_binding(&b)
@@ -237,22 +272,30 @@ selected_index :: proc "contextless" (b: ^Binding) -> int {
 	return i
 }
 
+selection_live :: proc "contextless" (b: ^Binding) -> bool {
+	if b.session.epoch == 0 || volume.offline || volume.read_only && (b.session.write || b.create) { return false }
+	if b.create && b.session.kind == .Pending_Create {
+		return b.session.id == fs.PROJECTS+1 && store.find(&volume.files,b.session.id,string(b.leaf[:b.length])) < 0
+	}
+	i := selected_index(b)
+	return i >= 0 && !volume.damaged[i]
+}
+
 // Each selected method is unique and carries an immutable mode. Publish
 // invalidation before acknowledging a change or serving another request.
 // No later rename back can renew the old method. A successful save through
 // this selection already advanced its own epoch in serve.
 check_selections :: proc "contextless" () {
 	for &b in bindings {
-		if b.role != .Selected || b.session.epoch == 0 { continue }
-		i := selected_index(&b)
-		if i >= 0 && !volume.offline && !volume.damaged[i] && !(b.session.write && volume.read_only) { continue }
+		if b.role != .Selected && b.role != .Destination || b.session.epoch == 0 { continue }
+		if selection_live(&b) { continue }
 		b.session.epoch = 0
 		if rt.set_ready(b.method,false) != 0 { rt.exit(2) }
 	}
 }
 
 release_binding :: proc "contextless" (b: ^Binding) {
-	if b.role == .Selected && rt.set_ready(b.method,false) != 0 { rt.exit(2) }
+	if (b.role == .Selected || b.role == .Destination) && rt.set_ready(b.method,false) != 0 { rt.exit(2) }
 	store.release(&volume, &b.session)
 	if rt.close(b.root) != 0 { rt.exit(2) }
 	b^ = {}
@@ -300,9 +343,9 @@ dispatch :: proc "contextless" (m: ^abi.Message, count: int) -> (int, int) {
 	// across the mutually exclusive routes on the 16-page task stack.
 	root: Binding
 	when abi.OFFLINE_KIT {
-		if !temporary && (m.op == fs.PICK_READ || m.op == fs.PICK_EDIT) {
-			root.role = .Picker
-			root.session = {kind=.Collection,id=fs.PROJECTS+1,write=m.op == fs.PICK_EDIT}
+		if !temporary && (m.op == fs.PICK_READ || m.op == fs.PICK_EDIT || m.op == fs.PICK_CREATE) {
+			root.role,root.create = .Picker,m.op == fs.PICK_CREATE
+			root.session = {kind=.Collection,id=fs.PROJECTS+1,write=m.op != fs.PICK_READ}
 			return serve(&root,m)
 		}
 	}

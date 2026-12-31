@@ -563,7 +563,7 @@ def covered_press(g, folder, position, *, closing=False):
         (folder/marker).unlink()
     question, answer = (folder/"question").read_bytes(), (folder/"answer").read_bytes()
     version, count, _, reset, ticket = struct.unpack_from("<4IQ", question)
-    assert version == 12 and count in (1, 2) and reset == 0 and ticket
+    assert version == 13 and count in (1, 2) and reset == 0 and ticket
     assert struct.unpack_from("<IIQ", answer) == (version, count, ticket)
     assert struct.unpack_from("<HHi", question, 40+16*(count-1)) == (1, 0x110, 1)
     at = 88+48*(count-1)

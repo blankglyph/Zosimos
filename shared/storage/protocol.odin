@@ -140,4 +140,5 @@ RESTART_LIMIT :: -30
 // cannot enumerate, reopen by number or create a destination.
 PICK_READ :: ROOT+0x17
 PICK_EDIT :: ROOT+0x18
+PICK_CREATE :: ROOT+0x19
 PROJECTS :: 2

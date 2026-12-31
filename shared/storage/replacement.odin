@@ -125,14 +125,14 @@ start_selected_save :: proc "contextless" (doc: int, volume, object, revision: u
 valid_receipt :: proc "contextless" (s: ^Selected_Save, r: Header) -> bool {
 	return r.action == .Begin_Save && r.durable == 1 && r.writable == 0 && r.directory == 0 &&
 	       r.offset != 0 && r.token & SAVE_TOKEN != 0 && r.id == s.object && r.volume == s.volume &&
-	       r.revision != 0 && r.revision == s.tx.revision && r.length == u64(len(s.tx.data))
+	       (r.revision != 0 || r.id == PROJECTS+1 && r.offset == r.id) && r.revision == s.tx.revision && r.length == u64(len(s.tx.data))
 }
 
 selected_saved :: proc "contextless" (s: ^Selected_Save) -> bool {
 	h,r := s.tx.info,s.receipt
 	return s.tx.status == 0 && s.tx.request == 0 && valid_receipt(s,r) &&
 	       (h.action == .Commit || h.action == .Recover_Save) &&
-	       h.id == r.id && h.volume == r.volume && h.writable == 1 && h.durable == 1 &&
+	       (h.id == r.id if r.revision != 0 else h.id > 5) && h.volume == r.volume && h.writable == 1 && h.durable == 1 &&
 	       h.directory == 0 && h.revision != 0 && h.revision == r.revision+1 &&
 	       h.length == r.length && h.token == r.token
 }

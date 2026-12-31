@@ -7,7 +7,7 @@ import "os:render"
 import term "os:terminal"
 import rt "os:native"
 
-Client_Command :: enum u8 { Bind, Detach, Close, Poll, Panel, Lost, File_Result }
+Client_Command :: enum u8 { Bind, Detach, Close, Poll, Panel, Lost, File_Result, Inquiry }
 Client_Control :: struct #packed {
 	action: Client_Command,
 	instance, scene: u64,
@@ -22,6 +22,7 @@ when abi.OFFLINE_KIT {
 		lease: protocol.Frame_Lease,
 		identity: Client_Control,
 		file: protocol.Window_File,
+		selections: Selections,
 		grant, offered: int,
 		preview: protocol.Window_Preview,
 		guarded, inspected: bool,
@@ -181,6 +182,7 @@ when abi.OFFLINE_KIT {
 		require(rt.revoke(protocol.WINDOW_STREAM) == 0 && rt.revoke(protocol.WINDOW_DOCUMENT) == 0)
 		require(rt.set_ready(protocol.WINDOW_STREAM,false) == 0)
 		require(detach_window(&floating.members,CLIENT_INDEX,key))
+		drop_creator()
 		drop_grant(&scene_app.offered)
 		drop_grant(&scene_app.grant)
 		rt.close(key.authority)
@@ -262,6 +264,7 @@ when abi.OFFLINE_KIT {
 			return
 		}
 		if n != size_of(c) { rt.reply(abi.INVALID); return }
+		if c.action >= .Choose_Open && c.action <= .Choose_Clear { rt.reply(choose_call(c)); return }
 		if c.action == .Preview || c.action == .Decline { rt.reply(inspect_file(c,m)); return }
 		if c.action == .Resume {
 			valid := e.active != 0 && !scene_app.lost && c.sequence == e.close &&
@@ -410,9 +413,20 @@ when abi.OFFLINE_KIT {
 			e.active = 0
 			notify_client()
 			return 0
+		case .Inquiry:
+			if cmd.scene != e.epoch { return abi.DENIED }
+			if r := active_choice(); r != nil {
+				write_result(r)
+				r.state = .Picking
+				return 0
+			}
+			return abi.NOT_FOUND
 		case .File_Result:
 			if cmd.scene != e.epoch { return abi.DENIED }
 			if scene_app.offered > 0 { return 0 }
+			// New and Save As can retire the last controller-supplied
+			// grant without accepting a replacement Open.
+			if scene_app.grant <= 0 || scene_app.file.serial == 0 { return 3 }
 			return 1 if scene_app.grant > 0 && scene_app.file.serial == e.document else 2
 		case .Poll:
 			if f.published == 0 { return 0 }

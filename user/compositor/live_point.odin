@@ -146,7 +146,10 @@ when abi.OFFLINE_KIT {
 			menu.tasks,menu.tasks_at = active_tasks(),strip.changed_at
 			menu.start,menu.start_at = start_menu.shown,start_menu.changed_at
 			menu.start_pending = start_menu.shown != start_menu.mode || start_menu.shown != start_menu.flight
-			if panel.request.mode != .None || panel.shown != 0 { menu.start = .Disabled }
+			if panel.request.mode != .None || panel.shown != 0 {
+				menu.start = .Disabled
+				if layout,ok := strip_plan(extent,FLOATING_LIMIT); ok { menu.panel = layout.guide }
+			}
 			menu.changing = closing || scene_app.turn.correction || scene_app.turn.withdrawn || requested_parking() != strip.shown.parked || menu.tasks != strip.sent || menu.focus != strip.shown_focus ||
 			                floating.step != .Idle && (strip.flight_focus != strip.shown_focus ||
 			                strip.flight.frames != strip.shown.frames ||
@@ -166,6 +169,7 @@ when abi.OFFLINE_KIT {
 			if m.length != size_of(receipt) { withdraw_grab(&q); cancel_client_pointer(); return }
 			copy((cast(^[size_of(receipt)]u8)&receipt)[:],m.bytes[:m.length])
 			if receipt.ticket != q.ticket { withdraw_grab(&q); cancel_client_pointer(); return }
+			panel_points(menu.panel,&q,&answer,receipt)
 			live_frame_samples(&q,&answer,receipt)
 			client_samples(k,&q,&answer,receipt)
 		}

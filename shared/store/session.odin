@@ -278,7 +278,7 @@ request :: proc "contextless" (v: ^Volume, s: ^Session, h: ^fs.Header, data: str
 			f, rc := insert(v, s.id, &s.staged)
 			discard(v, s)
 			if rc != 0 { return "", rc }
-			s^ = {kind=.Document, id=f.id, write=true}
+			s^ = {kind=.Document, id=f.id, write=true, published_token=f.token}
 			describe(v, f, h)
 			return "", 0
 		}

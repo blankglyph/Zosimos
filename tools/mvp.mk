@@ -414,6 +414,15 @@ test-window-progress: mvp-paired-image
 	$(MAKE) local-app APP=examples/field APP_DEFINES="-define:FIELD_INPUT=true -define:FIELD_PROGRESS=true" PACKAGE=build/field-progress.pkg
 	python3 -Bu tools/test_window_progress.py
 
+.PHONY: test-picker
+test-picker: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(ODIN) test shared/selection -collection:os=shared -out:build/test-selection
+	$(ODIN) test shared/storage -collection:os=shared -out:build/test-storage
+	$(ODIN) test shared/store -collection:os=shared -out:build/test-store
+	$(MAKE) local-app APP=examples/notepad PACKAGE=build/notepad.pkg
+	python3 -Bu tools/test_picker.py
+
 .PHONY: test-notepad
 test-notepad: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true

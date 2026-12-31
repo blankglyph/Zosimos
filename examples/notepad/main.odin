@@ -6,11 +6,12 @@ import rt "os:native"
 import "os:protocol"
 import fs "os:storage"
 
-// Launch link, input stream, document selector, selected file and two
-// independent value replies. No optional traffic in this loop.
-#assert(abi.HANDLE_COUNT-abi.SELF-1 >= 4+2)
+// Link, stream, selector, current grant, pending creator, one
+// overlapping adoption slot and independent save and frame replies.
+#assert(abi.HANDLE_COUNT-abi.SELF-1 >= 6+2)
 App :: struct {
 	ui: rt.Window,
+	choice: Choice,
 	editor: Editor,
 	file: int,
 	identity: protocol.Window_File,
@@ -77,6 +78,7 @@ read_input :: proc "contextless" (p: ^App) -> int {
 	}
 	if e.interrupted != 0 { m.interrupted = true }
 	else if e.close == 0 && e.count != 0 { m.interrupted = false }
+	picker_result(p)
 	switched := old.document != e.document
 	if switched {
 		m.notice = receive(p)
@@ -127,10 +129,16 @@ read_input :: proc "contextless" (p: ^App) -> int {
 				continue
 			}
 			p.held,p.redraw = {},true
+			if selection_key(p,k,d.modifiers[i]) { continue }
+			if p.choice.waiting {
+				discard_choice(p)
+				m.notice = ""
+			}
 			if key(m,k,ok,d.modifiers[i],d.key_view != 0) { publish(p) }
 		}
 	}
 	if e.close != 0 && m.closing == 0 {
+		discard_choice(p)
 		if !m.dirty && !m.saving && !m.uncertain && !m.interrupted { return respond(p,true) }
 		m.prior = m.focus
 		m.closing,m.focus,p.redraw = e.close,.Stay,true
@@ -202,6 +210,8 @@ user_main :: proc "c" () -> ! {
 			rc := turn(&p)
 			if rc == abi.CLOSED {
 				if p.editor.saving { abandon(&p) }
+				end_copy(&p)
+				p.choice = {}
 				release(&p)
 				p.editor.notice = ""
 				break

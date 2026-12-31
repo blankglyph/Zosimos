@@ -5,6 +5,7 @@ import "os:abi"
 import rt "os:native"
 import "os:protocol"
 import fs "os:storage"
+import sel "os:selection"
 
 // A pending choice is provisional and never usable by the application.
 // Commit transfers a descendant only. Keep a revocation root on both
@@ -13,8 +14,11 @@ File_Picker :: struct {
 	issuer, route, request, pending, offered, granted: int,
 	size: u64,
 	edit: u8,
-	leaf: [32]u8,
-	length: u8,
+	leaf,filter: sel.Name,
+	row: u16,
+	lease,worker,future: int,
+	ticket: u64,
+	create,restore,overflow,filled: bool,
 	choice: protocol.Window_File,
 }
 
@@ -32,35 +36,84 @@ when abi.OFFLINE_KIT {
 			res,rc := rt.collect(p.request,true)
 			if rc != 0 { rt.close(p.request) }
 			else if res.kind == .Replied && res.value > 0 { rt.close(res.value) }
-			p.request = 0
-			if p.route > 0 { rt.close(p.route) }
-			p.route = 0
 		}
+		if p.route > 0 { rt.close(p.route) }
+		stop_picker(p)
+		p.restore,p.overflow,p.filled = false,false,false
 		drop_grant(&p.pending)
-		p.choice = {}
+		drop_grant(&p.future)
+		p.request,p.route,p.choice,p.leaf,p.filter,p.row = 0,0,{},{},{},0
 	}
 
-	begin_choice :: proc "contextless" (d: ^Grid_Desktop, name: string) -> int {
+	// The local IPC path can fail before the provider sees a request.
+	picker_route_error :: proc "contextless" (rc: int) -> int {
+		return protocol.NO_ROUTE if rc == abi.NO_SPACE else rc
+	}
+
+	start_choice :: proc "contextless" (d: ^Grid_Desktop) -> int {
 		a := &d.app
 		p := &a.file
 		cancel_choice(p)
-		if p.issuer <= 0 || !a.shown || !fs.valid_name(name) || len(name) > len(p.leaf) ||
-		   !protocol.window_access(a.state.requested,p.edit) { return abi.DENIED }
-		q := protocol.Window_Choice{protocol.WINDOW_VERSION,p.edit,a.state.id,a.state.digest}
-		m := rt.message()
-		m^ = {op=protocol.WINDOW_PICK,length=size_of(q)}
-		copy(m.bytes[:],(cast(^[size_of(q)]u8)&q)[:])
-		grant := rt.invoke(abi.SYS_CALL,p.issuer,0,abi.REPLY_HANDLE)
-		if grant <= 0 { return grant }
-		p.length = u8(copy(p.leaf[:],transmute([]u8)name))
-		m^ = {op=fs.PICK_EDIT if p.edit == 1 else fs.PICK_READ}
-		if !fs.encode(m,{action=.Open,writable=p.edit},name) { rt.close(grant); return abi.INVALID }
+		if p.issuer <= 0 || !a.shown || !protocol.window_access(a.state.requested,p.edit) { return abi.DENIED }
+		q := protocol.Window_Choice{protocol.WINDOW_VERSION,p.edit,u8(p.create),a.state.id,a.state.scene,a.state.digest}
+		packet := transmute([size_of(q)]u8)q
+		p.lease = rt.mint_endpoint(protocol.PICKER_LIFE)
+		if p.lease <= 0 { return picker_route_error(p.lease) }
+		p.worker = rt.request(p.issuer,protocol.WINDOW_PICK,string(packet[:]),p.lease)
+		if p.worker <= 0 { rc := p.worker; cancel_choice(p); return picker_route_error(rc) }
 		p.choice = {version=protocol.WINDOW_VERSION,edit=p.edit,instance=a.state.id,epoch=a.state.scene}
-		p.request = rt.submit(grant,abi.REPLY_HANDLE)
-		if p.request <= 0 { rt.close(grant); return p.request }
-		// Closing the exact endpoint cancels a still queued lookup.
-		p.route = grant
+		desktop_panel(d,.Loading,"Opening picker. Esc to cancel.")
 		return 0
+	}
+
+	stop_picker :: proc "contextless" (p: ^File_Picker) {
+		drop_grant(&p.lease)
+		if p.worker > 0 { rt.close(p.worker) }
+		p.worker = 0
+	}
+
+	attach_picker :: proc "contextless" (d: ^Grid_Desktop,n: int) {
+		p := &d.app.file
+		if n != 1 || p.worker <= 0 || p.route > 0 || !d.app.panel { rt.reply(abi.CANCELLED); return }
+		p.route = rt.accept_endpoint(protocol.PICKER_STEP,abi.REPLY_HANDLE)
+		rt.reply(0 if p.route > 0 else abi.NO_SPACE)
+		if p.route <= 0 { choice_failure(d,picker_route_error(p.route)); return }
+		choice_field(d)
+	}
+
+	choice_field :: proc "contextless" (d: ^Grid_Desktop) {
+		p := &d.app.file
+		desktop_panel(d,.Leaf,"New @projects/" if p.create else "Edit @projects/" if p.edit != 0 else "Read @projects/")
+	}
+
+	step_choice :: proc "contextless" (d: ^Grid_Desktop,op: protocol.Picker_Operation) {
+		p := &d.app.file
+		name := p.filter if op == .Browse else p.leaf
+		q := protocol.Picker_Command{op,p.row,name.count,name.bytes}
+		m := rt.message()
+		m^ = {op=protocol.PICKER_STEP,length=size_of(q)}
+		copy(m.bytes[:],(cast(^[size_of(q)]u8)&q)[:])
+		p.request = rt.submit(p.route,abi.REPLY_HANDLE)
+		if p.request <= 0 { choice_failure(d,picker_route_error(p.request)); return }
+		desktop_panel(d,.Loading,"Listing files. Esc to cancel." if op == .Browse else "Checking file. Esc to cancel.")
+	}
+
+	choice_failure :: proc "contextless" (d: ^Grid_Desktop,rc: int) {
+		p := &d.app.file
+		restore := p.ticket != 0
+		report_choice(d,rc if rc < 0 else abi.INVALID)
+		cancel_choice(p)
+		p.restore = restore
+		label := "File lookup interrupted. Try again."
+		if rc == abi.NOT_FOUND { label = "No such file in @projects. Esc back." }
+		if rc == protocol.NO_CHILD { label = "Picker needs free memory or a task slot. Esc back." }
+		if rc == protocol.NO_ROUTE { label = "Picker needs a free route. Finish a job. Esc back." }
+		if rc == abi.NO_SPACE { label = "No file slot. Finish another operation." }
+		if rc == fs.OFFLINE { label = "File service offline. Check storage. Esc back." }
+		if rc == fs.CONFLICT { label = "File changed. Choose again." }
+		if rc == fs.EXISTS { label = "File exists. Choose a new name. Esc back." }
+		if rc == abi.DENIED { label = "File access denied. Esc back." }
+		desktop_panel(d,.Notice,label)
 	}
 
 	complete_choice :: proc "contextless" (d: ^Grid_Desktop) {
@@ -68,58 +121,78 @@ when abi.OFFLINE_KIT {
 		p := &a.file
 		result,rc := rt.collect(p.request)
 		if rc != 0 { rt.close(p.request) }
+		p.request = 0
+		value := result.value
+		if rc != 0 || result.kind != .Replied { value = abi.CLOSED }
+		if !a.panel || a.state.id != p.choice.instance || a.state.scene != p.choice.epoch {
+			if value > 0 { rt.close(value) }
+			cancel_choice(p)
+			return
+		}
 		if p.pending > 0 {
-			p.request = 0
-			if a.panel && rc == 0 && result.kind == .Replied && result.value == 0 {
+			if value == 0 {
 				h,data,ok := fs.decode(rt.message())
 				v := protocol.Window_Preview{file=p.choice,version=protocol.PREVIEW_VERSION,length=p.size}
-				if ok && h.action == .Read && h.revision == p.choice.revision &&
-				   u64(len(data)) == min(p.size,fs.CHUNK) {
+				if ok && h.action == .Read && h.revision == p.choice.revision && u64(len(data)) == min(p.size,fs.CHUNK) {
 					if p.size <= len(v.bytes) { copy(v.bytes[:],transmute([]u8)data) }
 					if apply_choice(d,true,&v) { select_app(d,false); return }
 				}
 			}
-			cancel_choice(p)
-			if a.panel { desktop_panel(d,.Notice,"Could not open. Previous file kept. Esc back.") }
+			choice_failure(d,value)
+			return
+		}
+		if value == protocol.PICKER_ROW {
+			m := rt.message()
+			q: protocol.Picker_Command
+			if m.length != size_of(q) { choice_failure(d,abi.INVALID); return }
+			copy((cast(^[size_of(q)]u8)&q)[:],m.bytes[:m.length])
+			if !sel.assign(&p.leaf,string(q.name[:q.length])) { choice_failure(d,abi.INVALID); return }
+			p.row = q.row
+			desktop_panel(d,.Browse,"000 Up/Dn Enter F  ")
+			return
+		}
+		if value == protocol.PICKER_REVIEW {
+			desktop_panel(d,.Confirm_File,"Enter new @projects/" if p.create else "Enter edit @projects/" if p.edit == 1 else "Enter read @projects/")
+			return
+		}
+		if value <= 0 { choice_failure(d,value); return }
+		if p.create && p.future == 0 {
+			p.future = value
+			desktop_panel(d,.Confirm_File,"Enter new @projects/")
 			return
 		}
 		rt.close(p.route)
-		p.request,p.route = 0,0
-		value := result.value
-		if rc != 0 || result.kind != .Replied || value <= 0 {
-			if a.panel {
-				label := fs.error_text(value)
-				if rc != 0 || result.kind != .Replied { label = "File lookup interrupted. Try again." }
-				if value == abi.NOT_FOUND { label = "No such file in @projects. Esc back." }
-				if value == abi.NO_SPACE { label = "No file slot. Finish another operation." }
-				desktop_panel(d,.Notice,label)
-			}
-			return
-		}
+		p.route = 0
+		stop_picker(p)
 		h,_,ok := fs.decode(rt.message())
-		if !a.panel || a.state.id != p.choice.instance || a.state.scene != p.choice.epoch ||
-		   !ok || h.action != .Open || h.writable != p.choice.edit || h.directory != 0 ||
-		   h.durable != 1 || h.volume == 0 || h.id <= 5 || h.revision == 0 {
+		if !ok || h.writable != p.choice.edit || h.directory != 0 || h.durable != 1 || h.volume == 0 ||
+		   (h.action != .Prepare_Create || h.id != fs.PROJECTS+1 || h.revision != 0 if p.create else
+		    h.action != .Open || h.id <= 5 || h.revision == 0) {
 			rt.close(value)
-			if a.panel { desktop_panel(d,.Notice,"File changed. Choose again.") }
+			choice_failure(d,abi.INVALID)
 			return
 		}
 		p.pending,p.size = value,h.length
 		p.choice.volume,p.choice.object,p.choice.revision = h.volume,h.id,h.revision
-		desktop_panel(d,.Confirm_File,"Enter edit @projects/" if p.edit == 1 else "Enter read @projects/")
+		if !apply_choice(d,true) { choice_failure(d,abi.DENIED); return }
+		if p.request <= 0 { select_app(d,false) }
 	}
 
 	// The scene holds both roots until pickup or decline. The desktop
 	// keeps the corresponding ancestors until that result is known.
 	settle_file :: proc "contextless" (d: ^Grid_Desktop) {
 		p := &d.app.file
-		if p.offered <= 0 { return }
+		if p.offered <= 0 && p.granted <= 0 { return }
 		switch send_client(d,.File_Result) {
 		case 1:
+			if p.offered <= 0 { return }
 			drop_grant(&p.granted)
 			p.granted,p.offered = p.offered,0
 		case 2:
 			drop_grant(&p.offered)
+		case 3:
+			drop_grant(&p.offered)
+			drop_grant(&p.granted)
 		}
 	}
 
@@ -129,14 +202,27 @@ when abi.OFFLINE_KIT {
 		if !a.shown || a.id == 0 { return false }
 		q := protocol.Window_File{version=protocol.WINDOW_VERSION,instance=a.state.id,epoch=a.state.scene}
 		h := 0
+		if approve && p.create {
+			if p.ticket == 0 || p.pending <= 0 || p.future <= 0 || report_choice(d,0) != 0 { return false }
+			rt.close(p.pending)
+			rt.close(p.future)
+			p.pending,p.future = 0,0
+			return true
+		}
 		if approve {
 			if p.offered > 0 || p.pending <= 0 || p.choice.instance != q.instance || p.choice.epoch != q.epoch { return false }
 			q,h = p.choice,p.pending
 		}
 		if v != nil {
-			if !approve || v.file != q { return false }
+			if !approve || v.file != q || report_choice(d,0) != 0 { return false }
 			packet := (cast(^[size_of(v^)]u8)v)[:]
-			if rt.request(d.source,SOURCE,string(packet),h) != 0 { return false }
+			if rt.request(d.source,SOURCE,string(packet),h) != 0 {
+				// Revoke the staged name too. A cancellation between
+				// messages can never turn a late preview into an offer.
+				report_choice(d,abi.CANCELLED)
+				return false
+			}
+			p.ticket = 0
 			p.offered,p.pending,p.choice = h,0,{}
 			return true
 		}
@@ -164,7 +250,10 @@ when abi.OFFLINE_KIT {
 	// An incoming desktop has no predecessor's revocation root. Allocate
 	// serials here for the whole scene lifetime, even across a takeover.
 	withdraw_file :: proc "contextless" () {
-		if scene_app.grant <= 0 && scene_app.offered <= 0 { return }
+		if r := active_choice(); r != nil { cancel_dialog(r,abi.CANCELLED) }
+		if scene_app.grant <= 0 && scene_app.offered <= 0 && scene_app.selections.creator <= 0 { return }
+		drop_creator()
+		scene_app.selections.save = {}
 		dispose_offer()
 		drop_grant(&scene_app.grant)
 		q := &scene_app.file
@@ -177,6 +266,7 @@ when abi.OFFLINE_KIT {
 
 	dispose_offer :: proc "contextless" () {
 		drop_grant(&scene_app.offered)
+		scene_app.selections.open = {}
 		scene_app.preview,scene_app.inspected = {},false
 	}
 
@@ -219,15 +309,24 @@ when abi.OFFLINE_KIT {
 			if next <= 0 { return next }
 			if rt.invoke(abi.SYS_ENDPOINT_INFO,next) != abi.REPLY_VALUE { rt.close(next); return abi.DENIED }
 		} else if offers != 0 || q.volume != 0 || q.object != 0 || q.revision != 0 { return abi.INVALID }
+		prev_file := q
 		q.serial = e.document+1
 		if preview {
+			r := &scene_app.selections.open
+			if r.state != .Picking || r.file != prev_file || r.length == 0 {
+				rt.close(next)
+				return abi.CANCELLED
+			}
 			v := &scene_app.preview
 			copy((cast(^[size_of(v^)]u8)v)[:],m.bytes[:m.length])
+			r.state,r.file = .Ready,q
 			v.file,scene_app.offered,e.document = q,next,q.serial
 			notify_client()
 			return 0
 		}
 		dispose_offer()
+		drop_creator()
+		scene_app.selections.save = {}
 		drop_grant(&scene_app.grant)
 		prev^,scene_app.grant,e.document = q,next,q.serial
 		notify_client()
@@ -235,6 +334,7 @@ when abi.OFFLINE_KIT {
 	}
 
 	file_pickup :: proc "contextless" (m: ^abi.Message) {
+		if m.length == size_of(protocol.Destination_Call) { destination_pickup(m); return }
 		q := &scene_app.file
 		serial: u64
 		if m.length == 8 { copy((cast(^[8]u8)&serial)[:],m.bytes[:8]) }

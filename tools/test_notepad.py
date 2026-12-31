@@ -11,6 +11,7 @@ from test_grid import move_pointer
 from test_system import button
 from test_selection import wait
 from test_boot import symbols
+from test_window_scene import panel
 from window_pixels import chrome, expect, put, rect, client_text
 
 
@@ -74,7 +75,7 @@ def note(frame, area, active, content, *, notice, dirty=False, writable=True,
             row,col = row+1,0
         else:
             col += 1
-    if active and (writable or notice.startswith("Read only")) and control == "body" and not closing and 0 <= cy < (h-140)//32:
+    if active and (writable or notice.startswith("Read only") or notice == "Access revoked") and control == "body" and not closing and 0 <= cy < (h-140)//32:
         box(23+13*cx,78+32*cy,2,24,accent)
     box(0,h-48,w,1,line)
     box(0,h-47,w,47,bar)
@@ -132,6 +133,10 @@ def keyboard(g, lines, case):
         # per-key modifiers. A fresh shifted edit fences the last chord.
         for letter in "cvofn":
             g.key("ctrl",letter)
+            if letter == "o":
+                panel(g,"dirty-open","@projects   R read   E edit   Esc cancel",third=True)
+                g.key("esc")
+                show(g,lines,"dirty-cancel",FIRST,"Unsaved changes",dirty=True)
         g.key("shift","b")
         expected = FIRST+"B"
         show(g,lines,"only-typed",expected,"Unsaved changes",dirty=True)
@@ -341,6 +346,10 @@ def exercise(case):
             if case == "modifiers":
                 for letter in "cvofn":
                     g.key("ctrl",letter)
+                    if letter == "o":
+                        panel(g,"clean-open","@projects   R read   E edit   Esc cancel",third=True)
+                        g.key("esc")
+                        show(g,lines,"clean-cancel","Low tide","Ready")
                 g.key("tab")
                 show(g,lines,"still-clean","Low tide","Ready",control="file")
                 g.key("esc")

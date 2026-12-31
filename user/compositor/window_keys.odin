@@ -177,6 +177,7 @@ Window_Menu :: struct {
 	changed_at: u64,
 	unsettled, empty, changing: bool,
 	tasks: Task_List,
+	panel: protocol.Rect,
 	tasks_at: u64,
 	start: Start_Mode,
 	start_at: u64,

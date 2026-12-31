@@ -4,6 +4,7 @@ from test_boot import symbols
 from test_compute import STOPPED
 from test_grid import PROMPT
 from test_notepad import show
+from test_picker import MODE, begin, check
 from test_window_continuity import (
     A, BUILD, FUNCTIONAL, LEFT, RIGHT, Volume, choose, drafts, finish, launch,
     machine, owners, profile, progress, register, registration, scene, select_app,
@@ -60,6 +61,22 @@ def pressure(folder):
         assert full["available"] == 0 and full["private"][app] == expanded
         select_app(g,"notepad")
         show(g,lines,"back",sent,DIRTY,dirty=True)
+        # No file has been requested yet. A refused task must identify
+        # picker admission and release every provisional route.
+        for action in ("open", "copy"):
+            if action == "open":
+                g.key("ctrl","o")
+                check(g,"zero-mode",MODE)
+                g.key("e")
+            else:
+                g.key("ctrl","k")
+            check(g,"zero-"+action,"Picker needs free memory or a task slot. Esc back.")
+            g.key("esc")
+            show(g,lines,"back-"+action,sent,"Selection failed. Draft kept",dirty=True)
+            after = sample("refused-"+action)
+            assert stable(after) == stable(full) and after["private"] == full["private"]
+            assert after["available"] == 0 and writes(g) == 0
+            assert all(t[0] != "picker" for t in after["tasks"].values())
         throttle(g,1)
         try:
             g.key("ctrl","s")
@@ -123,6 +140,10 @@ def pressure(folder):
         show(g,lines,"redo-retry",result,DIRTY,dirty=True)
         g.key("ctrl","s")
         show(g,lines,"saved",result,"Saved")
+        assert writes(g) == 46
+        begin(g,"recovered")
+        g.key("esc")
+        show(g,lines,"cancel-recovered",result,"Saved")
         assert writes(g) == 46
         g.key("ctrl","w")
         scene(g,"closed",lines,[LEFT,RIGHT],None)

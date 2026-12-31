@@ -374,6 +374,12 @@ composite :: proc "contextless" () -> ! {
 			m, offers := receive_scene(screen, &keyboard, surfaces[:], frames[:], &windows, extent)
 		} else { m, offers := rt.receive_offers() }
 		when abi.OFFLINE_KIT {
+			if m.op == SOURCE && m.length == size_of(protocol.Selection_Result) {
+				rc := deliver_selection(m,offers)
+				m^ = {}
+				rt.reply(rc)
+				continue
+			}
 			if m.op == SOURCE && (m.length == size_of(protocol.Window_File) || m.length == size_of(protocol.Window_Preview)) {
 				rc := change_file(m,offers)
 				m^ = {}
@@ -657,7 +663,10 @@ user_main :: proc "c" () -> ! {
 		case "right": routing_client(1)
 		}
 	} else when BOOT_GRID {
-		when abi.OFFLINE_KIT { if rt.program() == "renderer" { render_worker() } }
+		when abi.OFFLINE_KIT {
+			if rt.program() == "renderer" { render_worker() }
+			if rt.program() == "picker" { picker_service() }
+		}
 		when INPUT_STATUS_TEST {
 			if rt.program() == "reconnect" { check_reconnection() }
 		}

@@ -39,7 +39,7 @@ load :: proc "contextless" (child: int, elf: ^abi.Image) -> int {
 	return 0
 }
 
-Role :: enum { Display, Virtio_Display, Console, Desktop, Terminal, Keyboard, Pointer, Input, Scene, Shell, App, Storage, Driver, Disk, Input_Probe, Loader, Renderer, Window, Shutdown }
+Role :: enum { Display, Virtio_Display, Console, Desktop, Terminal, Keyboard, Pointer, Input, Scene, Shell, App, Storage, Driver, Disk, Input_Probe, Loader, Renderer, Window, Shutdown, Picker }
 
 when #config(COMPOSITOR_TEST, false) { scene_display: int }
 
@@ -122,6 +122,7 @@ configure :: proc "contextless" (start: ^abi.Startup, child, peer: int, role: Ro
 		return configure_grid(start, child, role, peer)
 	}
 	when abi.OFFLINE_KIT {
+		if role == .Picker { return configure_picker(start,child,peer) }
 		if role == .Renderer {
 			slot := protocol.add_grant(start,"lifetime")
 			if slot < 0 { return slot }
@@ -445,7 +446,7 @@ start_image :: proc "contextless" (child: int, entry: u64, label: string, launch
                                    names: []string, reserve: int, access: ^int, private_pages: int) -> int {
 	// Both loader and installed window convert this exact control into a
 	// wait in place. Refuse the last generation while still inert.
-	if (role == .Loader || role == .Window || role == .Shutdown) && child/abi.HANDLE_COUNT == max(int)/abi.HANDLE_COUNT {
+	if (role == .Loader || role == .Window || role == .Shutdown || role == .Picker) && child/abi.HANDLE_COUNT == max(int)/abi.HANDLE_COUNT {
 		if rt.invoke(abi.SYS_ABORT,child) != 0 { rt.exit(1) }
 		return protocol.NO_ROUTE if role == .Window else abi.NO_SPACE
 	}
