@@ -15,9 +15,15 @@ from test_window_scene import panel
 from window_pixels import chrome, expect, put, rect, client_text
 
 
+QUESTION = "Tab choices   Esc cancel   Ctrl+K save as"
+START = "Ctrl+N new / Ctrl+O open / F4 choose"
+NEW = "New document. Ctrl+S saves as"
+REVOKED = "Access revoked. Ctrl+K saves a copy"
+
+
 def note(frame, area, active, content, *, notice, dirty=False, writable=True,
          saving=False, control="body", closing=False, restore=False, pending=False,
-         caret=None, anchor=None, top=0):
+         caret=None, anchor=None, top=0, review=None, page=0, copy_only=False, untitled=False, empty=False, ended=False):
     chrome(frame, area, active, None, closing or pending, restore, None, "notepad")
     x, y, w, h = area
     x, y, w, h = x+8, y+40, w-16, h-48
@@ -29,8 +35,10 @@ def note(frame, area, active, content, *, notice, dirty=False, writable=True,
     def text(a,b,s,bg=bar,fg=ink):
         put(frame,x+a,y+b,client_text(s,bg,fg))
     def action(name,a,b,width,height,s):
-        enabled = (name in ("file","stay") or name == "discard" and not saving
-                   or dirty and writable and not saving and not closing)
+        enabled = (name in ("file","stay","back","more") or
+                   not saving and (name in ("discard","answer","new","open") or
+                                   name == "copy" and not empty or
+                                   (dirty or untitled) and writable and not closing))
         edge = orange if active and name == control else line
         bg, fg = (accent,white) if enabled else (bar,muted)
         box(a,b,width,height,edge)
@@ -39,12 +47,15 @@ def note(frame, area, active, content, *, notice, dirty=False, writable=True,
     box(0,0,w,h,paper)
     box(0,0,w,59,bar)
     box(0,59,w,1,line)
-    if closing:
+    if closing or review:
         if control == "body":
             control = "stay"
-        action("stay",16,10,104,40,"Stay")
-        text(144,16,"Close Notepad?")
-        action("discard",w-120,10,104,40,"Discard" if dirty else "Close")
+        action("stay",16,10,104,40,"Stay" if closing else "Cancel")
+        if closing:
+            text(144,16,"Close Notepad?")
+        action("discard",w-120,10,104,40,"Discard" if dirty or review else "Close")
+        if dirty or review:
+            action("answer",w-296,10,152,40,"Save As" if copy_only else "Save")
     else:
         compact = w <= 704
         title = 272 if compact else 144
@@ -75,15 +86,30 @@ def note(frame, area, active, content, *, notice, dirty=False, writable=True,
             row,col = row+1,0
         else:
             col += 1
-    if active and (writable or notice.startswith("Read only") or notice == "Access revoked") and control == "body" and not closing and 0 <= cy < (h-140)//32:
+    if active and (writable or ended or notice.startswith("Read only") or notice.startswith("Access revoked") or notice.startswith("Access ended")) and control == "body" and not closing and 0 <= cy < (h-140)//32:
         box(23+13*cx,78+32*cy,2,24,accent)
+    if review:
+        a,b = review
+        box(0,60,w,h-108,paper)
+        text(24,78,"Save changes before opening?" if b else "Save changes before New?",paper)
+        text(24,130,"From",paper,muted)
+        text(24,178,"To",paper,muted)
+        a,b = a or "(untitled)", b or "(new)"
+        text(112,130,a[page*36:page*36+36],paper)
+        text(112,178,b[page*36:page*36+36],paper)
+        action("back",24,248,128,40,"Previous")
+        action("more",168,248,128,40,"Next")
+        text(320,254,"Names",paper,muted)
+        text(410,254,f"{page+1:02}/{(max(len(a),len(b))+35)//36:02}",paper)
     box(0,h-48,w,1,line)
     box(0,h-47,w,47,bar)
     box(16,h-29,10,10,orange if dirty else accent)
     text(40,h-38,notice)
-    if control == "item":
-        box(16,54,248,52,ink)
-        action("item",18,56,244,48,"Save     Ctrl+S")
+    if control in ("item","copy","open","new"):
+        for i,(key,label) in enumerate((("item","Save     Ctrl+S"),("copy","Save As  Ctrl+K"),
+                                        ("open","Open     Ctrl+O"),("new","New      Ctrl+N"))):
+            box(16,54+52*i,248,52,ink)
+            action(key,18,56+52*i,244,48,label)
 
 
 def show(g, lines, step, content, notice, *, focus=2, **kwargs):
@@ -133,6 +159,10 @@ def keyboard(g, lines, case):
         # per-key modifiers. A fresh shifted edit fences the last chord.
         for letter in "cvofn":
             g.key("ctrl",letter)
+            if letter == "n":
+                show(g,lines,"dirty-new",FIRST,QUESTION,review=("tide",None),dirty=True)
+                g.key("esc")
+                show(g,lines,"kept-new",FIRST,"Unsaved changes",dirty=True)
             if letter == "o":
                 panel(g,"dirty-open","@projects   R read   E edit   Esc cancel",third=True)
                 g.key("esc")
@@ -335,7 +365,7 @@ def exercise(case):
                 return stable(owners(g,folder,plan.images["kernel"],name,ready=settled))
             before = baseline("two-shells")
             launch(g,"notepad")
-            show(g,lines,"loaded","","F4 to open a file",focus=None,writable=False)
+            show(g,lines,"loaded","","Ctrl+N new / Ctrl+O open / F4 choose",focus=None,writable=False)
             choose(g,"tide",False,"read")
             show(g,lines,"read-only","Low tide","Read only",writable=False)
             g.key("ctrl","s")
@@ -346,6 +376,11 @@ def exercise(case):
             if case == "modifiers":
                 for letter in "cvofn":
                     g.key("ctrl",letter)
+                    if letter == "n":
+                        show(g,lines,"clean-new","",NEW,untitled=True)
+                        assert writes(g) == 0
+                        choose(g,"tide",True,"again")
+                        show(g,lines,"restored","Low tide","Ready")
                     if letter == "o":
                         panel(g,"clean-open","@projects   R read   E edit   Esc cancel",third=True)
                         g.key("esc")
@@ -389,7 +424,9 @@ def exercise(case):
                     busy(g,lines)
                 later = FIRST+("bc" if case == "writer" else "b")
                 choose(g,"other",True,"displace")
-                show(g,lines,"kept",later,"Unsaved changes. File kept",dirty=True)
+                show(g,lines,"offered",later,QUESTION,review=("tide","other"),dirty=True)
+                g.key("esc")
+                show(g,lines,"kept",later,"Unsaved changes",dirty=True)
                 g.key("ctrl","w")
                 show(g,lines,"review",later,"Discard changes? Y discard / Esc stay",dirty=True,closing=True)
                 g.key("y")

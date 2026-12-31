@@ -363,7 +363,7 @@ def run(case):
                 return stable(owners(g,folder,plan.images["kernel"],name,ready=settled))
             before = baseline("terminals")
             launch(g,"notepad")
-            show(g,lines,"loaded","","F4 to open a file",focus=None,writable=False)
+            show(g,lines,"loaded","","Ctrl+N new / Ctrl+O open / F4 choose",focus=None,writable=False)
             choose(g,"tide",True,"edit")
             show(g,lines,"file","Low tide","Ready")
             g.key("a")

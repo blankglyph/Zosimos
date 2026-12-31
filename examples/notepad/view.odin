@@ -1,6 +1,7 @@
 package notepad
 
 import "os:protocol"
+import sel "os:selection"
 import ui "os:controls"
 
 // Retain the meaning of the confirmed picture independently of a
@@ -10,7 +11,9 @@ View :: struct {
 	size: protocol.Extent,
 	focus: Control,
 	access: Access,
-	active, saving, enabled, failed: bool,
+	active, saving, enabled, failed, copy_only: bool,
+	change: sel.Handoff,
+	page: int,
 	message: string,
 	draft: Text,
 	draft_dirty: bool,
@@ -43,6 +46,22 @@ matches_point :: proc "contextless" (e: ^protocol.Window_Event, shown,live: View
 	return matches(e,shown,current,p.view)
 }
 
+// The input service marks repeats and ambiguous batches with view zero.
+// After a modal or document change require one fresh key sampled on a
+// later, actually presented frame. Ordinary typing may then repeat across
+// redraws until the next boundary. A pointer cannot rearm the keyboard.
+Key_Boundary :: struct {
+	through: u64,
+	waiting: bool,
+}
+
+accept_keys :: proc "contextless" (b: ^Key_Boundary, e: ^protocol.Window_Event, sample, shown: u64) -> bool {
+	if !b.waiting { return true }
+	if sample <= b.through || !protocol.matches_window_view(e,sample,shown) { return false }
+	b^ = {}
+	return true
+}
+
 Press :: ui.Press
 
 cancel :: proc "contextless" (m: ^Editor) {
@@ -55,7 +74,7 @@ clicked :: proc "contextless" (m: ^Editor, held: ^Press, shown: View, p: protoco
 	if !valid || p.outside != 0 || p.kind == .Wheel { held^ = {}; return 0 }
 	x,y := int(p.position[0]),int(p.position[1])
 	f := form(shown)
-	live := describe(int(shown.size[0]),int(shown.size[1]),m.focus,can_save(m),m.closing!=0,m.saving,m.dirty)
+	live := description(m,int(shown.size[0]),int(shown.size[1]))
 	a,b := ui.hit(&f,x,y),ui.hit(&live,x,y)
 	if ui.click(held,p.view,a,b,p.kind == .Down,p.kind == .Up) { return a.key }
 	return 0
@@ -115,21 +134,36 @@ point :: proc "contextless" (m: ^Editor, held: ^Press, shown: View, p: protocol.
 	return false
 }
 
+// A release of Shift can change the spelling of the same repeating key.
+control_key :: proc "contextless" (k: u8) -> u8 {
+	if k == 'Y' || k == 'y' { return 'y' }
+	if k == ' ' { return ' ' }
+	return 0
+}
+
 key :: proc "contextless" (m: ^Editor, k: u8, valid: bool, modifiers: u8 = 0, sampled := true) -> bool {
 	if m.closing != 0 { return false }
 	if k == protocol.KEY_ESCAPE && m.drag.held { cancel(m); return false }
 	m.drag,m.last = {},{}
-	// A click can move focus without releasing Space. Repeats never
-	// have a sampled view. A different key cancels the repeat timer.
-	// An ambiguous Space after a control press is still that gesture.
-	if k != ' ' || sampled { m.control_space = false }
-	if k == ' ' {
-		if m.focus != .Body { m.control_space = true }
-		else if m.control_space { return false }
-	}
+	// A click or a dialog answer can return to text with the key still
+	// down. Ambiguous repeats belong to that control, even after Open.
+	physical := control_key(k)
+	if sampled || physical != m.control_key { m.control_key = 0 }
+	if m.focus != .Body { m.control_key = physical }
+	else if m.control_key != 0 { return false }
 	// Command letters are still printable bytes in the detailed stream.
 	if modifiers & protocol.KEY_CONTROL != 0 && k >= 32 && k <= 126 {
 		command(m,k,modifiers)
+		return false
+	}
+	if menu(m.focus) && (k == protocol.KEY_UP || k == protocol.KEY_DOWN) {
+		options := [?]Control{.Item,.Copy,.Open,.New}
+		for control,i in options {
+			if m.focus == control {
+				m.focus = options[(i+(1 if k == protocol.KEY_DOWN else 3))%4]
+				break
+			}
+		}
 		return false
 	}
 	switch k {
@@ -139,7 +173,7 @@ key :: proc "contextless" (m: ^Editor, k: u8, valid: bool, modifiers: u8 = 0, sa
 	case protocol.KEY_CTRL_S:
 		if valid { return activate(m,.Button) }
 	case protocol.KEY_TAB:
-		if m.focus == .Item { m.focus = .Body; return false }
+		if menu(m.focus) { m.focus = .Body; return false }
 		f := describe(max(m.width,640),max(m.height,384),m.focus,can_save(m),false,m.saving,m.dirty)
 		m.focus = Control(ui.next(&f,id(m.focus),modifiers & protocol.KEY_SHIFT != 0)-1)
 	case:
@@ -150,7 +184,7 @@ key :: proc "contextless" (m: ^Editor, k: u8, valid: bool, modifiers: u8 = 0, sa
 			// Space repeats. Leave keyboard focus on the button or
 			// the menu owner until explicit navigation back to text.
 			if k == ' ' && target != .File {
-				m.focus = .File if target == .Item else target
+				m.focus = .File if menu(target) else target
 			}
 			return save
 		}

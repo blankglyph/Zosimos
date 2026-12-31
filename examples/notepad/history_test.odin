@@ -23,7 +23,7 @@ cut_refusal :: proc(t: ^testing.T) {
 	before := m
 	ctrl(&m,'x')
 	testing.expect(t,ok && status(&m) == NO_MEMORY && h.cursor == 0 && len(h.entries) == 0)
-	m.notice = ""
+	m.notice,m.refused = "",.None
 	testing.expect(t,m == before && m.clip.length == 1 && m.clip.bytes[0]=='c')
 	h.entries.allocator = context.allocator
 	defer delete(h.entries)
@@ -80,7 +80,7 @@ paste_limits :: proc(t: ^testing.T) {
 	cursor,start := h.cursor,h.start
 	ctrl(&m,'v')
 	testing.expect(t,status(&m)=="Full at 256 bytes" && h.cursor==cursor && h.start==start)
-	m.notice = ""
+	m.notice,m.refused = "",.None
 	testing.expect(t,m==before)
 	ctrl(&m,'z')
 	testing.expect(t,m.text.length==255)
@@ -107,7 +107,7 @@ snapshot_and_branch :: proc(t: ^testing.T) {
 	edit_key(&m,'x')
 	h.entries.allocator = context.allocator
 	testing.expect(t,status(&m)==NO_MEMORY && h.cursor==4 && h.used==4)
-	m.notice = ""
+	m.notice,m.refused = "",.None
 	testing.expect(t,m==before && sent.length==1 && sent.bytes[0]=='a')
 	ctrl(&m,'z')
 	ctrl(&m,'y')
@@ -119,4 +119,27 @@ snapshot_and_branch :: proc(t: ^testing.T) {
 	testing.expect(t,m.dirty && m.text=={})
 	ctrl(&m,'y')
 	testing.expect(t,!m.dirty && m.text==sent)
+}
+
+@(test)
+read_only_reselection :: proc(t: ^testing.T) {
+	h: History
+	h.entries.allocator = context.allocator
+	defer delete(h.entries)
+	m := Editor{history=&h,access=.Edit}
+	edit_key(&m,'a')
+	edit_key(&m,'b')
+	ctrl(&m,'z')
+	ctrl(&m,'a')
+	ctrl(&m,'c')
+	m.access = .Read
+	for key in "zyxv" {
+		before := m
+		ctrl(&m,u8(key))
+		testing.expect(t,m.text == before.text && m.place == before.place && h.cursor == 1 && h.used == 2 && m.clip == before.clip)
+		testing.expect(t,status(&m) == "Read only. File unchanged")
+	}
+	m.access = .Edit
+	ctrl(&m,'y')
+	testing.expect(t,m.text.length == 2 && h.cursor == 2)
 }

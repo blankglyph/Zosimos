@@ -1,6 +1,7 @@
 package notepad
 
 import "os:protocol"
+import sel "os:selection"
 import ui "os:controls"
 
 // One document, sized to the checked preview. No partial file opens.
@@ -9,13 +10,28 @@ Text :: struct {
 	length, caret: int,
 }
 
-Access :: enum { None, Read, Edit, Ended }
-Control :: enum { Body, File, Button, Item, Stay, Discard }
+Access :: enum { None, Read, Edit, Ended, Untitled }
+Control :: enum { Body, File, Button, Item, Stay, Discard, New, Open, Copy, Save_Answer, Back, More }
+
+menu :: proc "contextless" (k: Control) -> bool {
+	return k == .Item || k == .New || k == .Open || k == .Copy
+}
+
+copy_needed :: proc "contextless" (m: ^Editor) -> bool {
+	return m.access != .Edit || m.uncertain
+}
+Edit_Refusal :: enum { None, Memory, Limit }
+
 Editor :: struct {
 	text, base, clip: Text,
 	history: ^History,
 	access: Access,
-	focus, prior: Control,
+	focus, prior, invoked: Control,
+	change: sel.Handoff,
+	name, next: sel.Name,
+	page: int,
+	refused: Edit_Refusal,
+	checking, edited: bool,
 	place: ui.Selection,
 	drag: ui.Drag,
 	last: protocol.Window_Point,
@@ -23,7 +39,8 @@ Editor :: struct {
 	dirty, saving, uncertain, failed: bool,
 	notice: string,
 	closing: u64,
-	interrupted, control_space: bool,
+	interrupted: bool,
+	control_key: u8,
 }
 
 decode :: proc "contextless" (data: []u8) -> (Text,bool) {
@@ -42,7 +59,7 @@ decode :: proc "contextless" (data: []u8) -> (Text,bool) {
 open_text :: proc "contextless" (m: ^Editor, t: Text, access: Access) {
 	if h := m.history; h != nil { h.start,h.used,h.cursor = 0,0,0 }
 	m^ = {text=t,base=t,clip=m.clip,history=m.history,place={anchor=t.caret},width=m.width,height=m.height,
-	      control_space=m.control_space,access=access}
+	      control_key=m.control_key,access=access}
 	follow(m)
 }
 
@@ -50,8 +67,15 @@ same_text :: proc "contextless" (a,b: ^Text) -> bool {
 	return a.length == b.length && a.bytes == b.bytes
 }
 
+// The save reply and the displayed result are separate turns. Input
+// in between can fail without changing the draft or undo history.
+can_continue :: proc "contextless" (m: ^Editor) -> bool {
+	return !m.dirty && m.refused == .None && !m.interrupted
+}
+
 can_save :: proc "contextless" (m: ^Editor) -> bool {
-	return m.access == .Edit && m.dirty && !m.saving && !m.uncertain && m.closing == 0
+	return (m.access == .Edit && m.dirty || m.access == .Untitled) &&
+	       !m.saving && !m.uncertain && m.closing == 0 && m.change.stage != .Review
 }
 
 // Every route to Save goes here, once, during dispatch. The caller
@@ -59,22 +83,26 @@ can_save :: proc "contextless" (m: ^Editor) -> bool {
 activate :: proc "contextless" (m: ^Editor, control: Control) -> bool {
 	if m.closing != 0 { return false }
 	switch control {
-	case .Stay, .Discard: return false
+	case .Stay, .Discard, .Save_Answer, .Back, .More: return false
+	case .New, .Open, .Copy:
+		if m.focus != control && !menu(m.focus) { return false }
+		m.invoked,m.focus = control,.Body
 	case .Body: m.focus = .Body
-	case .File: m.focus = .Body if m.focus == .Item else .Item
+	case .File: m.focus = .Body if menu(m.focus) else .Item
 	case .Item, .Button:
-		if control == .Item && m.focus != .Item { return false }
+		if control == .Item && !menu(m.focus) { return false }
 		m.focus = .Body
 		if can_save(m) {
+			if m.access == .Untitled { m.invoked = .Copy; return false }
 			m.notice,m.saving,m.failed = "",true,false
 			return true
 		}
 		if m.saving || m.uncertain { return false }
 		switch m.access {
-		case .None: m.notice = "F4 to open a file"
+		case .None: m.notice = "Ctrl+N new / Ctrl+O open / F4 choose"
 		case .Read: m.notice = "Read only. File unchanged"
 		case .Ended: m.notice = "No write access"
-		case .Edit: m.notice = "No changes to save"
+		case .Edit, .Untitled: m.notice = "No changes to save"
 		}
 	}
 	return false
@@ -141,16 +169,34 @@ status :: proc "contextless" (m: ^Editor) -> string {
 		if m.interrupted { return "Input cancelled. Y close / Esc stay" }
 		return "Saved. Y close / Esc stay"
 	}
-	if m.uncertain { return "Save unconfirmed. Check the file" }
+	if m.change.stage == .Review {
+		if m.notice != "" { return m.notice }
+		if m.uncertain { return "Save unconfirmed. Check your file first" }
+		return "Tab choices   Esc cancel   Ctrl+K save as"
+	}
+	if m.uncertain {
+		if m.checking { return "Prior save unconfirmed. Checking copy" }
+		if m.saving { return "Prior save unconfirmed. Saving copy" }
+		return "Save unconfirmed. Ctrl+K saves a copy"
+	}
 	if m.interrupted { return "Input lost. Check the text" }
+	if m.checking {
+		switch m.refused {
+		case .Memory: return "Checking save. Free memory and retry edit"
+		case .Limit: return "Checking save. Full at 256 bytes"
+		case .None: return "Checking save..."
+		}
+	}
 	if m.notice != "" { return m.notice }
 	if m.saving { return "Saving..." }
+	if m.dirty && m.access == .Read { return "Read only. Unsaved changes" }
 	if m.dirty { return "Unsaved changes" }
 	switch m.access {
-	case .None: return "F4 to open a file"
+	case .None: return "Ctrl+N new / Ctrl+O open / F4 choose"
 	case .Read: return "Read only"
 	case .Edit: return "Ready"
-	case .Ended: return "Access ended"
+	case .Ended: return "Access ended. Ctrl+K saves a copy"
+	case .Untitled: return "New document. Ctrl+S saves as"
 	}
 	return ""
 }

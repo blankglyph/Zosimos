@@ -4,7 +4,8 @@ from test_boot import symbols
 from test_compute import STOPPED
 from test_grid import PROMPT
 from test_notepad import show
-from test_picker import MODE, begin, check
+from test_picker import MODE, begin, check, trace_plan, wait
+from test_window_recovery import Schedule
 from test_window_continuity import (
     A, BUILD, FUNCTIONAL, LEFT, RIGHT, Volume, choose, drafts, finish, launch,
     machine, owners, profile, progress, register, registration, scene, select_app,
@@ -16,18 +17,18 @@ LATER = "Saved earlier. Free memory and retry edit"
 LIMIT = "No undo memory. Free memory and retry"
 
 
-def pressure(folder):
+def pressure(folder, lost=False):
     k = symbols(folder,"kernel")
     args = profile(A)
     args[args.index("-m")+1] = "144M"
-    with machine(folder,"history",args,debug=True) as (g,vm):
+    with machine(folder,"history-lost" if lost else "history",args,debug=True) as (g,vm):
         lines = drafts(g)
         right = lines[1]
         def sample(name):
             return owners(g,folder,k,name,ready=settled)
         before = sample("shells")
         launch(g,"notepad")
-        show(g,lines,"loaded","","F4 to open a file",focus=None,writable=False)
+        show(g,lines,"loaded","","Ctrl+N new / Ctrl+O open / F4 choose",focus=None,writable=False)
         choose(g,"tide",True,"edit")
         show(g,lines,"file","Low tide","Ready")
         assert not sample("open")["private"]
@@ -103,6 +104,21 @@ def pressure(folder):
             g.key("esc")
             show(g,lines,"stay",draft,LIMIT,saving=True,**selection)
             assert progress(g,writes(g)) < 23
+            if lost:
+                # Lose only the final delivery after real publication. Hold
+                # the receipt check so its interaction with refusal is visible.
+                plan = Schedule({"kernel":k,"filesystem":symbols(folder,"filesystem")})
+                plan.stop("filesystem","$rdi == 4 && $rsi == 0 && *(char*)0x401fe011 == 12","persistent")
+                plan.commands.append("set {long long}0x401fe008 = 0")
+                plan.stop("filesystem","$rdi == 4 && $rsi == 0 && *(char*)0x401fe011 == 44","persistent")
+                plan.delay(2)
+                with trace_plan(folder,plan,"history-lost") as (path,done):
+                    throttle(g,0)
+                    wait(path/"delayed")
+                    done()
+                assert writes(g) == 23
+                show(g,lines,"checking",draft,"Checking save. Free memory and retry edit",saving=True,**selection)
+                assert sample("checking")["private"] == full["private"]
         finally:
             throttle(g,0)
         show(g,lines,"published",draft,LATER,**selection)
@@ -155,14 +171,14 @@ def pressure(folder):
     return result
 
 
-def exercise():
+def exercise(lost=False):
     package = (BUILD/"notepad.pkg").read_bytes()
     with workspace({"one":package,"index":(BUILD/"credit.pkg").read_bytes()}) as folder:
         with visit(folder,"install-history") as g:
             register(g,package)
             g.submit("load","install index",CHECKING,INSTALLED)
         original = registration(folder,package,command=b"notepad")
-        result = pressure(folder)
+        result = pressure(folder,lost)
         assert registration(folder,package,command=b"notepad") == original
         disk = Volume(folder/"volume-0.img")
         disk.verify()
@@ -170,7 +186,8 @@ def exercise():
         with visit(folder,"cold-history") as g:
             g.submit("retried","read @projects/tide",result)
             g.submit("sibling","read @projects/other","Keep me")
-    print("PASS real editor growth, zero spare frames during save, undo, release, retry and cold bytes")
+    print("PASS real editor growth, zero spare frames during save, undo, release, retry and cold bytes",
+          "with lost receipt" if lost else "with ordinary receipt")
 
 
 if __name__ == "__main__":
@@ -178,3 +195,4 @@ if __name__ == "__main__":
         raise SystemExit("Run without -O")
     select_profile(FUNCTIONAL)
     exercise()
+    exercise(lost=True)

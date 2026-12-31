@@ -72,7 +72,7 @@ sequenceDiagram
 
 **[Native UI library](../../../../shared/controls/frame.odin) · partial.** Applications can opt into an immediate-mode API. They describe the controls needed on each update and keep their own data. The library remembers selected details such as which control has focus and how far the user scrolled. A button and a shortcut can use the same action. Repeating layout or drawing cannot invoke that action again. The [first controls](../../../manual/18-roadmap-and-limits.md#native-controls-for-notepad) serve the installed Notepad.
 
-**Graphical selection.** A [trusted picker](../../../../user/compositor/picker.odin) can resolve one typed name or browse an authorized collection. The desktop watches its lifetime. [Notepad](../../../../examples/notepad/selection.odin) can start selection through the window interface and keep an Open proposal during Save As. The terminal editor still uses its launching shell. The standalone manager remains separate.
+**Graphical selection.** A [trusted picker](../../../../user/compositor/picker.odin) can resolve one typed name or browse an authorized collection. The desktop watches its lifetime. [Notepad](../../../../examples/notepad/selection.odin) can start selection through the window interface and keep an Open proposal during Save As. Its [dirty review](../../../../tools/test_notepad_lifecycle.py) preserves the old draft and access if replacement fails. The terminal editor still uses its launching shell. The standalone manager remains separate.
 
 ## Game developers
 

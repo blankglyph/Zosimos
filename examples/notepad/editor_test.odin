@@ -2,8 +2,10 @@
 package notepad
 
 import "core:testing"
+import "base:runtime"
 import "os:protocol"
 import ui "os:controls"
+import sel "os:selection"
 
 @(test)
 one_action :: proc(t: ^testing.T) {
@@ -24,7 +26,7 @@ one_action :: proc(t: ^testing.T) {
 			testing.expect(t,!key(&m,13,true) && m.focus == .Item)
 			start = key(&m,13,true)
 		case .Body: start = key(&m,protocol.KEY_CTRL_S,true)
-		case .File,.Stay,.Discard: testing.expect(t,false)
+		case .File,.Stay,.Discard,.New,.Open,.Copy,.Save_Answer,.Back,.More: testing.expect(t,false)
 		}
 		testing.expect(t,start && m.saving && !can_save(&m) && status(&m) == "Saving...")
 		testing.expect(t,!key(&m,protocol.KEY_CTRL_S,true))
@@ -175,7 +177,7 @@ click_during_space :: proc(t: ^testing.T) {
 			edit_key(&m,'a')
 			testing.expect(t,key(&m,' ',valid,0,valid) == (valid && target != .File))
 			v := View{sequence=8,focus=m.focus,size=protocol.CLIENT_MIN}
-			q := protocol.Window_Point{view=8,position={170,120},kind=.Down}
+			q := protocol.Window_Point{view=8,position={310,120},kind=.Down}
 			h: Press
 			testing.expect(t,!point(&m,&h,v,q,true))
 			q.kind = .Up
@@ -289,5 +291,108 @@ text_press_after_caret_change :: proc(t: ^testing.T) {
 		}
 		testing.expect(t,matches_point(&e,v,live,p) == (i==0))
 		testing.expect(t,!matches(&e,v,live,p.view))
+	}
+}
+
+@(test)
+review_controls_and_identity :: proc(t: ^testing.T) {
+	m := Editor{width=640,height=384,access=.Edit,dirty=true,focus=.Stay,change=sel.review(.Open,19)}
+	for i in 0..<255 { m.next.bytes[i] = ' ' }
+	m.next.count = 255
+	testing.expect(t,review_pages(&m)==29)
+	m.page = 28
+	pixels := make([]RGB,640*384)
+	defer delete(pixels)
+	testing.expect(t,paint({640,384,pixels},&m,true))
+	f := description(&m,640,384)
+	testing.expect(t,!f.failed && f.count==5 && ui.next(&f,id(.Stay),true)==id(.More))
+	for item in f.items[:f.count] {
+		b := item.box
+		testing.expect(t,b.x>=0 && b.y>=0 && b.x+b.w<=640 && b.y+b.h<=336)
+		testing.expect(t,ui.hit(&f,b.x+b.w/2,b.y+b.h/2)==item)
+	}
+	shown := View{sequence=4,active=true,change=m.change,focus=m.focus,page=m.page,size={640,384}}
+	e := protocol.Window_Event{active=1,presented=4}
+	testing.expect(t,matches(&e,shown,shown,4))
+	for i in 0..<5 {
+		live := shown
+		switch i {
+		case 0: live.page = 1
+		case 1: live.change.serial += 1
+		case 2: live.change.intent = .New
+		case 3: live.copy_only = true
+		case 4: live.focus = .Discard
+		}
+		testing.expect(t,!matches(&e,shown,live,4))
+	}
+}
+
+@(test)
+discard_repeat_after_switch :: proc(t: ^testing.T) {
+	h: History
+	h.entries.allocator = context.allocator
+	defer delete(h.entries)
+	m := Editor{history=&h,control_key=control_key('Y')}
+	open_text(&m,{},.Untitled)
+	key(&m,'y',false,0,false)
+	key(&m,'Y',false,protocol.KEY_SHIFT,false)
+	testing.expect(t,!m.dirty && m.text == {})
+	key(&m,'y',true)
+	testing.expect(t,m.dirty && m.text.length==1 && m.text.bytes[0]=='y')
+}
+
+@(test)
+fresh_document_input :: proc(t: ^testing.T) {
+	// Sequence 7 may still be in flight at the boundary. Even when
+	// presented later it belongs to the outgoing document.
+	e := protocol.Window_Event{active=1,presented=7}
+	b := Key_Boundary{7,true}
+	testing.expect(t,!accept_keys(&b,&e,7,7))
+	e.presented = 8
+	testing.expect(t,!accept_keys(&b,&e,0,8) && !accept_keys(&b,&e,7,8))
+	testing.expect(t,!accept_keys(&b,&e,8,7))
+	e.active = 0
+	testing.expect(t,!accept_keys(&b,&e,8,8))
+	e.active,e.interrupted = 1,1
+	testing.expect(t,!accept_keys(&b,&e,8,8) && b.waiting)
+	e.interrupted = 0
+	testing.expect(t,accept_keys(&b,&e,8,8) && !b.waiting)
+	e.presented = 9
+	testing.expect(t,accept_keys(&b,&e,0,9))
+}
+
+@(test)
+refused_during_check :: proc(t: ^testing.T) {
+	h: History
+	h.entries.allocator = runtime.nil_allocator()
+	m := Editor{history=&h,access=.Edit,text={length=256,caret=256},place={anchor=256},saving=true,checking=true}
+	key(&m,'x',true)
+	testing.expect(t,m.refused == .Limit && status(&m) == "Checking save. Full at 256 bytes")
+	testing.expect(t,m.text.caret == 256 && m.place.anchor == 256 && h.used == 0)
+	key(&m,8,true)
+	testing.expect(t,m.refused == .Memory && status(&m) == "Checking save. Free memory and retry edit")
+	testing.expect(t,m.text.caret == 256 && m.place.anchor == 256 && h.used == 0)
+	h.entries.allocator = context.allocator
+	defer delete(h.entries)
+	key(&m,8,true)
+	testing.expect(t,m.refused == .None && m.text.length == 255 && status(&m) == "Checking save...")
+}
+
+@(test)
+after_confirmation_before_switch :: proc(t: ^testing.T) {
+	h: History
+	h.entries.allocator = runtime.nil_allocator()
+	for n in ([2]int{1,256}) {
+		m := Editor{access=.Edit,history=&h}
+		doc := Text{length=n,caret=n}
+		open_text(&m,doc,.Edit)
+		m.change = sel.review(.Open,11)
+		sel.saving(&m.change)
+		testing.expect(t,can_continue(&m))
+		sel.confirm(&m.change,true)
+		testing.expect(t,sel.pending(m.change,11))
+		key(&m,'b',false,0,false)
+		testing.expect(t,!m.dirty && same_text(&m.text,&m.base) && !can_continue(&m))
+		testing.expect(t,m.refused == (.Memory if n==1 else .Limit))
 	}
 }

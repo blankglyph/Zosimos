@@ -3,7 +3,7 @@ from test_boot import symbols
 from test_selection import wait
 import sys
 
-from test_notepad import show
+from test_notepad import show, QUESTION, REVOKED
 from test_window_continuity import (
     BUILD, FUNCTIONAL, LEFT, RIGHT, PROMPT, Volume, drafts, finish, launch,
     observed, owners, progress, register, registration, scene, select_app, select_profile,
@@ -13,7 +13,7 @@ from test_window_scene import panel
 from volume import append
 
 MODE = "@projects   R read   E edit   Esc cancel"
-PENDING = "File waiting. Ctrl+K copy / Esc cancel"
+PENDING = QUESTION
 
 
 def check(g, tag, message):
@@ -57,13 +57,13 @@ def nested(g, lines, snap):
     draft = "Low tideabc"
     show(g, lines, "changed", draft, "Unsaved changes", dirty=True)
     target(g, "second", "other")
-    show(g, lines, "waiting", draft, PENDING, dirty=True)
+    show(g, lines, "waiting", draft, PENDING, review=("tide","other"), dirty=True)
     new_target(g, "nested")
     g.type("copied\n")
     check(g, "decline", "Enter new @projects/copied")
     assert writes(g) == 0
     g.key("esc")
-    show(g, lines, "cancel-inner", draft, PENDING, dirty=True)
+    show(g, lines, "cancel-inner", draft, PENDING, review=("tide","other"), dirty=True)
     g.key("esc")
     show(g, lines, "cancel-outer", draft, "Unsaved changes", dirty=True)
     assert writes(g) == 0
@@ -73,7 +73,7 @@ def nested(g, lines, snap):
     g.key("d")
     show(g, lines, "later", draft+"d", "Unsaved changes", dirty=True)
     target(g, "again", "other")
-    show(g, lines, "again-waiting", draft+"d", PENDING, dirty=True)
+    show(g, lines, "again-waiting", draft+"d", PENDING, review=("tide","other"), dirty=True)
     new_target(g, "copy")
     g.type("copied\n")
     review(g, "copy", "new", "copied")
@@ -202,7 +202,7 @@ def lifetime(g,lines,snap):
     check(g,"revoke","File access revoked. Esc back.")
     g.key("esc")
     select_app(g,"notepad",step="ended")
-    show(g,lines,"withdrawn",text,"Access revoked",writable=False)
+    show(g,lines,"withdrawn",text,REVOKED,writable=False)
     return {"tide":text,"other":"Keep me"}
 
 
@@ -337,9 +337,9 @@ def replace(g,lines,snap):
     g.key("esc")
     scene(g,"two-again",lines,[LEFT,RIGHT],None)
     launch(g,"notepad",step="new-instance")
-    show(g,lines,"fresh","","F4 to open a file",focus=None,writable=False)
+    show(g,lines,"fresh","","Ctrl+N new / Ctrl+O open / F4 choose",focus=None,writable=False)
     select_app(g,"notepad",step="again")
-    show(g,lines,"new","","F4 to open a file",writable=False)
+    show(g,lines,"new","","Ctrl+N new / Ctrl+O open / F4 choose",writable=False)
     other = snap("second-instance")
     assert slot not in other["tasks"] or other["tasks"][slot][0]!="window"
     assert any(t[0]=="picker" and t[1]==6 for t in other["tasks"].values())
@@ -361,13 +361,13 @@ def replace(g,lines,snap):
     scene(g,"fresh-ended",lines,[LEFT,RIGHT],None)
     # Reuse the first task slot as well as the one graphical window.
     launch(g,"notepad",step="third-instance")
-    show(g,lines,"third","","F4 to open a file",focus=None,writable=False)
+    show(g,lines,"third","","Ctrl+N new / Ctrl+O open / F4 choose",focus=None,writable=False)
     select_app(g,"notepad",step="third-start")
-    show(g,lines,"third-active","","F4 to open a file",writable=False)
+    show(g,lines,"third-active","","Ctrl+N new / Ctrl+O open / F4 choose",writable=False)
     assert snap("reused")["tasks"][slot][0]=="window"
     begin(g,"third-pick")
     g.key("esc")
-    show(g,lines,"third-blank","","F4 to open a file",writable=False)
+    show(g,lines,"third-blank","","Ctrl+N new / Ctrl+O open / F4 choose",writable=False)
     assert writes(g)==0
     return {"tide":"Low tide","other":"Keep me"}
 
@@ -399,9 +399,9 @@ def run(case):
                 scene(g,"projects",lines,[LEFT,RIGHT],1)
             before = snap("before")
             launch(g,"notepad")
-            show(g,lines,"loaded","","F4 to open a file",focus=None,writable=False)
+            show(g,lines,"loaded","","Ctrl+N new / Ctrl+O open / F4 choose",focus=None,writable=False)
             select_app(g,"notepad")
-            show(g,lines,"active","","F4 to open a file",writable=False)
+            show(g,lines,"active","","Ctrl+N new / Ctrl+O open / F4 choose",writable=False)
             saved = CASES[case](g,lines,snap)
             g.key("ctrl","w")
             tip=(100,100) if case=="pointer" else None

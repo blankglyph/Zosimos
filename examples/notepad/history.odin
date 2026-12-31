@@ -35,12 +35,14 @@ remember :: proc "contextless" (h: ^History, change: Change) -> bool {
 }
 
 restore :: proc "contextless" (m: ^Editor, state: Position) {
+	m.edited,m.refused = true,.None
 	m.text,m.place = state.text,state.place
 	m.dirty,m.notice = !same_text(&m.text,&m.base),""
 	follow(m)
 }
 
 history_step :: proc "contextless" (m: ^Editor, redo: bool) {
+	if m.access == .Read { m.notice = "Read only. File unchanged"; return }
 	h := m.history
 	if h == nil { return }
 	if redo {
@@ -57,18 +59,21 @@ history_step :: proc "contextless" (m: ^Editor, redo: bool) {
 // Prepare the whole edit before changing the document, selection, redo
 // branch or cut buffer. A refused expansion leaves the action retryable.
 replace :: proc "contextless" (m: ^Editor, lo,hi: int, data: []u8) -> bool {
-	if m.access == .None { m.notice = "F4 to open a file"; return false }
+	if m.access == .None { m.notice = "Ctrl+N new / Ctrl+O open / F4 choose"; return false }
 	if m.access == .Read { m.notice = "Read only. File unchanged"; return false }
 	t := &m.text
 	n := t.length-(hi-lo)+len(data)
-	if n > len(t.bytes) { m.notice = "Full at 256 bytes"; return false }
+	if n > len(t.bytes) {
+		m.notice,m.refused = "Full at 256 bytes",.Limit
+		return false
+	}
 	next := Text{length=n,caret=lo+len(data)}
 	copy(next.bytes[:lo],t.bytes[:lo])
 	copy(next.bytes[lo:next.caret],data)
 	copy(next.bytes[next.caret:n],t.bytes[hi:t.length])
 	after := Position{next,{anchor=next.caret,first=m.place.first}}
 	if !same_text(t,&next) && !remember(m.history,{{t^,m.place},after}) {
-		m.notice = NO_MEMORY
+		m.notice,m.refused = NO_MEMORY,.Memory
 		return false
 	}
 	restore(m,after)

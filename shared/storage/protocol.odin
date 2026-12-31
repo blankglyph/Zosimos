@@ -136,8 +136,9 @@ RESOLVE :: 5
 // Init can distinguish a temporary outage from a spent restart budget.
 RESTART_LIMIT :: -30
 
-// Trusted selection of one existing leaf of @projects. These methods
-// cannot enumerate, reopen by number or create a destination.
+// Trusted picker methods list only in @projects. These methods
+// can select one leaf for read, edit or creation. The application receives
+// only a document or a pending destination, never the listing method.
 PICK_READ :: ROOT+0x17
 PICK_EDIT :: ROOT+0x18
 PICK_CREATE :: ROOT+0x19
