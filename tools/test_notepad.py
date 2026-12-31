@@ -1,12 +1,13 @@
 """Installed Save routes, checked snapshots and two live terminal drafts."""
 import time
+from contextlib import ExitStack
 from test_window_continuity import (
     BUILD, FIRST, FUNCTIONAL, LEFT, RIGHT, Volume, choose, drafts, finish, launch,
     observed, owners, progress, register, registration, scene, select_app,
     select_profile, settled, stable, throttle, trace_plan, visit, workspace, writes,
 )
 from test_window_progress import pressure, verify
-from test_window_recovery import stopped_counts
+from test_window_recovery import Schedule, stopped_counts
 from test_grid import move_pointer
 from test_system import button
 from test_selection import wait
@@ -23,8 +24,10 @@ REVOKED = "Access revoked. Ctrl+K saves a copy"
 
 def note(frame, area, active, content, *, notice, dirty=False, writable=True,
          saving=False, control="body", closing=False, restore=False, pending=False,
-         caret=None, anchor=None, top=0, review=None, page=0, copy_only=False, untitled=False, empty=False, ended=False):
+         caret=None, anchor=None, top=0, review=None, page=0, copy_only=False, untitled=False, empty=False, ended=False, body_active=None):
     chrome(frame, area, active, None, closing or pending, restore, None, "notepad")
+    if body_active is not None:
+        active=body_active
     x, y, w, h = area
     x, y, w, h = x+8, y+40, w-16, h-48
     white, paper, bar = (255,255,255), (255,254,250), (237,243,247)
@@ -246,7 +249,7 @@ def keyboard(g, lines, case):
     return expected,None
 
 
-def busy(g, lines, trace=None):
+def busy(g, lines, trace=None, before_release=None):
     start = writes(g)
     if not trace:
         throttle(g,1)
@@ -287,6 +290,8 @@ def busy(g, lines, trace=None):
             assert writes(g) == issued
         else:
             assert start < issued < progress(g,issued) < start+23
+            if before_release:
+                before_release()
     finally:
         if not trace:
             throttle(g,0)
@@ -412,6 +417,20 @@ def exercise(case):
                     withdrawn(g,lines,folder,plan,live)
                 elif case == "recovery":
                     recovery(g,lines,folder,plan)
+                elif case == "combined":
+                    plan.images["filesystem"] = symbols(folder,"filesystem")
+                    receipt = Schedule(plan.images)
+                    check = pressure(plan,private=live["private"],receipt=receipt)
+                    with ExitStack() as traces:
+                        admitted,done = traces.enter_context(trace_plan(folder,plan,"admitted"))
+                        def arm():
+                            nonlocal reply
+                            done()
+                            reply,_ = traces.enter_context(trace_plan(folder,receipt,"released"))
+                            assert 0 < writes(g) < 23, "missed delayed publication"
+                        reply = None
+                        busy(g,lines,before_release=arm)
+                    verify(reply,lambda _:check(admitted))
                 elif case == "pressure":
                     plan.images["filesystem"] = symbols(folder,"filesystem")
                     check = pressure(plan,private=live["private"])
@@ -460,5 +479,5 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run without -O")
     select_profile(FUNCTIONAL)
-    for case in ("routes","modifiers","held-space","held-pointer","ordinary","pressure","writer","recovery"):
+    for case in ("routes","modifiers","held-space","held-pointer","ordinary","pressure","combined","writer","recovery"):
         exercise(case)

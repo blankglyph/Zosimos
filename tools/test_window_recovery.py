@@ -14,6 +14,7 @@ from test_hardware_move import A, profile
 from test_offline import machine
 from test_grid import BANNER, PROMPT, recovery_panel, terminal_grid
 from test_input_reuse import Witness, verify_owners
+from test_input_selection import Inconclusive
 from test_recovery import Schedule, label
 from test_registration_versions import visit
 from test_selection import media, wait
@@ -256,6 +257,18 @@ def stopped_counts(plan,name,*,private=None):
     return get
 
 
+def controller_job(initial,received):
+    # render.Job starts with scene epoch and revision. A retry can map
+    # an entirely new scene's first job after the old one has exited.
+    assert len(initial)==len(received)==504
+    submitted=struct.unpack_from("<QQ", initial)
+    mapped=struct.unpack_from("<QQ", received)
+    if submitted != mapped:
+        raise Inconclusive(f"INCONCLUSIVE controller submitted {submitted}, mapped {mapped}")
+    assert initial==received, "renderer job changed under the same identity"
+    return submitted
+
+
 def renderer_loss(g,folder,img,case):
     lines=drafts(g)
     def at(step,ready=settled):
@@ -274,11 +287,15 @@ def renderer_loss(g,folder,img,case):
     plan.stop("grid","$rdi == 0x425506 && *(long long*)0x401fe000 == 0x524e4401","scene")
     plan.commands.append("dump binary memory initial 0x401fe010 0x401fe208")
     if scene_lost:
+        plan.commands.extend(["set $epoch = *(unsigned long long*)0x401fe010",
+                              "set $revision = *(unsigned long long*)0x401fe018"])
         plan.stop("grid","$rdi == 17","scene")
         plan.commands.append("set $rdi = 1")
         plan.delay(2)
     plan.stop("grid","$rdi == 0x425503 && $rsi == 1643","renderer")
     plan.commands.append("dump binary memory received 0x401fe010 0x401fe208")
+    if scene_lost:
+        plan.commands.append("set $same = $epoch == *(unsigned long long*)0x401fe010 && $revision == *(unsigned long long*)0x401fe018")
     plan.stop("grid","$rdi == 2 && *(long long*)0x401fe000 == 0x534724","renderer")
     if case=="staged":
         plan.stop("grid","$rdi == 4","renderer")
@@ -291,8 +308,12 @@ def renderer_loss(g,folder,img,case):
     if scene_lost:
         # This wait is reachable only after a replacement factory request
         # returned BUSY. Observe the retained read before init signals.
+        # Skip this breakpoint on a missed overlap. Let the host
+        # classify the captured packets before waiting for the scene.
+        plan.commands.append("if $same")
         plan.stop("grid","$rdi == 17 && $rsi == 1 && $rdx == 5000","scene")
         waiting=stopped_counts(plan,"lost-controller")
+        plan.commands.append("end")
     else:
         plan.stop("grid","$rdi == 0x425503 && $rsi == 1643","renderer")
         plan.commands.append("dump binary memory replacement 0x401fe010 0x401fe208")
@@ -304,6 +325,10 @@ def renderer_loss(g,folder,img,case):
         g.key("b")
         wait(trace/"mapped")
         mapped=observed(trace)
+        if scene_lost:
+            job=controller_job((trace/"initial").read_bytes(),(trace/"received").read_bytes())
+            print("Matching controller job",job,flush=True)
+            assert [t[1] for t in mapped["tasks"].values() if t[0]=="scene"]==[6], "old scene must be asleep"
         [s]=reading(mapped,"scene")
         assert s["credit"]==1647 and not s["reserve"] and s["writer"]
         [(reader,_,write)]=s["mappings"]

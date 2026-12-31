@@ -273,6 +273,20 @@ run_heap :: proc() {
 			}
 			emit("Done.\r\n")
 			return
+		case "inspect":
+			// A small ordinary allocation first. Keep only the enlarged
+			// index live so the guest's complete bill can be checked.
+			index: [dynamic]u64
+			check(resize(&index,SMALL)==nil,5)
+			generate(index[:],0)
+			verify(index[:])
+			check(reserve(&index,FULL)==nil && cap(index)==FULL,6)
+			check(resize(&index,FULL)==nil,7)
+			generate(index[:],SMALL)
+			verify(index[:])
+			emit("600000 offsets ready.\r\n")
+			rt.wait_any([]int{abi.SELF})
+			rt.exit(103)
 		case "blocks","leave","release":
 			blocks(args[0])
 			return

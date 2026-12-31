@@ -91,7 +91,7 @@ def busy(g, lines, restore, trace=None):
         scene(g, "run-"+str(i), lines, [LEFT, RIGHT], i)
 
 
-def pressure(plan,*,private=None):
+def pressure(plan,*,private=None,receipt=None):
     # Previously six complete but uncollected ordinary requests excluded
     # all other ordinary borrowers. Occupy six idle records, without
     # touching live clients, from Begin_Save through the final reply.
@@ -103,12 +103,17 @@ def pressure(plan,*,private=None):
                               f"set {{long long}}{at+568} = 1"])
     plan.stop("window", "$rdi == 17 && $rsi == 2")
     check = stopped_counts(plan, "two", private=private)
+    # With an actual slow disk, arm the receipt stops separately just
+    # before releasing the disk. Keep all six records occupied across it.
+    if receipt is not None:
+        plan = receipt
     plan.stop("filesystem", "$rdi == 4 && $rsi == 0 && *(char*)0x401fe011 == 12", "persistent")
     # Discard just the successful reply payload. Require a value-only
     # check carrying the pre-write receipt on the existing document.
     plan.commands.extend(["dump binary memory published 0x401fe010 0x401fe048",
                           "set {long long}0x401fe008 = 0"])
-    plan.delay(6)
+    if receipt is None:
+        plan.delay(6)
     plan.stop("filesystem", "$rdi == 4 && $rsi == 0 && *(char*)0x401fe011 == 44", "persistent")
     plan.commands.append("dump binary memory check 0x401fe010 0x401fe048")
     for i in range(6):

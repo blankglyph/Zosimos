@@ -168,6 +168,7 @@ test-installed-window: mvp-paired-image registration-writer window-packages
 	python3 -Bu tools/test_window_detach.py
 	python3 -Bu tools/test_window_owners.py
 	python3 -Bu tools/test_window_capacity.py
+	python3 -Bu tools/test_window_recovery_host.py
 	python3 -Bu tools/test_window_recovery.py
 	python3 -Bu tools/test_window_correction.py
 	python3 -Bu tools/test_window_refusal.py
@@ -422,6 +423,13 @@ test-picker: mvp-paired-image
 	$(ODIN) test shared/store -collection:os=shared -out:build/test-store
 	$(MAKE) local-app APP=examples/notepad PACKAGE=build/notepad.pkg
 	python3 -Bu tools/test_picker.py
+
+.PHONY: test-notepad-release
+test-notepad-release: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(MAKE) local-app APP=tools/memory_index APP_DEFINES=-define:INDEX_WINDOW=true PACKAGE=build/neighbor.pkg
+	$(MAKE) local-app APP=examples/notepad PACKAGE=build/notepad.pkg
+	python3 -Bu tools/test_notepad_release.py
 
 .PHONY: test-notepad-lifecycle
 test-notepad-lifecycle: mvp-paired-image

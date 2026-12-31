@@ -67,7 +67,12 @@ user_main :: proc "c" () -> ! {
 	storage: rt.Args
 	args := rt.args(&storage)
 	if len(args) > 1 { rt.exit(5) }
-	when #config(INDEX_CREDIT,false) {
+	when #config(INDEX_WINDOW,false) {
+		// The installed editor already occupies the ordinary construction
+		// routes. Omit the static control table and use a fitting command.
+		if len(args) != 1 || (args[0] != "hole" && args[0] != "crash") { rt.exit(5) }
+		index_growth(args[0])
+	} else when #config(INDEX_CREDIT,false) {
 		pressure_index()
 	} else when #config(INDEX_GROWTH,false) {
 		if len(args) == 1 && (args[0] == "churn" || args[0] == "grow" || args[0] == "hole" || args[0] == "crash" || args[0] == "leave" || args[0] == "empty") {

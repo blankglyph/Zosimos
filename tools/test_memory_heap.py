@@ -1,22 +1,71 @@
 """Run the opt-in Odin heap through an installed, output-only command."""
 from pathlib import Path
+import struct
 import time
 
 from bundle import BUILD
 from mvp_vm import FUNCTIONAL, select_profile
 from test_application import CHECKING, INSTALLED
-from test_boot import symbols
+from test_boot import symbols, memory
 from test_compute import SAVED, STOPPED
 from test_grid import BANNER, PROMPT, editor_rows
-from test_memory_baseline import segments
+from test_layout import ADDRESS, NX
+from test_memory_baseline import FULL, segments
 from test_registration_versions import visit
 from test_window_app import workspace
-from test_window_owners import capture, settled, stable
+from test_window_owners import capture, settled, stable, word
 from volume import Volume
 
 RESULT = ["Memory limit. Free space and retry.", "600000 offsets intact. Retry passed.",
           "Heap checks passed. Released."]
 BLOCKS = "Middle returned. Both ends intact."
+
+
+def inspect_index(g,folder,k,before,live,image):
+    # Current x86 SDK layout, checked independently of the app's result.
+    # The first run starts at the region base. One metadata page lives at
+    # the opposite end. Neither the program nor the ABI assumes this base.
+    [slot]=[i for i,(name,state,_) in live["tasks"].items() if name=="lineidx" and state==7]
+    account,book,dirs,leaves,pages,credit=live["private"][slot]
+    data_pages=(FULL*8+4095)//4096
+    assert (book,dirs,leaves,pages,credit)==(1,1,4,data_pages+1,0)
+    assert before["reserves"]==live["reserves"]
+    assert before["available"]-live["available"]==22+image+book+dirs+leaves+pages
+    g.execute("stop")
+    try:
+        def physical(entry):
+            return memory(g,folder,entry&ADDRESS,4096,physical=True)
+        task=memory(g,folder,k["kernel::tasks"]+3424*slot,704)
+        owner=memory(g,folder,k["kernel::growth_owners"]+slot*24,24)
+        record=memory(g,folder,word(owner,16),4096)
+        assert word(owner,0)==account==word(record,8)
+        base,size,count=struct.unpack_from("<3Q",record,64)
+        assert base>=1<<32 and base%(2<<20)==0 and count==pages
+        assert size==256<<20 and base>>30==(base+size-1)>>30
+        directory=physical(word(task,696))
+        pd=physical(word(directory,(base>>30)*8))
+        mapped={}
+        for page in range(0,size//4096,512):
+            entry=word(pd,(((base>>21)+page//512)&511)*8)
+            if not entry:
+                continue
+            assert entry&(NX|7)==NX|7
+            for i,(pte,) in enumerate(struct.iter_unpack("<Q",physical(entry))):
+                if pte:
+                    assert pte&(NX|7)==NX|7
+                    mapped[page+i]=pte&ADDRESS
+        assert set(mapped)==set(range(data_pages))|{size//4096-1}
+        assert len(set(mapped.values()))==pages
+        data=b"".join(physical(mapped[i]) for i in range(data_pages))
+    finally:
+        g.execute("cont")
+    # Count the bytes of each synthetic input line, independently of
+    # the client's triangular formula. Check the entire array in order.
+    offset=0
+    for i,(actual,) in enumerate(struct.iter_unpack("<Q",data[:FULL*8])):
+        assert actual==offset,(i,actual,offset)
+        offset+=len(b"abcdefghijklmnopqrstuvwxyzabcde"[:1+i%31]+b"\n")
+    print("PASS",FULL,"stored offsets",FULL*8,"bytes",data_pages,"data pages",pages,"with metadata",offset,"input bytes")
 
 
 def exercise():
@@ -57,6 +106,9 @@ def exercise():
                 g.verify_pair(step, 1, left, right)
                 collect(step)
 
+            submit("inspect", "lineidx inspect", ["600000 offsets ready."], waiting=True)
+            inspect_index(g,folder,k,before,capture(g,folder,k,"stored",ready=settled),image)
+            stop("inspected")
             submit("index", "lineidx", RESULT)
             collect("index")
             submit("blocks", "lineidx blocks", [BLOCKS], waiting=True)
