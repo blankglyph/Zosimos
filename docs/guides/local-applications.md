@@ -4,6 +4,10 @@ The example command is [greet](../../examples/greet/main.odin), an Odin command 
 
 The [graphical launcher](getting-started.md#install-and-stop-an-application) puts the package in Downloads when it creates the workspace. After installation, `greet --wait` deliberately waits after printing a message. Press **Ctrl+C** to stop it.
 
+## Notices for a package
+
+A local package contains the executable and application metadata. Distribute notices alongside it. For `greet`, include the [MIT](../../LICENSES/MIT.txt) or [Apache-2.0](../../LICENSES/Apache-2.0.txt) terms for the example and linked code. [Field](../../examples/field/NOTICE.txt) and [Notepad](../../examples/notepad/NOTICE.txt) also need the [font notice](../../user/console/font-license.txt). Include that notice when using the masks from the optional controls library in your own program. Check the [file map and third-party notices](../../LICENSING.md) for your dependencies.
+
 ## Build and verify the example package
 
 Use the [Linux build tools](../../README.md#try-the-prototype) with Python 3.11 or later for TOML. Run these commands from the repository root.

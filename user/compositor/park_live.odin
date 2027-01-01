@@ -40,7 +40,7 @@ when abi.OFFLINE_KIT {
 		n := len(floating.storage)
 		large := n == protocol.CLIENT_PIXELS
 		end := protocol.CLIENT_SLOT if large else n
-		for &p in floating.storage[protocol.GRID_WINDOWS*protocol.GRID_CAPACITY:end] { p = {} }
+		render.compose_row([]render.Bound_Layer{},0,0,floating.storage[protocol.GRID_WINDOWS*protocol.GRID_CAPACITY:end],{})
 		pages,_ := protocol.scene_span(large)
 		bytes := (cast([^]u8)raw_data(floating.storage))[:pages*abi.PAGE]
 		for &b in bytes[n*3:] { b = 0 }

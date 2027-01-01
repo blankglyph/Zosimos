@@ -141,13 +141,14 @@ def joint(g,folder,k,third):
 # The limits deliberately target three different allocation owners.
 # Changing the boot footprint may move a boundary. Verify the actual
 # visible reason and owner balances on each revision.
-# These paired guests have 3, 42 and 80 spendable frames respectively
-# on this build. The image case needs both the loader and child creation
-# to succeed first. Keep the stage-specific messages even if RAM changes.
+# The retained renderer and display increased the two-terminal boot
+# footprint by four pages. Keep the full 1,643-page scene and leave only
+# about 2, 41 and 80 spendable frames respectively. The image case needs
+# both loader and child creation to succeed before the refusal.
 SHORT = {
-    "loader": ("115504K","Loader needs free memory or a task slot."),
-    "image": ("115664K","Not enough memory for the program."),
-    "writer": ("115824K","Not enough memory for the window."),
+    "loader": ("115520K","Loader needs free memory or a task slot."),
+    "image": ("115680K","Not enough memory for the program."),
+    "writer": ("115840K","Not enough memory for the window."),
 }
 
 

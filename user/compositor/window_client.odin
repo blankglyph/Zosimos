@@ -7,13 +7,14 @@ import "os:render"
 import term "os:terminal"
 import rt "os:native"
 
-Client_Command :: enum u8 { Bind, Detach, Close, Poll, Panel, Lost, File_Result, Inquiry }
+Client_Command :: enum u8 { Bind, Detach, Close, Poll, Panel, Lost, File_Result, Inquiry, Close_Focused }
 Client_Control :: struct #packed {
 	action: Client_Command,
 	instance, scene: u64,
 	requested: u32,
 	length: u8,
 	name: [255]u8,
+	window: Window_Id,
 }
 
 when abi.OFFLINE_KIT {
@@ -92,8 +93,7 @@ when abi.OFFLINE_KIT {
 
 	clear_slot :: proc "contextless" () {
 		require(output_queue.request == 0 && rt.invoke(abi.BUFFER_SELF,protocol.CLIENT_SCENE_PAGES) > 0)
-		backing := (cast([^]u8)raw_data(floating.storage))[:protocol.CLIENT_SCENE_PAGES*abi.PAGE]
-		for &b in backing[protocol.CLIENT_SLOT*3:] { b = 0 }
+		clear_client_tail(cast(^[protocol.CLIENT_SCENE_PAGES*abi.PAGE]u8)raw_data(floating.storage))
 	}
 
 	prior_body :: proc "contextless" (restore: bool) {
@@ -104,7 +104,7 @@ when abi.OFFLINE_KIT {
 
 	client_header :: proc "contextless" (s: ^Surface, mode: term.Input_Mode, paper: protocol.RGB) {
 		width := int(s.area.width)
-		for &p in s.pixels[:FRAME_HEADER*width] { p = paper }
+		render.compose_row([]render.Bound_Layer{},0,0,s.pixels[:FRAME_HEADER*width],paper)
 		columns := int(title_buttons(s.area.width).x)/term.CELL_W
 		origin,header_target = s.area,s
 		defer header_target = nil
@@ -224,7 +224,6 @@ when abi.OFFLINE_KIT {
 		require(valid && protocol.submit_frame(&scene_app.lease,id))
 		require(take_submission(t,t.wanted,p.call.sequence,&scene_app.lease,id,addr))
 		scene_app.previous = s^
-		if s.visible { prior_body(false) }
 		clear_slot()
 		source := (cast([^]u8)uintptr(addr))[:protocol.CLIENT_BYTES]
 		require(render.copy_client(client_slot(e.size),e.size,img,source))
@@ -395,6 +394,10 @@ when abi.OFFLINE_KIT {
 		}
 		f.published,e.presented = e.settled,e.settled
 		scene_app.shown_ns = u64(rt.monotonic_ns())
+		// The old mirror survived until successful matching publication.
+		// Refresh from the released scene, never the client's writer.
+		// A hidden first frame was already saved when it was parked.
+		if hidden[CLIENT_INDEX] == 0 { prior_body(false) }
 		notify_client()
 	}
 
@@ -437,7 +440,27 @@ when abi.OFFLINE_KIT {
 			drain_output(screen,k,surfaces,frames)
 			unbind_client(windows,s,f)
 			return 0
-		case .Close:
+		case .Close, .Close_Focused:
+			if cmd.action == .Close_Focused {
+				// The same withdrawal and retained selection as separate
+				// requests. Nothing can submit the neutral cue in between.
+				// A lost target, busy frame or pending close uses the normal
+				// route. Do not affect focus on this refusal.
+				if !can_reselect_for_close(k,cmd.window,windows.ids[CLIENT_INDEX],cmd.scene,e,
+				                           s.visible,f.published,scene_app.last_close) ||
+				   scene_app.lost || panel.request.mode != .None || floating.windows[CLIENT_INDEX].parked ||
+				   output_queue.request != 0 || scene_app.turn.pending != {} || scene_app.turn.correction {
+					return abi.BUSY
+				}
+				rc := select_scene(0,false,k,windows,surfaces,frames,screen)
+				client_focus(k)
+				if rc > 0 {
+					rc = select_scene(CLIENT_INDEX+1,true,k,windows,surfaces,frames,screen)
+					client_focus(k)
+				}
+				update_key_readiness(k,surfaces)
+				if rc <= 0 { return rc if rc != 0 else abi.CLOSED }
+			}
 			if e.close != 0 { return abi.BUSY }
 			if scene_app.last_close == max(u64) { return abi.NO_SPACE }
 			cancel_client_pointer()

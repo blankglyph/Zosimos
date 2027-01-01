@@ -34,7 +34,7 @@ when abi.OFFLINE_KIT {
 
 	send_client :: proc "contextless" (d: ^Grid_Desktop,action: Client_Command) -> int {
 		a := &d.app.state
-		q := Client_Control{action,a.id,a.scene,a.requested,a.length,a.selector}
+		q := Client_Control{action,a.id,a.scene,a.requested,a.length,a.selector,d.app.id}
 		packet := transmute([size_of(q)]u8)q
 		return rt.request(d.source,SOURCE,string(packet[:]))
 	}

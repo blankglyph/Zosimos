@@ -99,6 +99,7 @@ flowchart TB
 - [184 · Combine exact filename entry with optional browsing](../../decisions.md#184--combine-exact-filename-entry-with-optional-browsing)
 - [185 · Run the system picker independently of the file manager](../../decisions.md#185--run-the-system-picker-independently-of-the-file-manager)
 - [186 · Protect interactive progress during slow operations](../../decisions.md#186--protect-interactive-progress-during-slow-operations)
+- [190 · License the OS under MPL-2.0 and application code permissively](../../decisions.md#190--license-the-os-under-mpl-20-and-application-code-permissively)
 - [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
 - [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
 - [HW-11 · Graphics API, Vulkan version, surface transport](../../hardware-profiles.md#accepted-choices)

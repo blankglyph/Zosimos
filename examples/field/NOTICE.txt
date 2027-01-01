@@ -1,0 +1,5 @@
+Field's own source is available under MIT or Apache-2.0. See LICENSING.md.
+
+The built application also contains glyph masks made from DejaVu Sans Mono,
+loaded from user/console/ascii.bin. Include user/console/font-license.txt with
+every copy of Field, and of any application that keeps those masks.

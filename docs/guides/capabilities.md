@@ -135,7 +135,7 @@ The **same executable** ran twice. Its declaration says it understands the actio
 Three details matter when adapting the example.
 
 1. **Check the revision.** Another writer can change the document between `stat` and `Read`. The [provider](../../shared/store/session.odin) returns `fs.CONFLICT` if the requested revision no longer matches.
-2. **Keep bytes you still need.** The string from [`fs.rpc`](../../shared/storage/client.odin) points into the task's reusable message buffer. Copy it before the next call overwrites it. For larger files, follow the offset loop in [`files.show`](../../user/files/main.odin).
+2. **Keep bytes you still need.** The string from [`fs.rpc`](../../shared/storage/client.odin) points into the task's reusable message buffer. Copy it before the next call overwrites it. For larger files, see the offset loop in [`files.show`](../../user/files/main.odin). That source file is [MPL-2.0](../../LICENSING.md).
 3. **Release what you own.** `rt.close(doc)` drops this reference. Exit releases remaining handles, including output. A long-running program should close finished sessions promptly to free slots.
 
 ### Who enforces read-only access?

@@ -43,9 +43,14 @@ def exercise(g):
     tip = (606,304)
     move_pointer(g,*tip)
     show("aim", 0)
-    for _ in range(2):
-        button(g, True)
-        button(g, False)
+    # A second down during the change of view can legitimately have
+    # no confirmed target. Exercise two shown views here and one batch
+    # in paired_clicks. Both must select within Field's double-click time.
+    button(g, True)
+    button(g, False)
+    show("first-click", 2)
+    button(g, True)
+    button(g, False)
     show("word", 3, 0)
     g.key("ctrl", "c")
     show("local-copy", 3, 0, "Copied")
@@ -209,6 +214,43 @@ def reversal(g, folder, plan, lines):
     finish(g, lines, cursor=tip)
 
 
+def paired_clicks(g, folder, plan, lines):
+    choose(g, "tide", True, "edit")
+    expect(g, "bound", lines, 2, content="Low tide", notice="Ctrl+S saves")
+    g.key("home")
+    tip = (606, 304)
+    move_pointer(g, *tip)
+    expect(g, "aim", lines, 2, content="Low tide", caret=0, tip=tip)
+    plan.stop("window", "$rdi == 2 && *(unsigned short*)0x401fe010 == 0x701")
+    plan.delay(.25)
+    plan.stop("grid", "$rdi == 4 && $rsi == 0 && *(long long*)0x401fe008 == 497 && "
+              "*(unsigned char*)0x401fe09f > 0", "scene")
+    plan.commands.append("dump binary memory pair 0x401fe010 0x401fe201")
+    with trace_plan(folder, plan, "field-word") as (path, done):
+        button(g, True)
+        wait(path/"delayed")
+        button(g, False)
+        button(g, True)
+        button(g, False)
+        done()
+        raw = (path/"pair").read_bytes()
+        points = [struct.unpack_from("<QQHHBBBBi", raw, 217+28*i) for i in range(raw[143])]
+        shown, = struct.unpack_from("<Q", raw, 41)
+        print("Shown", shown, "clicks", points)
+        assert [p[6] for p in points] == [0, 2, 0, 2]
+        assert all(p[0] == shown != 0 and p[2:4] == (46, 40) for p in points)
+        assert 0 <= points[2][1]-points[0][1] <= 500_000_000
+    expect(g, "word", lines, 2, content="Low tide", caret=3, anchor=0, tip=tip)
+    g.key("z")
+    expect(g, "replaced", lines, 2, content="z tide", caret=1, notice="Modified", tip=tip)
+    g.key("ctrl", "s")
+    expect(g, "saved", lines, 2, content="z tide", caret=1, notice="Saved (durable)", tip=tip)
+    move_pointer(g, 100, 100)
+    g.key("ctrl", "w")
+    scene(g, "closed", lines, [LEFT, RIGHT], None, cursor=(100, 100))
+    finish(g, lines, cursor=(100, 100))
+
+
 def regression(case):
     package = (BUILD/("field.pkg" if case == "ordinary" else "field-input.pkg")).read_bytes()
     with workspace({"one":package}) as folder:
@@ -223,11 +265,15 @@ def regression(case):
             expect(g, "focused", lines, 2)
             if case == "drag":
                 reversal(g, folder, plan, lines)
+            elif case == "pair":
+                paired_clicks(g, folder, plan, lines)
             else:
                 confirmation(g, folder, plan, lines, case)
         assert registration(folder, package) == first
         disk = Volume(folder/"volume-0.img")
-        assert disk.read("projects/tide") == (b"Low tide" if case == "drag" else b"Low tidexz")
+        disk.verify()
+        expected = {"drag": b"Low tide", "pair": b"z tide"}.get(case, b"Low tidexz")
+        assert disk.read("projects/tide") == expected
         assert disk.read("projects/other") == b"Keep me"
     print("PASS installed input", case, flush=True)
 
@@ -236,7 +282,7 @@ def main():
     if not __debug__:
         raise SystemExit("Run without -O")
     select_profile(FUNCTIONAL)
-    for case in ("chord", "early", "ordinary", "drag"):
+    for case in ("chord", "early", "ordinary", "drag", "pair"):
         regression(case)
     package = (BUILD/"field-input.pkg").read_bytes()
     with workspace({"one":package}) as folder:

@@ -56,3 +56,14 @@ selection_target :: proc "contextless" (m: ^abi.Message, windows: ^Grid_Windows,
 	}
 	return abi.INVALID
 }
+
+// A close shortcut on the current application can renew the same
+// selection in one scene turn. Reserve increments for withdrawal,
+// request and confirmation. Never coalesce a change of lifetime.
+can_reselect_for_close :: proc "contextless" (k: ^Keyboard, requested, current: Window_Id, epoch: u64,
+                                              event: ^protocol.Window_Event, visible: bool,
+                                              published, last_close: u64) -> bool {
+	return requested != 0 && requested == current && epoch != 0 && epoch == event.epoch &&
+	       k.target == CLIENT_INDEX+1 && k.revision <= u64(max(int))-3 &&
+	       event.active == 1 && visible && published != 0 && event.close == 0 && last_close != max(u64)
+}

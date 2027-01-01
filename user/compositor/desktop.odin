@@ -762,6 +762,14 @@ boot_desktop :: proc "contextless" () -> ! {
 			named := -1
 			when abi.OFFLINE_KIT {
 				if action == .Close_Window && d.app.active && rt.message().length == 0 {
+					// Ctrl+W on the already selected application. Keep the
+					// ordinary path for a pending selection or any refusal.
+					v := &d.windows[d.selected].control
+					if d.app.shown && d.app.id != 0 && !d.focused && !d.app.panel &&
+					   v.selection == 0 && v.due == 0 && send_client(&d,.Close_Focused) == 0 {
+						d.parked &~= task_bit(CLIENT_INDEX)
+						continue
+					}
 					select_app(&d,false)
 					_ = send_client(&d,.Close)
 					continue

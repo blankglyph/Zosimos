@@ -8,7 +8,7 @@ import time
 import zipfile
 
 from test_display import terminal_grid
-from desktop_pixels import title_point
+from desktop_pixels import task_rows, title_point
 from test_grid import pointer_tip
 from test_tasks import (A, ARCHIVE, BUILD, FUNCTIONAL, LEFT, RIGHT, Schedule, button,
                         drafts, extract_kit, machine, move_pointer, profile, report_kit,
@@ -198,6 +198,11 @@ def exercise(folder, g, case):
             if case == "held":
                 g.edge(True, "alt")
                 g.key("tab")
+                # These two devices have independent queues. Prove that
+                # Alt+Tab has highlighted the replacement before clicking.
+                rows = task_rows(1, False, False, True)
+                g.verify_pixels("held-choice", [(((1046+y)*1920+966)*3, row)
+                                               for y, row in enumerate(rows)], timeout=1.5, interval=.01)
             if close:
                 click()
                 wait(trace/"ack")

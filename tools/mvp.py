@@ -20,6 +20,11 @@ ARCHIVE = BUILD / "zosimos-mvp.zip"
 PRESENTER = BUILD / "presenter-interactive"
 GTK = BUILD / "presenter-gtk"
 PAIRED_BUILD = BUILD / "mvp-paired"
+# Keep the archive allowlist explicit. Never walk a developer's directory.
+NOTICES = ("LICENSE", "LICENSING.md", "user/console/font-license.txt",
+           "LICENSES/Apache-2.0.txt", "LICENSES/Host.txt", "LICENSES/LGPL-2.1.txt",
+           "LICENSES/MIT.txt", "LICENSES/Odin.txt", "LICENSES/Unicode-3.0.txt",
+           "LICENSES/compiler-rt.txt")
 
 
 def prepare_workspace(folder, *, paired=False, template=False):
@@ -106,6 +111,8 @@ def archive():
                 kit.write(PRESENTER, PRESENTER.name)
                 kit.write(GTK, GTK.name)
                 kit.write("docs/guides/getting-started.md", "README.md")
+                for name in NOTICES:
+                    kit.write(name, name)
             candidate.replace(target)
     print(f"Created {target}")
 

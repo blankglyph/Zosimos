@@ -149,10 +149,16 @@ def wake_fault(plan, case):
         # Force a fresh arm, then lose exactly that one alarm. Later
         # independent interrupts and subsequent timer arms remain possible.
         code = plan.images["code"]
-        arm, = [int(x, 16) for x in re.findall(r"([0-9a-f]+):\s+mov\s+DWORD PTR ds:0x30000380,edx", code)
-                if 0 <= int(x, 16)-kernel["kernel::arm"] < 160]
-        cmd.extend([f"set {{long long}}{kernel['kernel::alarm_ns']} = -1",
-                    f"thbreak *{arm}", "continue", "if $edx == 0 || *(long long*)($task+728) != 7", "quit 7", "end", "set $edx = 0"])
+        # arm may be inlined into dispatch for both idle and running
+        # tasks. Only scheduler writes also publish the alarm deadline.
+        arms = re.findall(r"([0-9a-f]+):\s+mov\s+DWORD PTR ds:0x30000380,edx\n"
+                          r"[^\n]*\bmov\s+QWORD PTR [^\n]*<kernel::alarm_ns>", code)
+        assert len(arms) in (1, 2), arms
+        cmd.append(f"set {{long long}}{kernel['kernel::alarm_ns']} = -1")
+        cmd.extend(f"hbreak *0x{x}" for x in arms)
+        valid = " || ".join(f"$pc == 0x{x}" for x in arms)
+        cmd.extend(["continue", f"if !({valid}) || $edx == 0 || *(long long*)($task+728) != 7",
+                    "quit 7", "end", "delete breakpoints", "set $edx = 0"])
     cmd.extend(["shell touch rung",
                 f"thbreak *$after if {label('block')}", "continue",
                 f"shell cp ../../recovery-{case}.log trace",
@@ -293,8 +299,14 @@ def schedule(images, case):
     if case in WAKE:
         driver(2)
         driver(2)
+        # The saved reply resumes at invoke itself. A breakpoint there
+        # during the sleep can also trap the terminal's paint loop. Wait
+        # at the caller for this same acknowledgement, before device I/O.
+        plan.commands.append("set $resumed = *(long long*)$rsp")
         plan.delay(2)
-        driver(2)
+        plan.commands.extend([f"thbreak *$resumed if {label('block')}", "continue",
+                              "if $pc != $resumed || $rax != 0 || *(long long*)0x401fe010 != 2",
+                              "quit 31", "end"])
         wake_fault(plan, case)
     elif case in ("driver-write", "driver-flush"):
         driver(1 if case == "driver-write" else 2)
@@ -335,9 +347,22 @@ def schedule(images, case):
             driver(3, "$rsi > 0 && *(long long*)0x401fe018 == 1")
             plan.delay(10)
         elif case == "mount":
-            # Three delays individually below the command budget.
-            for index in (0, 42, 1):
-                driver(0, f"*(long long*)0x401fe018 == {index}")
+            # Three delays individually below the command budget. The
+            # invoke address also falls inside the terminal's paint loop.
+            # While the user edits, even a conditional stop there can
+            # spend the whole test waiting for GDB. Match the block read
+            # reply call site observed on the first read instead.
+            driver(0, "*(long long*)0x401fe018 == 0")
+            invoke = images["block"]["invoke"]
+            plan.commands.extend(["set $site = *(long long*)$rsp-5",
+                                  f"if *(unsigned char*)$site != 0xe8 || $site+5+*(int*)($site+1) != {invoke}",
+                                  "quit 28", "end"])
+            plan.delay(5.6)
+            for index in (42, 1):
+                plan.commands.extend([f"thbreak *$site if {label('block')} && $rdi == 4 && "
+                                      f"*(long long*)0x401fe010 == 0 && *(long long*)0x401fe018 == {index}",
+                                      "continue", "if $pc != $site", "quit 29", "end",
+                                      "stepi", f"if $pc != {invoke}", "quit 30", "end"])
                 plan.delay(5.6)
         elif case == "driver-irq":
             late_interrupt(plan, case)

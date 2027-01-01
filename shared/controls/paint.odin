@@ -1,5 +1,7 @@
 package controls
 
+import "base:intrinsics"
+
 RGB :: [3]u8
 Canvas :: struct { width,height: int, pixels: []RGB }
 FONT :: #load("../../user/console/ascii.bin", string)
@@ -16,10 +18,31 @@ LINE :: RGB{190,205,211}
 WHITE :: RGB{255,255,255}
 
 fill :: proc "contextless" (c: Canvas, r: Rect, bg: RGB) {
+	start,end := clamp(r.x,0,c.width),clamp(r.x+r.w,0,c.width)
+	if end <= start { return }
+	// One repeated tile per fill, even on an odd pitch. No alignment
+	// requirement on the application's RGB canvas or the clipped origin.
+	when ODIN_ARCH == .amd64 {
+		V :: #simd[16]u8
+		blocks: [3]V
+		if end-start >= 16 {
+			tile: [16]RGB
+			for &color in tile { color = bg }
+			blocks = transmute([3]V)tile
+		}
+	}
 	for y in max(0,r.y)..<min(c.height,r.y+r.h) {
-		start,end := clamp(r.x,0,c.width),clamp(r.x+r.w,0,c.width)
-		if end <= start { return }
-		for &p in c.pixels[y*c.width+start:][:end-start] { p = bg }
+		row := c.pixels[y*c.width+start:][:end-start]
+		i := 0
+		when ODIN_ARCH == .amd64 {
+			for ; i+16 <= len(row); i += 16 {
+				q := cast([^]V)&row[i]
+				intrinsics.unaligned_store(&q[0],blocks[0])
+				intrinsics.unaligned_store(&q[1],blocks[1])
+				intrinsics.unaligned_store(&q[2],blocks[2])
+			}
+		}
+		for &p in row[i:] { p = bg }
 	}
 }
 

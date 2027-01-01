@@ -2,6 +2,8 @@
 
 The native runtime is a library linked into each program. A call to `rt.write` starts as an ordinary function call in the caller’s address space. The library finds the output grant, prepares a message and asks the kernel to deliver it. The service at the other end decides what to do with the bytes.
 
+The packages an application builds in are available under MIT or Apache-2.0, so you can [license your own code however you like](../../LICENSING.md). The samples in this manual and the [`greet`](../../examples/greet/main.odin) example have the same terms. The programs in `user/` are MPL-2.0.
+
 That division lets the same [echo program](../../user/echo/main.odin) write to a serial console, a graphical terminal or a test receiver. Its [startup grants](#81-anatomy-of-a-program) determine which services it can use.
 
 Source: [`shared/native/`](../../shared/native/) (imported as `rt "os:native"`), [`shared/protocol/`](../../shared/protocol/), [`shared/storage/client.odin`](../../shared/storage/client.odin). Examples: [`user/echo`](../../user/echo/main.odin), [`user/files`](../../user/files/main.odin), [`user/console`](../../user/console/main.odin).
@@ -357,7 +359,7 @@ Rules that keep services safe and responsive:
 
 ### Connecting a launched service: the registration pattern
 
-A launch returns only a wait handle, which cannot be used to call the child. To get an endpoint to a service you launched, give the child a way to hand one back. The [compositor experiment](../../user/compositor/experiment.odin) does this:
+A launch returns only a wait handle, which cannot be used to call the child. To get an endpoint to a service you launched, give the child a way to hand one back. This is a simplified version of the pattern used by the [compositor experiment](../../user/compositor/experiment.odin):
 
 ```odin
 // Parent

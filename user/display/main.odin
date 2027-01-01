@@ -77,6 +77,7 @@ present :: proc "contextless" (s: ^Scanout, m: ^abi.Message, offers: int, pair: 
 				}
 			}
 			if !stage_batch(pair, s, &batch, &bodies, src) { return abi.INVALID }
+			when abi.OFFLINE_KIT { final_image.shown = {} }
 			when #config(GPU_FLUSH_TEST, false) {
 				// First edit in the left window of the two-window layout,
 				// then the next selection of the right window after reset.
@@ -99,12 +100,14 @@ present :: proc "contextless" (s: ^Scanout, m: ^abi.Message, offers: int, pair: 
 			if address <= 0 { return abi.DENIED }
 			src := cast(^[protocol.GRID_WINDOWS][protocol.WINDOW_PIXELS]protocol.RGB)uintptr(address)
 			if !stage_output(pair, s, &p, src[p.slot][:]) { return abi.INVALID }
+			when abi.OFFLINE_KIT { final_image.shown = {} }
 			m^ = {}
 			return 0
 		}
 	}
 	rect, colors, ok := protocol.decode_rect(m, extent)
 	if !ok || pair != nil && !stage(pair, s, rect) { return abi.INVALID }
+	when abi.OFFLINE_KIT { final_image.shown = {} }
 	color := pixel(d.format, colors[0])
 	for y in 0..<int(rect.height) {
 		start := (int(rect.y)+y)*int(d.stride)+int(rect.x)
@@ -161,7 +164,7 @@ user_main :: proc "c" () -> ! {
 					if rt.revoke(protocol.PRESENT) != 0 { rt.exit(1) }
 					when abi.OFFLINE_KIT {
 						if rt.revoke(protocol.STAGE_PIXELS) != 0 { rt.exit(1) }
-						final_image.armed,final_image.filled = false,false
+						final_image = {last=final_image.last}
 					}
 					ok = stopped_notice(&screen, u8(p.reason), p.action)
 					when abi.GPU_GRID {
@@ -183,11 +186,13 @@ user_main :: proc "c" () -> ! {
 			if m.op == protocol.STAGE_PIXELS || m.op == protocol.PRESENT && m.length == size_of(protocol.Final_Image) {
 				rc := abi.INVALID
 				if offers == 0 {
-					if m.op == protocol.STAGE_PIXELS { rc = accept_pixels(&screen,m) }
+					if m.op == protocol.STAGE_PIXELS { rc = accept_pixels(pair,&screen,m) }
 					else { rc = final_control(pair,&screen,m) }
 				}
+				switched := m.op == protocol.PRESENT && rc == 0 && !final_image.armed
 				m^ = {}
 				rt.reply(rc)
+				if switched { prepare_back(pair,&screen) }
 				continue
 			}
 			// A new scene queries the extent before its initial full fill.
@@ -203,7 +208,7 @@ user_main :: proc "c" () -> ! {
 					rt.reply(abi.BUSY)
 					continue
 				}
-				final_image.armed,final_image.filled = false,false
+				final_image = {last=final_image.last}
 			}
 		}
 		when #config(DISPLAY_EDIT_FAULT_TEST, false) {
