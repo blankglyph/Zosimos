@@ -211,7 +211,7 @@ def pressure(folder, images, args, variation, high, *, coordinator_only):
         assert repaint["objects"] == restored["objects"]
         right = stop_sibling(g, read, k, left, running)
         g.verify_pair("return", 0, left, right)
-        g.key("ctrl", "s")
+        g.save_and_quit()
         left = left[:-6] + [SAVED, PROMPT]
         g.verify_pair("saved", 0, left, right)
         assert grant_check(g, read, k) == original

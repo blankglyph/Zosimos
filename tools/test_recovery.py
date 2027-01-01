@@ -440,6 +440,7 @@ def offline(g, left, right, case, started, token, read, kernel):
     left[-6:] = picker_rows("@projects/note-copy.txt")
     g.verify_pair("picker", 0, left, right)
     g.type("@temporary/rescue\n")
+    g.quit_copy("rescue", left, "@temporary/rescue", "my new base", 7, pane=0, volatile=True)
     left[-2:] = ["Save As > @temporary/rescue", "saved revision 1 (volatile)"]
     if unknown:
         left.append("Original save still uncertain.")
@@ -625,7 +626,7 @@ def journey(g, folder, images, case, before, lost=offline):
             # of which bits the kernel included in the wait snapshot.
             assert irq == (case == "timer")
             assert not closed and (expired or ready) and (irq or not ready)
-            left[-6:] = editor_rows("my new base", column=7, status="Saved (durable). New edits unsaved.")
+            left[-6:] = editor_rows("my new base", column=7, status="Saved r2 durable. Unsaved edits.")
             g.verify_pair("wake", 0, left, running)
         if case == "driver-irq":
             while not (folder/"retired").exists():
@@ -653,7 +654,7 @@ def journey(g, folder, images, case, before, lost=offline):
             held = stats(g)
             print("Expiry", held, flush=True)
             g.key("ctrl", "s")
-        message = "Not saved. ^S to retry." if case in REFUSED else "Saved (durable). New edits unsaved."
+        message = "Not saved. ^S to retry." if case in REFUSED else "Saved r2 durable. Unsaved edits."
         left[-6:] = editor_rows("my new base", column=7, status=message)
         g.verify_pair("checked", 0, left, right, timeout=5)
         if case in RECOVERY:
@@ -671,7 +672,7 @@ def journey(g, folder, images, case, before, lost=offline):
     if case == "retry":
         # The draft is still open and the driver works again. One more
         # ordinary save must publish all of it through the replacement.
-        g.key("ctrl", "s")
+        g.save_and_quit()
         left[-6:] = ["saved revision 2 (durable)", PROMPT]
         g.verify_pair("retried", 0, left, right, timeout=5)
         done = stats(g)
@@ -687,6 +688,7 @@ def journey(g, folder, images, case, before, lost=offline):
     left[-6:] = picker_rows("@projects/note-copy.txt")
     g.verify_pair("picker", 0, left, right)
     g.type("@temporary/rescue\n")
+    g.quit_copy("rescue", left, "@temporary/rescue", "my new base", 7, pane=0, volatile=True)
     left[-2:] = ["Save As > @temporary/rescue", "saved revision 1 (volatile)", PROMPT]
     g.verify_pair("rescued", 0, left, right)
     g.type("read @temporary/rescue\n")

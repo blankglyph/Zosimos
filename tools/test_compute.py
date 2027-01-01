@@ -85,7 +85,7 @@ def open_pair(g):
 
 
 def save_beside_worker(g, left, running, done):
-    g.key("ctrl", "s")
+    g.save_and_quit()
     left = left[:-6] + [SAVED, PROMPT]
     settle(g, "overlap", 0, left, running, done)
     return left

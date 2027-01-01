@@ -197,14 +197,14 @@ info README.md
 edit README.md
 ```
 
-The editor opens at the start of `Day one`. Press **End**, type ` complete` and press **Ctrl+S**. Wait for `saved revision 2 (durable)` on disk. A RAM volume reports `volatile`. Use `help edit` for the keys.
+The editor opens at the start of `Day one`. Press **End**, type ` complete` and press **Ctrl+S**. Wait for `Saved r2 durable.` and press **Ctrl+Q** when finished. A RAM volume reports `volatile`. Use `help edit` for the keys.
 
 - **Arrows**, **Home** and **End** move the caret. Type to insert. **Enter** splits the line. **Backspace** at the beginning or **Delete** at the end joins neighboring lines.
-- **Ctrl+S** saves and exits if you make no further edits. For a new file this saves even an empty draft. With an unchanged existing file it exits without writing. Lines such as `.save` are ordinary document text.
+- **Ctrl+S** saves and keeps the editor open. It saves a new file even when empty and skips the write for an unchanged existing file. Lines such as `.save` are ordinary document text.
 - **Ctrl+Shift+S** or **Ctrl+K** opens **Save As**. Press Enter to use the suggested name, type a new path to replace it, or use the arrows to edit the suggestion. Enter spaces literally. Esc returns to your draft. A successful save creates a new document. On serial use Ctrl+K.
-- **Ctrl+R** reloads the latest revision. **Ctrl+Q** quits without saving. With unsaved changes press the same shortcut twice to confirm. Until the first save, a new name has no stored revision. Quitting leaves it absent.
+- **Ctrl+R** reloads the latest revision. **Ctrl+Q** quits a clean document. For an unsaved draft, choose **Ctrl+S** to save and quit, **Ctrl+Q** again to discard, or **Esc** to cancel. Until the first save, a new name has no stored revision. Quitting leaves it absent.
 
-**You can keep editing while a save runs.** The save includes the text you had when you requested it. If you keep editing, the editor stays open. After a successful Save As you’re editing the new copy. When you see `New edits unsaved`, press **Ctrl+S** again to save those changes. If you make no further edits, a successful save returns you to the shell.
+**You can keep editing while a save runs.** The save includes the text you had when you requested it. If you keep editing, the editor stays open. After a successful Save As you’re editing the new copy. When you see `Unsaved edits`, press **Ctrl+S** again to save those changes. During Save and quit, Esc or another edit cancels the exit while the save continues.
 
 If the editor shows `Checking save...`, you can keep typing. It checks the original operation after a lost reply.
 

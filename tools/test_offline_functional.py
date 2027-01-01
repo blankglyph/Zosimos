@@ -150,7 +150,7 @@ def interrupted(folder, images, before):
             # Observe effects only. No replay and exactly one fresh durability barrier.
             _, writes, flushes = stats(g)
             g.key("ctrl", "s")
-            left[-6:] = editor_rows("my new base", column=7, status="Saved (durable). New edits unsaved.")
+            left[-6:] = editor_rows("my new base", column=7, status="Saved r2 durable. Unsaved edits.")
             g.verify_pair("checked", 0, left, right, timeout=6)
             assert stats(g)[1:] == (writes, flushes+1)
             print("Busy reboot refused, receipt confirmed with one flush and no rewrite", flush=True)
@@ -158,6 +158,7 @@ def interrupted(folder, images, before):
         left[-6:] = picker_rows("@projects/note-copy.txt")
         g.verify_pair("picker", 0, left, right)
         g.type("@projects/final\n")
+        g.quit_copy("final", left, "@projects/final", "my new base", 7, pane=0)
         left[-2:] = ["Save As > @projects/final", "saved revision 1 (durable)", PROMPT]
         g.verify_pair("saved", 0, left, right)
         assert g.stages.count(0xb0) == 1

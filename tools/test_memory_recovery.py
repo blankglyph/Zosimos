@@ -114,7 +114,7 @@ def pressure(pkg, launch):
 
             g.key("ctrl", "bracket_right")
             g.verify_pair("back", 0, left, right)
-            g.key("ctrl", "s")
+            g.save_and_quit()
             left[-6:] = [SAVED, PROMPT]
             g.verify_pair("saved", 0, left, right)
             g.type("shutdown\n")
@@ -205,7 +205,7 @@ def stop_cases(pkg, launch):
                 if mode == "dense":
                     g.key("ctrl", "bracket_right")
                     g.verify_pair("next", 1, left, right)
-            g.key("ctrl", "s")
+            g.save_and_quit()
             left[-6:] = [SAVED, PROMPT]
             g.verify_pair("saved", 0, left, right)
             print("PASS dense and sparse cancellation beside saved draft")

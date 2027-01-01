@@ -191,7 +191,7 @@ def drafts(session, g, keys, case):
     see("clean")
     g.key("ctrl", "bracket_right")
     see("untouched-editor", 0)
-    g.key("ctrl", "s")
+    g.save_and_quit()
     left = left[:-6]+["saved revision 2 (durable)", PROMPT]
     see("saved", 0)
     return text

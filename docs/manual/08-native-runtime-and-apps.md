@@ -234,7 +234,7 @@ A parent hosting a child's output must answer writes while the child runs. Use t
 | `rt.write_all(output, text) -> (n, status)` | Write everything, waiting on backpressure and retrying only the unacknowledged suffix. On a later error it returns the count already accepted. |
 | `rt.write(text)` | `write_all` to `os.output`. |
 | `rt.try_read(input, dst) -> (n, status)` | One READ of up to 256 bytes, or WOULD_BLOCK. |
-| `rt.fresh_input(input)` | Clear queued input before ordinary Save. The grid requires the active editor and renews its input generation. The serial console clears its byte queue. |
+| `rt.fresh_input(input)` | Clear queued input at an explicit boundary. Ordinary Save keeps queued text. The grid requires the active editor and renews its input generation. The serial console clears its byte queue. |
 | `rt.read(input, dst)` | Wait for at least one byte, return what is available. |
 | `rt.read_byte(input) -> (byte, status)` | Read one byte. |
 

@@ -119,6 +119,10 @@ $(GUEST)/scroll-shell.elf: $(wildcard user/shell/*.odin) $(USER_OBJECTS) arch/x8
 	$(LINK_USER)
 endif
 
+.PHONY: test-editor-quit
+test-editor-quit: mvp-paired-image
+	python3 -Bu tools/test_editor_quit.py
+
 # Paired storage regressions, including two controlled guest variants.
 .PHONY: test-save-recovery
 test-save-recovery: test-files mvp-paired-programs

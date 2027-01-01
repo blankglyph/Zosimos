@@ -151,6 +151,7 @@ flowchart TD
 - [070 · Move documents atomically within a volume](../../decisions.md#070--move-documents-atomically-within-a-volume)
 - [088 · Transfer window damage in bulk](../../decisions.md#088--transfer-window-damage-in-bulk)
 - [090 · Keep output staging and commit asynchronous](../../decisions.md#090--keep-output-staging-and-commit-asynchronous)
+- [183 · Keep the terminal editor open on Save](../../decisions.md#183--keep-the-terminal-editor-open-on-save)
 
 **Partial**
 
@@ -184,7 +185,6 @@ flowchart TD
 - [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
 - [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
 - [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
-- [183 · Keep the terminal editor open on Save](../../decisions.md#183--keep-the-terminal-editor-open-on-save)
 - [189 · Compose capabilities per application action](../../decisions.md#189--compose-capabilities-per-application-action)
 
 **Tentative**

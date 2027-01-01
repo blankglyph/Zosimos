@@ -131,7 +131,7 @@ def lost_flush(accel):
             assert pixels(execute, name+"-saving") == frozen
             saved_at = time.monotonic()-began
             assert saved_at < .5, "did not witness disk activity during the lost flush"
-            left = left[:-6] + ["saved revision 1 (durable)", PROMPT]
+            left = left[:-6]+editor_rows("x", column=1, status="Saved r1 durable.")
             recovered = editing("recovered")
             resumed_at = time.monotonic()-began
             assert resumed_at >= .45

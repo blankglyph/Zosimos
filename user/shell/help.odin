@@ -57,7 +57,7 @@ commands := [?]Command_Spec{
 	{"open", .Storage, {0=.Path}, "open path with app\r\nGive the app read-only access to one file.\r\nTry open note with files\r\nTry open demo.pkg with appcheck\r\n"},
 	{"read", .Storage, {0=.Path}, "read path\r\nPrint the contents of a document.\r\n"},
 	{"write", .Storage, {0=.Path}, "write path \"text\"\r\nCreate or replace a document.\r\n"},
-	{"edit", .Storage, {0=.Path}, "edit path\r\nArrows move. Enter splits a line.\r\nBackspace or Delete joins lines.\r\nCtrl+S saves. Keep editing to stay open.\r\nCtrl+Shift+S or Ctrl+K saves a new copy.\r\nCtrl+R reloads. Ctrl+Q discards edits.\r\n"},
+	{"edit", .Storage, {0=.Path}, "edit path\r\nArrows move. Enter splits a line.\r\nBackspace or Delete joins lines.\r\nCtrl+S saves and keeps editing.\r\nCtrl+Shift+S or Ctrl+K saves a new copy.\r\nCtrl+R reloads. Ctrl+Q for quit options.\r\n"},
 	{"copy", .Storage, {0=.Path, 1=.Path}, "copy source destination\r\nEnd the destination with / for a folder.\r\n"},
 	{"move", .Storage, {0=.Path, 1=.Path}, "move source destination\r\nOn one volume, move the same document.\r\nAcross volumes, copy and keep the source.\r\nRename folders within their parent only.\r\n"},
 	{"remove", .Storage, {0=.Path}, "remove path\r\nDelete a document or empty directory.\r\n"},
@@ -86,7 +86,7 @@ command_help :: proc "contextless" (name: string, collections, nested, grid: boo
 	for &spec in commands {
 		if spec.name == name && available(&spec, collections, nested, grid) {
 			if grid && name == "edit" {
-				return "edit path   edit alone recovers a draft\r\nArrows move. Enter splits. Del joins.\r\nCtrl+S saves. Keep editing to stay open.\r\nCtrl+Shift+S or Ctrl+K saves a new copy.\r\nCtrl+R reloads. Ctrl+Q discards edits.\r\nedit discard draft   forget a stopped edit\r\n"
+				return "edit path   edit alone recovers a draft\r\nArrows move. Enter splits. Del joins.\r\nCtrl+S saves and keeps editing.\r\nCtrl+Shift+S or Ctrl+K saves a new copy.\r\nCtrl+R reloads. Ctrl+Q for quit options.\r\nedit discard draft   forget a stopped edit\r\n"
 			}
 			return spec.help
 		}

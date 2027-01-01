@@ -113,7 +113,7 @@ The [scene](../../../../user/compositor/composition.odin) uses a separate size g
 | [ADR 028](../../decisions.md#028--separate-each-terminal-session-from-its-view) | Each terminal session is a service independent of the window that shows it. |
 | [ADR 029](../../decisions.md#029--separate-terminal-text-from-interactive-operations), [ADR 030](../../decisions.md#030--support-grid-and-flowing-terminal-sessions) | Plain text is separate from editing authority. Grid layout is the default. Flow layout is optional. |
 | [ADR 033](../../decisions.md#033--give-each-terminal-one-foreground-job-at-a-time) | One foreground job per terminal, with fresh grants on every activation. |
-| [ADR 183](../../decisions.md#183--keep-the-terminal-editor-open-on-save) | Keep editing after Save or Save As. Offer Save and quit from the quit prompt. The implementation still exits on success without later edits. |
+| [ADR 183](../../decisions.md#183--keep-the-terminal-editor-open-on-save) | Keep editing after Save or Save As. Offer Save and quit from the quit prompt. Escape or another edit during publication keeps the draft open. |
 | [ADR 036](../../decisions.md#036--version-terminal-snapshots-and-redraw-changed-regions), [ADR 038](../../decisions.md#038--let-the-session-control-grid-resizing) | Versioned snapshots and selective redraw. Only the session commits a grid size change. |
 | [ADR 062](../../decisions.md#062--scope-terminal-output-to-the-command), [ADR 063](../../decisions.md#063--limit-process-control-to-authorized-commands), [ADR 064](../../decisions.md#064--control-foreground-work-from-preparation-through-completion) | Scope output to each command. `ps`, `stop` and Ctrl+C reach only authorized commands, including during preparation. |
 | [ADR 069](../../decisions.md#069--keep-the-working-directory-by-grant), [ADR 073](../../decisions.md#073--page-directory-listings-with-optional-literal-filters) | The working directory is a live grant. Path completion uses paged, filtered listings. |
@@ -172,6 +172,7 @@ The [scene](../../../../user/compositor/composition.odin) uses a separate size g
 - [081 · Allow one user-requested shell retry in the original terminal](../../decisions.md#081--allow-one-user-requested-shell-retry-in-the-original-terminal)
 - [083 · Contain session loss to one terminal](../../decisions.md#083--contain-session-loss-to-one-terminal)
 - [103 · Integrate the host window with the guest keyboard](../../decisions.md#103--integrate-the-host-window-with-the-guest-keyboard)
+- [183 · Keep the terminal editor open on Save](../../decisions.md#183--keep-the-terminal-editor-open-on-save)
 
 **Partial**
 
@@ -210,7 +211,6 @@ The [scene](../../../../user/compositor/composition.odin) uses a separate size g
 - [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
 - [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
 - [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
-- [183 · Keep the terminal editor open on Save](../../decisions.md#183--keep-the-terminal-editor-open-on-save)
 - [189 · Compose capabilities per application action](../../decisions.md#189--compose-capabilities-per-application-action)
 
 <!-- /decision-index -->

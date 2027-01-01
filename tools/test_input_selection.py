@@ -356,7 +356,7 @@ def throttle(g, rate):
 def save_case(g, folder, images):
     left, right = drafts(g, True)
     pending = left[:-6]+editor_rows("left base", column=5, status="Saving... You can keep editing.")
-    saved = left[:-6]+["saved revision 2 (durable)", PROMPT]
+    saved = left[:-6]+editor_rows("left base", column=5, status="Saved r2 durable.")
 
     def busy(step, focus):
         try:
@@ -399,6 +399,11 @@ def save_case(g, folder, images):
     print("Selection data0 writes", start, before, during, final, flush=True)
     assert start < before <= during <= final
     require_overlap(during < final, "no remaining write after sibling progress")
+    g.key("ctrl", "bracket_right")
+    g.verify_pair("active-clean", 0, saved, right)
+    g.key("ctrl", "q")
+    saved[-6:] = ["saved revision 2 (durable)", PROMPT]
+    g.verify_pair("quit-clean", 0, saved, right)
 
 
 def saved_state(disk, identity):

@@ -63,7 +63,7 @@ def exercise(g,folder):
         held=writes(g)
     finally:
         throttle(g,0)
-    a[-6:]=editor_rows("left new base",column=9,status="Saved (durable). New edits unsaved.")
+    a[-6:]=editor_rows("left new base",column=9,status="Saved r2 durable. Unsaved edits.")
     g.verify_pair("durable",0,a,b)
     end=writes(g)
     print("Writes before, detached, returned and done",start,first,held,end,flush=True)
@@ -72,6 +72,7 @@ def exercise(g,folder):
     a[-6:]=picker_rows("@projects/focus-copy.txt")
     g.verify_pair("picker",0,a,b)
     g.type("@projects/newer\n")
+    g.quit_copy("newer", a, "@projects/newer", "left new base", 9, pane=0)
     a[-2:]=["Save As > @projects/newer","saved revision 1 (durable)","zosimos> "]
     a[:]=a[-8:]
     g.verify_pair("second-save",0,a,b)

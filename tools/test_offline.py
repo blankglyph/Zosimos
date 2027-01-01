@@ -211,13 +211,14 @@ def interrupted(folder, images, before):
             g.verify_pair("unknown", 0, left, right, timeout=6)
             held = stats(g)
             g.key("ctrl", "s")
-            left[-6:] = editor_rows("my new base", column=7, status="Saved (durable). New edits unsaved.")
+            left[-6:] = editor_rows("my new base", column=7, status="Saved r2 durable. Unsaved edits.")
             g.verify_pair("checked", 0, left, right, timeout=6)
             assert stats(g)[1] == held[1]
         g.key("ctrl", "k")
         left[-6:] = picker_rows("@projects/note-copy.txt")
         g.verify_pair("picker", 0, left, right)
         g.type("@projects/final\n")
+        g.quit_copy("final", left, "@projects/final", "my new base", 7, pane=0)
         left[-2:] = ["Save As > @projects/final", "saved revision 1 (durable)", PROMPT]
         g.verify_pair("saved", 0, left, right)
         g.type("shutdown\n")

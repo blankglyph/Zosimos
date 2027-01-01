@@ -117,7 +117,7 @@ def journey(folder, case):
         headers(g, "response", title, left, right, 1)
         g.key("ctrl", "bracket_right")
         headers(g, "select", title, left, right, 0)
-        g.key("ctrl", "s")
+        g.save_and_quit()
         left = left[:-6]+["saved revision 2 (durable)", PROMPT]
         headers(g, "saved", title, left, right, 0)
         assert input_resources(g, folder, k, 9) == keyboard

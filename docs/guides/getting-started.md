@@ -119,7 +119,7 @@ Wait for the text cursor at `zosimos>` in the guest window. If startup took long
 
 - **Find a file.** `ls @` lists the collections and aliases this shell can use. `ls @projects` lists the contents of Projects. Each shell has its own working directory.
 - **Open or create a document.** `edit @projects/note` opens an existing note or starts a draft. A new name appears in the directory only after its first successful save.
-- **Save.** Ctrl+S saves the text as it was when you pressed the keys. A **durable** confirmation includes the saved revision. The editor returns to the shell unless you made more changes while the save was in progress. Those later changes still need saving.
+- **Save.** Ctrl+S saves the text as it was when you pressed the keys. A **durable** confirmation includes the saved revision. Keep typing in the same editor. Later changes still need saving. Press Ctrl+Q to quit. At the quit prompt Ctrl+S saves and quits, Ctrl+Q discards changes and Esc cancels.
 - **Save a copy.** Ctrl+K opens Save As. After a successful save the editor works on the copy. See [save messages and recovery](storage.md#work-in-the-shell) if the result is uncertain.
 
 Ctrl+Enter opens a second terminal when there is room. Ctrl+] switches focus. Ctrl+W closes the focused **view**. Its session and any running command stay alive. Ctrl+Enter can reopen the view. Use Ctrl+] to focus it.
@@ -191,7 +191,7 @@ The editor writes `^` for Ctrl. Use the US keyboard layout. **Ctrl+]** means hol
 | Editor | Up, Down, Enter | Move between lines or split a line. |
 | Editor | Ctrl+S | Save the current text. Wait for durable confirmation. |
 | Editor | Ctrl+K or Ctrl+Shift+S | Save As. Type to replace the suggestion, Enter to save, Esc to return. |
-| Editor | Ctrl+R, Ctrl+Q | Reload the saved revision or quit. Repeat the same shortcut if asked to confirm losing changes. |
+| Editor | Ctrl+R, Ctrl+Q | Reload or quit. At the quit prompt use Ctrl+S to save and quit, Ctrl+Q to discard or Esc to cancel. |
 | Application replacement | Space, Esc, `yes` then Enter | Page a long name when prompted, cancel, or approve the reviewed replacement. |
 
 ## Recovery

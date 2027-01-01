@@ -117,7 +117,7 @@ def recover(folder, session, d, screen, pid, case):
     d.tap("x")
     left[-6:] = editor_rows("kept xfirst", column=6)
     g.verify_pair("continued", 0, left, right)
-    g.key("ctrl", "s")
+    g.save_and_quit()
     left = left[:-6]+["saved revision 2 (durable)", PROMPT]
     g.verify_pair("saved", 0, left, right)
     g.key("ctrl", "bracket_right")

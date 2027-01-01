@@ -16,7 +16,8 @@ seed :: proc "contextless" (d: ^Draft) {
 	at := 0
 	for {
 		end := min(d.size, at+protocol.DRAFT_CHUNK)
-		checkpoint(d, {action=.Seed, offset=u16(at), count=u16(d.size), caret=u16(d.at)}, d.bytes[at:end])
+		checkpoint(d, {action=.Seed, offset=u16(at), count=u16(d.size),
+		               caret=u16(d.at), earlier=u8(d.earlier_unknown)}, d.bytes[at:end])
 		if end == d.size { break }
 		at = end
 	}

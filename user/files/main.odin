@@ -5,9 +5,8 @@ import "os:protocol"
 import fs "os:storage"
 import rt "os:native"
 
-number :: proc "contextless" (n: u64) {
+digits :: proc "contextless" (n: u64, buf: ^[20]u8) -> string {
 	x := n
-	buf: [20]u8
 	i := len(buf)
 	for {
 		i -= 1
@@ -15,7 +14,12 @@ number :: proc "contextless" (n: u64) {
 		x /= 10
 		if x == 0 { break }
 	}
-	rt.write(string(buf[i:]))
+	return string(buf[i:])
+}
+
+number :: proc "contextless" (n: u64) {
+	buf: [20]u8
+	rt.write(digits(n, &buf))
 }
 
 show :: proc "contextless" (doc: int, h: fs.Header) -> int {

@@ -87,6 +87,7 @@ These questions are open. No decision has been recorded.
 - [021 · Resolve names from granted collections](../../decisions.md#021--resolve-names-from-granted-collections)
 - [065 · Keep window control independent of renderer progress](../../decisions.md#065--keep-window-control-independent-of-renderer-progress)
 - [073 · Page directory listings with optional literal filters](../../decisions.md#073--page-directory-listings-with-optional-literal-filters)
+- [183 · Keep the terminal editor open on Save](../../decisions.md#183--keep-the-terminal-editor-open-on-save)
 
 **Partial**
 
@@ -117,7 +118,6 @@ These questions are open. No decision has been recorded.
 **Design**
 
 - [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
-- [183 · Keep the terminal editor open on Save](../../decisions.md#183--keep-the-terminal-editor-open-on-save)
 - [187 · Recover recording segments independently of the selected edit](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit)
 
 **Tentative**
