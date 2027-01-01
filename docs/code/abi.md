@@ -388,7 +388,7 @@ Console READ and WRITE operate on separate 512-byte queues. READ readiness means
 
 Only init holds the factory. A private nonzero key names one reservation for this boot. The page budget includes four address-space tables, sixteen stack pages, startup, buffer, mapped image pages, role-specific mappings and any extra private pages plus one table for every 512 of those pages, rounded up. Use the same budget when retrying. A successful CREATE_RESERVED protects the task record and the init handle slot before mapping the image. Control becomes a wait in that slot with a fresh generation. ABORT returns construction resources to the same reservation. Collect a retained completion before retry or retirement. Ordinary CREATE cannot consume protected capacity. Frame statistics still report all physically free frames, including held frames.
 
-On the normal grid [init](../../user/init/main.odin) uses the same mechanism for [one foreground command per terminal](../design/decisions.md#066--protect-one-foreground-command-per-terminal). EXECUTE_FIRST + slot identifies the reservation after validation. A public LAUNCH request never selects it. A command that needs more than 30 frames uses ordinary capacity. The construction slot stays reserved in init after transfer of the wait to the shell.
+On the normal grid [init](../../user/init/main.odin) uses the same mechanism for [one foreground command per terminal](../design/decisions.md#066--protect-one-foreground-command-per-terminal). EXECUTE_FIRST + slot identifies the reservation after validation. A public LAUNCH request never selects it. A command that needs more than 31 frames uses ordinary capacity. The construction slot stays reserved in init after transfer of the wait to the shell.
 
 ## Shell supervision
 

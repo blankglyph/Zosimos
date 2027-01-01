@@ -23,7 +23,7 @@ A subtler need is keeping enough in reserve that recovery itself can still run w
 
 **Reservations for recovery.** Before init starts a supervised role (a shell, view, display, storage provider, input service, desktop or compositor), it reserves that role's task record, a control slot and its frame balance with the kernel. An ordinary launch cannot consume the reservation, even while the role is between instances. This protects capacity for a replacement within the role's restart policy ([ADR 056](../../decisions.md#056--reserve-recovery-capacity-for-each-supervised-role), [recovery capacity](../../../manual/09-init-and-supervision.md#914-recovery-capacity)).
 
-**Reservations for the user.** Each graphical terminal also has one control slot and 30 frames for a bounded foreground command. Only that terminal's execution ticket can use them. Larger commands and the loader for installed programs need ordinary capacity ([ADR 066](../../decisions.md#066--protect-one-foreground-command-per-terminal)).
+**Reservations for the user.** Each graphical terminal also has one control slot and 31 frames for a bounded foreground command. Only that terminal's execution ticket can use them. Larger commands and the loader for installed programs need ordinary capacity ([ADR 066](../../decisions.md#066--protect-one-foreground-command-per-terminal)).
 
 ```mermaid
 flowchart TD

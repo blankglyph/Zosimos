@@ -303,9 +303,9 @@ PROVIDER_KEY :: DESKTOP_KEY+1 // plus provider index
 COMMAND_KEY :: PROVIDER_KEY+len(providers) // plus terminal slot
 SESSION_KEY :: COMMAND_KEY+protocol.GRID_WINDOWS
 
-// The grid file tool uses seven code pages and one read-only page. A larger image can still
-// use the ordinary pool. Only the ticket's method supplies the slot.
-COMMAND_FRAMES :: abi.LAUNCH_FRAMES + 8
+// The file editor needs eight code pages and one read-only page.
+// Only the ticket's method selects a slot. Larger images use the ordinary pool.
+COMMAND_FRAMES :: abi.LAUNCH_FRAMES + 9
 
 // Setup holds for the two drivers that launch after the display. Keep
 // the keyboard launch slot across collection when a standby exists.

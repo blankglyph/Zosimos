@@ -111,6 +111,10 @@ physical_pressure :: proc(mode: string) {
 	}
 }
 
+// This control must use ordinary launch frames even when a terminal's
+// command ticket is free. Keep a page of offsets across the peer allocation.
+peer_offsets: [abi.PAGE/size_of(u64)]u64
+
 run_recovery :: proc() {
 	storage: rt.Args
 	args := rt.args(&storage)
@@ -121,9 +125,11 @@ run_recovery :: proc() {
 	case "compact": last_frame()
 	case "hold","leave","crash","recover": physical_pressure(mode)
 	case "peer":
+		generate(peer_offsets[:],0)
 		b,e:=make([]byte,abi.PAGE)
 		check(e==nil && b[0]==0,20)
 		b[0]=77
+		verify(peer_offsets[:])
 		emit("Peer active.\r\n")
 		rt.wait_any([]int{abi.SELF})
 	case: rt.exit(1)

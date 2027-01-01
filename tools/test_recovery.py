@@ -197,6 +197,14 @@ def late_interrupt(plan, case):
     def deliver(name, code):
         # Slot 05 owns vector 48. Return from the kernel's own handler.
         stop(service, "$rdi == 48", code)
+        if name == "ordinary":
+            # A polled completion can leave a previous notification set.
+            # Observe a fresh transition without clearing it ourselves.
+            # Never skip a late vector, even if its state is wrong.
+            pending = f"*(unsigned char*){k['kernel::devices']+100}"
+            cmd.extend([f"if {pending}", "echo Prior disk notification pending\\n"])
+            stop(service, f"$rdi == 48 && !{pending}", code)
+            cmd.append("end")
         cmd.append(f"set $task = {k['kernel::tasks']} + 3424 * *(long long*){k['kernel::current']}")
         record(name)
         cmd.extend(["set $back = *(unsigned long long*)$rsp", "thbreak *$back", "continue"])
@@ -240,6 +248,7 @@ def check_late(folder, case, read, kernel):
         return state((folder/(name+"-device")).read_bytes(), (folder/(name+"-claim")).read_bytes())
 
     notes = (folder/"gdb.log").read_text()
+    print("Prior disk notification pending at first interrupt:", "Prior disk notification pending" in notes, flush=True)
 
     def apic(name):
         section, = re.findall(rf"^APIC {name}$(.*?)^APIC end$", notes, re.M | re.S)

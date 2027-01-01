@@ -26,7 +26,7 @@ when ROUTING_TEST {
 			return
 		}
 		require(request.kind == .Point)
-		scene := Pointer_Scene{surfaces=surfaces,windows=windows^,header=FRAME_HEADER,layouts={1,1}}
+		scene := Pointer_Scene{surfaces=surfaces,windows=windows^,header=FRAME_HEADER,layouts={1,1,{}}}
 		probe_pixel = request.point
 		hit := pointer_hit(&scene, nil, probe_pixel)
 		probe_window = windows.ids[target-1]
@@ -41,7 +41,7 @@ when ROUTING_TEST {
 		require(probe_window == route.window)
 		if !probe_button.down { return } // Keyboard selection has no pointer release.
 		require(!primary_release(&probe_button, route))
-		scene := Pointer_Scene{surfaces=surfaces,windows=windows^,header=FRAME_HEADER,layouts={1,1}}
+		scene := Pointer_Scene{surfaces=surfaces,windows=windows^,header=FRAME_HEADER,layouts={1,1,{}}}
 		hit := pointer_hit(&scene, nil, probe_pixel)
 		other := surfaces[2-k.target].area
 		across := Point{other.x+1, other.y+80}

@@ -54,9 +54,9 @@ only_the_exact_pending_instance_can_be_replaced :: proc(t: ^testing.T) {
 only_a_fitting_ticketed_command_uses_its_terminal_reservation :: proc(t: ^testing.T) {
 	elf := abi.Image{count=2}
 	elf.segments[0].memory_size = abi.PAGE+1
-	elf.segments[1].memory_size = 6*abi.PAGE
+	elf.segments[1].memory_size = 7*abi.PAGE
 	pages := launch_frames(&elf, .App, 0)
-	testing.expect_value(t, pages, int(abi.LAUNCH_FRAMES+8))
+	testing.expect_value(t, pages, int(abi.LAUNCH_FRAMES+9))
 	for i in 0..<protocol.GRID_WINDOWS {
 		route := protocol.EXECUTE_FIRST+u64(i)
 		testing.expect_value(t, command_reservation(route, pages), int(COMMAND_KEY+i))

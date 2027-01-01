@@ -105,7 +105,7 @@ def ticketed():
     # Consume actual free backing, without changing a kernel counter in QEMU.
     pkg = (Path(BUILD)/"credit.pkg").read_bytes()
     image = sum((length+4095)//4096 for _, _, length in segments(pkg))
-    assert image <= 8
+    assert image <= 9
     with workspace({"index": pkg}) as folder:
         k = symbols(folder, "kernel")
         with visit(folder, "credit-install") as g:
@@ -151,6 +151,13 @@ def exercise():
             g.key("ctrl", "ret")
             g.verify_pair("peer", 1, left, right)
             before = capture(g, folder, k, "ready", ready=settled)
+            # With ordinary capacity available an oversized editor can still
+            # launch. Prove that it actually used the left command ticket.
+            editor, = [s for s, task in before["tasks"].items() if task[0] == "files"]
+            slot, limit, held, _ = before["reserves"][13]
+            assert slot == editor and limit == 31 and 0 <= held < limit
+            assert before["reserves"][14][1:3] == (31, 31)
+            print("PASS protected editor and independent right command", slot, limit, held)
 
             def command(arg, *lines, waiting=False):
                 right[-1] += "lineidx "+arg

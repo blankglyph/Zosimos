@@ -145,9 +145,9 @@ def joint(g,folder,k,third):
 # about 2, 41 and 80 spendable frames respectively. The image case needs
 # both loader and child creation to succeed before the refusal.
 SHORT = {
-    "loader": ("115528K","Loader needs free memory or a task slot."),
-    "image": ("115688K","Not enough memory for the program."),
-    "writer": ("115848K","Not enough memory for the window."),
+    "loader": ("115536K","Loader needs free memory or a task slot."),
+    "image": ("115696K","Not enough memory for the program."),
+    "writer": ("115856K","Not enough memory for the window."),
 }
 
 

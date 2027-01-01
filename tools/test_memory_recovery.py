@@ -298,7 +298,7 @@ def exercise():
     select_profile(FUNCTIONAL)
     pkg = (Path(BUILD)/"recovery.pkg").read_bytes()
     launch = 22+sum((size+4095)//4096 for _, _, size in segments(pkg))
-    assert launch > 30  # Ordinary frames. test-memory-growth covers the ticket.
+    assert launch > 31  # Ordinary frames. test-memory-growth covers the ticket.
     pressure(pkg, launch)
     stop_cases(pkg, launch)
 

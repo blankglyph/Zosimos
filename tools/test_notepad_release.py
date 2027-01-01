@@ -328,6 +328,9 @@ def survivor():
             assert after["private"]==before["private"] and after["held"]==before["held"]
             assert writes(g)==start
             g.key("ctrl","s")
+            left[-6:]=editor_rows("left more base",column=10,status="Saved r2 durable.")
+            g.verify_pair("durable",0,left,right)
+            g.key("ctrl","q")
             left[-6:]=[SAVED,PROMPT]
             g.verify_pair("saved",0,left,right)
             g.key("ctrl","bracket_right")
