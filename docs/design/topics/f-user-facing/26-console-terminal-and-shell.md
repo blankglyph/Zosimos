@@ -200,6 +200,7 @@ The [scene](../../../../user/compositor/composition.odin) uses a separate size g
 - [170 · Protect complete RGB24 application images and recovery capacity](../../decisions.md#170--protect-complete-rgb24-application-images-and-recovery-capacity)
 - [171 · Account for work in hierarchical resource groups](../../decisions.md#171--account-for-work-in-hierarchical-resource-groups)
 - [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
+- [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
 
 **Diagnostic**
 
@@ -210,7 +211,6 @@ The [scene](../../../../user/compositor/composition.odin) uses a separate size g
 - [172 · Guarantee approved minimums and share spare capacity](../../decisions.md#172--guarantee-approved-minimums-and-share-spare-capacity)
 - [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
 - [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
-- [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
 - [189 · Compose capabilities per application action](../../decisions.md#189--compose-capabilities-per-application-action)
 
 <!-- /decision-index -->

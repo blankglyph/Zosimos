@@ -17,12 +17,16 @@ pending_preparation_requires_complete_evidence :: proc(t: ^testing.T) {
 	testing.expect_value(t, reserve_build(&table, 41, 7), abi.INVALID)
 	_, unbound := build_snapshot(&table, 7)
 	testing.expect(t, !unbound)
+	empty_for_display, visible := build_snapshot(&table, 7, started_only=true)
+	testing.expect(t, visible && empty_for_display == fs.Live_Builds{version=fs.VERSION, volume=7})
 	b := build_for(&table, 41)
 	b.seal, b.digest[0] = 38, 19
 	_, mismatch := build_snapshot(&table, 8)
 	testing.expect(t, !mismatch)
 	live, ok := build_snapshot(&table, 7)
 	testing.expect(t, ok && live.seals[0] == 38 && live.digests[0] == b.digest)
+	inert, valid := build_snapshot(&table, 7, started_only=true)
+	testing.expect(t, valid && inert == empty_for_display)
 	abort_build(&table, 41)
 	testing.expect(t, !builds_pending(&table))
 	empty, ready := build_snapshot(&table, 7)
@@ -45,6 +49,8 @@ independent_build_limit_preserves_every_use :: proc(t: ^testing.T) {
 	testing.expect(t, table == full && builds_pending(&table))
 	live, ok := build_snapshot(&table, 42)
 	testing.expect(t, ok)
+	started, observed := build_snapshot(&table, 42, started_only=true)
+	testing.expect(t, observed && started == live)
 	for b,i in full {
 		testing.expect(t, live.seals[i] == b.seal && live.digests[i] == b.digest)
 	}

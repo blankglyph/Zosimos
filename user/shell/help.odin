@@ -52,7 +52,7 @@ commands := [?]Command_Spec{
 	{"mkdir", .Storage, {0=.Directory}, "mkdir path\r\nCreate a directory.\r\n"},
 	{"info", .Storage, {0=.Path}, "info path\r\nShow details about an entry.\r\n"},
 	{"install", .Personal, {0=.Path}, "install path [--replace]\r\nRegister a personal app on disk.\r\nReview changed builds before approval.\r\n--replace also requires confirmation.\r\n"},
-	{"apps", .Personal, {}, "apps   list personal apps and builds\r\napps --remove command\r\napps --remove-id ID   for hidden names\r\nRemoval keeps your documents.\r\napps --prune   free unused builds\r\n"},
+	{"apps", .Personal, {}, "apps   list personal apps and builds\r\napps --restore command   previous build\r\napps --restore-id ID   for hidden names\r\napps --remove command\r\napps --remove-id ID   for hidden names\r\nBoth keep your documents.\r\napps --prune   free unused builds\r\n"},
 	{"stage", .Personal, {0=.Path}, "stage path\r\nCheck and seal a private package copy.\r\nRequires persistent storage. No install.\r\n"},
 	{"open", .Storage, {0=.Path}, "open path with app\r\nGive the app read-only access to one file.\r\nTry open note with files\r\nTry open demo.pkg with appcheck\r\n"},
 	{"read", .Storage, {0=.Path}, "read path\r\nPrint the contents of a document.\r\n"},

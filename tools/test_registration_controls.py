@@ -26,6 +26,7 @@ def refused(case, visit, name, reason, peer):
             g.submit(command, command, "App failed verification. Check apps.")
         g.submit("prune", "apps --prune", "damaged volume", "Stop writes and check the volume offline.")
         g.submit("remove", "apps --remove greet", "Damaged installation. Check storage.", FAILED)
+        g.submit("restore", "apps --restore greet", "damaged volume", "Stop writes and check the volume offline.")
         g.submit("install", "install @downloads/greet.pkg", CHECKING, "Damaged installation. Check storage.", FAILED)
         g.submit("deny", "write @projects/proof changed", "access denied", "Check access or choose another path.")
         g.submit("read", "read @projects/proof", "original")

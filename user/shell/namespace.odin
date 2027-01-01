@@ -121,6 +121,16 @@ storage_command :: proc "contextless" (words: []string) -> (bool, int) {
 		manager := rt.handle(fs.INSTALL_ACCESS)
 		if manager <= 0 { return true, fs.OFFLINE }
 		if cmd == "apps" {
+			if len(words) == 3 && (words[1] == "--restore" || words[1] == "--restore-id") {
+				key := words[2]
+				id: u64
+				if words[1] == "--restore-id" {
+					id = parse_id(key)
+					if id == 0 { return usage(cmd) }
+					key = ""
+				} else if !protocol.valid_selector(key) { return usage(cmd) }
+				return true, restore_previous(manager, id, key)
+			}
 			if len(words) == 3 && (words[1] == "--remove" || words[1] == "--remove-id") {
 				if words[2] == "" || words[1] == "--remove-id" && parse_id(words[2]) == 0 { return usage(cmd) }
 				remove := rt.handle(fs.UNINSTALL_ACCESS)
@@ -295,16 +305,7 @@ storage_command :: proc "contextless" (words: []string) -> (bool, int) {
 	if cmd == "install" {
 		rt.close(dir)
 		dir = 0
-		review := rt.mint_endpoint(fs.INSTALL_REVIEW, true)
-		if review < 0 { rt.close(handle); return true, review }
-		grants[2] = {fs.REVIEW_ACCESS, review}
-		command = rt.launch_command(execution(), grants[:3], "appstage")
-		rt.close(handle)
-		rt.close(review)
-		if command.child > 0 { serve_install(command.child) }
-		if rt.revoke(fs.INSTALL_REVIEW) != 0 { rt.exit(1) }
-		finish_command(command, .Program)
-		return true, 0
+		return true, install_document(handle)
 	}
 	if cmd == "stage" {
 		rt.close(dir)

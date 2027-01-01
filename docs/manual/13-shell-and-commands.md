@@ -122,6 +122,8 @@ A storage command with the wrong number of arguments prints the same usage as `h
 | `info NAME` | Opens metadata | `object`. Prints volume, object ID, revision and byte size. |
 | [`install PATH [--replace]`](../guides/local-applications.md#install-and-check-a-build) | Verify and register a personal app. Review a replacement and type `yes` then Enter to accept it. Esc cancels. | [Run the command by name](../guides/local-applications.md#run-an-installed-command) in either main terminal. |
 | `apps` | List active personal builds, revision and SHA-256. | Persistent main shell. |
+| [`apps --restore COMMAND`](../guides/local-applications.md#restore-a-previous-build) | Review the previous build for a current command. Tab completes installed names. | With fresh approval, switch future launches. Keep the outgoing build and all documents. |
+| `apps --restore-id ID` | Restore by the number shown for a hidden name. | Same checks and approval, local to this home volume. |
 | [`apps --remove COMMAND`](../guides/local-applications.md#uninstall-a-personal-app) | Remove the personal installation. Use Tab to complete the command. | Keeps documents, source packages and running builds. |
 | `apps --remove-id ID` | Remove by the number shown for a hidden command name. | Local to this home volume. |
 | `apps --prune` | Reclaim unused private seals. | Keeps active, previous and live builds. |

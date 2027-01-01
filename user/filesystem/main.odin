@@ -63,6 +63,44 @@ when #config(OPERATION_TEST, false) {
 	}
 }
 
+// Called while servicing one request. Init inspects only its own records.
+// Cleanup must include preparations. A restore prompt describes started
+// applications only. This call overwrites the incoming request packet.
+snapshot_builds :: proc "contextless" (live: ^fs.Live_Builds, started_only := false) -> bool {
+	req := rt.message()
+	req^ = {op=fs.LIVE_BUILDS, length=1}
+	req.bytes[0] = fs.VERSION
+	if started_only { req.length, req.bytes[1] = 2, 1 }
+	if rt.invoke(abi.SYS_CALL, rt.handle("live"), 0, abi.REPLY_VALUE) != 0 ||
+	   req.length != size_of(fs.Live_Builds) { return false }
+	copy((cast(^[size_of(fs.Live_Builds)]u8)live)[:], req.bytes[:size_of(fs.Live_Builds)])
+	return true
+}
+
+// A Session contains an entire page. Keep the application factories'
+// result buffers off the ordinary directory and save call paths.
+application_session :: #force_no_inline proc "contextless" (out, session: ^store.Session, h: fs.Header, data: string) -> (^fs.Registration, u64, int) {
+	previous: ^fs.Registration
+	running: u64
+	rc := 0
+	if session.kind == .Stage_Root {
+		out^, rc = store.prepare_stage(&volume, session, h, data)
+	} else if session.kind == .Load_Root {
+		out^, rc = store.select_command(&volume, session, h, data)
+	} else if h.action == .Select_Previous {
+		out^, previous, rc = store.select_previous(&volume, session, h, data)
+		if rc == 0 {
+			live: fs.Live_Builds
+			if !snapshot_builds(&live, started_only=true) { rc = fs.OFFLINE }
+			else { running, rc = store.running_pair(previous, &live) }
+			if rc != 0 { store.release(&volume, out) }
+		}
+	} else {
+		out^, rc = store.prepare_registry(&volume, session, h, data)
+	}
+	return previous, running, rc
+}
+
 serve :: proc "contextless" (source: ^Binding, m: ^abi.Message) -> (int, int) {
 	session := &source.session
 	if volume.offline { return fs.OFFLINE, 0 }
@@ -148,19 +186,13 @@ serve :: proc "contextless" (source: ^Binding, m: ^abi.Message) -> (int, int) {
 	   h.action == .Revoker && source.role != .Controller || h.action == .Withdraw { return abi.DENIED, 0 }
 	if session.kind == .Stage_Root && h.action != .Prepare_Stage { return abi.DENIED, 0 }
 	registry := session.kind == .Install_Root || session.kind == .Registry_Root || session.kind == .Uninstall_Root
-	if registry && h.action != .Prepare_Install && h.action != .Prepare_Uninstall && h.action != .Inventory && h.action != .Prune_Access { return abi.DENIED, 0 }
+	if registry && h.action != .Prepare_Install && h.action != .Prepare_Uninstall && h.action != .Inventory &&
+	   h.action != .Prune_Access && h.action != .Select_Previous { return abi.DENIED, 0 }
 	if session.kind == .Load_Root && h.action != .Select_Command { return abi.DENIED, 0 }
 	if session.kind != .Collection && session.kind != .Stage_Root && session.kind != .Load_Root && !registry {
 		live: fs.Live_Builds
 		if session.kind == .Pruner && h.action == .Prune || session.kind == .Ready_Uninstall && h.action == .Uninstall {
-			// Keep selection, snapshot and removal serialized. Init only
-			// inspects its own build inventory and never calls us back.
-			req := rt.message()
-			req^ = {op=fs.LIVE_BUILDS, length=1}
-			req.bytes[0] = fs.VERSION
-			if rt.invoke(abi.SYS_CALL, rt.handle("live"), 0, abi.REPLY_VALUE) != 0 ||
-			   req.length != size_of(live) { return fs.OFFLINE, 0 }
-			copy((cast(^[size_of(live)]u8)&live)[:], req.bytes[:size_of(live)])
+			if !snapshot_builds(&live) { return fs.OFFLINE, 0 }
 		}
 		out, rc := store.request(&volume, session, &h, data, &live)
 		if rc != 0 { return rc, 0 }
@@ -213,12 +245,10 @@ serve :: proc "contextless" (source: ^Binding, m: ^abi.Message) -> (int, int) {
 			return offer, 0
 		}
 		rc := 0
-		if session.kind == .Stage_Root {
-			next.session, rc = store.prepare_stage(&volume, session, h, data)
-		} else if session.kind == .Load_Root {
-			next.session, rc = store.select_command(&volume, session, h, data)
-		} else if registry {
-			next.session, rc = store.prepare_registry(&volume, session, h, data)
+		previous: ^fs.Registration
+		running: u64
+		if registry || session.kind == .Stage_Root || session.kind == .Load_Root {
+			previous, running, rc = application_session(&next.session, session, h, data)
 		} else if next.role == .Revoker {
 			if h != (fs.Header{version=fs.VERSION, action=.Revoker}) || data != "" { rc = abi.INVALID }
 		} else {
@@ -252,6 +282,8 @@ serve :: proc "contextless" (source: ^Binding, m: ^abi.Message) -> (int, int) {
 				return abi.NO_SPACE,0
 			}
 			fs.encode(m,reply)
+		} else if previous != nil {
+			fs.encode(m, {action=.Select_Previous, offset=running}, fs.registration_bytes(previous))
 		} else if h.action == .Recover_Save {
 			reply := fs.Header{action=.Recover_Save, volume=volume.device.id, durable=1, writable=1}
 			if b.session.kind == .Document {

@@ -85,6 +85,7 @@ No settings-service decision exists. These records already set boundaries:
 - [037 · Keep init minimal and responsive](../../decisions.md#037--keep-init-minimal-and-responsive)
 - [124 · Adjust windows from the keyboard](../../decisions.md#124--adjust-windows-from-the-keyboard)
 - [125 · Recover the desktop independently of its layout policy](../../decisions.md#125--recover-the-desktop-independently-of-its-layout-policy)
+- [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
 
 **Diagnostic**
 
@@ -97,7 +98,6 @@ No settings-service decision exists. These records already set boundaries:
 **Design**
 
 - [122 · Keep system updates voluntary](../../decisions.md#122--keep-system-updates-voluntary)
-- [182 · Restore the previous application build offline](../../decisions.md#182--restore-the-previous-application-build-offline)
 
 **Tentative**
 

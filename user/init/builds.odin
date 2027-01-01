@@ -74,10 +74,10 @@ builds_pending :: proc "contextless" (table: ^Build_Table) -> bool {
 
 // Querying an unbound preparation cannot certify absence, even if the
 // provider that held its initial selection lease has just disappeared.
-build_snapshot :: proc "contextless" (table: ^Build_Table, volume: u64) -> (fs.Live_Builds, bool) {
+build_snapshot :: proc "contextless" (table: ^Build_Table, volume: u64, started_only := false) -> (fs.Live_Builds, bool) {
 	live := fs.Live_Builds{version=fs.VERSION, volume=volume}
 	for b,i in table {
-		if b.id == 0 { continue }
+		if b.id == 0 || started_only && b.access <= 0 { continue }
 		if b.volume != volume || b.seal <= 5 { return {}, false }
 		live.seals[i], live.digests[i] = b.seal, b.digest
 	}

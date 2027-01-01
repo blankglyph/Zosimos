@@ -39,6 +39,7 @@ stage_package :: proc "contextless" (doc, supplied, installer: int) -> string {
 	if issue != "" { return issue }
 	stage := supplied
 	plan: fs.Header
+	previous: fs.Registration
 	c := fs.Candidate{app_id=manifest.app_id, digest=digest, native_abi=manifest.native_abi,
 	                  requested=manifest.requested, length=manifest.length, command=manifest.command}
 	if installer > 0 {
@@ -50,7 +51,15 @@ stage_package :: proc "contextless" (doc, supplied, installer: int) -> string {
 		}
 		if stage <= 0 { return install_issue(stage) }
 		h, extra, ok := fs.decode(rt.message())
-		if !ok || h.action != .Plan || extra != "" || !fs.valid_plan(h) { return app.INVALID_REPLY }
+		if !ok || !fs.valid_plan(h) { return app.INVALID_REPLY }
+		if extra != "" {
+			if !fs.decode_registration(extra, &previous) || previous.id != h.id ||
+			   previous.volume != h.volume || previous.revision != h.revision || h.offset == h.revision ||
+			   previous.build.app_id != c.app_id || previous.previous != digest ||
+			   info.volume != h.volume || previous.rollback != info.id || info.durable != 1 {
+				return app.INVALID_REPLY
+			}
+		}
 		plan = h
 		// A confirmation can take arbitrarily long. Recheck the original
 		// grant before reserving space, even for a previously sealed build.
@@ -63,6 +72,7 @@ stage_package :: proc "contextless" (doc, supplied, installer: int) -> string {
 	if rc == abi.NO_SPACE && installer > 0 { return install_issue(rc) }
 	if rc != 0 { return stage_issue(rc) }
 	if start.length != info.length || reply != "" { return app.INVALID_REPLY }
+	if previous.id != 0 && start.id != previous.rollback { return app.INVALID_REPLY }
 	if start.id == 0 {
 		// A storage reply aliases the next outgoing packet. Copy it first.
 		buf: [fs.CHUNK]u8
@@ -97,7 +107,7 @@ stage_package :: proc "contextless" (doc, supplied, installer: int) -> string {
 				if plan.offset != plan.revision && (plan.id != 0 || protocol.window_request(c.requested)) {
 					if problem := app.confirm_document(doc, read, info); problem != "" { return problem }
 				}
-				return publish(installer, stage, plan, result.id, &c)
+				return publish(installer, stage, plan, result.id, &c, &previous)
 			}
 		} else if result.id != 0 { return app.INVALID_REPLY }
 		offset = end

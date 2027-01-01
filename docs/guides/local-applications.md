@@ -173,9 +173,9 @@ Expect `Installed. Use apps to check the build.` followed by `Command "greet"`, 
 
 The installer checks the selected file itself. You can skip both `appcheck` and `stage`. Reinstalling identical bytes verifies the stored copy and keeps the same revision. A first install needs space for the package and one record page, plus a free index slot for each new object. A replacement also needs a fresh record page while the old one remains live.
 
-- **To update**, run `install PATH` in a main terminal. Compare the old and new commands, the installed revision and both full SHA-256 fingerprints. Check the new fingerprint against one you trust. Anyone can copy an application UUID. Both builds currently request only terminal output (`os.output`). Use Space to advance through long, escaped names.
+- **To update**, run `install PATH` in a main terminal. Compare the old and new commands, the installed revision and both full SHA-256 fingerprints. Check the new fingerprint against one you trust. Anyone can copy an application UUID. For this example both builds request only terminal output (`os.output`). Use Space to advance through long, escaped names.
 - **To approve**, type `yes` and press Enter at the prompt. Enter alone or Esc cancels. Ctrl+C stops the command. The optional `--replace` spelling still requires confirmation. If another terminal changes the file or installation, check `apps` and the file before starting again.
-- **After an interruption**, use `apps` before retrying. If the provider restarted, use `cd @home` or an explicit collection path to get a fresh directory grant. If the installer cannot confirm what happened, compare the listed build with the expected digest. An update keeps the previous build for rollback. A rollback command is still pending.
+- **After an interruption**, use `apps` before retrying. If the provider restarted, use `cd @home` or an explicit collection path to get a fresh directory grant. If the installer cannot confirm what happened, compare the listed build with the expected digest. An update keeps the previous build for rollback. Use [Restore](#restore-a-previous-build) to switch back.
 - **To free space**, use `apps --prune`. This removes all unused private seals on the home volume, including standalone stages that no longer have a live grant. It keeps the active build, one previous build per installation and every build still loading or running. It never removes imported documents or uninstalls an app. Keep source files for any other builds you want to retain.
 
 If `apps` shows **Needs newer Zosimos**, the command remains reserved. You can still save documents and run other supported apps. Return to the version that installed the build before running it, changing installations or pruning that volume. Keep the current and previous packages. The v0.1.0 reader can refuse persistent changes when it encounters an unfamiliar app.
@@ -183,6 +183,22 @@ If `apps` shows **Needs newer Zosimos**, the command remains reserved. You can s
 If two apps claim the same build, Zosimos treats the volume as damaged. It refuses app operations and persistent changes. You can still read healthy documents. Anything you save in `@temporary` disappears at shutdown.
 
 Use current guest and host tools together. [Record a workspace from v0.1.0](../manual/14-storage.md#recording-an-older-workspace), or [convert one from before it](storage.md#convert-a-workspace-from-before-v010), before importing or installing packages.
+
+## Restore a previous build
+
+If `apps` lists **Rollback**, one previous package is kept on the home volume. In a main terminal, use the **current** command. Tab completes it. If the name is hidden, use `apps --restore-id ID` with the number shown by `apps`.
+
+```text
+zosimos> apps --restore greet
+```
+
+1. Compare **Now** and **Next**. Check both names and the full SHA-256 fingerprints against trusted copies. A matching application ID alone cannot identify the publisher. Use Space to advance through long names and review access.
+2. Check which of these builds were running when you started the review. Open instances keep their build. The compatibility check covers Zosimos and the requested interfaces. It cannot tell whether an older app understands a newer file. Keep a copy before editing that file.
+3. Press Esc to cancel, or type `yes` and press Enter at **Restore?**. Use `apps` to check the new revision. Launch the command shown as **Next**. To switch back, repeat with the current name and approve again.
+
+This works offline after deleting the imported packages and using `apps --prune`. The installation keeps its identity. Only the next launch changes. Documents and open drafts stay in place. Another update can displace the retained build.
+
+If the command is taken, the package cannot be verified, or the installation changed during review, check `apps` and resolve the conflict before starting again. If no build remains, use `install` with a verified package. Even a restore needs free space for a new record. On an uncertain outcome, check the active fingerprint and revision after storage recovery before deciding what to do. Repeating a successful restore would switch back.
 
 ## Run an installed command
 

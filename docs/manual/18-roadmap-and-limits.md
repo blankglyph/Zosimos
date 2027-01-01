@@ -145,7 +145,7 @@ Run `make test-mvp` for the persistent Virtio-GPU guest or [`make test-mvp-paire
 | Storage | Filesystem v2: metadata pages, B+ trees, migration |
 | Init and recovery | Move remaining subsystem policy out of init, broader supervision, hang detection |
 | System updates | [Voluntary network updates](../design/decisions.md#122--keep-system-updates-voluntary) and offline rollback |
-| Applications | [Repository search and installation](../design/decisions.md#application-sources), automatic updates, rollback, side-by-side installations, relocation, managed profiles, multiple users and authentication |
+| Applications | [Repository search and installation](../design/decisions.md#application-sources), automatic updates, retention beyond [one previous build](../guides/local-applications.md#restore-a-previous-build), side-by-side installations, relocation, managed profiles, multiple users and authentication |
 | Kernel and power | SMP, growing private memory after launch, demand paging, swap, ARM and mobile ports, suspend and power management |
 | Userland | Background jobs, multiprocess job control, on-device application development, rebuilding the OS locally, third-party ports, optional isolated Linux, POSIX or Windows compatibility |
 

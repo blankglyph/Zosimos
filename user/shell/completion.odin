@@ -17,7 +17,7 @@ completion_target :: proc "contextless" (line: []u8, cursor: int, scratch: ^[LIN
 	copy(scratch[:], line)
 	at, index := 0, 0
 	spec: ^Command_Spec
-	removing := false
+	installed_name := false
 	for {
 		for at < cursor && line[at] == ' ' { at += 1 }
 		word, n, caret, issue := scan_word(scratch[at:len(line)], cursor-at)
@@ -27,7 +27,7 @@ completion_target :: proc "contextless" (line: []u8, cursor: int, scratch: ^[LIN
 			if index > 0 {
 				if index > len(spec.operands) { return {} }
 				t.kind = spec.operands[index-1]
-				if index == 2 && removing { t.kind = .Installed }
+				if index == 2 && installed_name { t.kind = .Installed }
 			}
 			left, right := 0, len(word)
 			if t.kind == .Directory || t.kind == .Path {
@@ -46,7 +46,7 @@ completion_target :: proc "contextless" (line: []u8, cursor: int, scratch: ^[LIN
 				if entry.name == word && available(&entry, collections, nested, true) { spec = &entry; break }
 			}
 			if spec == nil { return {} }
-		} else if index == 1 && spec.name == "apps" { removing = word == "--remove" }
+		} else if index == 1 && spec.name == "apps" { installed_name = word == "--remove" || word == "--restore" }
 		index += 1
 		at += n
 	}

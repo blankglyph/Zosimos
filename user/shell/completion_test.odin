@@ -35,6 +35,7 @@ command_completion_respects_scope_and_preserves_arguments :: proc(t: ^testing.T)
 completion_only_lists_paths_for_path_arguments :: proc(t: ^testing.T) {
 	for c in ([]struct { line: string, kind: Operand }{
 		{"apps --remove gre", .Installed}, {"apps --remove-id 7", .Literal}, {"apps --prune x", .Literal},
+		{"apps --restore gre", .Installed}, {"apps --restore-id 7", .Literal},
 		{"echo words", .Literal}, {"write note ", .Literal}, {"bind @alias", .Literal},
 		{"bind @alias ", .Directory}, {"ls ", .Directory}, {"help ", .Topic},
 		{"read one ", .Literal}, {"read one\\", .Literal}, {"read 'some", .Path},

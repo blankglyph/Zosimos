@@ -26,6 +26,7 @@ registration-writer:
 
 test-registration-versions: mvp-paired-image registration-writer
 	python3 -B tools/test_registration_versions.py
+	python3 -Bu tools/test_app_restore.py
 
 .PHONY: test-compute
 test-compute: mvp-paired-image

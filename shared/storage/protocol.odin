@@ -41,6 +41,7 @@ AT_ROOT :: -28
 MOVE_UNCERTAIN :: -29
 NEWER_APP :: -31
 RECORDED_WINDOW :: -32
+NO_PREVIOUS :: -33
 
 // A collection always returns a handle. A document, cursor or mutation
 // session returns values. Method numbers select sessions, never objects.
@@ -51,6 +52,7 @@ Action :: enum u8 {
 	Prepare_Stage, Seal,
 	Prepare_Install, Plan, Register, Inventory, Lookup, Prune_Access, Prune, Select_Command, Selected,
 	Prepare_Uninstall, Uninstall, Approve, Begin_Save, Recover_Save,
+	Select_Previous, Confirm_Registration,
 }
 Header :: struct {
 	version: u8,
@@ -81,7 +83,7 @@ encode :: proc "contextless" (m: ^abi.Message, h: Header, bytes: string = "") ->
 
 decode :: proc "contextless" (m: ^abi.Message) -> (Header, string, bool) {
 	if m.length < SIZE || m.length > len(m.bytes) || m.bytes[0] != VERSION ||
-	   m.bytes[1] == 0 || m.bytes[1] > u8(Action.Recover_Save) || m.bytes[2] > 1 ||
+	   m.bytes[1] == 0 || m.bytes[1] > u8(Action.Confirm_Registration) || m.bytes[2] > 1 ||
 	   m.bytes[3] > 1 || m.bytes[4] > 1 { return {}, "", false }
 	h: Header
 	copy((cast(^[SIZE]u8)&h)[:], m.bytes[:SIZE])
@@ -124,6 +126,7 @@ error_text :: proc "contextless" (rc: int) -> string {
 	case CORRUPT: return "damaged volume"
 	case NEWER_APP: return "app needs newer software"
 	case RECORDED_WINDOW: return "recorded window v1 unavailable"
+	case NO_PREVIOUS: return "no previous build kept"
 	case AT_ROOT: return "at collection root"
 	case MOVE_UNCERTAIN: return "Move uncertain. Check both paths."
 	case UNCERTAIN: return "save uncertain, reopen before retry"
