@@ -16,7 +16,7 @@ The banner and native ABI version alone cannot distinguish these builds. Keep ea
 
 [ADR 031](../design/decisions.md#031--freeze-the-v010-mvp) defines a single-user, keyboard-driven graphical terminal system in an x86-64 QEMU VM. The released Q35 guest uses one active CPU, software rendering and a virtual keyboard with COM1 disconnected. Host tools build the boot image and the example application.
 
-The [persistent grid](../../tools/test_grid.py#L1599) supports two terminals and durable document editing. [Application tests](../../tools/test_application.py) cover installation, execution after a host-driven restart and removal. The main graphical shells support [guest shutdown and reboot](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes).
+The [persistent grid](../../tools/test_grid.py#L1612) supports two terminals and durable document editing. [Application tests](../../tools/test_application.py) cover installation, execution after a host-driven restart and removal. The main graphical shells support [guest shutdown and reboot](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes).
 
 The [paired Virtio-GPU display](11-graphics-and-display.md#paired-scanout) stages a complete image before switching. The [60 Hz software check](../design/decisions.md#089--verify-presentation-by-displayed-content) passed on the tested KVM host with the interactive X11 Vulkan window. At 1920 × 1080 and 59,973 mHz demand, the [ten-minute workload](16-testing.md#testing-the-interactive-vulkan-window) accounted for all 35,984 numbered updates, 1,800 edits and 150 saved revisions.
 
@@ -26,37 +26,37 @@ The 95th and 99th percentiles from synthetic key input to a matching window samp
 
 ### M1 · Graphical terminal
 
-The Q35 image boots straight to the grid terminal without COM1, runs the supervised shell and the file commands, edits the line through the separate line grant, and keeps the session, the unfinished command and its caret through view replacement. A shell failure restores a prompt. See [normal grid boot](../../tools/test_grid.py#L359).
+The Q35 image boots straight to the grid terminal without COM1, runs the supervised shell and the file commands, edits the line through the separate line grant, and keeps the session, the unfinished command and its caret through view replacement. A shell failure restores a prompt. See [normal grid boot](../../tools/test_grid.py#L372).
 
 ### M2 · Keyboard input
 
-The [normal Q35 grid](../../tools/test_grid.py#L359) uses a dedicated input service with scoped reads, independent status, named shortcuts, repeat and overflow handling. Init watches the input service control for exit. The [ABI 22 wait operations](../../kernel/events_test.odin) implement absolute deadlines and simultaneous readiness, closure and expiry. Q35 schedules one-shot wakeups and preserves CPU allowances across blocking.
+The [normal Q35 grid](../../tools/test_grid.py#L372) uses a dedicated input service with scoped reads, independent status, named shortcuts, repeat and overflow handling. Init watches the input service control for exit. The [ABI 22 wait operations](../../kernel/events_test.odin) implement absolute deadlines and simultaneous readiness, closure and expiry. Q35 schedules one-shot wakeups and preserves CPU allowances across blocking.
 
-The [foreground checks](../../tools/test_grid.py) exercise editor, nested workspace and shell changes. [Status and readiness checks](../../tools/test_grid.py#L525) cover pending Enter, lost grants, fresh authorization and competing reads. The [repeat measurements](../../tools/test_grid.py#L483) compare ordinary key holds with supplied device repeats. The [contention test](../../tools/test_contention.py) covers dispatch, CPU accounting and keyboard traffic. The [two-window diagnostic](../../tools/test_grid.py#L2981) verifies independent input grants and single delivery with the virtual keyboard. It uses line editors. The normal image runs two full shell sessions.
+The [foreground checks](../../tools/test_grid.py) exercise editor, nested workspace and shell changes. [Status and readiness checks](../../tools/test_grid.py#L538) cover pending Enter, lost grants, fresh authorization and competing reads. The [repeat measurements](../../tools/test_grid.py#L496) compare ordinary key holds with supplied device repeats. The [contention test](../../tools/test_contention.py) covers dispatch, CPU accounting and keyboard traffic. The [two-window diagnostic](../../tools/test_grid.py#L2994) verifies independent input grants and single delivery with the virtual keyboard. It uses line editors. The normal image runs two full shell sessions.
 
-Typing `echo hello` in the [normal QEMU window](../../tools/test_grid.py#L359) produces exactly one `hello` and a new prompt with serial disconnected.
+Typing `echo hello` in the [normal QEMU window](../../tools/test_grid.py#L372) produces exactly one `hello` and a new prompt with serial disconnected.
 
 ### M3 · Window management
 
-On the [fixed Q35 grid](../../tools/test_grid.py#L562), Ctrl+Enter displays both 44 × 8 terminals and Ctrl+] switches focus. On the current paired desktop that grid size is the starting point. The session [checks a resize](../../user/compositor/session_size.odin) before accepting the new dimensions. Each shell and [each view](../../tools/test_grid.py#L1287) has its own restart budget. The [desktop can restart](../../tools/test_grid.py#L698) and rebuild both views from the surviving session records.
+On the [fixed Q35 grid](../../tools/test_grid.py#L575), Ctrl+Enter displays both 44 × 8 terminals and Ctrl+] switches focus. On the current paired desktop that grid size is the starting point. The session [checks a resize](../../user/compositor/session_size.odin) before accepting the new dimensions. Each shell and [each view](../../tools/test_grid.py#L1300) has its own restart budget. The [desktop can restart](../../tools/test_grid.py#L711) and rebuild both views from the surviving session records.
 
-[Both terminals survive service faults](../../tools/test_grid.py#L1513) with their running applications and wrapped commands intact. Ctrl+] restores delivery after recovery. [Ctrl+W releases a view](../../tools/test_grid.py#L2820) and Ctrl+Enter reopens it without restarting the program. [Version 6 snapshots](../../shared/terminal/revision_test.odin) keep content revisions across reads and window changes. [Selective redraw](../../user/compositor/damage_test.odin) updates changed cells and focus indicators through composition and display.
+[Both terminals survive service faults](../../tools/test_grid.py#L1526) with their running applications and wrapped commands intact. Ctrl+] restores delivery after recovery. [Ctrl+W releases a view](../../tools/test_grid.py#L2833) and Ctrl+Enter reopens it without restarting the program. [Version 6 snapshots](../../shared/terminal/revision_test.odin) keep content revisions across reads and window changes. [Selective redraw](../../user/compositor/damage_test.odin) updates changed cells and focus indicators through composition and display.
 
 ### M4 · Shell and process control
 
-The shell supports quoted arguments, command exit and fault reports, [scoped command output](../../tools/test_grid.py#L1249), [graphical editing and recall](../../tools/test_grid.py#L887) and command-specific help. [Tab completes commands, help topics and paths](../../tools/test_grid.py#L802) in the graphical shell.
+The shell supports quoted arguments, command exit and fault reports, [scoped command output](../../tools/test_grid.py#L1262), [graphical editing and recall](../../tools/test_grid.py#L900) and command-specific help. [Tab completes commands, help topics and paths](../../tools/test_grid.py#L815) in the graphical shell.
 
-[Clear the current grid](../../tools/test_grid.py#L950) with `clear`. [Failure messages](../../tools/test_grid.py#L933) explain how to correct commands and recover from failed launches.
+[Clear the current grid](../../tools/test_grid.py#L963) with `clear`. [Failure messages](../../tools/test_grid.py#L946) explain how to correct commands and recover from failed launches.
 
-Each graphical terminal enforces [one foreground job](../../tools/test_grid.py#L1177) with a separate context for the shell, each `workspace` and `edit`. Returning to a suspended shell gives it fresh grants.
+Each graphical terminal enforces [one foreground job](../../tools/test_grid.py#L1190) with a separate context for the shell, each `workspace` and `edit`. Returning to a suspended shell gives it fresh grants.
 
-[Ctrl+C, ps and stop](../../tools/test_grid.py#L1103) interrupt [preparation](../../tools/test_grid.py#L984), CPU-bound and blocked commands. The shell collects a distinct termination result and restores fresh input rights.
+[Ctrl+C, ps and stop](../../tools/test_grid.py#L1116) interrupt [preparation](../../tools/test_grid.py#L997), CPU-bound and blocked commands. The shell collects a distinct termination result and restores fresh input rights.
 
 ### M5 · Storage and editing
 
-[In-place editing](../../tools/test_grid.py#L1713) supports printable ASCII with LF and CRLF within 4 KiB and 256 characters per line. Users can change existing lines, resolve conflicts by reloading, free space and retry, or discard their edits.
+[In-place editing](../../tools/test_grid.py#L1726) supports printable ASCII with LF and CRLF within 4 KiB and 256 characters per line. Users can change existing lines, resolve conflicts by reloading, free space and retry, or discard their edits.
 
-A [first save](../../tools/test_grid.py#L2419) publishes the name and complete contents together. A cold restart reopened two edited project documents. A [private draft](../design/decisions.md#079--keep-a-private-recovery-copy-in-each-terminal) survives editor loss in a running terminal. It cannot survive a reset. [Interrupted saves](../../tools/test_grid.py#L2593) recovered complete revisions.
+A [first save](../../tools/test_grid.py#L2432) publishes the name and complete contents together. A cold restart reopened two edited project documents. A [private draft](../design/decisions.md#079--keep-a-private-recovery-copy-in-each-terminal) survives editor loss in a running terminal. It cannot survive a reset. [Interrupted saves](../../tools/test_grid.py#L2606) recovered complete revisions.
 
 ### M6 · Local applications
 

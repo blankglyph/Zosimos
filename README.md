@@ -1,6 +1,6 @@
 # ☿ Zosimos
 
-Zosimos is an experimental x86-64 operating system built around a small **microkernel**. It boots through its own UEFI loader. The current [graphical desktop](docs/guides/desktop.md) has two floating terminals, a terminal text editor and installable commands. You can move, resize and switch windows with the mouse or keyboard. The supported environment is a trusted QEMU virtual machine on Linux.
+Zosimos is an experimental x86-64 operating system built around a small **microkernel**. It boots through its own UEFI loader. The current [graphical desktop](docs/guides/desktop.md) has two floating terminals, a terminal text editor and installable commands. It can also open one [installed window application](docs/guides/local-applications.md#open-field-beside-two-terminals) beside them. You can move, resize and switch windows with the mouse or keyboard. The supported environment is a trusted QEMU virtual machine on Linux.
 
 The kernel controls memory, CPU time and access to resources. Separate programs run the shell, draw windows, handle the keyboard and store files. When you enter `echo hello`, the shell starts a new process and gives it permission to write to your terminal. Reading the next keystroke requires a different permission. See [how a command runs](docs/guides/architecture.md) and [how capabilities work](docs/guides/capabilities.md).
 
@@ -59,12 +59,14 @@ Wait for the text cursor at `zosimos>` before typing in the guest window. On a [
 
 Current source builds add these controls when the floating desktop is available.
 
-| Action | Keys |
+| Action | Controls |
 |---|---|
 | Open the window menu | Ctrl+Space or F6 |
 | Switch or retrieve a floating terminal | Alt+Tab, Alt+Shift+Tab to reverse, Escape to cancel |
 | Minimize, maximize or restore a floating terminal | Ctrl+Space then N or X. H shows the keys. |
+| Open or select the installed window application | F5 |
 | Move or resize | F7 or F8, arrows, Enter to finish or Escape to cancel |
+| Shut down | Click **☿** at the bottom left, then **Shut down** |
 
 See the [keyboard reference](docs/guides/getting-started.md#keyboard-reference), [startup messages](docs/guides/getting-started.md#if-the-desktop-never-appears) and [recovery controls](docs/guides/getting-started.md#recovery). The [other VM profiles](docs/manual/02-build-and-run.md#25-images-and-how-to-run-them) include a Bochs grid, a mirrored serial console and separate display and terminal diagnostics. Their storage and shortcuts differ.
 
@@ -77,6 +79,8 @@ An interrupted save can reach disk before the editor receives a reply. [Check th
 ## Build a local application
 
 `make local-app` builds [greet](examples/greet/main.odin) as `build/greet.pkg` independently of the OS. A new `make run-mvp` workspace already contains a copy in Downloads. `install @downloads/greet.pkg` registers it, `greet` runs it and `apps` lists installed builds. [Package verification, import, updates and removal](docs/guides/local-applications.md) are separate from editing documents.
+
+[Field](examples/field) is a small window application. Build it with `make local-app APP=examples/field` and [open it beside two terminals](docs/guides/local-applications.md#open-field-beside-two-terminals). It can read or edit only a file you select for it.
 
 ## Native interface
 
@@ -91,6 +95,8 @@ Run targets in sequence because they share build products. The [testing manual](
 | `make test` | Host checks and PC serial boots. [Logs and debugging](docs/guides/lab.md) |
 | `make test-system` | Two terminals, an interrupted Save As, reboot and a round trip between Virtio and NVMe |
 | `make test-floating`, `make test-window-controls`, `make test-tasks` | Overlap and resize, keyboard controls, switching and recovery on the paired desktop |
+| `make test-start-menu`, `make test-window-scene` | Shutdown from the menu and an installed window beside two terminals |
+| `make test-kernel-stop` | A fatal kernel stop during a save, the host warning and the file after restart |
 | `make test-mvp` | Two passes through the [graphical acceptance test](docs/manual/18-roadmap-and-limits.md#185-acceptance-test) on disposable disks |
 | `make mvp-image` | Build a new distributable kit at `build/zosimos-mvp.zip` |
 | `make clean` | Remove `build/` and keep the default persistent workspaces |

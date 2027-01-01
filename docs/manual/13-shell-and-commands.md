@@ -75,6 +75,7 @@ a b x"y
 |---|---|
 | Empty or oversized selector | `Use a command name of 1 to 255 bytes.` |
 | Unknown selector | `Unknown command. Type help for a list.` |
+| A window application | `Open this app from the desktop.` Press **F5** and enter its name. |
 | Launch capacity exhausted | `Cannot start. Wait for a program to exit.` |
 | Other launch error | [Advice for the reported failure](../../user/shell/errors.odin), including denied access or a missing bundled tool |
 | Exit code 0 | (nothing) |
@@ -107,7 +108,7 @@ A storage command with the wrong number of arguments prints the same usage as `h
 | Command | What the shell does | What `files` receives |
 |---|---|---|
 | `ps` | List managed commands in both terminals from a desktop shell | Nothing |
-| `shutdown`, `reboot` | [Flush storage and power off or restart](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes). Finish active jobs and resolve retained drafts in both terminals first. If a disk never started and `@temporary` holds anything, [answer one question](../guides/getting-started.md#shut-down-without-a-disk). [Permanent loss of temporary storage](../design/decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement) alone does not prevent either command. | Nothing |
+| `shutdown`, `reboot` | [Flush storage and power off or restart](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes). Finish active jobs, resolve retained drafts in both terminals and close an open window application first. If a disk never started and `@temporary` holds anything, [answer one question](../guides/getting-started.md#shut-down-without-a-disk). [Permanent loss of temporary storage](../design/decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement) alone does not prevent either command. | Nothing |
 | `stop ID` | Stop that exact command from a desktop shell | Nothing |
 | `ls @` | Lists collection names and local aliases side by side. A workspace lists only its own names. | — |
 | `collections` | Lists aliases and starting points. Unavailable ones show `offline`. | — |

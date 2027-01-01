@@ -18,7 +18,7 @@ In other topics, *terminal session* means one terminal's text state ([26 · Cons
 
 ## How it works
 
-Init starts one graphical session at boot. That session has one input service, one compositor, one desktop supervisor and two terminal sessions. There is no login, lock screen or second user.
+Init starts one graphical session at boot. That session has one input service, one compositor, one desktop supervisor and two terminal sessions. The persistent paired desktop can add one installed window application. There is no login, lock screen or second user.
 
 ```mermaid
 flowchart TB

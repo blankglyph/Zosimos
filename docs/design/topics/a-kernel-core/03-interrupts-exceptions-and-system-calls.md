@@ -22,16 +22,17 @@ Each lands in a kernel handler through a table of entry points. The handler save
 |---|---|
 | 0–31 | CPU exceptions |
 | 32 | Scheduler timer: PIT on PC, local APIC on Q35 |
+| 39, 255 | [Spurious interrupts](../b-hardware/41-hardware-errors-and-device-health.md) from the primary PIC and the local APIC |
 | 35 | [Host window notices](../../../../kernel/host_notice.odin) through IRQ3 on paired Q35 |
 | 36 | COM1 through the PIC |
 | 48–55 | MSI or MSI-X from the [Q35 device roles](../../../manual/appendix-a-reference-tables.md#interrupt-vectors), including standby input |
 | 128 | System call |
 
-**Common path.** Each vector stub pushes an error code and the vector number, then jumps to `trap_entry`. That saves the general registers and the x87/SSE state and calls [`trap`](../../../../kernel/task.odin) ([manual 5.6](../../../manual/05-tasks-scheduling-interrupts.md#56-traps-and-interrupts)):
+**Common path.** Vectors 39 and 255 count the event and return directly. Every other stub pushes an error code and the vector number, then jumps to `trap_entry`. That saves the general registers and the x87/SSE state and calls [`trap`](../../../../kernel/task.odin) ([manual 5.6](../../../manual/05-tasks-scheduling-interrupts.md#56-traps-and-interrupts)):
 
 | Condition | Action |
 |---|---|
-| Exception in the kernel | Print the vector, RIP and CR2, then halt. A kernel bug is fatal. |
+| Exception in the kernel | Report the stop to the paired launcher, print the vector, RIP and CR2, then halt. A kernel bug is fatal. |
 | Timer or device interrupt from user code | Save the task, service the interrupt and pick the next task. |
 | `int 0x80` | Run the system call and put the result in RAX. |
 | Any other exception from user code | End the task with a fault record for whoever waits on it. |

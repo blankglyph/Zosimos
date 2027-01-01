@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [F · User-facing](README.md) · Previous: [26 · Console, terminal and shell](26-console-terminal-and-shell.md) · Next: [28 · Input](28-input.md)
 
-**Status: Partial.** A software compositor runs two terminal windows over the boot framebuffer or Virtio-GPU 2D. The [release](../../../guides/getting-started.md) uses paired Virtio-GPU 2D with Vulkan or GTK on the host. Current paired builds support moving and resizing by pointer and keyboard. Tiling remains diagnostic. Guest acceleration and multiple displays remain design only.
+**Status: Partial.** A software compositor runs two terminal windows over the boot framebuffer or Virtio-GPU 2D. The persistent paired desktop can add one installed application window. The [release](../../../guides/getting-started.md) uses paired Virtio-GPU 2D with Vulkan or GTK on the host. Current paired builds support moving and resizing by pointer and keyboard. Tiling remains diagnostic. Guest acceleration and multiple displays remain design only.
 
 ## Overview
 
@@ -38,7 +38,7 @@ flowchart LR
 
 **Buffer lifetime.** The Bochs grid copies each paint request into private storage before replying. The [paired grid](../../decisions.md#088--transfer-window-damage-in-bulk) lends read-only access to the working image and then to the retained fronts. A separate [Q35 diagnostic](../../../../user/init/frame_probe.odin) hands protected images between processes. Each allocation becomes reusable after its own final read. The copied output can outlive its source ([ADR 084](../../decisions.md#084--use-protected-memory-objects-and-bounded-copies), [ADR 085](../../decisions.md#085--release-each-buffer-after-its-last-use)).
 
-**Scheduling.** Both windows share one outstanding presentation on the output. The sessions retain the newest logical state while a renderer is busy. A test view can defer reading that state until the next estimated deadline ([ADR 086](../../decisions.md#086--bound-each-output-to-one-pending-presentation)).
+**Scheduling.** All windows share one outstanding presentation on the output. The sessions retain the newest logical state while a renderer is busy. A test view can defer reading that state until the next estimated deadline ([ADR 086](../../decisions.md#086--bound-each-output-to-one-pending-presentation)).
 
 The [paired timing experiment](../../decisions.md#092--test-pacing-at-the-final-output-switch) leaves the view free to render and tests a bounded wait just before switching a staged image. The normal path submits immediately.
 
@@ -113,7 +113,7 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 
 ## Missing and open
 
-- **Window management.** The [paired tests](../../../../tools/test_floating.py) cover movement, resizing and overlap for two terminals. [Tiling](../../../guides/window-layout.md) remains diagnostic. An independently installed graphical application beside the terminals and performance under load remain unverified.
+- **Window management.** The [paired tests](../../../../tools/test_floating.py) cover movement, resizing and overlap for two terminals. [Tiling](../../../guides/window-layout.md) remains diagnostic. The [installed window tests](../../../../tools/test_window_scene.py) add one application beside the terminals. More application windows are unsupported and performance under load remains unverified.
 - **Acceleration.** No guest GPU acceleration, guest Vulkan or shared client surfaces. [Sharing](../../../manual/11-graphics-and-display.md#sharing-accelerators) needs per-device checks of interference, progress and recovery.
 - **Displays.** No multiple monitors or scaling.
 - **Text.** No production fonts or fallback. Shaped and flowing text still redraws fully.

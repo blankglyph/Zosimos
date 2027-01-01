@@ -40,7 +40,7 @@ Only init can request the slot 8 grant for a building child. The [versioned desc
 
 Direct COM1 I/O lets boot and exception handlers report problems before the console task runs. Each byte gets up to 65,536 polls of bit `0x20` in the status register at `0x3fd`. If the UART stays busy the kernel abandons the rest of that message. Otherwise it writes the byte to `0x3f8`. Callers provide their own line endings.
 
-### [`panic_kernel`](../../kernel/main.odin#L58)
+### [`panic_kernel`](../../kernel/main.odin#L57)
 
 [Report the first fatal cause](../../kernel/main.odin#L51) before logging. On the single active CPU, a second entry halts without overwriting the reason. Startup can supply a specific refusal. The [kernel exception handler](../../kernel/task.odin#L413) and essential service exit use the same guard and distinct causes. Only COM1 gets diagnostic text and addresses.
 

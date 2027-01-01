@@ -43,7 +43,7 @@ sequenceDiagram
     end
 ```
 
-Init never waits for a disk, so a slow drive cannot stall it. A pending draft or running command refuses the request instead of losing work. Drivers and other devices receive no shutdown request of their own. The [kernel](../../../../kernel/power.odin) recognizes only the QEMU Q35 chipset and uses its known power-off value.
+Init never waits for a disk, so a slow drive cannot stall it. A pending draft, running command or open window application refuses the request instead of losing work. The [Start menu](../../../guides/desktop.md) follows the same sequence through a separate shutdown helper. Drivers and other devices receive no shutdown request of their own. The [kernel](../../../../kernel/power.odin) recognizes only the QEMU Q35 chipset and uses its known power-off value.
 
 ### Idle
 

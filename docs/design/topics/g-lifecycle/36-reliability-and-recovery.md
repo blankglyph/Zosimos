@@ -29,6 +29,8 @@ Zosimos handles failure in layers. Each layer names who notices, who decides and
 | The desktop supervisor fails | Init replaces it. The successor rebuilds the layout from both sessions' records. | Shells, sessions and open windows |
 | The host Vulkan presenter exits | The [launcher](../../../guides/getting-started.md#recovery) pauses the VM and tries one automatic reconnection. A second failure requires a decision in the host terminal. | Guest state, while QEMU and the monitor still work |
 | The paired display driver exits | After a single device reset attempt, another unrecoverable display failure parks input. The last image may still show a teal title bar and text cursor. F12 requires a working display service. | Durable saves on disk |
+| An installed window application fails or stops responding | Init keeps the exact launch and stop right. The desktop shows the state and the user can stop that instance with [F5, X, then Y](../../../guides/local-applications.md#open-field-beside-two-terminals). | Both terminals and confirmed saves. Unsaved changes in that application are lost. |
+| The kernel or an essential service stops | The machine halts. On the paired kit the [host launcher warns](../../../guides/getting-started.md#if-zosimos-stops-while-you-are-working) that the picture is stale and a recent save may be uncertain. | Confirmed durable saves |
 | A storage provider fails | Init allows three replacements per provider. Clients must reopen with fresh authority. | Durable revisions and independent volumes. A new RAM instance starts empty. |
 | Power fails during a save | Mount recovers the complete old or new revision, or refuses the volume. | Every acknowledged save |
 | A reply is lost | The caller treats the result as uncertain and reconciles by identity and commit token before retrying. | Correctness: no blind retry |
@@ -78,7 +80,7 @@ sequenceDiagram
 
 - **Editor loss.** The [terminal session](../../decisions.md#079--keep-a-private-recovery-copy-in-each-terminal) keeps one private draft through a stop or crash. Reopen with `edit` in the original context and choose a fresh name to save.
 - **Exhaustion.** After a shared service reaches its limit, the surviving boot devices offer [one rebuild per confirmed gesture](../../decisions.md#082--retry-a-stopped-desktop-through-the-boot-devices). In paired guests without a focus link, F12 requests a second prompt and F11 confirms. A terminal view has a separate per-window retry panel. Driver loss has no such fallback.
-- **Stalled services.** [Lifecycle tests](../../../../tools/test_lifecycle.py) cover missing acceptance and missing replies at boot and shutdown. The [grid tests](../../../../tools/test_grid.py#L2286) also cover late replies.
+- **Stalled services.** [Lifecycle tests](../../../../tools/test_lifecycle.py) cover missing acceptance and missing replies at boot and shutdown. The [grid tests](../../../../tools/test_grid.py#L2299) also cover late replies.
 - **Storage.** [A fourth provider fault](../../../../tools/test_lifecycle.py) retires the role for this boot. Unaffected volumes remain usable. Power commands still require the barrier of every disk that was in use. Only [confirmed retirement of the dedicated temporary provider](../../decisions.md#080--allow-guest-power-after-confirmed-temporary-provider-retirement) permits omission.
 
 ## Missing and open
@@ -94,7 +96,7 @@ sequenceDiagram
 ## Where to look
 
 - **Tests.** [`tools/test_grid.py`](../../../../tools/test_grid.py), [`tools/test_storage.py`](../../../../tools/test_storage.py), [`tools/test_application.py`](../../../../tools/test_application.py), [`shared/store/recovery_test.odin`](../../../../shared/store/recovery_test.odin).
-- **Manual.** [Terminal recovery](../../../manual/12-terminal-and-input.md#128-recovery), [Storage failure behaviour](../../../manual/14-storage.md#149-failure-behaviour), [Fault injection](../../../manual/16-testing.md#166-fault-injection).
+- **Manual.** [Terminal recovery](../../../manual/12-terminal-and-input.md#128-recovery), [Storage failure behaviour](../../../manual/14-storage.md#149-failure-behaviour), [Fault injection](../../../manual/16-testing.md#166-fault-injection), [fatal stop during a save](../../../../tools/test_kernel_stop.py).
 
 <!-- decision-index -->
 ## Decision coverage

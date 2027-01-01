@@ -24,6 +24,7 @@ In a microkernel, where drivers and file systems are services, this is also how 
 | Terminal session | Init | [Explicit fresh start](../../decisions.md#083--contain-session-loss-to-one-terminal) from the desktop | One attempt per numbered gesture |
 | Terminal view | Desktop supervisor | Desktop supervisor | Three automatic replacements per terminal |
 | Filesystem provider | Init | Init | Three restarts |
+| Installed window application | Init | The user, through the desktop | Not restarted. Open it again from the prompt. |
 | Init, serial console | Kernel | None: the system halts | — |
 | Block and keyboard drivers | Nobody | Not restarted | — |
 

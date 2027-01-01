@@ -110,7 +110,7 @@ The [base image](../../Makefile) contains the programs in `PROGRAMS` plus `works
 
 | Target | Image | Machine | What you get |
 |---|---|---|---|
-| `make run-mvp` | `.zosimos-mvp-paired/boot.img` | [Q35 paired profile](../guides/getting-started.md#supported-vm-and-limits) | Persistent [two-terminal desktop](../guides/desktop.md), Vulkan on KVM or Zosimos GTK on TCG. Use `FRONTEND=gtk` to select GTK on KVM and `CONTROLLER=sata` to attach the same disk through a [separate SATA controller](../design/decisions.md#sata-data-disks). |
+| `make run-mvp` | `.zosimos-mvp-paired/boot.img` | [Q35 paired profile](../guides/getting-started.md#supported-vm-and-limits) | Persistent [two-terminal desktop](../guides/desktop.md) with room for [one installed window application](../guides/local-applications.md#open-field-beside-two-terminals), Vulkan on KVM or Zosimos GTK on TCG. Use `FRONTEND=gtk` to select GTK on KVM and `CONTROLLER=sata` to attach the same disk through a [separate SATA controller](../design/decisions.md#sata-data-disks). |
 | `make run-mvp-bochs` | `.zosimos-mvp/boot.img` | Legacy Q35 Bochs display | Keeps older source workspaces separate. |
 | `make mvp-image` | `build/zosimos-mvp.zip` | Q35 with Virtio-GPU 2D | Boot and data images, inventory, launcher, GTK and Vulkan presenters and [guide](../guides/getting-started.md#start-from-the-image-kit). |
 | `make run` | `build/zosimos.img` | PC, serial | Serial shell in the host terminal with two RAM storage providers. Ctrl+C stops QEMU. |
@@ -189,7 +189,7 @@ Zosimos kernel: Q35 local timer
 Zosimos kernel: starting init
 ```
 
-A kernel exception prints `kernel exception vector=… rip=… error=… cr2=…` and halts. An essential task's fault prints `user exception vector=…` followed by `essential service failed: NAME`.
+A kernel exception prints `kernel exception vector=… rip=… error=… cr2=…` and halts. An essential task's fault prints `user exception vector=…` followed by `essential service failed: NAME`. On the paired guest the [launcher](03-boot.md#310-interrupt-controllers-and-timers) reports the first fatal cause without these details. Reproduce the fault on a serial image to read the registers.
 
 **GDB.** Run `make debug`, then in another terminal:
 
@@ -214,16 +214,16 @@ Several executables are built from the same package with `-define:NAME=true`. Te
 | Executable | Package | Definition | Purpose |
 |---|---|---|---|
 | `grid.elf` | `user/compositor` | `BOOT_GRID` | Input service, terminal session, desktop supervisor and compositor. The paired `OFFLINE_KIT` build also includes the [renderer](../../user/compositor/worker.odin). |
-| `routing-grid.elf`, `routing-init.elf` | `user/compositor`, `user/init` | `INPUT_ROUTING_TEST` plus `BOOT_GRID` on the grid | Test [Virtio input isolation](../../tools/test_grid.py#L2981) with two small windows and independent grants. |
+| `routing-grid.elf`, `routing-init.elf` | `user/compositor`, `user/init` | `INPUT_ROUTING_TEST` plus `BOOT_GRID` on the grid | Test [Virtio input isolation](../../tools/test_grid.py#L2994) with two small windows and independent grants. |
 | `status-grid.elf`, `status-init.elf` | `user/compositor`, `user/init` | `INPUT_STATUS_TEST` plus `BOOT_GRID` on the grid | Stage simultaneous input changes. Test init grants a separate diagnostic task permission to reconnect the terminal. |
 | `grid-view.elf` | `user/compositor` | `BOOT_GRID`, `TERMINAL_DEMO`, `TERMINAL_READER` | The terminal view (`reader` or `reader2`) of the normal grid. |
-| `stalled-view.elf` | `user/compositor` | `BOOT_GRID`, `TERMINAL_DEMO`, `TERMINAL_READER`, `VIEW_STALL_TEST` | [Delay one renderer](../../tools/test_grid.py#L1407) for five seconds during focus changes and close. |
+| `stalled-view.elf` | `user/compositor` | `BOOT_GRID`, `TERMINAL_DEMO`, `TERMINAL_READER`, `VIEW_STALL_TEST` | [Delay one renderer](../../tools/test_grid.py#L1420) for five seconds during focus changes and close. |
 | `terminal-demo.elf`, `terminal-reader.elf` | `user/compositor` | `TERMINAL_DEMO` (+`TERMINAL_READER`) | The grid and flow terminal diagnostic. |
 | `compositor.elf` | `user/compositor` | none | The two-window compositor recovery experiment. |
 | `shaped-reader.elf` | `user/compositor` | `SHAPING_DEMO` | Terminal view with HarfBuzz. |
-| `budget-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `VIEW_BUDGET_TEST` | [Exhaust two independent view budgets](../../tools/test_grid.py#L1287) and fail a retry before the first binding. |
-| `focus-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `FOCUS_TEST` | [Pause a switch](../../tools/test_grid.py#L1472) and inject failures before activation. |
-| `service-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST` | [Service and supervisor fault injection](../../tools/test_grid.py#L1513) with two live terminals. |
+| `budget-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `VIEW_BUDGET_TEST` | [Exhaust two independent view budgets](../../tools/test_grid.py#L1300) and fail a retry before the first binding. |
+| `focus-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `FOCUS_TEST` | [Pause a switch](../../tools/test_grid.py#L1485) and inject failures before activation. |
+| `service-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST` | [Service and supervisor fault injection](../../tools/test_grid.py#L1526) with two live terminals. |
 | `fault-view.elf` | `user/compositor` | `VIEW_FAULT_TEST` | View that faults mid-frame. |
 | `virtio-display.elf` | `user/display` | `VIRTIO_GPU` | Virtio-GPU 2D backend. |
 | `gpu-{kernel,init,grid,display}.elf` | Kernel, init, compositor, display | `GPU_GRID` | Paired Virtio-GPU graphical image. |
@@ -244,7 +244,7 @@ Several executables are built from the same package with `-define:NAME=true`. Te
 | `recovery-shell.elf` | `user/shell` | `RECOVERY_TEST` | Shell with `test-writer` in the diagnostic workspace, `test-exit`, `test-fault`, `test-error`, `test-final`, `test-grid-fault`, `test-grid-stall`, `test-grid-grants`, `test-grid-repeat`, `test-grid-reader` and [task pressure commands](16-testing.md#166-fault-injection). |
 | `gpu-recovery-shell.elf` | `user/shell` | `RECOVERY_TEST` | The recovery shell linked with `--strip-debug` to keep the grid, lifecycle, GPU and cadence test bundles within 4 MiB. For source lines, run `make build/recovery-shell.elf` from the same checkout with the same toolchain. |
 | `contention-shell.elf` | `user/shell` | `RECOVERY_TEST`, `CONTENTION_TEST` | Adds `test-grid-load`, `test-grid-pause` and `test-grid-layout` for [contention tests](../../tools/test_contention.py). |
-| `repeat-keyboard.elf` | `user/keyboard` | `REPEAT_TEST` | Supplies device repeat reports between deadlines and on empty expiry polls for the [timing test](../../tools/test_grid.py#L483). |
+| `repeat-keyboard.elf` | `user/keyboard` | `REPEAT_TEST` | Supplies device repeat reports between deadlines and on empty expiry polls for the [timing test](../../tools/test_grid.py#L496). |
 | `alternate-probe.elf` | `user/probe` | `ALTERNATE_PROBE` | Second image with the same 254-byte selector prefix. |
 | `test-filesystem.elf` | `user/filesystem` | `FAULT_TEST` | Provider with slow, fault and lost-acknowledgement triggers. |
 | `test-block.elf` | `user/block` | `RESET_TEST` | Block driver that drops its first read completion. |

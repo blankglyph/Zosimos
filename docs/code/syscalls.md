@@ -73,7 +73,7 @@ case abi.SYS_MAP, abi.SYS_GRANT_COPY, abi.SYS_GRANT, abi.SYS_GRANT_WITH_REPLY_CA
 		return 0
 ```
 
-**[GRANT and START](../../kernel/syscall.odin#L333-L342)** operate on the building child. GRANT looks up the source in the parent’s table. START interprets the same buffer as `Startup`, treats nonzero `c` as essential and restricts a nonzero private page count `d` to init.
+**[GRANT and START](../../kernel/syscall.odin#L333-L345)** operate on the building child. GRANT looks up the source in the parent’s table. START interprets the same buffer as `Startup`, treats nonzero `c` as essential and restricts a nonzero private page count `d` to init. It returns `BUSY` if private pages staged for this child are incomplete or `d` asks for them a second time.
 
 ```odin
 case abi.SYS_GRANT, abi.SYS_GRANT_WITH_REPLY_CAP:
@@ -82,13 +82,16 @@ case abi.SYS_GRANT_COPY:
 	return grant_copy(child, b, resolve(task, c))
 case abi.SYS_START:
 	if d != 0 && task != &tasks[0] { return abi.DENIED }
+	when abi.BULK || abi.OBJECT_TEST {
+		if private_image.owner == &child.space && (private_image.pending != 0 || d != 0) { return abi.BUSY }
+	}
 	when abi.BULK { if preparing(&bulk_store, &child.space) { return abi.BUSY } }
 	when abi.OBJECT_TEST { if preparing(&probe_store, &child.space) { return abi.BUSY } }
 	start := cast(^abi.Startup)uintptr(buffer(task))
 	return prepare(child, b, start, c != 0, d)
 ```
 
-**[Lines 343–345](../../kernel/syscall.odin#L343-L345)** handle ABORT. The kernel tears down the partial space, clears the task and consumes its handle.
+**[Lines 346–348](../../kernel/syscall.odin#L346-L348)** handle ABORT. The kernel tears down the partial space, clears the task and consumes its handle.
 
 ```odin
 case abi.SYS_ABORT:
@@ -96,7 +99,7 @@ case abi.SYS_ABORT:
 }
 ```
 
-**[Lines 346–361](../../kernel/syscall.odin#L346-L361)** handle two kinds of I/O authority. A `.Port` grant permits offsets 0 through 7 from COM1 and OUT writes the low byte of `c`. On paired Q35 a `.Host_Notice` grant lets the [current owner](../../kernel/host_notice.odin) read a pending notice and return a checked answer. This path requires zero offset and rejects a reply that does not match the notice. SLEEP_TICK changes the task state so dispatch skips it until a tick.
+**[Lines 349–364](../../kernel/syscall.odin#L349-L364)** handle two kinds of I/O authority. A `.Port` grant permits offsets 0 through 7 from COM1 and OUT writes the low byte of `c`. On paired Q35 a `.Host_Notice` grant lets the [current owner](../../kernel/host_notice.odin) read a pending notice and return a checked answer. This path requires zero offset and rejects a reply that does not match the notice. SLEEP_TICK changes the task state so dispatch skips it until a tick.
 
 ```odin
 case abi.SYS_IN, abi.SYS_OUT:
@@ -117,7 +120,7 @@ case abi.SYS_SLEEP_TICK:
 	return 0
 ```
 
-**[Lines 362–364](../../kernel/syscall.odin#L362-L364)** dispatch clock reads and route waits and readiness publication to the [event implementation](../../kernel/events.odin). See the [wait contract](abi.md#waitable-events).
+**[Lines 365–367](../../kernel/syscall.odin#L365-L367)** dispatch clock reads and route waits and readiness publication to the [event implementation](../../kernel/events.odin). See the [wait contract](abi.md#waitable-events).
 
 ```odin
 case abi.SYS_WAIT_ANY: return wait_handles(task, a, int(b), c, d, monotonic_ns())
@@ -125,7 +128,7 @@ case abi.SYS_MONOTONIC_NS: return monotonic_ns()
 case abi.SYS_SET_READY: return set_ready(task, cap, b, c)
 ```
 
-**[The statistics call](../../kernel/syscall.odin#L365)** returns the number of exhausted turns for selector zero. A separate frame statistics grant permits reading the free-frame count. In memory tests, init can also query unreserved capacity with its factory handle. Other statistics requests give `DENIED`. The [end of the dispatcher](../../kernel/syscall.odin#L373-L399) handles optional tracing, bulk buffers and object tests before rejecting unknown numbers.
+**[The statistics call](../../kernel/syscall.odin#L368-L374)** returns the number of exhausted turns for selector zero. A separate frame statistics grant permits reading the free-frame count. In memory tests, init can also query unreserved capacity with its factory handle. Other statistics requests give `DENIED`. The [end of the dispatcher](../../kernel/syscall.odin#L376-L405) handles optional tracing, bulk buffers and object tests before rejecting unknown numbers.
 
 ```odin
 case abi.SYS_STATS:

@@ -73,6 +73,7 @@ flowchart TD
     SH -->|"one object"| FILES["files"]
     SH -->|"one document, keyboard, line"| EDIT["Editor"]
     DESK -->|"one surface, snapshot copy"| VIEW["Terminal view"]
+    INIT -->|"one window connection"| APP["Installed window application"]
 ```
 
 ## Design decisions

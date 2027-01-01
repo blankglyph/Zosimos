@@ -121,6 +121,7 @@ Storage-specific status codes:
 | −29 | `MOVE_UNCERTAIN` | The client cannot confirm a move. Inspect both names before retrying. |
 | −30 | `RESTART_LIMIT` | The [provider](../../user/init/storage.odin#L36) has exhausted its restart attempts. |
 | −31 | `NEWER_APP` | The reader can preserve a [registered build](#recovering-installed-applications) but cannot run it or change installations on that volume. |
+| −32 | `RECORDED_WINDOW` | The name belongs to an installed window application that this reader cannot start |
 
 ## 14.4 Sessions
 
@@ -204,6 +205,7 @@ In the current development source the [guest](../../shared/store/registration.od
 |---|---|
 | Valid installations with supported requests | Ordinary document and app operations. Cleanup keeps registered builds, leases and [live uses](../code/storage.md#installed-command-selection). |
 | A valid registration with the recognized newer output request | `apps` lists the command as `Needs newer Zosimos`. The name stays reserved. Supported commands and document saves still work. Running that build, installing, removing or pruning on this volume returns `NEWER_APP`. |
+| A valid registration of a [window application](08-native-runtime-and-apps.md#installed-window-applications) | The paired desktop opens it from the application prompt. A guest without window support still lists it, but [volume-wide installation changes and pruning](../guides/local-applications.md#open-field-beside-two-terminals) can be refused. |
 | An unrecognized request, damaged private data or overlapping build ownership | Registry access and volume writes stop. The guest can still read verified documents. [Export intact files](../guides/storage.md#recover-documents-when-apps-fails) before restoring a backup. |
 
 The [comparison writer](../../tools/test_registration_versions.py) exercises one additional [request encoding](../../shared/protocol/package.odin) with the same output grant. This test does not establish compatibility with arbitrary package or volume versions. An ownership conflict takes precedence even when the newer request is recognized. The [recovery checks](../../tools/test_registration_controls.py) compare the entire disk across a cold boot.

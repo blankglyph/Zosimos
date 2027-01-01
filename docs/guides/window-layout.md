@@ -2,7 +2,7 @@
 
 A layout policy takes a list of windows, their size limits and the space available on a display. It proposes a position and size for each visible window. The controller checks the proposal before using it. A policy can therefore change how windows share the screen without controlling who receives input.
 
-The [Odin preview](../../examples/window-layout) runs on the host and uses the same geometry rules as the controller diagnostic. The [current paired desktop](desktop.md) runs two floating terminals and falls back to a fixed grid if it lacks room for the larger images. The published v0.1.0 kit has fixed windows. Neither guest reads the preview configuration.
+The [Odin preview](../../examples/window-layout) runs on the host and uses the same geometry rules as the controller diagnostic. The [current paired desktop](desktop.md) runs two floating terminals, can add one installed window application and falls back to a fixed grid if it lacks room for the larger images. The published v0.1.0 kit has fixed windows. Neither guest reads the preview configuration.
 
 ## Preview a configuration
 

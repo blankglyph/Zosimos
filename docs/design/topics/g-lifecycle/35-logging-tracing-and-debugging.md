@@ -21,6 +21,7 @@ In a microkernel one user action crosses several processes, so following it acro
 **Inside the guest:**
 
 - **Kernel serial writer.** Reports boot progress and fatal errors such as a kernel exception or an essential service failure, even when no user-space console runs ([ADR 006](../../decisions.md#006--keep-recovery-observable)).
+- **Launcher status.** The paired guest has no serial console. The kernel sends one fixed code for the first fatal cause and the [host launcher warns the user](../../../guides/getting-started.md#if-zosimos-stops-while-you-are-working). The code carries no registers or stack.
 - **Fault records.** When a program faults, its waiter receives the vector, RIP and, for page faults, the address. The shell prints `Command faulted. Check for changes.` ([ADR 012](../../decisions.md#012--separate-wait-errors-from-process-outcomes)).
 - **Supervision messages.** Init keeps a bounded diagnostic queue for each terminal, such as `init: shell faulted`. The terminal pulls messages through a private grant, so an unread queue never stalls recovery ([ADR 017](../../decisions.md#017--supervise-the-shell-in-init)).
 
@@ -28,6 +29,7 @@ In a microkernel one user action crosses several processes, so following it acro
 flowchart LR
     K["Kernel"] -->|"boot progress, fatal errors"| SER[("Serial port")]
     SER --> LOG["Host: build/*.log transcripts"]
+    K -->|"paired kit: startup and fatal codes"| LCH["Host launcher<br/>warnings"]
     I["Init"] -->|"init: shell faulted"| Q["Per-terminal<br/>diagnostic queue"]
     Q -->|"pulled through a private grant"| T["Terminal"]
     C["Faulting program"] -->|"fault record:<br/>vector, RIP, CR2"| W["Its waiter,<br/>usually the shell"]

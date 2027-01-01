@@ -8,7 +8,7 @@ These Python helpers run on the build host. The Makefile provides the compiled f
 
 Map public selectors to compiled ELF basenames in `programs`. Boot services keep fixed archive names for the loader and init. For applications, [sort the selectors and assign keys](../../tools/bundle.py#L71-L97) in the private `app.N` namespace. Each selector gets its own version 2 [index record](../guides/boot-and-memory.md#boot-application-index), including the action declared by the binary and a diagnostic label that `labels` can override.
 
-Multiple selectors for the same application binary share one key and one archive member. For example, the [process-control fixture](../../tools/test_grid.py#L1103) launches `busy` and `park` from the same image. Both see their own full selector. The shell boot role keeps its separate entry even in this fixture. The builder rejects publishing a boot service by its binary name as an application.
+Multiple selectors for the same application binary share one key and one archive member. For example, the [process-control fixture](../../tools/test_grid.py#L1116) launches `busy` and `park` from the same image. Both see their own full selector. The shell boot role keeps its separate entry even in this fixture. The builder rejects publishing a boot service by its binary name as an application.
 
 ### [`make_image`](../../tools/bundle.py#L108)
 

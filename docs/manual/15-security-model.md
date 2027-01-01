@@ -28,7 +28,9 @@ The prototype trusts more than the long-term design will.
 | Display service | Writes the scanout. Could show anything on screen. |
 | Compositor | Sees window pixels and controls which view can receive focus. |
 | Input service | Reads raw key events, controls the driver generation and translates text and shortcuts. |
-| Desktop supervisor | Receives shortcut actions and directs the view. The compositor authorizes focus. |
+| Renderer | On the floating desktop, reads the lent window images and writes the hidden output. The compositor controls the visible switch. |
+| Hardware coordinator | Matches paired devices to drivers from a private snapshot. The kernel rechecks each device before a grant. |
+| Desktop supervisor | Receives shortcut actions and directs the view. On the paired build it asks init to launch an installed window and passes on the user’s file selection. The compositor authorizes focus. |
 | Terminal session | Sees all text and input of its terminal. |
 | Filesystem providers | See and control all data on their volume. |
 
@@ -75,7 +77,9 @@ flowchart TD
     INIT -->|"keys, status, target"| TS["terminal session"]
     INIT -->|"focus"| SCENE["compositor"]
     INIT -->|"display, actions, session,<br/>snapshot, window launcher"| DESK["desktop supervisor"]
-    SH -->|"output only"| ECHO["echo"]
+    SH -->|"output only"| ECHO["echo, installed command"]
+    INIT -->|"one window connection"| APP["installed window application"]
+    DESK -.->|"approves launch,<br/>one selected file"| APP
     SH -->|"one object (+ destination or entry)"| FILES["files"]
     SH -->|"object, keyboard, line"| EDIT["files edit"]
     SH -->|"chosen directories, foreground, launch"| WS["workspace shell"]
@@ -85,6 +89,7 @@ flowchart TD
 - A plain `rt.launch` supplies no external endpoints. The shell delegates a [temporary output grant](../design/decisions.md#062--scope-terminal-output-to-the-command) to each command. Storage commands add the object and interaction grants needed for their operation.
 - Init reserves `os.` labels. A caller can supply output and a selected document through [dedicated tags](06-capabilities-and-ipc.md#611-startup-grants-and-names). The caller can choose the destination for output. A program must account for that when deciding what to print.
 - A workspace shell sees only the directories it was given. Its `@source` is re-opened read-only.
+- An [installed window application](08-native-runtime-and-apps.md#installed-window-applications) starts with one connection to the window service. It receives input only while focused, draws only its own content and can use a file only after the user selects it in a trusted panel. The user can revoke that file with **F3**. The package declares the most it may ask for, and approval at installation grants no file.
 - The desktop supervisor withdraws a departed view's snapshot copies. The compositor [revokes its paint method](06-capabilities-and-ipc.md#612-example-replacing-a-terminal-view-safely) before issuing the replacement.
 - A provider binds each session to one object and its rights on the server side, so knowing a sibling's name or ID grants nothing.
 
@@ -95,14 +100,14 @@ flowchart TD
 | **No IOMMU enforcement** | DMA-capable drivers are fully trusted. Run the Q35 display and storage images only in a trusted VM. | [HW-05](../design/hardware-profiles.md#accepted-choices): enforced DMA domains and interrupt remapping for development and production |
 | SMEP, SMAP, PCID, XSAVE not enabled | Less defence in depth against kernel bugs. Extended CPU state unsupported. | [HW-04, HW-02](../design/hardware-profiles.md#processor-and-platform-requirements) |
 | No authenticated boot | Whoever can modify the boot volume controls the system. | Open |
-| No users, login or permissions beyond capabilities | Everything runs on behalf of one local user. | Post-MVP |
-| No resource quotas | Any launcher holder can consume task slots and frames. A program can run forever, although preemption keeps others running. | M7 exhaustion tests |
-| Synchronous IPC without timeouts | A server that never replies stalls its clients, including init. | [ADR 037](../design/decisions.md#037--keep-init-minimal-and-responsive), M7 |
-| Limited foreground lifecycle | The [normal grid](12-terminal-and-input.md#changing-the-reader) suspends nested callers and revokes interactive grants at each handoff. The model allows one active command per terminal and no unrelated suspended jobs. | [ADR 033](../design/decisions.md#033--give-each-terminal-one-foreground-job-at-a-time), M4 |
+| No users, login or permissions beyond capabilities | Everything runs on behalf of one local user. | Open |
+| No resource quotas | Any launcher holder can consume task slots and frames. A program can run forever, although preemption keeps others running. Reservations protect only the selected roles. | [ADR 171](../design/decisions.md#171--account-for-work-in-hierarchical-resource-groups) and [ADR 175](../design/decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement), design only |
+| Synchronous IPC without timeouts | A server that never replies stalls its clients, including init. | [ADR 037](../design/decisions.md#037--keep-init-minimal-and-responsive). [Waitable requests](06-capabilities-and-ipc.md#614-waitable-operations) cover the converted paths. |
+| Limited foreground lifecycle | The [normal grid](12-terminal-and-input.md#changing-the-reader) suspends nested callers and revokes interactive grants at each handoff. The model allows one active command per terminal and no unrelated suspended jobs. | [ADR 033](../design/decisions.md#033--give-each-terminal-one-foreground-job-at-a-time) |
 | Scope of forced stops | Desktop shells can stop a command in either terminal. Helpers may survive and accepted writes may complete. | [ADR 063](../design/decisions.md#063--limit-process-control-to-authorized-commands) |
 | Whole-record message copies | The kernel copies all 528 bytes. A service that does not clear its reply could return another client's bytes. Current services clear or rebuild replies. | Service discipline |
 | Control handles are powerful | A holder can derive an endpoint for any method of the child. Only init holds them for system services. | By design: never transfer control |
-| Essential services halt the system | An init or console fault stops the machine. | By design for now |
+| Essential services halt the system | An init or console fault stops the machine. On the paired guest the [host launcher warns the user](03-boot.md#310-interrupt-controllers-and-timers) and a save in progress can be uncertain. | By design for now |
 
 ## 15.6 Isolation tests
 
@@ -114,6 +119,8 @@ flowchart TD
 | Scheduler scenario object tests | Per-session objects stay isolated across delegation, read-only grants, revocation, reuse and faults. |
 | `fsprobe` (storage tests) | A delegated read-only document cannot reach a sibling, write, or attach a device. Sessions are reclaimed and reopened. |
 | `make test-grid` recovery image | On the graphical boot an output-only command cannot read keys, edit the line or attach the keyboard. Private window roles cannot be launched from the shell. |
-| [Delayed writer](../../tools/test_grid.py#L1249) | A workspace helper loses its terminal writer and a duplicate after return. An independent grant remains usable. |
+| [Delayed writer](../../tools/test_grid.py#L1262) | A workspace helper loses its terminal writer and a duplicate after return. An independent grant remains usable. |
+| [Installed window grants](../../tools/test_window_document.py) (`make -j1 test-installed-window`) | An installed application starts without collection, keyboard, display, power or desktop grants. A selected file exposes no sibling. A read-only choice refuses a save, and revocation ends access. |
 | Compositor experiment | A client cannot read a sibling surface's keys, inject keys, or use stale focus revisions or old endpoints after compositor replacement. |
 | `fatal-init`, `fatal-console` | An essential fault halts with a diagnostic. |
+| `make test-kernel-stop` | A fatal kernel stop on the paired guest [reaches the host launcher](../../tools/test_kernel_stop.py), which warns the user and leaves the disk for a cold check. |

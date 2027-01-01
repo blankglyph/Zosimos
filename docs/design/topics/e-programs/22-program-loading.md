@@ -22,7 +22,7 @@ A program loader turns an executable file into a running process. It reads the f
 |---|---|---|
 | Init | The UEFI loader | The boot bundle, before the kernel starts |
 | Boot programs such as the shell and `echo` | Init | The read-only boot bundle mapped into init |
-| Installed commands | A private [`appload`](../../../../user/appload/main.odin) worker | The sealed copy on the home volume |
+| Installed commands and window applications | A private [`appload`](../../../../user/appload/main.odin) worker | The sealed copy on the home volume |
 
 ```mermaid
 flowchart LR
@@ -85,7 +85,9 @@ sequenceDiagram
 
 **While a build is in use**, the current development source tracks it by launch ID in [init](../../../../user/init/builds.odin). The record overlaps the worker's lease and survives a view closing or the storage provider restarting. Two processes using one build release it independently. Init keeps each record until a confirmed abort or task exit. If the provider cannot establish which builds are live, it refuses [cleanup](../../../code/storage.md#installed-command-selection).
 
-The table holds four records. Only two graphical shells can launch personal commands, with [one foreground command each](../../decisions.md#066--protect-one-foreground-command-per-terminal).
+The table holds four records. Two graphical shells can launch personal commands, with [one foreground command each](../../decisions.md#066--protect-one-foreground-command-per-terminal). The desktop can open one [window application](../../../manual/09-init-and-supervision.md#installed-window-applications). Init refuses it unless a record remains for each terminal.
+
+**Window applications** use the same loader and checks. The desktop asks init to prepare the installed build, shows its name and starts it only after the user confirms. Init then rechecks the digest and requested access and grants one window connection in place of `os.output`.
 
 ### Startup data
 

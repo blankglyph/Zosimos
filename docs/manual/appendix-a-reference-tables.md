@@ -68,6 +68,18 @@ Quick lookup for numbers, methods, labels and messages. Definitions live in [`sh
 | −29 | `MOVE_UNCERTAIN` | Storage client |
 | −30 | `RESTART_LIMIT` | Storage |
 | −31 | [`NEWER_APP`](../../shared/storage/protocol.odin) | Storage. The installed application requires newer software. |
+| −32 | [`RECORDED_WINDOW`](../../shared/storage/protocol.odin) | Storage. The name belongs to an installed window application that this command lookup cannot open. Use a paired build with window v1. |
+
+Private services use further codes. The meaning depends on the method that returned them.
+
+| Codes | Used by |
+|---|---|
+| −40 | [Launch](../../shared/protocol/grants.odin). The program does not support the requested action. |
+| −41 to −45 | [Installed program preparation](../../shared/protocol/loading.odin). Preparation failed, the build changed or storage is offline. −44 means a window application was run as a command and −45 the reverse. |
+| −51 to −54, −56 | [Draft and Save As recovery](../../shared/protocol/draft.odin) |
+| −55, −60 | [Shutdown](../../shared/protocol/supervision.odin). Temporary storage retired or a volume that never started. |
+| −57 to −59 | [Using an unrecognized disk](../../shared/protocol/choice.odin). Protected, moved or uncertain. |
+| −101 to −109 | [Window launches](../../shared/protocol/window.odin). No surface, route, build, worker, image, writer, instance or child, or a window still open. |
 
 ## System call numbers
 
@@ -117,6 +129,14 @@ Methods are meaningful only for the service that defines them. The same number c
 | Init | INIT_LOG | 35 | value | Console or first terminal |
 | Init | SECOND_LOG | 38 | value | Second terminal |
 | Init | POWER_METHOD | 0x504f5752 | handle | Main graphical shells |
+| Init | [MENU_SHUTDOWN](../../shared/protocol/supervision.odin) | 0x504f574d | handle | Floating scene asks for one shutdown helper (`shutdown`) |
+| Init | SHUTDOWN_STEP | 0x504f5753 | handle | The shutdown helper. Reboot is refused. |
+| Init | [CHOICE_FIRST](../../shared/protocol/choice.odin) + slot | 0x43480010, 0x43480011 | value | Main shells on the persistent grid read facts about an unrecognized disk (`os.disk_choice`) |
+| Init | CHOICE_GRANT_FIRST + slot | 0x43480020, 0x43480021 | handle | Same shells obtain one narrow driver right (`os.disk_grant`) |
+| Init | [WINDOW_CONNECT](../../shared/protocol/window.odin) | 0x57490001 | handle | Installed window application (`os.window.v1`) |
+| Init | WINDOW_FACTORY | 0x57490010 | value | Desktop supervisor launches and stops one [installed window](09-init-and-supervision.md#installed-window-applications) (`windows`) |
+| Init | [WINDOW_PICK](../../shared/protocol/window_document.odin) | 0x57490011 | handle | Desktop supervisor selects one file for that application (`choose-file`) |
+| Init | LOAD_WINDOW | 0x4c440012 | value | Loader preparing a window application (`mapping`) |
 | Init | PREPARE_INSTALLED | 0x4c440001 | handle | Main shells on the persistent grid |
 | Init | LOAD_FIRST + slot | 0x4c440010, 0x4c440011 | value | Installed program loader |
 | Init | STAGE_RESOLVE, INSTALL_RESOLVE, UNINSTALL_RESOLVE | 0x53460010, 0x53460011, 0x53460013 | handle | Persistent shell and authorized workers |
@@ -161,6 +181,8 @@ Methods are meaningful only for the service that defines them. The same number c
 | Compositor | RENDER_LIFETIME | 0x534723 | value | Renderer observes scene closure |
 | Renderer | [COMPOSE](../../shared/render/job.odin) | 0x524e4401 | value | Floating scene submits a composition job |
 | Display | [STAGE_PIXELS](../../user/display/final.odin) | 0x534724 | value | Renderer fills the hidden image authorized by the scene |
+| Compositor | WINDOW_STREAM | 0x57490002 | value | Installed window application submits images and collects input |
+| Compositor | WINDOW_DOCUMENT | 0x57490003 | handle | Same application picks up the selected file |
 | Compositor | SCENE_LIFETIME | 44 | value | Input service observes closure |
 | Desktop | DESKTOP_LIFETIME | 39 | value | Input service observes closure |
 | Desktop | VIEW_BIND + *n* | 70, 71 | handle | Grid view of slot *n* fetches its paint grant |
@@ -191,6 +213,8 @@ Methods are meaningful only for the service that defines them. The same number c
 | `os.shell.start` | Init | SHELL_START on this terminal |
 | `os.power` | Init | Request [guest reboot or shutdown](09-init-and-supervision.md#913-responsiveness) |
 | `os.prepare.v1` | Init | Prepare an installed command on the persistent grid |
+| `os.disk_choice`, `os.disk_grant` | Init | CHOICE_FIRST and CHOICE_GRANT_FIRST for [choosing a disk](14-storage.md#choosing-an-unrecognized-disk) on the persistent grid |
+| `os.window.v1` | Init → installed window application | WINDOW_CONNECT on init |
 | `os.stage.v1`, `os.install.v1`, `os.uninstall.v1` | Init | Resolve the corresponding [personal application grant](../code/storage.md#installation-records) |
 | `builds`, `mapping` | Init → `appload` | Read the selected build and stream its pages to init |
 | `draft` | Shell → editor | Maintain the private recovery copy in this terminal |
@@ -210,7 +234,9 @@ Methods are meaningful only for the service that defines them. The same number c
 | `os.pointer`, `spare` | Init → input service, when available | POINTER_READ on the tablet driver and POINT_SPARE on init |
 | `os.window` | Init → input service or recovery keyboard | [Host_Notice](07-system-call-reference.md#private-build-extensions) for the current owner of the host link |
 | `renderer` | Init → floating scene | RENDER_ROLE on init |
-| `lifetime`, `pixels` | Init → renderer | Observe scene loss and stage the authorized image on the display |
+| `shutdown` | Init → floating scene and shutdown helper | MENU_SHUTDOWN for the scene, SHUTDOWN_STEP for the helper |
+| `windows`, `choose-file` | Init → desktop on the paired build | WINDOW_FACTORY and, with room for an application, WINDOW_PICK |
+| `lifetime`, `pixels` or `pixels-wide` | Init → renderer | Observe scene loss and stage the authorized image on the display |
 | `os.frame_stats` | Test init | Frame_Stats |
 | `session`, `snapshot` and `session2`, `snapshot2` | Init → desktop | SESSION_CONTROL and SCREEN_READ on each terminal session |
 | `disk` | Init → provider | BLOCK on the provider's driver |

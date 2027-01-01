@@ -36,11 +36,12 @@ Terms as they are used in Zosimos. Where a word has a general meaning, the entry
 | **Endpoint** | A capability to call one method of one task with a fixed reply contract. |
 | **Essential task** | A task whose failure halts the system: init, and the console on serial boots. |
 | **Exchange page** | One 4 KiB page shared between a block driver and its filesystem provider for block data. |
+| **Fatal stop** | A kernel panic, kernel exception or essential service failure that ends the session. The paired launcher [warns about it](../guides/getting-started.md#if-zosimos-stops-while-you-are-working) from the host. |
 | **Frame** | A physical 4 KiB page of RAM. In `kernel/task.odin` the type `Frame` means saved CPU registers instead. |
 | **Freestanding** | Built without assuming a host OS or its standard runtime. A program uses the services available in its own environment. |
 | **Generation** | A per-slot counter included in every handle so an old handle cannot reach a slot's new occupant. |
 | **Grant** | A capability placed in a task, usually at launch with a name on the startup page. |
-| **Floating window** | A window with its own position and size that can overlap another. The [current paired desktop](../guides/desktop.md) supports two such terminal windows. |
+| **Floating window** | A window with its own position and size that can overlap another. The [current paired desktop](../guides/desktop.md) supports two such terminal windows and one [window application](08-native-runtime-and-apps.md#installed-window-applications). |
 | **Grid session** | A terminal session that stores rows of cells with soft wraps. The default layout. |
 | **Flow session** | A terminal session that stores paragraphs and lets each view wrap them. Diagnostic. |
 | **Handle** | A task-local number naming a capability slot and its generation: `generation × 32 + slot`. |
@@ -76,6 +77,8 @@ Terms as they are used in Zosimos. Where a word has a general meaning, the entry
 | **Session (storage)** | One open object in a provider, reached through its own endpoint and method. |
 | **Session (terminal)** | The process that owns one terminal's text, input queue and editing state, independent of any view. |
 | **Snapshot** | A frozen copy of a terminal session's rows, transferred to a view in packets. |
+| **Spurious interrupt** | An interrupt controller vector with no device event behind it. The kernel counts vectors 39 and 255 and [preserves the interrupted work](05-tasks-scheduling-interrupts.md#56-traps-and-interrupts). |
+| **Start menu** | The menu behind **☿** on the floating desktop. It can shut down Zosimos. |
 | **Startup page** | The read-only page with the launch data and grant names of a task. |
 | **Surface** | A window’s image storage. On the paired desktop the view draws into a working image and the compositor retains the accepted image. |
 | **Task** | One address space, one thread, saved CPU state and one capability table. |
@@ -89,6 +92,7 @@ Terms as they are used in Zosimos. Where a word has a general meaning, the entry
 | **Volume ID** | A 64-bit identity stored in a volume's root, used for bindings and reopening. |
 | **Wait handle** | A one-use capability to collect one child's completion. |
 | **WOULD_BLOCK** | Status −9: nothing available now, wait for readiness and retry. |
+| **Window application** | An installed program that draws its own window beside the terminals. The desktop starts it, and it can use only a file the user selects. |
 | **Workspace shell** | A nested shell confined to granted directories, started with `workspace`. |
 
 Other operating system concepts include a **pager** (a service that supplies pages on fault), a **badge** (a value attached to an endpoint to identify callers), **untyped memory** (raw memory a holder can convert into kernel objects) and **SMP** (several CPUs running in parallel). None of these exist in Zosimos today.

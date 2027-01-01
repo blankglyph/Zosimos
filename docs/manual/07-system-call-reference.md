@@ -42,7 +42,7 @@ Some calls also read or write the caller's [private buffer page](04-memory.md#45
 | −11 | `ABANDONED` | REPLY consumed the obligation after caller death or detachment. The server keeps the offered handle. |
 | −12 | `CANCELLED` | A request or its guard was cancelled. Check the disposition. |
 
-`FOREVER` (−1) is the timeout value for an unbounded WAIT_ANY. Services define further negative codes in their own protocols, for example the [storage codes](14-storage.md#143-the-storage-protocol) −20 to −30.
+`FOREVER` (−1) is the timeout value for an unbounded WAIT_ANY. Services define further negative codes in their own protocols, for example the [storage codes](14-storage.md#143-the-storage-protocol) −20 to −32. The [reference tables](appendix-a-reference-tables.md) list the rest.
 
 ## 7.3 Calls
 

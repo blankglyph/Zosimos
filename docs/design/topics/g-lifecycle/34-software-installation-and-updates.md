@@ -47,10 +47,10 @@ flowchart LR
 4. **Stage.** `stage PATH` copies the verified bytes into a private, immutable *seal* on the home volume, outside every folder. The copy is checked against the package's SHA-256 before it is committed.
 5. **Install.** `install PATH` publishes one complete registration in a single storage commit. The record holds the application and installation UUIDs, command, ABI, requested rights, the active build's digest and the previous build's digest.
 6. **Replace.** If the package would replace a different build, the shell shows both fingerprints and the requested access, then requires a fresh `yes` bound to that exact build ([ADR 075](../../decisions.md#075--bind-update-approval-to-the-exact-build)).
-7. **Run.** Typing the command starts a private loader that leases the current build and streams verified pages to init. A running process keeps its exact build even if the user updates the command meanwhile.
+7. **Run.** Typing the command, or choosing a window application from the desktop prompt, starts a private loader that leases the current build and streams verified pages to init. A running process keeps its exact build even if the user updates the command meanwhile.
 8. **Remove.** `apps --remove COMMAND` removes the registration and only its unreferenced builds. User documents, including the imported package, stay. `apps --prune` reclaims unreachable seals.
 
-**Installing over an existing copy.** `install PATH` decides what to do like this:
+**Installing over an existing copy.** `install PATH` decides what to do as shown below. The first installation of a [window application](../../../guides/local-applications.md#open-field-beside-two-terminals) also shows its requested access and needs a `yes`.
 
 ```mermaid
 flowchart TD

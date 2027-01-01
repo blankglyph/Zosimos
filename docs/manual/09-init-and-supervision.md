@@ -40,12 +40,14 @@ Boot roles are loaded by **fixed archive key**, never through the public applica
 | `keyboard` or `keyboard32` → `keyboard` | Virtio keyboard driver | ATTACH role 9 or paired standby role 2 | no | Paired init |
 | `pointer` → `pointer` | Optional Virtio pointer driver | ATTACH role 11 or paired standby role 3 | no | Paired init |
 | `grid` → `input` | Input service | `os.keyboard` (KEY_EVENT), `reset` (KEY_RESET), optional `os.pointer` (POINTER_READ), paired window notices and optional spare request, and on replacement one SESSION_INPUT grant per live session | no | Init monitors, desktop requests replacement |
-| `grid` → `scene` | Compositor | PRESENT and SCENE_FOCUS. On the floating path `renderer` allows requests for a worker or per-session resize endpoint. | no | Init monitors, desktop requests replacement |
+| `grid` → `scene` | Compositor | PRESENT and SCENE_FOCUS. On the floating path `renderer` allows requests for a worker or per-session resize endpoint, and `shutdown` requests one power-off helper. | no | Init monitors, desktop requests replacement |
 | `grid` → `renderer` | [Floating desktop renderer](../../user/compositor/worker.odin) | `lifetime` on the scene and `pixels` to stage a hidden image on the display | no | The scene observes the worker endpoint and requests replacement through [init](../../user/init/render_service.odin). |
 | `grid` → `terminal` or `fresh-terminal` | Two terminal processes | Per-route `keys`, `status`, `target`, `cancel` and `diagnostics` (INIT_LOG or SECOND_LOG) | no | Init monitors each session control |
-| `grid` → `desktop` or `desktop-restart` | Desktop supervisor | PRESENT, INPUT_ACTION, live session control and snapshot grants, WINDOW_LAUNCH, INPUT_EXIT, SCENE_EXIT, REPLACE_INPUT, REPLACE_SCENE, SHELL_RECOVERY, SESSION_RENEW, any surviving compositor control and GRID_READY during emergency recovery | no | Init, four automatic attempts and one per explicit retry |
+| `grid` → `desktop` or `desktop-restart` | Desktop supervisor | PRESENT, INPUT_ACTION, live session control and snapshot grants, WINDOW_LAUNCH, INPUT_EXIT, SCENE_EXIT, REPLACE_INPUT, REPLACE_SCENE, SHELL_RECOVERY, SESSION_RENEW, WINDOW_FACTORY and, with room for an application, WINDOW_PICK on the paired build, any surviving compositor control and GRID_READY during emergency recovery | no | Init, four automatic attempts and one per explicit retry |
 | `shell` → `shell` | Supervised command shell | `os.output`, `os.launcher`, `os.collections` with storage, `os.stage.v1`, `os.install.v1` and `os.uninstall.v1` with persistent storage, `os.prepare.v1`, `os.disk_choice` and `os.disk_grant` on the persistent grid, and either `os.input` on serial or `os.shell.start`, `os.commands`, `os.inspect`, `os.stop` and `os.power` on the grid | no | Init, four automatic attempts per terminal per boot and explicit retries on the grid |
-| `appload` → `appload` | [Installed program loader](../../user/init/loading.odin) | `builds` on the home provider and a per-command `mapping` endpoint on init | no | The requesting shell receives a wait handle. |
+| `shell` → `power-off` | [Start menu shutdown helper](../../user/shell/power.odin) | `shutdown` (SHUTDOWN_STEP) only | no | The scene receives its completion. |
+| Installed build → `window` | [Window application](#installed-window-applications). It comes from the home volume, never from a boot key. | `os.window.v1` (WINDOW_CONNECT) only | no | Init keeps the exact wait and stop right |
+| `appload` → `appload` | [Installed program loader](../../user/init/loading.odin) | `builds` on the home provider and a per-launch `mapping` endpoint on init | no | The requesting shell receives a wait handle. Init keeps it for a window application. |
 | `hwcoord` → `hwcoord` | Paired hardware coordinator | [Private selection snapshot](10-devices-and-drivers.md#driver-supervision) | no | Init, three starts total |
 | `block` → `block` | Storage driver, one per controller. Init stops those holding no recorded volume. | ATTACH slot 5, 6 or 7 | no | Nobody |
 | `filesystem` → `persistent` | Disk-backed provider | ATTACH of its volume’s exchange page, `disk` (its volume’s BLOCK method on the driver), the volume ID in the last 8 bytes of its startup data | no | Init, three restarts |
@@ -144,6 +146,23 @@ When storage exists, the supervised shell receives `os.collections`, an endpoint
 ## 9.8 Window launches
 
 The desktop’s `os.launcher` endpoint carries WINDOW_LAUNCH (9). Init resolves `reader` and `reader2` to `grid-view` through a private table. Each view has its own reservation. [Ctrl+W](12-terminal-and-input.md#keymap-and-shortcuts) commits detachment to the terminal before collecting the reader. The desktop withdraws the view’s grants and releases its surface immediately. It keeps watching for exit so it can collect the reader and complete any pending Ctrl+Enter without charging a retry. A replacement desktop queries both sessions before launching readers, even if the old compositor still shows both windows. The initial compositor and its replacements use REPLACE_SCENE (42). Only the desktop receives this method and REPLACE_INPUT (41). The shell uses LAUNCH (3) and, on graphical boots, managed command tickets. It receives no window launch grant.
+
+### Installed window applications
+
+The paired desktop also holds WINDOW_FACTORY, a separate value method for [one installed window application](08-native-runtime-and-apps.md#installed-window-applications). [Init](../../user/init/window.odin) owns the launch record, so losing the desktop or compositor does not lose track of the program.
+
+| Phase | Meaning |
+|---|---|
+| Vacant | Nothing has been launched. |
+| Loading | A loader checks the installed build and fills an inert child. |
+| Prepared | The build, digest and requested access are known. The desktop shows the name and waits for approval. |
+| Running | The approved child has started. |
+| Retiring | A cancelled load is waiting for its loader to exit. |
+| Ended | The program exited, failed or was stopped. The reason stays available until the next launch. |
+
+Prepare names a selector. Commit starts only the build that Prepare reported, after init compares its digest and requested access again. Cancel discards a load. Attach connects a running program to a replacement scene. Stop ends the exact instance. Commit, Cancel, Attach and Stop must carry the boot-unique ID that Prepare assigned.
+
+WINDOW_PICK lets the desktop obtain a one-file selection grant for the running instance. Init checks the instance, digest and requested access first. Neither the application nor a terminal receives this method. Guest shutdown refuses with `WINDOW_BUSY` while an application is loading, awaiting approval or running.
 
 ## 9.9 Shell supervision
 

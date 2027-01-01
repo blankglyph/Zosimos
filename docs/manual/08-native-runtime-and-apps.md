@@ -114,7 +114,7 @@ Plain `rt.launch` passes no external endpoints. Every task still has its own rec
 
 ### Opening a selected document
 
-**Installed commands.** The current package format supports output only. [Per-action capabilities](../design/decisions.md#189--compose-capabilities-per-application-action) are planned so an installed checker can read a selected file without opening a window. Passing its name as an argument gives no access.
+**Installed commands.** An installed command receives output only. An [installed window application](#installed-window-applications) can receive one document that the user selects in a trusted panel. [Per-action capabilities](../design/decisions.md#189--compose-capabilities-per-application-action) are planned so an installed checker can read a selected file without opening a window. Passing its name as an argument gives no access.
 
 **Boot applications.** To support `open note with NAME`, put `read-document-v1` in `user/NAME/actions` and rebuild the boot image. Use `rt.read_document()` to get the read-only grant. The action supplies no arguments. A normal `NAME note` still supplies text and no document. [The independent reader](../../user/checknote/main.odin) checks the revision, reads the contents and tests write denial in a diagnostic image. [The launch contract](../code/abi.md#opening-a-document) describes the caller side.
 

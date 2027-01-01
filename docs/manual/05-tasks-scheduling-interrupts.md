@@ -167,7 +167,7 @@ The remaining stubs provide a normalized error code and vector number, then jump
 
 | Condition | Action |
 |---|---|
-| Exception in ring 0 | Print `kernel exception vector=… rip=… error=… cr2=…` and halt. A kernel bug is fatal. |
+| Exception in ring 0 | On paired Q35, report D7 to the [launcher](03-boot.md#310-interrupt-controllers-and-timers) first. Print `kernel exception vector=… rip=… error=… cr2=…` and halt. A kernel bug is fatal. |
 | Vector 32, 35, 36 or 48–55 from ring 3 | Save the task's state, service the interrupt and dispatch. Device interrupts rotate. Timer interrupts recheck budgets and deadlines. |
 | Vector 128 (`int 0x80`) | Save the state, run the system call, put the result in RAX and dispatch. |
 | Any other vector from ring 3 | A **fault**: finish the task with a fault completion. |
@@ -220,8 +220,8 @@ For an essential task the kernel also prints `user exception vector=… rip=… 
 
 EXIT and faults go through `finish`. [TERMINATE](../code/abi.md#managed-commands) checks a separate grant and refuses essential tasks and self-termination. It joins the same `retire_task` path with the caller’s page tables still active.
 
-1. If the task is essential, print `essential service failed: LABEL` and halt.
-2. On local exit switch to the kernel page tables. In both cases detach any device the task owned. disable bus mastering and memory decoding, disable its interrupt and clear ownership.
+1. If the task is essential, report BB on paired Q35, print `essential service failed: LABEL` and halt.
+2. On local exit switch to the kernel page tables. In both cases detach any device the task owned: disable bus mastering and memory decoding, disable its interrupt and clear ownership.
 3. Destroy the address space (see [Memory](04-memory.md#48-building-and-tearing-down-an-address-space)).
 4. Close every capability the task held. Closing control or wait handles of children follows the normal [close rules](06-capabilities-and-ipc.md#68-closing-handles).
 5. Mark the task Exited with its completion and notify peers:

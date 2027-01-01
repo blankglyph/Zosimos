@@ -222,7 +222,7 @@ The launcher uses x86-64 Q35 with one virtual CPU, 2 GiB RAM and combined x64 OV
 
 The [current paired launcher](../../tools/mvp_vm.py) also supplies a standby keyboard. Vulkan and Zosimos GTK add a Virtio tablet for absolute pointing and a spare tablet. QEMU GTK keeps the keyboards only.
 
-The two terminal sessions accept US keyboard input and display printable ASCII directly. Other text uses a [code point preview](../manual/12-terminal-and-input.md#127-the-view). Files under `@temporary` disappear on reboot. Installed applications currently receive terminal output access only. The prototype displays `v0.1` and uses native ABI 22.
+The two terminal sessions accept US keyboard input and display printable ASCII directly. Other text uses a [code point preview](../manual/12-terminal-and-input.md#127-the-view). Files under `@temporary` disappear on reboot. Installed commands receive terminal output access only. One [installed window application](local-applications.md#open-field-beside-two-terminals) can run beside the terminals and use a file you select for it. The prototype displays `v0.1` and uses native ABI 22.
 
 ## Check a source build
 

@@ -21,6 +21,7 @@ A sandbox limits what a program can do even if it is malicious or compromised. I
 | Editor | Output, input, a document or a single-name creation grant for a normal edit, and a way to request [Save As](../../decisions.md#071--let-the-shell-authorize-save-as) |
 | `open PATH with app` | One read-only document and output |
 | Installed command | Command output only |
+| [Installed window application](../../../manual/08-native-runtime-and-apps.md#installed-window-applications) | One window connection, then at most one file the user selects for it |
 
 ```mermaid
 flowchart TB
@@ -29,6 +30,7 @@ flowchart TB
     sh -->|"one document,<br/>keyboard, line"| ed["Editor"]
     sh -->|"one read-only<br/>document, output"| app["open PATH with app"]
     sh -->|"output only"| inst["Installed command"]
+    init["Init"] -->|"one window connection"| win["Installed window<br/>application"]
     sh -.-x|"unavailable to these commands"| rest["Unselected folders,<br/>the launcher, the other terminal"]
 ```
 
@@ -60,6 +62,7 @@ Each box is a separate process. A parsing bug in any worker is confined to that 
 | [ADR 016](../../decisions.md#016--delegate-output-at-launch) | A plain launch grants nothing. |
 | [ADR 027 · Package intake](../../decisions.md#local-package-intake) | A package checker runs with one read-only document and output. Checking grants nothing to the packaged application. |
 | [ADR 027 · Execution](../../decisions.md#installed-command-execution) | An installed command receives only command output. Its loader cannot start a child. |
+| [ADR 166](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) | One installed window application receives a private window connection and only files the user selects. |
 | [ADR 027 · Private profiles](../../decisions.md#5--private-profiles) | Bind a restricted resolver to each installation for `@settings`, `@data`, `@cache` and `@temporary`. |
 | [ADR 067](../../decisions.md#067--bind-declared-actions-to-caller-selected-resources) | Match a declared action to the selected build before launch. Never silently expand a grant. |
 | [Project policy](../../decisions.md#project-policy) | Keep any future foreign-OS support in optional, isolated environments. |
@@ -67,8 +70,8 @@ Each box is a separate process. A parsing bug in any worker is confined to that 
 ## Missing and open
 
 - **Profiles.** Per-application private data folders are design only.
-- **Requested capabilities.** Package format v1 can request only command output.
-- **Permission interface.** No way for a user to review or change what an application may access.
+- **Requested capabilities.** A version 1 package can request only command output. A version 2 package can request one window with optional access to a selected file. [ADR 189](../../decisions.md#189--compose-capabilities-per-application-action) covers per-action requests.
+- **Permission interface.** The user approves the requested kinds of access when first installing a window application or replacing an installed build, selects each file and can revoke it. No screen lists or changes standing permissions.
 - **Quotas.** A program can consume ordinary task slots and frames ([25 · Resource limits](../e-programs/25-resource-limits-and-accounting.md)).
 
 ## Related topics
@@ -77,7 +80,7 @@ Each box is a separate process. A parsing bug in any worker is confined to that 
 
 ## Where to look
 
-- **Source.** [`user/appcheck/`](../../../../user/appcheck/), [`user/appstage/`](../../../../user/appstage/), [`user/appload/`](../../../../user/appload/), [`user/shell/namespace.odin`](../../../../user/shell/namespace.odin).
+- **Source.** [`user/appcheck/`](../../../../user/appcheck/), [`user/appstage/`](../../../../user/appstage/), [`user/appload/`](../../../../user/appload/), [`user/shell/namespace.odin`](../../../../user/shell/namespace.odin), [`user/init/window.odin`](../../../../user/init/window.odin), [`user/compositor/chosen_file.odin`](../../../../user/compositor/chosen_file.odin).
 - **Manual.** [How authority flows](../../../manual/15-security-model.md#154-how-authority-flows), [Local applications guide](../../../guides/local-applications.md).
 
 <!-- decision-index -->

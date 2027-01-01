@@ -4,7 +4,7 @@ Zosimos is an experimental operating system for 64-bit x86 machines. Its first r
 
 A **microkernel** keeps a small set of operations in the privileged part of the system. In Zosimos these include changing memory mappings, scheduling tasks and checking permissions. The launcher, filesystems, terminal and device drivers run as separate programs in user space. They communicate by sending messages through the kernel.
 
-That division matters when something stops. If a terminal window fails, another view can redraw the text held by the surviving session. If the session itself fails, its private draft can be lost. And if the first process, `init`, fails, the kernel halts. [Supervision](09-init-and-supervision.md) describes who can restart each process and which state survives.
+That division matters when something stops. If a terminal window fails, another view can redraw the text held by the surviving session. If the session itself fails, its private draft can be lost. And if the first process, `init`, fails, the kernel halts. [Supervision](09-init-and-supervision.md) describes who can restart each process and which state survives. On the paired desktop the host launcher [warns about a fatal stop](03-boot.md#310-interrupt-controllers-and-timers) because the stopped guest cannot.
 
 [Running the graphical system](../guides/getting-started.md) · [Supported profiles](02-build-and-run.md#25-images-and-how-to-run-them) · [Roadmap and limits](18-roadmap-and-limits.md)
 
@@ -21,14 +21,15 @@ That division matters when something stops. If a terminal window fails, another 
 | Open a workspace shell limited to selected directories | Both | Implemented |
 | [Two supervised grid shells](12-terminal-and-input.md#122-wiring-on-the-normal-graphical-boot) with Ctrl+Enter and Ctrl+] | Q35 grid | Implemented |
 | Move, resize, overlap and switch between two terminals. Retrieve minimized windows from the task strip. | Paired Q35 with [floating windows](../guides/desktop.md) | Implemented |
+| Open [one installed window application](../guides/local-applications.md#open-field-beside-two-terminals) beside two terminals and give it one selected file | Persistent paired Q35 with enough memory | Implemented with an example application |
 | Click to focus and scroll through earlier output with the live prompt still visible | Paired Q35 with the Vulkan or Zosimos GTK presenter | Implemented |
 | Two terminal sessions (grid and flowing text), view detachment, UTF-8 output | Q35 terminal diagnostic image | Diagnostic |
 | [Recover both terminals after compositor or input failure](12-terminal-and-input.md#128-recovery) | Q35 grid with faults injected in a test image | Implemented |
 | [Paired Virtio-GPU 2D display](11-graphics-and-display.md#paired-scanout) | Q35 release guest with Vulkan or GTK on the host | Implemented |
 | HarfBuzz text shaping in the terminal view | Optional shaped-terminal image | Diagnostic |
-| [Exclusive keyboard delivery](../../tools/test_grid.py#L2981) with two line editors | Q35 routing diagnostic | Diagnostic |
+| [Exclusive keyboard delivery](../../tools/test_grid.py#L2994) with two line editors | Q35 routing diagnostic | Diagnostic |
 | [Personal installation, execution and uninstall](../guides/local-applications.md#uninstall-a-personal-app) | Persistent Q35 grid | Implemented |
-| [Shutdown and reboot](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes) | Main graphical shells on Q35 | Implemented |
+| [Shutdown and reboot](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes) | Main graphical shells on Q35. The [Start menu](../guides/desktop.md) can also shut down the floating desktop. | Implemented |
 
 ## 1.2 Goals
 
@@ -49,7 +50,7 @@ Every design decision is also reviewed from the perspective of an independent [n
 2. What must application code know about IPC, buffer lifetimes, grant delivery and service restarts? Work that every application would repeat belongs in a shared library, the runtime or a service, while keeping authority explicit.
 3. Can the application stay responsive, explain denied access and preserve the user's work when a service stalls or disappears?
 
-Today a developer can [build, install, run, update and remove a personal application](../guides/local-applications.md) without changing the boot image. The persistent grid launches a [verified private copy](../code/storage.md#installed-command-selection) from the home volume. Installed commands currently receive output access only.
+Today a developer can [build, install, run, update and remove a personal application](../guides/local-applications.md) without changing the boot image. The persistent grid launches a [verified private copy](../code/storage.md#installed-command-selection) from the home volume. Installed commands receive output access only. An [installed window application](08-native-runtime-and-apps.md#installed-window-applications) receives one window connection and can use a file the user selects for it.
 
 ## 1.3 Design in one page
 
@@ -148,7 +149,7 @@ On a **serial boot** the console service owns COM1, and the shell talks to it. O
 | [`shared/terminal/`](../../shared/terminal/) | Terminal text model, session logic, snapshot transfer, CPU renderer and flowing layout. |
 | [`shared/shape/`](../../shared/shape/), [`shared/virtio/`](../../shared/virtio/) | The replaceable text-shaping interface, and common modern virtio PCI setup. |
 | [`user/`](../../user/) | Programs: `init`, `console`, `display`, `keyboard`, `hwcoord`, `block`, `filesystem`, `shell` (also built as `workspace`), `echo`, `files`, the application workers `appcheck`, `appstage` and `appload`, the `compositor` package (built as `grid` and `grid-view`), and test programs. |
-| [`examples/`](../../examples/) | [Installable commands](../guides/local-applications.md) and a [host preview of window layouts](../guides/window-layout.md). |
+| [`examples/`](../../examples/) | [Installable commands](../guides/local-applications.md), the [Field window application](../guides/local-applications.md#open-field-beside-two-terminals) and a [host preview of window layouts](../guides/window-layout.md). |
 | [`tools/`](../../tools/) | Host tools: the image builder, storage provisioning and volume tools, test harnesses, font and shaping helpers. |
 | [`docs/`](../README.md) | This manual, design decisions, code walkthroughs and guides. |
 

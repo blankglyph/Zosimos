@@ -105,7 +105,7 @@ Init watches the drivers. The normal kit provides a dormant spare for each confi
 
 ## Missing and open
 
-- **Applications.** The paired path covers the built-in terminals and their history control. General graphical clients, arbitrary overlapping windows, changing transforms, editable document gestures and application capture remain open.
+- **Applications.** The paired path covers the built-in terminals, their history control and one [installed window application](../../../guides/local-applications.md#open-field-beside-two-terminals). More graphical clients, changing transforms, editable document gestures and application capture remain open.
 - **Accessibility and text.** Keep keyboard alternatives to precision pointing. The design calls for optional dwell focus and separate authority for assistive tools, remote viewing and input injection. Other layouts, configurable shortcuts, composition and input methods remain future work.
 - **Devices.** Physical hardware remains unverified. USB HID, touch, hotplug and general driver restart are outside the paired implementation. Gamepad assignment, remapping, feedback and reconnection remain open.
 - **Verification.** Guest display acceptance cannot establish physical visibility. Current Vulkan delivery, continuous tracking across both presenters, hardware cursor handover, full motion histories under bursts and responsiveness under load still need verification. Relative capture has only partial test coverage.
