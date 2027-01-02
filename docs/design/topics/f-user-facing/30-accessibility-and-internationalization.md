@@ -91,6 +91,7 @@ These questions are open. No decision has been recorded.
 
 **Partial**
 
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
 - [030 · Support grid and flowing terminal sessions](../../decisions.md#030--support-grid-and-flowing-terminal-sessions)
 - [034 · Run a dedicated input service per graphical session](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session)
 - [113 · Keep partially visible windows reachable](../../decisions.md#113--keep-partially-visible-windows-reachable)

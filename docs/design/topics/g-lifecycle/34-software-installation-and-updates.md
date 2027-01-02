@@ -12,11 +12,13 @@ A package manager installs, updates and removes software. It tracks:
 - Where it came from, and who published it.
 - What it needs and what it may access.
 
-An *atomic update* leaves either the old version or the new one after an interruption. *Rollback* lets someone return to an earlier version after a successful update. The current installer keeps one previous build. To select it again, you need a copy of its package and a new replacement approval.
+An *atomic update* leaves either the old version or the new one after an interruption. *Rollback* lets someone return to an earlier version after a successful update. The current installer retains one previous build. The owner can restore it offline with fresh approval.
 
 ## Intended experience
 
 **Installing an editor.** Open a native package file offline, or search a repository and choose a publisher and build from the terminal. Both paths lead to a managed installation. Losing the file or access to the repository should leave the editor usable and removable. A repository listing an editor with the same name cannot take over an existing copy.
+
+**Keeping two versions in v0.2.0.** Find both through [`@applications`](../../decisions.md#local-installations-in-v020), even after deleting the downloaded files. Make one the default and start the other by choice. Update or remove one without changing the other. This [release exercise](../../../manual/18-roadmap-and-limits.md#application-versions-exercise) is pending.
 
 **Undoing an editor update.** After an update breaks export, choose [Restore previous version](../../decisions.md#182--restore-the-previous-application-build-offline) offline. Check both versions and their access, then approve the change. Finish work in any running instance. The next launch uses the restored build. The outgoing version remains available to switch back. A project pinned to a separate installation keeps its selected version.
 
@@ -70,7 +72,7 @@ flowchart TD
 
 **After an interrupted change**, check `apps` and compare the command, revision and full fingerprint before trying again. A lost reply can leave the outcome unknown. An installation record identifies the selected build. A loose private copy alone cannot restore that record.
 
-**To return to a previous build**, run `install PATH` on the original package, check both fingerprints and approve with `yes` and Enter. The same installation gains a revision. The outgoing build becomes its rollback copy. There is no command to select a private seal directly, so keep your original package files. A failed launch never automatically chooses an older version.
+**To return to a previous build**, use [`apps --restore COMMAND`](../../../guides/local-applications.md#restore-a-previous-build) with the current command. Check both fingerprints and approve the switch. The same installation gains a revision. The outgoing build becomes its rollback copy. A failed launch never automatically chooses an older version.
 
 **During cleanup**, an old version may still be running after two replacements, even though neither the active nor the previous entry points to it. The [live build record](../e-programs/22-program-loading.md#installed-command-lifetime) protects that copy across a storage provider restart. A later `apps --prune` can free it after the last process using it exits and all leases end. Cleanup refuses to proceed if it cannot establish the live references.
 
@@ -97,7 +99,7 @@ The current development reader distinguishes a [known newer request from damaged
 | [ADR 075](../../decisions.md#075--bind-update-approval-to-the-exact-build) | Replacing a different build needs a fresh `yes`, bound to the exact package fingerprint, revision and installation. `--replace` grants no authority. |
 | [ADR 027 · Bundles and versions](../../decisions.md#3--bundles-and-versions), [placement](../../decisions.md#4--placement-and-relocation) | Immutable self-contained bundles, pins, channels, a retained rollback build, side-by-side installations and relocation. |
 | [ADR 027 · Transactions](../../decisions.md#11a--installation-transactions) | Recovery must expose a complete old or new installation, even across volumes. |
-| [ADR 182](../../decisions.md#182--restore-the-previous-application-build-offline) | Restore a retained version offline within one installation. Verify and approve the switch, keep the outgoing build and protect later edits. Direct restore is pending. |
+| [ADR 182](../../decisions.md#182--restore-the-previous-application-build-offline) | Restore a retained version offline within one installation. Verify and approve the switch, keep the outgoing build and protect later edits. [Personal restore](../../../guides/local-applications.md#restore-a-previous-build) works on the paired desktop. |
 | [ADR 122](../../decisions.md#122--keep-system-updates-voluntary) | Offer network updates without forcing installation or restart. Preserve offline recovery. |
 | [Update implications](../../hardware-profiles.md#implications-for-implementation) | Budget space for system and application rollback. Keep the working installation intact on failure. |
 
@@ -105,7 +107,7 @@ The current development reader distinguishes a [known newer request from damaged
 
 - **System updates.** When should the system check or download by default? How will it authenticate a release and recover if the new system fails to boot?
 - **Sources.** Who hosts and verifies packages? How can a user choose a future update source for a local file installation?
-- **Versions.** No rollback command, side-by-side versions, relocation or machine-wide installations.
+- **Versions.** Today one personal registration holds the active and previous builds. Independent local installations are required for v0.2.0. Project pins follow in v0.3.0. Relocation and machine-wide installations remain open.
 - **Publishers.** No publisher verification ([20 · Trusted boot and integrity](../d-security/20-trusted-boot-and-integrity.md)).
 - **Profiles.** Private profiles are design only.
 
