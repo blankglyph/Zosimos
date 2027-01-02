@@ -228,7 +228,7 @@ class ScriptGrid(Grid):
         if step == "selected-saving" and self.fault:
             raise AssertionError("wrong frame")
         if step.endswith("-early"):
-            assert self.fault == "early" and left[-2:] == ["saved revision 2 (durable)", PROMPT]
+            assert self.fault == "early" and left[-6:] == [">   1 left base", "", "", "", "", "Saved r2 durable."]
 
 
 def interleave(grid, folder, images, case):
@@ -300,7 +300,10 @@ class ScriptChecks(unittest.TestCase):
         self.assertEqual((active, lost), (1, None))
         self.assertEqual((a[-6], a[-1]), (">   1 left base", "Saving... You can keep editing."))
         self.assertEqual(b, [BANNER, PROMPT+"echo rightz", "rightz", PROMPT])
-        self.assertEqual(g.frames["durable"], (1, None, a[:-6]+["saved revision 2 (durable)", PROMPT], b))
+        saved = a[:-1]+["Saved r2 durable."]
+        self.assertEqual(g.frames["durable"], (1, None, saved, b))
+        self.assertEqual(g.frames["active-clean"], (0, None, saved, b))
+        self.assertEqual(g.frames["quit-clean"], (0, None, a[:-6]+["saved revision 2 (durable)", PROMPT], b))
         for fault, counts, error in (("early", (1, 2), journey.Inconclusive),
                                      ("wrong", (1, 2), AssertionError),
                                      (None, (1, 2, 3, 3), journey.Inconclusive),

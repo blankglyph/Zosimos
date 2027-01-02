@@ -4,6 +4,7 @@ import errno
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,6 +15,7 @@ from unittest.mock import patch
 import zipfile
 
 import fixture_io
+import list_tests
 import offline_functional_report as functional
 import regression as r
 
@@ -35,6 +37,46 @@ def transcript(batch):
             lines += ["Shipped kit "+"a"*64+" volume 42"]*KITS[script]
         lines.extend("PASS "+label for label in labels)
     return "\n".join(lines)+"\n"
+
+
+class DiscoveryTests(unittest.TestCase):
+    def make(self, *args):
+        env = {name: os.environ[name] for name in ("PATH", "HOME") if name in os.environ}
+        return subprocess.check_output(["make", "--no-print-directory", *args],
+                                       cwd=r.ROOT, env=env, text=True)
+
+    def test_list_matches_report_and_distinguishes_prerequisites(self):
+        listing = self.make("list-tests")
+        rows = [line.split(maxsplit=3) for line in listing.splitlines() if line.startswith("test")]
+        entries = {name: (profile, report) for name, profile, report, _ in rows}
+        self.assertEqual(len(entries), len(rows))
+        # Cross-check the literal annotations against GNU Make's expanded rules.
+        database = self.make("-nrRp", "list-tests")
+        self.assertCountEqual(entries, re.findall(r"^(test(?:-[\w-]+)?):(?!=)", database, re.M))
+        self.assertEqual({name: batch for name, (_, batch) in entries.items()
+                          if batch not in ("Prereq", "Separate")},
+                         {name: batch for batch, names in r.BATCHES.items() for name in names.split()})
+        self.assertEqual(entries["test-packages"], ("Host", "Prereq"))
+        self.assertEqual(entries["test-host"], ("Host", "Separate"))
+        self.assertEqual(entries["test-installed-window"], ("Paired", "Separate"))
+        self.assertEqual(entries["test-mvp-timing"], ("Timing", "Separate"))
+
+    def test_new_or_ambiguous_suite_cannot_disappear(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "suite.mk"
+            for text in ("test-extra: | build", "## Unknown | Example\ntest-extra:",
+                         "## Host | First\ntest-extra:\n## Host | Second\ntest-extra:"):
+                path.write_text(text)
+                with self.subTest(text=text), self.assertRaisesRegex(ValueError, "test-extra"):
+                    list_tests.suites([path])
+
+    def test_host_plan_uses_packages_once_without_guest_or_kit(self):
+        plan = self.make("-Bn", "test-host")
+        self.assertEqual(plan.count("odin test kernel "), 1)
+        self.assertIn("test_input_dispatch.py", plan)
+        self.assertIn("test tools/client_repaint ", plan)
+        for command in ("-target:freestanding", "tools/mvp.py image", "tools/test.py ", "tools/test_system.py"):
+            self.assertNotIn(command, plan)
 
 
 class ReportingTests(unittest.TestCase):

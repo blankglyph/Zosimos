@@ -77,6 +77,8 @@ flowchart LR
 
 A generic rule builds `build/NAME.elf` from `user/NAME/`. Some executables come from the same package with different compile-time definitions (see [2.7](#27-compile-time-variants)). `build/workspace.elf` is the same program as `build/shell.elf`, linked a second time. The program selects workspace behaviour from the selector it was launched with. The diagnostic grid-view and workspace links omit debug sections to keep the full archive inside the loader limit. Use `build/grid-view.o` and `build/shell.elf` for source debugging.
 
+Guest builds track the package’s ordinary Odin files, including diagnostic variants. Keep host tests in `*_test.odin` under a host-only build condition such as `#+build !freestanding`. Editing one still affects `odin test` and can rebuild the native [package checker](../../tools/application.mk) if the host compiler reads it. It leaves the freestanding binaries up to date. The [incremental build checks](../../tests/host/test_build.py) run under `make test-host`. After deleting or renaming a production source, use `make -B` with the intended target because wildcard prerequisites only see files that still exist.
+
 ## 2.4 The boot image
 
 The [builder](../../tools/bundle.py) creates a 64 MiB FAT volume. The development image contains these four files.

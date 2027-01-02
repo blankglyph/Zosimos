@@ -92,6 +92,8 @@ Run targets in sequence because they share build products. The [testing manual](
 
 | Command | Purpose |
 |---|---|
+| `make list-tests` | Find available suites and their profiles. [Test layout](tests/README.md) |
+| `make test-host` | Run headless host checks without a guest |
 | `make test` | Host checks and PC serial boots. [Logs and debugging](docs/guides/lab.md) |
 | `make test-system` | Two terminals, an interrupted Save As, reboot and a round trip between Virtio and NVMe |
 | `make test-floating`, `make test-window-controls`, `make test-tasks` | Overlap and resize, keyboard controls, switching and recovery on the paired desktop |

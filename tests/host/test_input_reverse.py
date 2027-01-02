@@ -34,8 +34,8 @@ def stage(root):
     for path in COMPOSITOR.glob("*.odin"):
         (root/path.name).symlink_to(path)
     (root/"transport").mkdir()
-    (root/"transport/mock.odin").symlink_to(Path("tools/reverse_transport.odin").resolve())
-    fixture = Path("tools/reverse_recovery.odin").read_text()
+    (root/"transport/mock.odin").symlink_to(Path("tests/fixtures/transport/reverse_transport.odin").resolve())
+    fixture = Path("tests/fixtures/compositor/reverse_recovery.odin").read_text()
     names = re.findall(r"^@\(test\)\n(\w+) ::", fixture, re.M)
     if len(names) != 4 or len(set(names)) != len(names):
         raise ValueError("Expected four distinct reverse recovery tests")

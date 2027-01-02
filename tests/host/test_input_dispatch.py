@@ -5,6 +5,7 @@ Substitute a synchronous test transport at the rt import, including a controlled
 yield between status sampling and resumption. Run from the repository root.
 """
 from pathlib import Path
+import json
 import re
 import subprocess
 import tempfile
@@ -305,10 +306,12 @@ def main():
             bodies.append(declaration("device_input.odin", name))
         bodies.append(declaration("boot_input.odin", "publish_input"))
         (root / "dispatch_test.odin").write_text(REPLAY + "\n".join(bodies))
-        (root / "scrollback_test.odin").symlink_to(Path("tools/scrollback_test.odin").resolve())
+        (root / "scrollback_test.odin").symlink_to(Path("tests/fixtures/compositor/scrollback_test.odin").resolve())
+        report = root / "dispatch.json"
         base = [
             "odin", "test", str(root), "-collection:os=shared", "-define:GPU_GRID=true",
             "-define:OFFLINE_KIT=true", "-define:ODIN_TEST_THREADS=1",
+            f"-define:ODIN_TEST_JSON_REPORT={report}",
             "-define:ODIN_TEST_RANDOM_SEED=7", f"-out:{root / 'dispatch'}",
         ]
         split = "split_turns_keep_wheel_before_enter"
@@ -321,9 +324,16 @@ def main():
         for names, limits in ((defaults + "," + split, []),
                               (split, ["-define:INPUT_SCENE_LIMIT=1", "-define:INPUT_READER_LIMIT=2"]),
                               (split, ["-define:INPUT_SCENE_LIMIT=2", "-define:INPUT_READER_LIMIT=1"])):
+            # Odin can warn about missing names and still exit successfully.
+            report.unlink(missing_ok=True)
             result = subprocess.run([*base, f"-define:ODIN_TEST_NAMES={names}", *limits])
             if result.returncode:
                 return result.returncode
+            cases = json.loads(report.read_text())["packages"].get("compositor", [])
+            passed = {case["name"] for case in cases if case["success"]}
+            missing = set(names.split(",")) - passed
+            if missing:
+                raise RuntimeError("Dispatch tests did not pass: " + ", ".join(sorted(missing)))
         return 0
 
 

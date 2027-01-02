@@ -23,10 +23,14 @@ selection_trace :: proc(t: ^testing.T) {
 		testing.expect(t,ask_scene(&f.stream,&f.group,f.clock,&q))
 		testing.expect(t,resolve_points(&f.cursor,{1920,1080},&f.scene,7,&q,&a))
 
-		store :: proc(t: ^testing.T, scenario,name: string, data: ^$T, offset := 0) {
+		store :: proc(t: ^testing.T, scenario,name: string, data: ^$T) {
 			path := fmt.tprintf("%s/%s/%s",root,scenario,name)
 			bytes := (cast(^[size_of(T)]u8)data)[:]
-			testing.expect(t,os.write_entire_file(path,bytes[offset:]) == nil)
+			// Match the guest observation in test_input_selection.py exactly.
+			when T == Point_Stream {
+				bytes = bytes[offset_of(Point_Stream,head):offset_of(Point_Stream,key_cut)]
+			}
+			testing.expect(t,os.write_entire_file(path,bytes) == nil)
 		}
 		store(t,scenario,"question",&q)
 		store(t,scenario,"answer",&a)
@@ -36,7 +40,7 @@ selection_trace :: proc(t: ^testing.T) {
 		route_key(t,&f,key.key.code,key.key.value)
 		store(t,scenario,"key",&key)
 		store(t,scenario,"held.reader",s.reader)
-		store(t,scenario,"held.stream",&f.stream,int(offset_of(Point_Stream,head)))
+		store(t,scenario,"held.stream",&f.stream)
 		store(t,scenario,"held.order",&f.order)
 		if scenario == "escape" {
 			esc := protocol.Key_Report{s.generation,{1,1}}
@@ -44,7 +48,7 @@ selection_trace :: proc(t: ^testing.T) {
 			testing.expect(t,s.lost && !s.active && f.stream.issued == 1)
 			store(t,scenario,"escape",&esc)
 			store(t,scenario,"cancel.reader",s.reader)
-			store(t,scenario,"cancel.stream",&f.stream,int(offset_of(Point_Stream,head)))
+			store(t,scenario,"cancel.stream",&f.stream)
 			store(t,scenario,"cancel.order",&f.order)
 		}
 		if scenario == "expiry" {
@@ -54,7 +58,7 @@ selection_trace :: proc(t: ^testing.T) {
 		} else {
 			route_finish(t,&f,&a)
 		}
-		store(t,scenario,"result.stream",&f.stream,int(offset_of(Point_Stream,head)))
+		store(t,scenario,"result.stream",&f.stream)
 		store(t,scenario,"result.reader",s.reader)
 		store(t,scenario,"result.order",&f.order)
 		ready := u64(reader_pending(s.reader))

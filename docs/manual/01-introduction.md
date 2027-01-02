@@ -150,6 +150,7 @@ On a **serial boot** the console service owns COM1, and the shell talks to it. O
 | [`shared/shape/`](../../shared/shape/), [`shared/virtio/`](../../shared/virtio/) | The replaceable text-shaping interface, and common modern virtio PCI setup. |
 | [`user/`](../../user/) | Programs: `init`, `console`, `display`, `keyboard`, `hwcoord`, `block`, `filesystem`, `shell` (also built as `workspace`), `echo`, `files`, the application workers `appcheck`, `appstage` and `appload`, the `compositor` package (built as `grid` and `grid-view`), and test programs. |
 | [`examples/`](../../examples/) | [Installable commands](../guides/local-applications.md), the [Field window application](../guides/local-applications.md#open-field-beside-two-terminals) and a [host preview of window layouts](../guides/window-layout.md). |
+| [`tests/`](../../tests/README.md) | Test commands and guidance on where to add a check. |
 | [`tools/`](../../tools/) | Host tools: the image builder, storage provisioning and volume tools, test harnesses, font and shaping helpers. |
 | [`docs/`](../README.md) | This manual, design decisions, code walkthroughs and guides. |
 

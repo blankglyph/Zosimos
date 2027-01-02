@@ -18,7 +18,9 @@ trace_store :: proc(t: ^testing.T, folder, name: string, data: ^$T, offset := 0,
 
 trace_state :: proc(t: ^testing.T, f: ^Route_Trial, folder, name: string) {
 	trace_store(t,folder,fmt.tprintf("%s.order",name),&f.order)
-	trace_store(t,folder,fmt.tprintf("%s.stream",name),&f.stream,int(offset_of(Point_Stream,head)))
+	// Monitor the same routing fields as the paired guest fixture.
+	start :: int(offset_of(Point_Stream,head))
+	trace_store(t,folder,fmt.tprintf("%s.stream",name),&f.stream,start,int(offset_of(Point_Stream,key_cut))-start)
 	trace_store(t,folder,fmt.tprintf("%s.reader",name),&f.readers[1])
 }
 

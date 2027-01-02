@@ -1,7 +1,7 @@
 // Headless presenter regression. Supply X events, a clock and replies at the
 // I/O boundary. Check the ordered acknowledgements and console edges.
 // Build from the root with the paired presenter development packages.
-// cc -std=gnu11 tools/test_present_input.c -o test-present-input $(pkg-config --cflags --libs gio-unix-2.0 xcb xcb-icccm xkbcommon-x11 xcb-xkb cairo)
+// cc -std=gnu11 -iquote tools tests/host/test_present_input.c -o test-present-input $(pkg-config --cflags --libs gio-unix-2.0 xcb xcb-icccm xkbcommon-x11 xcb-xkb cairo)
 // Run all cases or pass one name, e.g. repeat-expired.
 #define _GNU_SOURCE
 #include <cairo.h>
