@@ -139,7 +139,7 @@ For example, a compiler running two builds could use sixteen workers for one and
 
 [ADR 174](../design/decisions.md#174--balance-work-automatically-with-soft-cpu-affinity) calls for automatic placement with **soft affinity**. If two cores can start a task about as soon, the scheduler would prefer one where the task may still have data in cache. A delay on that core can outweigh the preference. The application can leave placement to the OS.
 
-All workers draw on the same application allocation across CPUs. A move preserves the task's remaining allowance and processor state. The current paired guest still runs on one CPU.
+All workers draw on the same application allocation across CPUs. A move preserves the task's remaining allowance and processor state. The current paired guest still runs on one CPU. The [v0.2.0 exercise](18-roadmap-and-limits.md#multicore-and-multiple-displays) requires concurrent execution and migration as well as this single-CPU control.
 
 ### Timing guarantees
 

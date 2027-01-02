@@ -149,6 +149,7 @@ These questions are open. No decision has been recorded.
 - [004 · Allocate at launch and take turns](../../decisions.md#004--allocate-at-launch-and-take-turns)
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
 - [138 · Coordinate resets across affected owners](../../decisions.md#138--coordinate-resets-across-affected-owners)
+- [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [HW-16 · Hardware changes and installation portability](../../hardware-profiles.md#accepted-choices)
 
 **Design**

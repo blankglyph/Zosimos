@@ -125,6 +125,7 @@ gantt
 - [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
 - [186 · Protect interactive progress during slow operations](../../decisions.md#186--protect-interactive-progress-during-slow-operations)
+- [HW-01 · Modern hardware](../../hardware-profiles.md#accepted-choices)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
 
 **Diagnostic**

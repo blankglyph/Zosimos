@@ -200,6 +200,7 @@ sequenceDiagram
 
 **Diagnostic**
 
+- [120 · Switch across displayed workspaces](../../decisions.md#120--switch-across-displayed-workspaces)
 - [123 · Preserve the place of a minimized tile](../../decisions.md#123--preserve-the-place-of-a-minimized-tile)
 
 **Design**
@@ -216,6 +217,7 @@ sequenceDiagram
 - [187 · Recover recording segments independently of the selected edit](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit)
 - [188 · Pursue atomic incremental file revisions](../../decisions.md#188--pursue-atomic-incremental-file-revisions)
 - [189 · Compose capabilities per application action](../../decisions.md#189--compose-capabilities-per-application-action)
+- [191 · Admit terminals and applications by available resources](../../decisions.md#191--admit-terminals-and-applications-by-available-resources)
 
 **Tentative**
 

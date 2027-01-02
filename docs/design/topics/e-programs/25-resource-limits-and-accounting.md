@@ -173,6 +173,7 @@ If neither choice fits, report the limiting resource and preserve the current mo
 - [HW-08 · Minimum memory](../../hardware-profiles.md#accepted-choices)
 - [HW-09 · Minimum storage](../../hardware-profiles.md#accepted-choices)
 - [HW-10 · Graphics, resolution, memory](../../hardware-profiles.md#accepted-choices)
+- [HW-14 · Display server and compositor, recovery, focus, keyboard, input service placement](../../hardware-profiles.md#accepted-choices)
 
 **Design**
 
@@ -187,6 +188,7 @@ If neither choice fits, report the limiting resource and preserve the current mo
 - [187 · Recover recording segments independently of the selected edit](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit)
 - [188 · Pursue atomic incremental file revisions](../../decisions.md#188--pursue-atomic-incremental-file-revisions)
 - [189 · Compose capabilities per application action](../../decisions.md#189--compose-capabilities-per-application-action)
+- [191 · Admit terminals and applications by available resources](../../decisions.md#191--admit-terminals-and-applications-by-available-resources)
 - [HW-07 · Unified memory · Design objective](../../hardware-profiles.md#accepted-choices)
 - [HW-15 · Hardware acceleration](../../hardware-profiles.md#accepted-choices)
 

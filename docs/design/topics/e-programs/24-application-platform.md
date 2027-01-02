@@ -173,6 +173,7 @@ These questions guide reviews across subsystems. The [v0.2.0 application exercis
 - [105 · Select windows by lifetime](../../decisions.md#105--select-windows-by-lifetime)
 - [108 · Move retained images and adapt resize work](../../decisions.md#108--move-retained-images-and-adapt-resize-work)
 - [111 · Close a window independently of its process](../../decisions.md#111--close-a-window-independently-of-its-process)
+- [112 · Share desktop capacity and protect essential operations](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations)
 - [114 · Adapt resize feedback while waiting for content](../../decisions.md#114--adapt-resize-feedback-while-waiting-for-content)
 - [119 · Switch individual windows in activation order](../../decisions.md#119--switch-individual-windows-in-activation-order)
 - [130 · Secure capacity through resource owners](../../decisions.md#130--secure-capacity-through-resource-owners)
@@ -212,6 +213,7 @@ These questions guide reviews across subsystems. The [v0.2.0 application exercis
 - [187 · Recover recording segments independently of the selected edit](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit)
 - [188 · Pursue atomic incremental file revisions](../../decisions.md#188--pursue-atomic-incremental-file-revisions)
 - [189 · Compose capabilities per application action](../../decisions.md#189--compose-capabilities-per-application-action)
+- [191 · Admit terminals and applications by available resources](../../decisions.md#191--admit-terminals-and-applications-by-available-resources)
 - [HW-06 · Mobile support](../../hardware-profiles.md#accepted-choices)
 - [HW-15 · Hardware acceleration](../../hardware-profiles.md#accepted-choices)
 

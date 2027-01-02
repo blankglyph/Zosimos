@@ -40,7 +40,7 @@ The refused task keeps everything it had and can answer its original caller. The
 
 ### Accepted rules for several CPUs
 
-[ADR 004](../../decisions.md#004--allocate-at-launch-and-take-turns) sets these rules. None of them runs yet, and v0.2.0 still requires only one active CPU.
+[ADR 004](../../decisions.md#004--allocate-at-launch-and-take-turns) sets these rules. Concurrent kernel entry remains open. [v0.2.0 qualification](../../../manual/18-roadmap-and-limits.md#multicore-and-multiple-displays) requires active multicore work and retains single-CPU contention.
 
 - **Local state.** Each processor keeps its own execution state.
 - **One shared lock first.** Concurrent kernel entry starts with a single lock. Split it only where independent work can overlap safely and measurements show a material gain.
@@ -123,5 +123,6 @@ These questions are open.
 - [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
 - [187 · Recover recording segments independently of the selected edit](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit)
 - [188 · Pursue atomic incremental file revisions](../../decisions.md#188--pursue-atomic-incremental-file-revisions)
+- [191 · Admit terminals and applications by available resources](../../decisions.md#191--admit-terminals-and-applications-by-available-resources)
 
 <!-- /decision-index -->

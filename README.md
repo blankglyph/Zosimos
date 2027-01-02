@@ -8,7 +8,7 @@ The kernel controls memory, CPU time and access to resources. Separate programs 
 
 ## Try the prototype
 
-**Published release.** The [v0.1.0 kit](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) runs without a compiler. Follow the [download, verification and startup instructions](docs/guides/getting-started.md#start-from-the-image-kit). The release has fixed-size terminals and keyboard controls. The editor runs inside a terminal. A standalone graphical Notepad is a [v0.2.0 goal](docs/manual/18-roadmap-and-limits.md#187-v020-windowing-desktop).
+**Published release.** The [v0.1.0 kit](https://github.com/blankglyph/Zosimos/releases/tag/v0.1.0) runs without a compiler. Follow the [download, verification and startup instructions](docs/guides/getting-started.md#start-from-the-image-kit). The release has fixed-size terminals and keyboard controls. The editor runs inside a terminal. Opening terminals and independent Notepad windows as resources allow, multicore execution and multiple displays are [v0.2.0 goals](docs/manual/18-roadmap-and-limits.md#187-v020-windowing-desktop).
 
 **From source.** Install the [Linux build tools](docs/manual/02-build-and-run.md#21-toolchain), QEMU and combined x64 OVMF firmware. Run one of the following commands from the repository root. The first build compiles the OS and the example application separately.
 
