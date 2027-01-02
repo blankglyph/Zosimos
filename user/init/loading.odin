@@ -173,9 +173,10 @@ map_installed :: proc "contextless" (record: ^Command_Record, m: ^abi.Message, c
 }
 
 live_builds :: proc "contextless" (m: ^abi.Message, count: int) {
-	if count != 0 || m.length != 1 || m.bytes[0] != fs.VERSION { rt.reply(abi.INVALID); return }
+	started_only := m.length == 2 && m.bytes[1] == 1
+	if count != 0 || m.length != 1 && !started_only || m.bytes[0] != fs.VERSION { rt.reply(abi.INVALID); return }
 	collect_builds()
-	live, ok := build_snapshot(&builds_in_use,mounts.collections[0])
+	live, ok := build_snapshot(&builds_in_use,mounts.collections[0],started_only)
 	if !ok { rt.reply(fs.OFFLINE); return }
 	m^ = {length=size_of(live)}
 	copy(m.bytes[:], (cast(^[size_of(live)]u8)&live)[:])

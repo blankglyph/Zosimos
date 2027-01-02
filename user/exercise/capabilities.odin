@@ -12,6 +12,9 @@ worker :: proc "contextless" () -> ! {
 	args := rt.args(&storage)
 	if len(args) == 2 { object_worker(args[0], args[1]) }
 	if len(args) != 1 { rt.exit(1) }
+	when RETIREMENT_TEST {
+		if args[0] == "timer" || args[0] == "exit" || args[0] == "fault" { retirement_worker(args[0]) }
+	}
 	if args[0] == "io" { io_worker() }
 	if args[0] == "silent" || args[0] == "redirect" { output_worker(args[0] == "silent") }
 	extra := rt.handle("peer")

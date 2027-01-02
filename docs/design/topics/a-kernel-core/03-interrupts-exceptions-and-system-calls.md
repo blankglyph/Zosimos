@@ -123,13 +123,13 @@ The [accepted memory design](../../decisions.md#preparing-memory-and-handling-fa
 - [165 · Warn outside a failed guest display](../../decisions.md#165--warn-outside-a-failed-guest-display)
 - [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
 - [HW-04 · Processor system features](../../hardware-profiles.md#accepted-choices)
 
 **Design**
 
 - [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
 - [174 · Balance work automatically with soft CPU affinity](../../decisions.md#174--balance-work-automatically-with-soft-cpu-affinity)
-- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
 - [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
 - [HW-05 · Platform](../../hardware-profiles.md#accepted-choices)
 

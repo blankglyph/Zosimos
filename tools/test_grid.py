@@ -296,9 +296,36 @@ class Grid:
         rows = editor_rows(text)
         self.handoff(step, command, *rows[:-1], reader=rows[-1])
 
+    def save_and_quit(self):
+        # A changed or new document. Only an explicit second action
+        # authorizes returning to this terminal's command prompt.
+        self.key("ctrl", "q")
+        self.key("ctrl", "s")
+
+    def quit_copy(self, step, lines, path, text, column, *, line=0, pane=None, volatile=False):
+        # Wait for the actual receipt and the original caret before Quit.
+        kind = "volatile" if volatile else "durable"
+        rows = editor_rows(text, line, column, f"Copy r1 {kind}.")
+        shown = (lines[:-2]+["Save As > "+path]+rows)[-8:]
+        x = 630 if pane is None else 270+720*pane
+        expected = terminal_grid(shown, True, caret=editor_caret(shown), area=(x, 368, 660, 344))
+        self.verify_pixels(step+"-open", expected, timeout=15)
+        # Six editor rows and the selected path leave one history row.
+        lines[:] = lines[-3:]
+        self.key("ctrl", "q")
+
     def save(self, step, output):
-        # No input queued after Save should cross into the resumed shell.
-        self.burst("echo old\n", shortcut="s")
+        if output == "No local changes.":
+            self.key("ctrl", "s")
+            bar = EditorBar(output)
+            bar.caret = self.lines[-1].caret
+            self.lines[-1] = bar
+            self.verify(step+"-unchanged")
+            # Only the actual handoff cuts off queued input.
+            self.burst("echo old\n", shortcut="q")
+            output = "Closed without saving."
+        else:
+            self.save_and_quit()
         self.lines = self.lines[:-6] + [output, PROMPT]
         self.verify(step)
 
@@ -1595,7 +1622,7 @@ def check_services(name="grid-services", *, image=None):
         grid.key("backspace")
         grid.key("end")
         grid.key("ret")
-        grid.key("ctrl", "s")
+        grid.save_and_quit()
         left = left[:-6] + ["saved revision 2 (volatile)", PROMPT]
         both("saved", 0)
         grid.key("ctrl", "bracket_right")
@@ -1647,7 +1674,7 @@ def check_persistent_grid():
             g.verify_pair("left-focused", 0, left, right)
             g.key("end")
             g.type(" file")
-            g.key("ctrl", "s")
+            g.save_and_quit()
             left = left[:-6] + ["saved revision 2 (durable)", PROMPT]
             g.verify_pair("second-document", 0, left, right)
             g.type("read other\n")
@@ -1742,8 +1769,8 @@ def check_document_edits():
             for shortcut in "qrs":
                 g.key("ctrl", shortcut)
             g.submit("usage", "help edit", "edit path   edit alone recovers a draft",
-                     "Arrows move. Enter splits. Del joins.", "Ctrl+S saves. Keep editing to stay open.",
-                     "Ctrl+Shift+S or Ctrl+K saves a new copy.", "Ctrl+R reloads. Ctrl+Q discards edits.",
+                     "Arrows move. Enter splits. Del joins.", "Ctrl+S saves and keeps editing.",
+                     "Ctrl+Shift+S or Ctrl+K saves a new copy.", "Ctrl+R reloads. Ctrl+Q for quit options.",
                      "edit discard draft   forget a stopped edit")
             g.submit("binary", "edit binary", "Cannot edit. Use ASCII text and LF or CRLF.")
             g.submit("wide", "edit wide", "Cannot edit. A line exceeds 256 characters.")
@@ -1764,7 +1791,7 @@ def check_document_edits():
             g.type(".save\n.reload\n.discard")
             draft = ".save\n.reload\n.discard" + text
             g.key("ctrl", "q")
-            g.lines[-6:] = editor_rows(draft, 2, 8, "Ctrl+Q again to discard changes.")
+            g.lines[-6:] = editor_rows(draft, 2, 8, "^S Save & quit ^Q Discard Esc Cancel")
             g.verify("confirm")
             g.key("ctrl", "q")
             g.lines = g.lines[:-6] + ["Closed without saving.", PROMPT]
@@ -1782,7 +1809,7 @@ def check_document_edits():
             g.verify_pair("other", 1, left, right)
             g.key("ctrl", "bracket_right")
             g.verify_pair("back", 0, left, right)
-            g.key("ctrl", "s")
+            g.save_and_quit()
             left[-6:] = editor_rows("my old", 0, 3, "Conflict. ^K Save As or ^R Load.")
             g.verify_pair("conflict", 0, left, right)
             g.key("ctrl", "r")
@@ -1793,7 +1820,7 @@ def check_document_edits():
             g.verify_pair("reloaded", 0, left, right)
             g.key("end")
             g.type(" edit")
-            g.key("ctrl", "s")
+            g.save_and_quit()
             left = left[:-6] + ["saved revision 3 (durable)", PROMPT]
             g.verify_pair("saved", 0, left, right)
         v = Volume(disk)
@@ -1927,6 +1954,7 @@ def check_save_as(*, slow=False):
             left[-6:] = picker_rows("note-copy.txt")
             g.verify_pair("again", 0, left, right)
             g.burst("\nwrong\n")
+            g.quit_copy("note-copy.txt", left, "note-copy.txt", "my old", 3, pane=0)
             left[-2:] = ["Save As > note-copy.txt", saved, PROMPT]
             g.verify_pair("rescued", 0, left, right)
         v = Volume(disk)
@@ -1967,6 +1995,7 @@ def check_workspace_save_as():
         g.lines[-6:] = picker_rows("note-copy")
         g.verify("output")
         g.type("@output/project/my copy\n")
+        g.quit_copy("my-copy", g.lines, "@output/project/my copy", "my old", 3, volatile=True)
         g.lines[-2:] = ["Save As > @output/project/my copy", saved, PROMPT]
         g.verify("copy")
         g.submit("read", 'read "@output/project/my copy"', "my old")
@@ -2004,7 +2033,7 @@ def check_live_save(copy=False):
             g.lines = (g.lines[:-2] + ["Save As > uncertain"] + [""]*6)[-8:]
         else:
             start = time.monotonic()
-            g.burst("wrong\n", shortcut="s")
+            g.key("ctrl", "s")
         progress = "Saving copy... You can keep editing." if copy else "Saving... You can keep editing."
         g.lines[-6:] = editor_rows("mine", column=4, status=progress)
         g.verify("pending", timeout=2)
@@ -2028,7 +2057,7 @@ def check_live_save(copy=False):
         right.extend(["ready", PROMPT])
         g.verify_pair("live", 1, left, right)
         other = time.monotonic()-start
-        message = "Copy volatile. New edits unsaved." if copy else "Saved (volatile). New edits unsaved."
+        message = "Copy r1 volatile. Unsaved edits." if copy else "Saved r1 volatile. Unsaved edits."
         left[-6:] = editor_rows("minxe", column=4, status=message)
         g.verify_pair("done", 1, left, right)
         print(f"{name} progress {shown:.3f}s, edit {edited:.3f}s, echo {other:.3f}s, "
@@ -2039,7 +2068,7 @@ def check_live_save(copy=False):
         g.verify_pair("snapshot", 1, left, right)
         g.key("ctrl", "bracket_right")
         g.verify_pair("back", 0, left, right)
-        g.burst("wrong\n", shortcut="s")
+        g.save_and_quit()
         left[-6:] = ["saved revision 2 (volatile)", PROMPT]
         g.verify_pair("stored", 0, left, right)
         g.type("read uncertain\n")
@@ -2072,7 +2101,7 @@ def check_stopped_save():
             rows = editor_rows("minex", column=5, status="Prior save unknown. ^S Save As")
             g.handoff(path+"-recover", "edit", *rows[:-1], reader=rows[-1])
             g.key("ctrl", "q")
-            g.lines[-6:] = editor_rows("minex", column=5, status="Ctrl+Q again to discard changes.")
+            g.lines[-6:] = editor_rows("minex", column=5, status="^S Save As  ^Q Discard  Esc Cancel")
             g.verify(path+"-confirm")
             g.key("ctrl", "q")
             g.lines[-6:] = ["Closed. Check uncertain saves.", PROMPT]
@@ -2112,6 +2141,7 @@ def check_draft_faults():
         g.lines[-6:] = picker_rows("draft-copy")
         g.verify("detached")
         g.type("rescued\n")
+        g.quit_copy("rescued", g.lines, "rescued", "ac\nb", 1, volatile=True)
         g.lines[-2:] = ["Save As > rescued", "saved revision 1 (volatile)", PROMPT]
         g.verify("saved")
         g.submit("check", "read rescued", "ac", "b")
@@ -2180,6 +2210,7 @@ def check_draft_scope():
             left[-6:] = picker_rows("draft-copy")
             g.verify_pair("choose", 0, left, right)
             g.type("rescued\n")
+            g.quit_copy("rescued", left, "rescued", changed, 1, line=1, pane=0)
             left[-2:] = ["Save As > rescued", "saved revision 1 (durable)", PROMPT]
             g.verify_pair("saved", 0, left, right)
             g.key("ctrl", "bracket_right")
@@ -2249,6 +2280,7 @@ def check_durable_drafts():
                     g.lines[-6:] = picker_rows("draft-copy")
                     g.verify("retry")
                 g.type(path+"-copy\n")
+                g.quit_copy(path+"-published", g.lines, path+"-copy", "minex", 5)
                 g.lines[-2:] = ["Save As > "+path+"-copy", "saved revision 1 (durable)", PROMPT]
                 g.verify(path+"-published")
             # This fixture also delays the first temporary-volume barrier.
@@ -2285,7 +2317,7 @@ def check_live_save_fault():
             g.type("my ")
             g.lines[-6:] = editor_rows("my "+original, column=3, status=progress)
             g.verify("kept", timeout=2)
-            g.lines[-6:] = editor_rows("my "+original, column=3, status="Copy durable. New edits unsaved.")
+            g.lines[-6:] = editor_rows("my "+original, column=3, status="Copy r1 durable. Unsaved edits.")
             g.verify("reconciled")
             g.save("continued", "saved revision 2 (durable)")
             g.edit("read", "edit @home/uncertain", "my "+original)
@@ -2321,7 +2353,7 @@ def check_guest_power():
             g.verify_pair("busy", 1, left, right)
             g.key("ctrl", "bracket_right")
             g.verify_pair("back", 0, left, right)
-            g.key("ctrl", "s")
+            g.save_and_quit()
             left[-6:] = ["saved revision 1 (durable)", PROMPT]
             g.verify_pair("saved", 0, left, right)
             g.type("reboot\n")
@@ -2418,7 +2450,7 @@ def check_lost_save_reply(scoped=False):
                 g.type("new ")
                 g.lines[-6:] = editor_rows("my new old", column=7, status=progress)
                 g.verify("edited")
-                g.lines[-6:] = editor_rows("my new old", column=7, status="Saved (durable). New edits unsaved.")
+                g.lines[-6:] = editor_rows("my new old", column=7, status="Saved r2 durable. Unsaved edits.")
                 g.verify("retained")
                 g.save("next", "saved revision 3 (durable)")
         final = Volume(disk)
@@ -2554,7 +2586,7 @@ def check_atomic_move():
             command("free", "remove spare")
             g.key("ctrl", "bracket_right")
             g.verify_pair("back", 0, left, right)
-            g.key("ctrl", "s")
+            g.save_and_quit()
             left[-6:] = ["saved revision 2 (durable)", PROMPT]
             g.verify_pair("saved", 0, left, right)
             g.key("ctrl", "bracket_right")
@@ -2628,8 +2660,12 @@ def check_interrupted_save(after_root, creating=False):
             else:
                 g.key("down")
             g.type("new ")
-            g.key("ctrl", "s")
+            g.save_and_quit()
             if after_root:
+                # Checking a receipt must never authorize a pending quit.
+                g.lines[-6:] = editor_rows(changed, 1, 4, f"Saved r{1 if creating else 2} durable.")
+                g.verify("confirmed-open")
+                g.key("ctrl", "q")
                 g.lines[-6:] = [f"saved revision {1 if creating else 2} (durable)", PROMPT]
                 g.verify("confirmed")
             else:
@@ -2643,6 +2679,7 @@ def check_interrupted_save(after_root, creating=False):
                 g.lines[-6:] = picker_rows("note-copy")
                 g.verify("rescue")
                 g.type("@temporary/rescue\n")
+                g.quit_copy("rescue", g.lines, "@temporary/rescue", changed, 3, line=1, volatile=True)
                 g.lines[-2:] = ["Save As > @temporary/rescue", "saved revision 1 (volatile)", PROMPT]
                 g.verify("separate-outcome")
                 g.submit("read-back", "read @temporary/rescue", *changed.splitlines())
@@ -3109,6 +3146,7 @@ def check_verified_reads():
             g.lines[-6:] = picker_rows("draft-copy.note")
             g.verify("choose")
             g.type("@temporary/rescue\n")
+            g.quit_copy("rescue", g.lines, "@temporary/rescue", "my total 100", 3, volatile=True)
             g.lines[-2:] = ["Save As > @temporary/rescue", "saved revision 1 (volatile)", PROMPT]
             g.verify("rescued")
             g.submit("read", "read @temporary/rescue", "my total 100")

@@ -21,6 +21,8 @@ Wait = namedtuple("Wait", "slot due observed dispatched running quantum remainin
 HEADER = struct.Struct("<10q")
 TASK = struct.Struct("<32s15q")
 WAIT = struct.Struct("<10q")
+Retirement = namedtuple("Retirement", "exit fault drain_exit drain_fault completed final_ns first later wrong")
+RETIREMENT = struct.Struct("<9q")
 
 
 class Sample:
@@ -29,8 +31,10 @@ class Sample:
         self.tasks = [Usage(*TASK.unpack_from(data, HEADER.size+i*TASK.size)) for i in range(32)]
         self.names = [t.label.rstrip(b"\0").decode() for t in self.tasks]
         start = HEADER.size + 32*TASK.size
-        if not 0 <= self.counts.count <= 32768 or len(data) != start+32768*WAIT.size:
+        offset = start + 32768*WAIT.size
+        if not 0 <= self.counts.count <= 32768 or len(data) != offset+RETIREMENT.size:
             raise AssertionError("unexpected kernel trace layout")
+        self.retirement = Retirement(*RETIREMENT.unpack_from(data, offset))
         self.waits = [Wait(*WAIT.unpack_from(data, start+i*WAIT.size)) for i in range(self.counts.count)]
 
 
@@ -213,6 +217,29 @@ def check_layout(image):
         grid.submit("snapshot", "read snapshot", "draft")
 
 
+def check_retirement():
+    # Keep the serial fixture independent of the desktop's timing samples.
+    configure_q35(cpus=1)
+    image = BUILD / "contention-retirement.img"
+    make_image(image, dict(init="test-init", console="quiet-console", shell="turn-exercise",
+                           worker="turn-exercise", fault="fault", echo="echo"), kernel=KERNEL)
+    with monitor() as (flags, execute), boot("contention-retirement", image, flags) as serial:
+        serial.expect("Zosimos kernel: Q35 local timer\r\n")
+        serial.expect("retirement workers collected\r\n", timeout=30)
+        execute("qmp_capabilities")
+        trace = capture_trace(execute, "retirement")
+        r = trace.retirement
+        print(f"Q35 retirement: {r}", flush=True)
+        # The report exercise supplies immediate exit and fault controls.
+        # Two more workers retain sparse memory. A third parks on deadlines.
+        if min(r.exit, r.fault, r.final_ns) <= 0 or (r.drain_exit, r.drain_fault) != (1, 1):
+            raise AssertionError(f"missing final CPU charges: {r}")
+        if r.completed != r.exit + r.fault + r.drain_exit + r.drain_fault:
+            raise AssertionError(f"retirement and final charge counts differ: {r}")
+        if not r.first or not r.later or r.wrong:
+            raise AssertionError(f"expected one early rotation per cleanup turn: {r}")
+
+
 def contention_image():
     configure_q35(serial="none", cpus=1)
     image = BUILD / "contention.img"
@@ -305,6 +332,7 @@ def check():
         grid.submit("after", "echo ok", "ok")
     check_stall(image)
     check_layout(image)
+    check_retirement()
 
 
 if __name__ == "__main__":

@@ -36,7 +36,7 @@ ELF := $(COMMON) -target:freestanding_amd64_sysv -reloc-mode:static -debug
 | `-no-entry-point -no-crt` | There is no C runtime. The loader exports `efi_main`, the kernel is entered at `_start` (assembly) and calls `kernel_main`, and each program exports `user_main`. |
 | `-no-rtti -no-thread-local` | No reflection or TLS support exists in this environment. |
 | `-disable-red-zone` | Interrupts and exceptions arrive on the current stack in ring 0, so the System V red zone would be clobbered. |
-| `-default-to-nil-allocator` | There is no heap. Any accidental allocation fails instead of silently using a hosted allocator. |
+| `-default-to-nil-allocator` | Allocation through the nil default fails. Applications can select the [Odin heap](../guides/local-applications.md#using-the-odin-heap) or another allocator. |
 | `-target:freestanding_amd64_win64` | Loader only. UEFI uses the Microsoft x64 calling convention. |
 | `-target:freestanding_amd64_sysv -reloc-mode:static -debug` | Kernel and programs: System V, static addresses, DWARF for GDB. |
 
@@ -214,16 +214,16 @@ Several executables are built from the same package with `-define:NAME=true`. Te
 | Executable | Package | Definition | Purpose |
 |---|---|---|---|
 | `grid.elf` | `user/compositor` | `BOOT_GRID` | Input service, terminal session, desktop supervisor and compositor. The paired `OFFLINE_KIT` build also includes the [renderer](../../user/compositor/worker.odin). |
-| `routing-grid.elf`, `routing-init.elf` | `user/compositor`, `user/init` | `INPUT_ROUTING_TEST` plus `BOOT_GRID` on the grid | Test [Virtio input isolation](../../tools/test_grid.py#L2994) with two small windows and independent grants. |
+| `routing-grid.elf`, `routing-init.elf` | `user/compositor`, `user/init` | `INPUT_ROUTING_TEST` plus `BOOT_GRID` on the grid | Test [Virtio input isolation](../../tools/test_grid.py#L3031) with two small windows and independent grants. |
 | `status-grid.elf`, `status-init.elf` | `user/compositor`, `user/init` | `INPUT_STATUS_TEST` plus `BOOT_GRID` on the grid | Stage simultaneous input changes. Test init grants a separate diagnostic task permission to reconnect the terminal. |
 | `grid-view.elf` | `user/compositor` | `BOOT_GRID`, `TERMINAL_DEMO`, `TERMINAL_READER` | The terminal view (`reader` or `reader2`) of the normal grid. |
-| `stalled-view.elf` | `user/compositor` | `BOOT_GRID`, `TERMINAL_DEMO`, `TERMINAL_READER`, `VIEW_STALL_TEST` | [Delay one renderer](../../tools/test_grid.py#L1420) for five seconds during focus changes and close. |
+| `stalled-view.elf` | `user/compositor` | `BOOT_GRID`, `TERMINAL_DEMO`, `TERMINAL_READER`, `VIEW_STALL_TEST` | [Delay one renderer](../../tools/test_grid.py#L1447) for five seconds during focus changes and close. |
 | `terminal-demo.elf`, `terminal-reader.elf` | `user/compositor` | `TERMINAL_DEMO` (+`TERMINAL_READER`) | The grid and flow terminal diagnostic. |
 | `compositor.elf` | `user/compositor` | none | The two-window compositor recovery experiment. |
 | `shaped-reader.elf` | `user/compositor` | `SHAPING_DEMO` | Terminal view with HarfBuzz. |
-| `budget-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `VIEW_BUDGET_TEST` | [Exhaust two independent view budgets](../../tools/test_grid.py#L1300) and fail a retry before the first binding. |
-| `focus-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `FOCUS_TEST` | [Pause a switch](../../tools/test_grid.py#L1485) and inject failures before activation. |
-| `service-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST` | [Service and supervisor fault injection](../../tools/test_grid.py#L1526) with two live terminals. |
+| `budget-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `VIEW_BUDGET_TEST` | [Exhaust two independent view budgets](../../tools/test_grid.py#L1327) and fail a retry before the first binding. |
+| `focus-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST`, `FOCUS_TEST` | [Pause a switch](../../tools/test_grid.py#L1512) and inject failures before activation. |
+| `service-grid.elf` | `user/compositor` | `BOOT_GRID`, `SERVICE_TEST` | [Service and supervisor fault injection](../../tools/test_grid.py#L1553) with two live terminals. |
 | `fault-view.elf` | `user/compositor` | `VIEW_FAULT_TEST` | View that faults mid-frame. |
 | `virtio-display.elf` | `user/display` | `VIRTIO_GPU` | Virtio-GPU 2D backend. |
 | `gpu-{kernel,init,grid,display}.elf` | Kernel, init, compositor, display | `GPU_GRID` | Paired Virtio-GPU graphical image. |
@@ -244,7 +244,7 @@ Several executables are built from the same package with `-define:NAME=true`. Te
 | `recovery-shell.elf` | `user/shell` | `RECOVERY_TEST` | Shell with `test-writer` in the diagnostic workspace, `test-exit`, `test-fault`, `test-error`, `test-final`, `test-grid-fault`, `test-grid-stall`, `test-grid-grants`, `test-grid-repeat`, `test-grid-reader` and [task pressure commands](16-testing.md#166-fault-injection). |
 | `gpu-recovery-shell.elf` | `user/shell` | `RECOVERY_TEST` | The recovery shell linked with `--strip-debug` to keep the grid, lifecycle, GPU and cadence test bundles within 4 MiB. For source lines, run `make build/recovery-shell.elf` from the same checkout with the same toolchain. |
 | `contention-shell.elf` | `user/shell` | `RECOVERY_TEST`, `CONTENTION_TEST` | Adds `test-grid-load`, `test-grid-pause` and `test-grid-layout` for [contention tests](../../tools/test_contention.py). |
-| `repeat-keyboard.elf` | `user/keyboard` | `REPEAT_TEST` | Supplies device repeat reports between deadlines and on empty expiry polls for the [timing test](../../tools/test_grid.py#L496). |
+| `repeat-keyboard.elf` | `user/keyboard` | `REPEAT_TEST` | Supplies device repeat reports between deadlines and on empty expiry polls for the [timing test](../../tools/test_grid.py#L523). |
 | `alternate-probe.elf` | `user/probe` | `ALTERNATE_PROBE` | Second image with the same 254-byte selector prefix. |
 | `test-filesystem.elf` | `user/filesystem` | `FAULT_TEST` | Provider with slow, fault and lost-acknowledgement triggers. |
 | `test-block.elf` | `user/block` | `RESET_TEST` | Block driver that drops its first read completion. |

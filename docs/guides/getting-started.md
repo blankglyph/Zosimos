@@ -4,7 +4,9 @@ Zosimos runs in a 1920 × 1080 window on an x86-64 Linux desktop. Use a new dire
 
 The **published v0.1.0 kit** and a **current source build** have the same shell banner. The published kit has fixed, keyboard-only terminals and labels the active one **Focused**. Current builds show a teal title bar and a text cursor in the active terminal. A current build supports [two floating terminals](desktop.md) with mouse and keyboard controls. The source build adds startup reporting, a separate GTK window and checks of the host file behind each virtual disk. Keep each workspace with its own launcher.
 
-If you are reading `README.md` from a ZIP built from source, the [keyboard reference](#keyboard-reference) and [recovery steps](#recovery) are included below. Links to other files refer to the matching [source tree](https://github.com/blankglyph/Zosimos), where this guide is `docs/guides/getting-started.md`.
+If you are reading `README.md` from a ZIP built from source, the [keyboard reference](#keyboard-reference) and [recovery steps](#recovery) are included below. In current kits, open `LICENSING.md`, `LICENSE`, `LICENSES/` and `user/console/font-license.txt` here to read the terms offline.
+
+**Matching source.** Keep the original ZIP. Obtain the accompanying source archive from the same distributor. For a published kit use the source for its exact tag on the [releases page](https://github.com/blankglyph/Zosimos/releases). For a local or modified build, request the complete source used to build it from the provider, identifying it by the output of `sha256sum zosimos-mvp.zip`. The shell banner alone cannot identify a build. Links in this guide are relative to `docs/guides/getting-started.md` in that source tree.
 
 ## Choose an execution profile
 
@@ -63,7 +65,7 @@ printf 'Workspace saved in %s\n' "$work" &&
 make run-mvp MVP_FOLDER="$work"
 ```
 
-Use the printed path as `MVP_FOLDER` to return. Add `ACCEL=tcg` or `FRONTEND=gtk` if needed. Only run one VM per workspace. To build a fresh kit, run `make mvp-image`. The archive in `build/zosimos-mvp.zip` includes a new volume with the example package. Your workspace stays private. Each build creates a new disk identity. The published checksum applies only to the downloaded ZIP.
+Use the printed path as `MVP_FOLDER` to return. Add `ACCEL=tcg` or `FRONTEND=gtk` if needed. Only run one VM per workspace. To build a fresh kit, run `make mvp-image`. The archive in `build/zosimos-mvp.zip` includes a new volume with the example package. Your workspace stays private. Each build creates a new disk identity. When sharing a kit, supply the matching source including local edits and keep the original ZIP checksum with it. The published checksum applies only to the downloaded ZIP.
 
 The current launcher records each disk in `pairing.json` beside `mounts.json`. Keep both files with the disk. Copying a used workspace, restoring a backup, replacing an image, an interrupted launch or a filesystem without supported file identities can leave storage offline. The launcher cannot approve an arbitrary replacement disk. See [how to set up, back up and repair a kit](storage.md#set-up-back-up-and-repair-a-kit).
 
@@ -117,7 +119,7 @@ Wait for the text cursor at `zosimos>` in the guest window. If startup took long
 
 - **Find a file.** `ls @` lists the collections and aliases this shell can use. `ls @projects` lists the contents of Projects. Each shell has its own working directory.
 - **Open or create a document.** `edit @projects/note` opens an existing note or starts a draft. A new name appears in the directory only after its first successful save.
-- **Save.** Ctrl+S saves the text as it was when you pressed the keys. A **durable** confirmation includes the saved revision. The editor returns to the shell unless you made more changes while the save was in progress. Those later changes still need saving.
+- **Save.** Ctrl+S saves the text as it was when you pressed the keys. A **durable** confirmation includes the saved revision. Keep typing in the same editor. Later changes still need saving. Press Ctrl+Q to quit. At the quit prompt Ctrl+S saves and quits, Ctrl+Q discards changes and Esc cancels.
 - **Save a copy.** Ctrl+K opens Save As. After a successful save the editor works on the copy. See [save messages and recovery](storage.md#work-in-the-shell) if the result is uncertain.
 
 Ctrl+Enter opens a second terminal when there is room. Ctrl+] switches focus. Ctrl+W closes the focused **view**. Its session and any running command stay alive. Ctrl+Enter can reopen the view. Use Ctrl+] to focus it.
@@ -189,7 +191,7 @@ The editor writes `^` for Ctrl. Use the US keyboard layout. **Ctrl+]** means hol
 | Editor | Up, Down, Enter | Move between lines or split a line. |
 | Editor | Ctrl+S | Save the current text. Wait for durable confirmation. |
 | Editor | Ctrl+K or Ctrl+Shift+S | Save As. Type to replace the suggestion, Enter to save, Esc to return. |
-| Editor | Ctrl+R, Ctrl+Q | Reload the saved revision or quit. Repeat the same shortcut if asked to confirm losing changes. |
+| Editor | Ctrl+R, Ctrl+Q | Reload or quit. At the quit prompt use Ctrl+S to save and quit, Ctrl+Q to discard or Esc to cancel. |
 | Application replacement | Space, Esc, `yes` then Enter | Page a long name when prompted, cancel, or approve the reviewed replacement. |
 
 ## Recovery

@@ -72,7 +72,7 @@ See the [keyboard reference](docs/guides/getting-started.md#keyboard-reference),
 
 ## Save a document across boots
 
-On the persistent desktop, `ls @` lists the collections available to the shell. `edit @projects/note` opens a document or starts a new draft. Ctrl+S saves and Ctrl+K opens **Save As**. Wait for a **durable** confirmation before relying on a disk copy. Files in `@temporary` live in RAM.
+On the persistent desktop, `ls @` lists the collections available to the shell. `edit @projects/note` opens a document or starts a new draft. Ctrl+S saves and keeps the editor open. Ctrl+K opens **Save As**. Ctrl+Q quits or offers options for an unsaved draft. Wait for a **durable** confirmation before relying on a disk copy. Files in `@temporary` live in RAM.
 
 An interrupted save can reach disk before the editor receives a reply. [Check the save result](docs/guides/storage.md#work-in-the-shell) before repeating it. If the terminal reports **Draft kept**, use `edit` in that shell to recover the text while the session is still running.
 

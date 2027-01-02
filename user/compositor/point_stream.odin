@@ -7,7 +7,7 @@ import term "os:terminal"
 
 // Private to the service and the live scene. One outstanding collection.
 // Each reply refers to the same ordered prefix, never to a later position.
-POINT_VERSION :: 11
+POINT_VERSION :: 13
 // 0 relative, 1 tablet range, 2 display-pixel scale on the same tablet.
 POINT_CONSOLE :: 2
 POINT_TURN :: 6
@@ -25,7 +25,7 @@ Point_Question :: struct {
 	// sample. An idle hold can thus end without another device event.
 	escapes: u32,
 }
-#assert(POINT_TURN < 32)
+#assert(POINT_TURN <= 8)
 // The scene mirrors this visual state. Only the input owner can commit
 // a release, and only against the same lifetime and placement.
 Title_Button :: struct {
@@ -43,9 +43,13 @@ Point_Receipt :: struct {
 	ticket: u64,
 	frames: u32, // Only individually accepted primary frame presses.
 	clicks: u32,
-	generation: u64, // Only for the admitted client click.
+	generation: u64, // Only for admitted client input.
 	pressed: Title_Button,
 	maximize: Window_Id, // A matched release, never a raw press.
+	cancelled: bool, // The client ran out of ordered input space.
+	panel: u8, // Press and release need the panel's own focus interval.
+	changes: u32, // Detailed client samples. Only the scene can start capture.
+	modifiers: [POINT_TURN]u8,
 }
 Point_Result :: struct {
 	pixel: Point,
@@ -92,6 +96,8 @@ Point_Stream :: struct {
 	asked_reset: bool, // It is also the first to report a loss.
 	title: Title_Hold,
 	title_after: int, // Earliest normal collection of this button's release.
+	key_cut: [64]u64, // Last application key received before each sample.
+	modifiers: [64]u8,
 }
 
 // Only a selection not yet taken by the desktop can be cancelled here.
@@ -166,6 +172,7 @@ accept_points :: proc "contextless" (p: ^Point_Stream, mode: int, m: ^abi.Messag
 		if !protocol.valid_change(p.absolute,e) { return false }
 		at := (p.head+p.count+i)%len(p.samples)
 		p.samples[at] = {e,u64(now)}
+		p.epochs[at][CLIENT_INDEX],p.key_cut[at],p.modifiers[at] = 0,0,0
 	}
 	// Keep every cancellation between samples, even when a full ring
 	// leaves no space for a synthetic report. Never mutate an issued turn.
@@ -190,6 +197,10 @@ accept_points :: proc "contextless" (p: ^Point_Stream, mode: int, m: ^abi.Messag
 			track := p.primary && (button && e.value == 0 || e.kind != 1 && e.code < 2)
 			if button { p.primary = e.value == 1 }
 			s := &g.targets[g.selected]
+			if g.selected == CLIENT_INDEX && s.detailed && current_client_input(s,s.generation) {
+				p.epochs[at][CLIENT_INDEX] = s.generation
+				p.key_cut[at],p.modifiers[at] = s.taken+u64(s.count),key_modifiers(&s.keys)
+			}
 			if !s.active || s.reader == nil || s.reader.epoch == max(u64) { continue }
 			w := &s.reader.wait
 			point := u8(at+1)
@@ -230,6 +241,28 @@ title_wake :: proc "contextless" (p: ^Point_Stream) -> int {
 	return min(p.title_after,point_due(p)-20_000_000)
 }
 
+// Split at keys, even when several reports fit in one question. The
+// device owner orders admission. The scene never guesses from timestamps.
+keys_before_point :: proc "contextless" (p: ^Point_Stream, s: ^Input_Service) -> int {
+	if !s.detailed || p.count == 0 || p.epochs[p.head][CLIENT_INDEX] != s.generation { return s.count }
+	return clamp(int(p.key_cut[p.head])-int(s.taken),0,s.count)
+}
+
+// A pending press might have selected a peer. If its answer is lost,
+// typing received behind it cannot safely go to either application.
+interrupt_client_keys :: proc "contextless" (p: ^Point_Stream, s: ^Input_Service) {
+	if !s.detailed || !s.active || s.count == 0 { return }
+	for i in 0..<p.count {
+		at := (p.head+i)%len(p.samples)
+		change := p.samples[at].change
+		if change.kind == 1 && change.code == protocol.POINTER_LEFT && change.value == 1 &&
+		   p.epochs[at][CLIENT_INDEX] == s.generation && p.key_cut[at] < s.taken+u64(s.count) {
+			lose_reader_keys(s)
+			return
+		}
+	}
+}
+
 point_ready :: proc "contextless" (p: ^Point_Stream, now := max(int)) -> bool {
 	return p.issued == 0 && p.deadline == 0 && (p.reset || p.count > 0 || p.escape_tail) && now >= title_wake(p)
 }
@@ -251,6 +284,21 @@ ask_scene :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, now: int, ou
 	turn :: #config(INPUT_SCENE_LIMIT, POINT_TURN)
 	#assert(turn >= 1 && turn <= POINT_TURN)
 	p.issued = min(turn,p.count)
+	s := &g.targets[g.selected]
+	if g.selected == CLIENT_INDEX && s.detailed && s.active {
+		for i in 0..<p.issued {
+			at := (p.head+i)%len(p.samples)
+			if p.epochs[at][CLIENT_INDEX] == s.generation && p.key_cut[at] > s.taken {
+				// A full client must never pin desktop hit testing or
+				// title releases behind its queued suffix. Refuse any
+				// out-of-order content samples in finish_points.
+				if i == 0 && s.staged == len(s.bytes) { break }
+				if i == 0 && !p.reset { p.issued = 0; return false }
+				p.issued = i
+				break
+			}
+		}
+	}
 	// A down and up from the same report must be separate turns when
 	// a title button is possible. Resolve motion before the up too, so
 	// leaving the control cancels it without waiting for the timer.
@@ -349,6 +397,11 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 			p.buttons[button] = e.value == 1
 			if button != 0 { continue }
 			p.frame_down = false
+			if result.command == .Block && result.slot == 0 && receipt != nil && g.selected == CLIENT_INDEX &&
+			   s.active && !s.detailed && !s.lost && s.action == .None && s.cycle.pending == 0 &&
+			   point_grant_current(p,at,s,g.selected) {
+				receipt.panel |= u8(1)<<uint(i)
+			}
 			if e.value == 0 && p.title != {} {
 				held := p.title
 				p.title = {}
@@ -385,6 +438,21 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 		wheel := e.kind == 2 && e.code == protocol.POINTER_WHEEL && p.buttons == {} &&
 		         (s.reader == nil || !s.reader.box.held)
 		if !wheel && !point_grant_current(p,at,s,g.selected) { continue }
+		// Captured motion and release may be over another window. Only
+		// acknowledge the original, still active application interval.
+		detail := receipt != nil && g.selected == CLIENT_INDEX && s.detailed &&
+		          current_client_input(s,p.epochs[at][CLIENT_INDEX]) && s.action == .None &&
+		          s.cycle.pending == 0 && point_grant_current(p,at,s,CLIENT_INDEX)
+		if detail && p.key_cut[at] != s.taken {
+			if int(result.slot) == CLIENT_INDEX+1 && !result.hit.frame && (wheel || e.kind == 1 && e.value == 1) {
+				receipt.cancelled = true
+			}
+			detail = false
+		}
+		if detail && (e.kind == 1 && e.value == 0 || e.kind != 1 && e.code < 2 && p.buttons[0]) {
+			receipt.generation,receipt.modifiers[i] = s.generation,p.modifiers[at]
+			receipt.changes |= u32(1)<<uint(i)
+		}
 		// The controller returns the original window's transform as well as
 		// the top hit. No other window can inherit a held press.
 		if s.reader != nil && s.reader.box.held {
@@ -440,7 +508,11 @@ finish_points :: proc "contextless" (p: ^Point_Stream, g: ^Input_Group, reply: ^
 			p.frame_down = true
 			if receipt != nil { receipt.frames |= u32(1)<<uint(i) }
 		}
-		if slot == CLIENT_INDEX && slot == g.selected && s.active && s.focused && !s.lost &&
+		if slot == CLIENT_INDEX && detail && !result.hit.frame && (wheel || e.kind == 1 && e.value == 1) {
+			receipt.generation,receipt.modifiers[i] = s.generation,p.modifiers[at]
+			receipt.changes |= u32(1)<<uint(i)
+		}
+		if slot == CLIENT_INDEX && slot == g.selected && !s.detailed && s.active && s.focused && !s.lost &&
 		   e.kind == 1 && e.code == protocol.POINTER_LEFT && e.value == 1 && !result.hit.frame && receipt != nil {
 			// A second click or a click after a full packet and queued
 			// suffix cannot be represented by the one ordered click slot.
@@ -636,6 +708,11 @@ resolve_points :: proc "contextless" (c: ^Scene_Cursor($N), extent: protocol.Ext
 		frame_up := primary && sample.change.value == 0 && scene.floating && hit.frame
 		action := frame_up || sample.change.kind == 1 && sample.change.value == 1 ||
 		          sample.change.kind == 2 && sample.change.code == protocol.POINTER_WHEEL
+		if scene.floating && point_in(r.pixel,menu.panel) {
+			if primary && next.last == next.shown && (next.flight == {} || next.flight == next.last) &&
+			   sample.time_ns > menu.tasks_at { r.command = .Block }
+			continue
+		}
 		if action && (next.last != next.shown || next.flight != {} && next.flight != next.last) { continue }
 		// A start-menu press belongs to the desktop, even over an exposed
 		// window. Dismissing it must not activate the underlying control.

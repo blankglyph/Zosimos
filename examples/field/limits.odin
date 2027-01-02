@@ -10,6 +10,28 @@ import fs "os:storage"
 // declaration and grant set are identical to the regular Field build.
 CHECK_SCOPE :: #config(FIELD_CHECK_SCOPE,false)
 when CHECK_SCOPE {
+	// Diagnostic package only. A duplicated handle refers to the original
+	// writer. Picking the file again after revocation creates a new writer.
+	prior_save: fs.Header
+
+	check_saved :: proc "contextless" (file: int, committed: fs.Header) {
+		handle := rt.duplicate(file)
+		if handle <= 0 { rt.exit(58) }
+		defer rt.close(handle)
+		prior_save.action = .Recover_Save
+		confirmed,body,rc := fs.rpc(handle,prior_save,guard=handle)
+		if rc != 0 || body != "" || confirmed.token != committed.token ||
+		   confirmed.id != committed.id || confirmed.revision != committed.revision { rt.exit(59) }
+	}
+
+	check_reselection :: proc "contextless" (file: int, q: protocol.Window_File) -> bool {
+		if prior_save.token == 0 || q.edit != 1 || q.object != prior_save.id ||
+		   q.volume != prior_save.volume || q.revision != prior_save.revision+1 { return false }
+		_,_,rc := fs.rpc(file,prior_save,guard=file)
+		if rc != abi.DENIED { rt.exit(60) }
+		return true
+	}
+
 	check_start :: proc "contextless" (w: ^rt.Window) {
 		for name in fs.NAMES { if rt.handle(name) != abi.NOT_FOUND { rt.exit(42) } }
 		for name in ([]string{protocol.KEYBOARD,protocol.DISPLAY,protocol.POWER,"actions","paint","renderer","windows","choose-file"}) {

@@ -439,6 +439,7 @@ def check_shell_retry():
             g.lines[-6:] = picker_rows("draft-copy")
             g.verify("detached")
             g.type("rescued\n")
+            g.quit_copy("rescued", g.lines, "rescued", "my saved", 3)
             g.lines[-2:] = ["Save As > rescued", "saved revision 1 (durable)", PROMPT]
             g.verify("saved-copy")
             g.submit("original", "read note", "saved")
@@ -692,7 +693,7 @@ def check_desktop_rescue():
             g.type("bad\n")
             g.key("ctrl", "bracket_right")
             assert g.verify_pair("same-frame", 0, left, right) == before
-            g.key("ctrl", "s")
+            g.save_and_quit()
             left[-6:] = ["saved revision 2 (durable)", PROMPT]
             g.verify_pair("saved", 0, left, right)
             g.type("shutdown\n")
@@ -712,6 +713,7 @@ def check_desktop_rescue():
             right[-6:] = picker_rows("draft-copy")
             g.verify_pair("destination", 1, left, right)
             g.type("rescued\n")
+            g.quit_copy("rescued", right, "rescued", "private", 7, pane=1)
             right[-2:] = ["Save As > rescued", "saved revision 1 (durable)", PROMPT]
             g.verify_pair("copy", 1, left, right)
             g.type("shutdown\n")
@@ -825,7 +827,7 @@ def check_session_jobs():
                 survivor("after-"+key, False)
             g.key("ctrl", "bracket_right")
             survivor("focused", True)
-            g.key("ctrl", "s")
+            g.save_and_quit()
             left[-6:] = ["saved revision 2 (durable)", PROMPT]
             survivor("saved", True)
             g.type("ps\n")

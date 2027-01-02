@@ -39,7 +39,7 @@ when abi.OFFLINE_KIT {
 		job := &floating.job
 		require(render.append_layer(job,{area=area,offset=u32(offset)}))
 		pixels := floating.storage[offset:][:area.width*area.height]
-		for &p in pixels { p = paper }
+		render.compose_row([]render.Bound_Layer{},0,0,pixels,paper)
 		return pixels
 	}
 

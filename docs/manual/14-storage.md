@@ -81,7 +81,9 @@ The decoder rejects unknown versions and actions, flags other than 0 or 1, nonze
 | Prune_Access, Prune | Registry factory and cleanup grant | Remove only unreferenced seals. |
 | Prepare_Stage | Private factory | Return a stage session with no collection access. |
 | Begin, Write, Seal, Discard | Private stage | [Copy, read back and seal](../code/storage.md#private-seals) or abandon the reservation. |
-| Begin_Save, Recover_Save | Selected target, then fresh writable root | [Record the exact save and obtain a checked result](../code/storage.md#editor-save-recovery). |
+| Begin_Save | Writable target | Obtain a receipt for [the exact save](../code/storage.md#editor-save-recovery). |
+| Recover_Save | Original writable window selection | Check this writer's receipt and return metadata. A new selection cannot confirm the earlier save. |
+| Recover_Save | Fresh writable collection root | Check the terminal editor's receipt and return a restricted grant. |
 | Open | Collection | A session for an existing document |
 | Prepare_Create | Writable collection | A grant for one child name and kind. It leaves the collection unchanged until publication. |
 | Apply_Create | Pending directory | Create exclusively and end the grant. |

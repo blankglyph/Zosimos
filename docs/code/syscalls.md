@@ -14,12 +14,12 @@ a, b, c, d := f.rdi, f.rsi, f.rdx, f.rcx
 cap := lookup(task, a)
 ```
 
-The [first cases](../../kernel/syscall.odin#L232-L285) cover the ABI version, guest power, device attachment, endpoint creation, interrupts and endpoint inspection.
+The [first cases](../../kernel/syscall.odin#L232-L286) cover the ABI version, guest power, device attachment, endpoint creation, interrupts and endpoint inspection.
 
-**[Lines 286–323](../../kernel/syscall.odin#L286-L323)** handle exit, messaging, creation, waiting and [capability operations](../../kernel/capability.odin). `SYS_EXIT` never comes back. SUBMIT and COLLECT split a [waitable request](abi.md#waitable-requests) into submission and retrieval. For calls that block, `trap` records a temporary result and `wake` supplies the final one later.
+**[Lines 287–329](../../kernel/syscall.odin#L287-L329)** handle exit, messaging, creation, waiting and [capability operations](../../kernel/capability.odin). `SYS_EXIT` passes the entry timestamp to [finish](tasks.md#finish) and never comes back. A remote stop returns through normal accounting even if its caller has parked. SUBMIT and COLLECT split a [waitable request](abi.md#waitable-requests) into submission and retrieval. For calls that block, `trap` records a temporary result and `wake` supplies the final one later.
 
 ```odin
-case abi.SYS_EXIT: finish(task, abi.Completion{kind=.Exited, exit_code=int(a)})
+case abi.SYS_EXIT: finish(task, abi.Completion{kind=.Exited, exit_code=int(a)}, entry)
 case abi.SYS_SUBMIT: return submit(task, a, b, c)
 case abi.SYS_COLLECT: return collect_request(task, a, b)
 case abi.SYS_CALL:
@@ -46,7 +46,12 @@ case abi.SYS_TASK_ACCESS:
 case abi.SYS_INSPECT: return inspect_task(cap)
 case abi.SYS_TERMINATE:
 	if rc := can_terminate(task, cap); rc != 0 { return rc }
-	retire_task(cap.target, abi.Completion{kind=.Terminated})
+	completion := abi.Completion{kind=.Terminated}
+	if prepare_retirement(cap.target, completion) {
+		task.state, task.peer = .Stopping, cap.target
+	} else {
+		complete_retirement(cap.target, completion)
+	}
 	return 0
 case abi.SYS_MAKE_WAIT: return make_wait(task, a)
 case abi.SYS_WAIT: return wait_child(task, a)
@@ -59,7 +64,7 @@ case abi.SYS_REVOKE_DESCENDANTS: return revoke_descendants(task, a, tasks[:])
 case abi.SYS_REVOKE: return revoke(task, cap, b, tasks[:])
 ```
 
-**[Lines 324–332](../../kernel/syscall.odin#L324-L332)** require a control handle to a child still in `.Building`. MAP validates the image address and copies a full page from the parent's buffer.
+**[Lines 330–338](../../kernel/syscall.odin#L330-L338)** require a control handle to a child still in `.Building`. MAP validates the image address and copies a full page from the parent's buffer.
 
 ```odin
 case abi.SYS_MAP, abi.SYS_GRANT_COPY, abi.SYS_GRANT, abi.SYS_GRANT_WITH_REPLY_CAP, abi.SYS_START, abi.SYS_ABORT:
@@ -73,7 +78,7 @@ case abi.SYS_MAP, abi.SYS_GRANT_COPY, abi.SYS_GRANT, abi.SYS_GRANT_WITH_REPLY_CA
 		return 0
 ```
 
-**[GRANT and START](../../kernel/syscall.odin#L333-L345)** operate on the building child. GRANT looks up the source in the parent’s table. START interprets the same buffer as `Startup`, treats nonzero `c` as essential and restricts a nonzero private page count `d` to init. It returns `BUSY` if private pages staged for this child are incomplete or `d` asks for them a second time.
+**[GRANT and START](../../kernel/syscall.odin#L339-L351)** operate on the building child. GRANT looks up the source in the parent’s table. START interprets the same buffer as `Startup`, treats nonzero `c` as essential and restricts a nonzero private page count `d` to init. It returns `BUSY` if private pages staged for this child are incomplete or `d` asks for them a second time.
 
 ```odin
 case abi.SYS_GRANT, abi.SYS_GRANT_WITH_REPLY_CAP:
@@ -91,7 +96,7 @@ case abi.SYS_START:
 	return prepare(child, b, start, c != 0, d)
 ```
 
-**[Lines 346–348](../../kernel/syscall.odin#L346-L348)** handle ABORT. The kernel tears down the partial space, clears the task and consumes its handle.
+**[Lines 352–354](../../kernel/syscall.odin#L352-L354)** handle ABORT. The kernel tears down the partial space, clears the task and consumes its handle.
 
 ```odin
 case abi.SYS_ABORT:
@@ -99,7 +104,7 @@ case abi.SYS_ABORT:
 }
 ```
 
-**[Lines 349–364](../../kernel/syscall.odin#L349-L364)** handle two kinds of I/O authority. A `.Port` grant permits offsets 0 through 7 from COM1 and OUT writes the low byte of `c`. On paired Q35 a `.Host_Notice` grant lets the [current owner](../../kernel/host_notice.odin) read a pending notice and return a checked answer. This path requires zero offset and rejects a reply that does not match the notice. SLEEP_TICK changes the task state so dispatch skips it until a tick.
+**[Lines 355–370](../../kernel/syscall.odin#L355-L370)** handle two kinds of I/O authority. A `.Port` grant permits offsets 0 through 7 from COM1 and OUT writes the low byte of `c`. On paired Q35 a `.Host_Notice` grant lets the [current owner](../../kernel/host_notice.odin) read a pending notice and return a checked answer. This path requires zero offset and rejects a reply that does not match the notice. SLEEP_TICK changes the task state so dispatch skips it until a tick.
 
 ```odin
 case abi.SYS_IN, abi.SYS_OUT:
@@ -120,7 +125,7 @@ case abi.SYS_SLEEP_TICK:
 	return 0
 ```
 
-**[Lines 365–367](../../kernel/syscall.odin#L365-L367)** dispatch clock reads and route waits and readiness publication to the [event implementation](../../kernel/events.odin). See the [wait contract](abi.md#waitable-events).
+**[Lines 371–373](../../kernel/syscall.odin#L371-L373)** dispatch clock reads and route waits and readiness publication to the [event implementation](../../kernel/events.odin). See the [wait contract](abi.md#waitable-events).
 
 ```odin
 case abi.SYS_WAIT_ANY: return wait_handles(task, a, int(b), c, d, monotonic_ns())
@@ -128,7 +133,7 @@ case abi.SYS_MONOTONIC_NS: return monotonic_ns()
 case abi.SYS_SET_READY: return set_ready(task, cap, b, c)
 ```
 
-**[The statistics call](../../kernel/syscall.odin#L368-L374)** returns the number of exhausted turns for selector zero. A separate frame statistics grant permits reading the free-frame count. In memory tests, init can also query unreserved capacity with its factory handle. Other statistics requests give `DENIED`. The [end of the dispatcher](../../kernel/syscall.odin#L376-L405) handles optional tracing, bulk buffers and object tests before rejecting unknown numbers.
+**[The statistics call](../../kernel/syscall.odin#L374-L380)** returns the number of exhausted turns for selector zero. A separate frame statistics grant permits reading the free-frame count. In memory tests, init can also query unreserved capacity with its factory handle. Other statistics requests give `DENIED`. The [end of the dispatcher](../../kernel/syscall.odin#L382-L411) handles optional tracing, bulk buffers and object tests before rejecting unknown numbers.
 
 ```odin
 case abi.SYS_STATS:

@@ -42,7 +42,7 @@ Direct COM1 I/O lets boot and exception handlers report problems before the cons
 
 ### [`panic_kernel`](../../kernel/main.odin#L57)
 
-[Report the first fatal cause](../../kernel/main.odin#L51) before logging. On the single active CPU, a second entry halts without overwriting the reason. Startup can supply a specific refusal. The [kernel exception handler](../../kernel/task.odin#L413) and essential service exit use the same guard and distinct causes. Only COM1 gets diagnostic text and addresses.
+[Report the first fatal cause](../../kernel/main.odin#L51) before logging. On the single active CPU, a second entry halts without overwriting the reason. Startup can supply a specific refusal. The [kernel exception handler](../../kernel/task.odin#L486) and essential service exit use the same guard and distinct causes. Only COM1 gets diagnostic text and addresses.
 
 The [spurious entries](../../arch/x86_64/cpu.asm#L143) return before `trap_entry`. Primary PIC vector 39 and local APIC vector 255 each increment a separate counter in zero-filled kernel memory. The two stubs leave RAX intact. [Idle](../../arch/x86_64/cpu.asm#L119) and the boot probe start with RAX zero so a return without a real IRQ cannot reuse an old vector. See [interrupt handling](../manual/05-tasks-scheduling-interrupts.md#56-traps-and-interrupts).
 

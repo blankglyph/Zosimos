@@ -68,10 +68,10 @@ def register(g, package, *, cancel=False):
     g.verify("cancelled" if cancel else "installed")
 
 
-def registration(folder, data, revision=1, previous=None):
+def registration(folder, data, revision=1, previous=None, *, command=b"field"):
     v = Volume(folder/"volume-0.img")
     v.verify()
-    record, = (r for r in v.read_registrations().values() if r.command == b"field")
+    record, = (r for r in v.read_registrations().values() if r.command == command)
     assert record.revision == revision and record.digest == sha256(data).digest()
     assert v._read(record.active) == data and REGISTRATION.unpack(v._read(record.oid))[17] == 0x1000E
     if previous is None:

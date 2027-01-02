@@ -42,7 +42,10 @@ class ReportingTests(unittest.TestCase):
         targets = [t for name in (*sum(r.LANES, ()), *r.QUIET) for t in r.BATCHES[name].split()]
         self.assertEqual(len(set(targets)), 30)
         self.assertCountEqual(targets, " ".join(r.BATCHES.values()).split())
-        self.assertEqual(sum(map(len, r.plan().values())), 944)
+        plan = r.plan()
+        self.assertEqual(sum(map(len, plan.values())), 946)
+        for target in ("test-grid", "test-contention"):
+            self.assertEqual(plan[target, "test_contention.py"][-1], "contention-retirement")
         self.assertEqual(r.command("kit")[-3:], ["test-system", "test-offline", "test-retirement"])
 
     def test_reuse_inventory(self):
@@ -171,10 +174,10 @@ class ReportingTests(unittest.TestCase):
             first, = r.attempts(root, "contention")
             record = json.loads((first/"result.json").read_text())
             self.assertEqual(record["status"], "failed")
-            self.assertEqual(len(record["cases"]), 3)
+            self.assertEqual(len(record["cases"]), 4)
             self.assertEqual(record["timeline_sha256"], r.digest(first/"events.jsonl"))
             events = [json.loads(line)["event"] for line in (first/"events.jsonl").read_text().splitlines()]
-            self.assertEqual(events, ["start", "suite", "observed", "observed", "observed", "end"])
+            self.assertEqual(events, ["start", "suite"] + ["observed"]*4 + ["end"])
             with patch.object(subprocess, "run", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
                 r.run_batch(root, "contention", {})
             old, latest = r.attempts(root, "contention")

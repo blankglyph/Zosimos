@@ -125,7 +125,18 @@ def check_workspace(*, paired=False):
     print("PASS interrupted setup, workspace reuse, profile isolation and missing disk refusal", flush=True)
 
 
+TERMS = ("LICENSE", "LICENSING.md", "user/console/font-license.txt",
+         "LICENSES/Apache-2.0.txt", "LICENSES/Host.txt", "LICENSES/LGPL-2.1.txt",
+         "LICENSES/MIT.txt", "LICENSES/Odin.txt", "LICENSES/Unicode-3.0.txt",
+         "LICENSES/compiler-rt.txt")
+
+
 def check_kit(folder):
+    for name in TERMS:
+        data = (folder / name).read_bytes()
+        assert data and data == Path(name).read_bytes(), name
+    guide = (folder / "README.md").read_text()
+    assert "LICENSING.md" in guide and "sha256sum zosimos-mvp.zip" in guide
     assert (folder / "interactive.py").read_bytes() == Path("tools/interactive.py").read_bytes()
     for program in (GTK, PRESENTER):
         binary = (folder / program.name).read_bytes()
@@ -167,9 +178,9 @@ def check_kit(folder):
 
 
 def extract_kit(kit, folder):
-    assert sorted(kit.namelist()) == [
+    assert sorted(kit.namelist()) == sorted([*TERMS,
         "README.md", "boot.img", "interactive.py", "mounts.json", "pairing.py",
-        "presenter-gtk", "presenter-interactive", "provision.py", "release.py", "run.py", "volume-0.img"]
+        "presenter-gtk", "presenter-interactive", "provision.py", "release.py", "run.py", "volume-0.img"])
     assert not kit.comment and all(not info.comment and not info.extra for info in kit.infolist())
     for program in (GTK, PRESENTER):
         assert (kit.getinfo(program.name).external_attr >> 16) & 0o100

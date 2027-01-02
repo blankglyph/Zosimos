@@ -383,6 +383,7 @@ def loss(base, before, images):
         g.lines[-6:] = picker_rows("@home/full-copy")
         g.verify("full-picker")
         g.type("@documents/full\n")
+        g.quit_copy("full", g.lines, "@documents/full", FULL.decode().replace("\r\n", "\n"), 0)
         g.lines[-2:] = ["Save As > @documents/full", "saved revision 1 (durable)", PROMPT]
         g.verify("full-saved")
         g.type("shutdown\n")

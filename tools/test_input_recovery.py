@@ -149,7 +149,7 @@ def pointer_stall(folder):
         g.type("new ")
         left[-6:] = editor_rows("old new base", column=8)
         headers(g, "typing", "Pointer offline", left, right, 0)
-        g.key("ctrl", "s")
+        g.save_and_quit()
         left = left[:-6]+["saved revision 2 (durable)", PROMPT]
         headers(g, "saved", "Pointer offline", left, right, 0)
         g.type("shutdown\n")
@@ -215,7 +215,7 @@ def pointer_replacement(folder, *, observation=None):
         headers(g, "typing", "Pointer offline", left, right, 0)
         assert input_resources(g, folder, k, 11, retired=True) == original
         assert input_resources(g, folder, k, 3, retired=True) == replacement
-        g.key("ctrl", "s")
+        g.save_and_quit()
         left = left[:-6]+["saved revision 2 (durable)", PROMPT]
         headers(g, "saved", "Pointer offline", left, right, 0)
         if observation:
@@ -385,7 +385,7 @@ def keyboard_replacement(folder, fault="exit", *, observation=None):
         g.type("new ")
         left[-6:] = editor_rows("old new base", column=8)
         g.verify_pair("continued", 0, left, right)
-        g.key("ctrl", "s")
+        g.save_and_quit()
         left = left[:-6]+["saved revision 2 (durable)", PROMPT]
         g.verify_pair("saved", 0, left, right)
         point_at(g, "pointing", 1020, 505, console=bool(link))

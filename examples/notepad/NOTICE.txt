@@ -1,0 +1,5 @@
+Notepad is available under MIT or Apache-2.0. See LICENSING.md.
+
+The controls library embeds glyph masks from DejaVu Sans Mono through
+user/console/ascii.bin. Include user/console/font-license.txt with
+Notepad and other programs that include these masks.

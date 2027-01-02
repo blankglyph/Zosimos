@@ -119,6 +119,10 @@ $(GUEST)/scroll-shell.elf: $(wildcard user/shell/*.odin) $(USER_OBJECTS) arch/x8
 	$(LINK_USER)
 endif
 
+.PHONY: test-editor-quit
+test-editor-quit: mvp-paired-image
+	python3 -Bu tools/test_editor_quit.py
+
 # Paired storage regressions, including two controlled guest variants.
 .PHONY: test-save-recovery
 test-save-recovery: test-files mvp-paired-programs
@@ -168,6 +172,7 @@ test-installed-window: mvp-paired-image registration-writer window-packages
 	python3 -Bu tools/test_window_detach.py
 	python3 -Bu tools/test_window_owners.py
 	python3 -Bu tools/test_window_capacity.py
+	python3 -Bu tools/test_window_recovery_host.py
 	python3 -Bu tools/test_window_recovery.py
 	python3 -Bu tools/test_window_correction.py
 	python3 -Bu tools/test_window_refusal.py
@@ -335,6 +340,26 @@ test-offline: mvp-paired-image
 	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
 	python3 -u tools/test_offline.py
 
+.PHONY: test-memory-recovery
+test-memory-recovery: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(MAKE) local-app APP=tools/memory_index APP_DEFINES=-define:INDEX_RECOVERY=true PACKAGE=build/recovery.pkg
+	python3 -u tools/test_memory_recovery.py
+
+.PHONY: test-memory-heap
+test-memory-heap: mvp-paired-image
+	$(ODIN) test shared/heap -collection:os=shared -out:build/heap-tests
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(MAKE) local-app APP=tools/memory_index APP_DEFINES=-define:INDEX_HEAP=true PACKAGE=build/heap.pkg
+	python3 -u tools/test_memory_heap.py
+
+.PHONY: test-memory-growth
+test-memory-growth: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(MAKE) local-app APP=tools/memory_index APP_DEFINES=-define:INDEX_GROWTH=true PACKAGE=build/growth.pkg
+	$(MAKE) local-app APP=tools/memory_index APP_DEFINES=-define:INDEX_CREDIT=true PACKAGE=build/credit.pkg
+	python3 -u tools/test_memory_growth.py
+
 .PHONY: test-memory-baseline
 test-memory-baseline: mvp-paired-image
 	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
@@ -382,3 +407,49 @@ test-binding: mvp-paired-image
 test-sata: mvp-paired-image
 	$(MAKE) local-app APP=examples/compute PACKAGE=build/compute.pkg
 	python3 -u tools/test_sata.py
+
+.PHONY: test-window-detail
+test-window-detail: mvp-paired-image window-packages
+	$(MAKE) local-app APP=examples/field APP_DEFINES=-define:FIELD_INPUT=true PACKAGE=build/field-input.pkg
+	python3 -Bu tools/test_window_detail.py
+
+.PHONY: test-window-progress
+test-window-progress: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(MAKE) local-app APP=examples/field APP_DEFINES="-define:FIELD_INPUT=true -define:FIELD_PROGRESS=true" PACKAGE=build/field-progress.pkg
+	python3 -Bu tools/test_window_progress.py
+
+.PHONY: test-picker
+test-picker: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(ODIN) test shared/selection -collection:os=shared -out:build/test-selection
+	$(ODIN) test shared/storage -collection:os=shared -out:build/test-storage
+	$(ODIN) test shared/store -collection:os=shared -out:build/test-store
+	$(MAKE) local-app APP=examples/notepad PACKAGE=build/notepad.pkg
+	python3 -Bu tools/test_picker.py
+
+.PHONY: test-notepad-release
+test-notepad-release: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(MAKE) local-app APP=tools/memory_index APP_DEFINES=-define:INDEX_WINDOW=true PACKAGE=build/neighbor.pkg
+	$(MAKE) local-app APP=examples/notepad PACKAGE=build/notepad.pkg
+	python3 -Bu tools/test_notepad_release.py
+
+.PHONY: test-notepad-lifecycle
+test-notepad-lifecycle: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(ODIN) test shared/selection -collection:os=shared -out:build/test-selection
+	$(ODIN) test examples/notepad -collection:os=shared -out:build/test-notepad
+	$(MAKE) local-app APP=examples/notepad PACKAGE=build/notepad.pkg
+	python3 -Bu tools/test_notepad_lifecycle.py
+
+.PHONY: test-notepad
+test-notepad: mvp-paired-image
+	$(ODIN) check tools/boot_layout -no-entry-point -collection:os=shared -define:GPU_GRID=true -define:OFFLINE_KIT=true
+	$(ODIN) test shared/controls -collection:os=shared -out:build/test-controls
+	$(ODIN) test examples/notepad -collection:os=shared -out:build/test-notepad
+	$(MAKE) local-app APP=examples/notepad PACKAGE=build/notepad.pkg
+	python3 -Bu tools/test_notepad.py
+	python3 -Bu tools/test_notepad_controls.py
+	$(MAKE) local-app APP=tools/memory_index APP_DEFINES=-define:INDEX_CREDIT=true PACKAGE=build/credit.pkg
+	python3 -Bu tools/test_notepad_history.py

@@ -184,7 +184,7 @@ def chosen(base):
         g.verify_pair("running", 1, left, right)
         g.key("ctrl", "bracket_right")
         g.verify_pair("back", 0, left, right)
-        g.key("ctrl", "s")
+        g.save_and_quit()
         left = left[:-6]+["saved revision 2 (volatile)", PROMPT]
         g.verify_pair("draft-saved", 0, left, right)
         g.type(f"write {NOTE} chosen\n")

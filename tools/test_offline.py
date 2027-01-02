@@ -155,14 +155,19 @@ def wait_coordinator(g, read, k, first):
     raise AssertionError("no receiving replacement coordinator")
 
 
+def lose_coordinator(plan, coord):
+    """Schedule the existing paired-kit fault on the parked coordinator."""
+    plan.commands.extend([f"if *(long long*)({coord}+728) != 3", "quit 21", "end",
+                          f"set {{long long}}({coord}+648) = 0",
+                          f"set {{long long}}({coord}+728) = 2"])
+
+
 def replacement_plan(images, coord):
     plan = schedule(images, "crash")
     # At this stop the original provider has faulted after committing.
     # Its replacement is asleep before its first metadata read. Make
     # the parked coordinator resume at an unmapped user address.
-    plan.commands.extend([f"if *(long long*)({coord}+728) != 3", "quit 21", "end",
-                          f"set {{long long}}({coord}+648) = 0",
-                          f"set {{long long}}({coord}+728) = 2"])
+    lose_coordinator(plan, coord)
     return plan
 
 
@@ -206,13 +211,14 @@ def interrupted(folder, images, before):
             g.verify_pair("unknown", 0, left, right, timeout=6)
             held = stats(g)
             g.key("ctrl", "s")
-            left[-6:] = editor_rows("my new base", column=7, status="Saved (durable). New edits unsaved.")
+            left[-6:] = editor_rows("my new base", column=7, status="Saved r2 durable. Unsaved edits.")
             g.verify_pair("checked", 0, left, right, timeout=6)
             assert stats(g)[1] == held[1]
         g.key("ctrl", "k")
         left[-6:] = picker_rows("@projects/note-copy.txt")
         g.verify_pair("picker", 0, left, right)
         g.type("@projects/final\n")
+        g.quit_copy("final", left, "@projects/final", "my new base", 7, pane=0)
         left[-2:] = ["Save As > @projects/final", "saved revision 1 (durable)", PROMPT]
         g.verify_pair("saved", 0, left, right)
         g.type("shutdown\n")

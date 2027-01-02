@@ -41,7 +41,9 @@ install_issue :: proc "contextless" (rc: int) -> string {
 	return "Access denied. Check storage access."
 }
 
-matches :: proc "contextless" (r: ^fs.Registration, p: fs.Header, seal: u64, c: ^fs.Candidate) -> bool {
+matches :: proc "contextless" (r: ^fs.Registration, p: fs.Header, seal: u64, c: ^fs.Candidate, previous: ^fs.Registration) -> bool {
+	if previous.id != 0 && (r.installation != previous.installation || r.active != previous.rollback ||
+	   r.rollback != previous.active || r.previous != previous.build.digest) { return false }
 	return r.volume == p.volume && (p.id == 0 || r.id == p.id) && r.revision == p.offset &&
 	       r.token == p.token && r.active == seal && r.build == c^
 }
@@ -51,19 +53,20 @@ UNCHANGED :: "Install not applied. Check apps."
 
 // Never replay an uncertain update. An absent first record or the
 // original revision proves non-publication only on the same volume.
-reconcile :: proc "contextless" (manager: int, p: fs.Header, seal: u64, c: ^fs.Candidate) -> string {
+reconcile :: proc "contextless" (manager: int, p: fs.Header, seal: u64, c: ^fs.Candidate, previous: ^fs.Registration) -> string {
 	end := rt.monotonic_ns()+3_000_000_000
 	for rt.monotonic_ns() < end {
 		rt.invoke(abi.SYS_SLEEP_TICK)
 		inventory := ask_shell(manager, .Inventory)
 		if inventory <= 0 { continue }
 		defer rt.close(inventory)
-		_, data, rc := fs.rpc(inventory, {action=.Lookup, volume=p.volume}, string(c.app_id[:]), guard=inventory)
+		_, data, rc := fs.rpc(inventory, {action=.Confirm_Registration, volume=p.volume}, string(c.app_id[:]), guard=inventory)
 		if rc == abi.CLOSED || rc == fs.OFFLINE || rc == fs.CONFLICT { continue }
 		if rc == abi.NOT_FOUND && p.id == 0 { return UNCHANGED }
 		r: fs.Registration
 		if rc != 0 || !fs.decode_registration(data, &r) { return UNRESOLVED }
-		if matches(&r, p, seal, c) { return "" }
+		if matches(&r, p, seal, c, previous) { return "" }
+		if previous.id != 0 && previous^ != r { return UNRESOLVED }
 		if r.volume == p.volume && r.build.app_id == c.app_id && r.id == p.id && r.revision == p.revision {
 			return UNCHANGED
 		}
@@ -72,15 +75,16 @@ reconcile :: proc "contextless" (manager: int, p: fs.Header, seal: u64, c: ^fs.C
 	return UNRESOLVED
 }
 
-publish :: proc "contextless" (manager, stage: int, p: fs.Header, seal: u64, c: ^fs.Candidate) -> string {
+publish :: proc "contextless" (manager, stage: int, p: fs.Header, seal: u64, c: ^fs.Candidate, previous: ^fs.Registration) -> string {
 	_, data, rc := fs.rpc(stage, {action=.Register, token=p.token}, guard=stage)
 	r: fs.Registration
 	if rc == fs.UNCERTAIN || rc == abi.CLOSED || rc == abi.INVALID ||
-	   rc == 0 && (!fs.decode_registration(data, &r) || !matches(&r, p, seal, c)) {
-		if issue := reconcile(manager, p, seal, c); issue != "" { return issue }
+	   rc == 0 && (!fs.decode_registration(data, &r) || !matches(&r, p, seal, c, previous)) {
+		if issue := reconcile(manager, p, seal, c, previous); issue != "" { return issue }
 		write("Confirmed after storage recovery.\r\n")
 	} else if rc != 0 { return install_issue(rc) }
-	if p.offset == p.revision { write("Already installed. Verified again.\r\n") }
+	if previous.id != 0 { write("Restored. Previous build kept.\r\n") }
+	else if p.offset == p.revision { write("Already installed. Verified again.\r\n") }
 	else if p.id != 0 { write("Updated. Previous build kept.\r\n") }
 	else { write("Installed. Use apps to check the build.\r\n") }
 	return ""

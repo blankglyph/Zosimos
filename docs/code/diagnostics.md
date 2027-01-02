@@ -115,7 +115,7 @@ report :: proc "contextless" (suffix: string) {
 }
 ```
 
-### [`spin.user_main`](../../user/spin/main.odin#L21)
+### [`spin.user_main`](../../user/spin/main.odin#L45)
 
 The workers compute until five preemptions have elapsed. Reading the counter does not yield. The host requires both workers to start before either finishes.
 
@@ -218,7 +218,7 @@ user_main :: proc "c" () -> ! {
 }
 ```
 
-### [`exercise_arguments`](../../user/exercise/main.odin#L138)
+### [`exercise_arguments`](../../user/exercise/main.odin#L139)
 
 Launch `probe` directly. A 513-byte request fails in the native wrapper. A forged count of 255 with no lengths reaches init and fails validation. The following 512-byte request contains 250 one-byte arguments, starting with NUL, and five empty strings. The child verifies that it has no output, compares each value and exits with code 255. The parent checks that result, prints the marker and checks the free frame count.
 

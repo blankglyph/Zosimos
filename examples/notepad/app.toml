@@ -1,0 +1,4 @@
+id = "44a0d475-8dae-4ff6-933e-4de29d877691"
+command = "notepad"
+abi = 22
+capabilities = ["os.window.v1", "os.document.edit"]

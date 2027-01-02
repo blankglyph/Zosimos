@@ -123,6 +123,8 @@ A storage command with the wrong number of arguments prints the same usage as `h
 | `info NAME` | Opens metadata | `object`. Prints volume, object ID, revision and byte size. |
 | [`install PATH [--replace]`](../guides/local-applications.md#install-and-check-a-build) | Verify and register a personal app. Review a replacement and type `yes` then Enter to accept it. Esc cancels. | [Run the command by name](../guides/local-applications.md#run-an-installed-command) in either main terminal. |
 | `apps` | List active personal builds, revision and SHA-256. | Persistent main shell. |
+| [`apps --restore COMMAND`](../guides/local-applications.md#restore-a-previous-build) | Review the previous build for a current command. Tab completes installed names. | With fresh approval, switch future launches. Keep the outgoing build and all documents. |
+| `apps --restore-id ID` | Restore by the number shown for a hidden name. | Same checks and approval, local to this home volume. |
 | [`apps --remove COMMAND`](../guides/local-applications.md#uninstall-a-personal-app) | Remove the personal installation. Use Tab to complete the command. | Keeps documents, source packages and running builds. |
 | `apps --remove-id ID` | Remove by the number shown for a hidden command name. | Local to this home volume. |
 | `apps --prune` | Reclaim unused private seals. | Keeps active, previous and live builds. |
@@ -165,7 +167,7 @@ After an uncertain `write`, use `read NAME` and `info NAME` to check the content
 
 ## 13.8 The editor
 
-**Current builds.** The instructions below describe the running editor. The accepted [Save and quit design](../design/decisions.md#183--keep-the-terminal-editor-open-on-save) will keep Save and Save As open and offer Save and quit after Ctrl+Q. That change is pending.
+**Save keeps your place.** Press Ctrl+S to save and continue writing. Use Ctrl+Q when you want to return to the shell.
 
 `edit NAME` opens the selected document at the start of line 1. A new name stays private until you save. Discarding the draft leaves it absent. On the grid, five numbered lines follow the caret. The marker before the line number identifies the active line. A `<` before the text or `>` at the right edge means that some text is out of view.
 
@@ -175,20 +177,22 @@ After an uncertain `write`, use `read NAME` and `info NAME` to check the content
 | Home, End | Go to the beginning or end of the line. |
 | Enter | Split at the caret. |
 | Backspace, Delete | Remove the preceding or following character. At a line boundary, join the lines. |
-| Ctrl+S | Save and exit if you make no further edits. Creates a new file even when empty. Unchanged existing files need no write. |
+| Ctrl+S | Save the current text and keep the editor open. Creates a new file even when empty. Unchanged existing files need no write. |
 | Ctrl+Shift+S or Ctrl+K | Save As. Choose a new name for the current text. On serial use Ctrl+K. |
 | Ctrl+R | Reload an existing document. A new draft has no saved revision. |
-| Ctrl+Q | Quit without saving. |
+| Ctrl+Q | Quit a clean document. With unsaved changes choose Ctrl+S to save and quit, Ctrl+Q again to discard, or Esc to cancel. |
 
 The action bar uses `^` for Ctrl. To save a copy, press Ctrl+K and then Enter to accept a suggestion such as `note-copy.txt`. Type to replace the suggestion or move the caret to edit it. Enter a path literally, including spaces, without shell quotes. You can use a writable `@collection` even if the original folder has gone away. Esc returns to the intact draft. **Ctrl+C stops the entire editor.**
 
-You can continue editing during a save. The save contains only the text at the time of the request. If you make no further edits, either shortcut returns you to the shell on success. If you keep editing, the editor stays open. After a successful Save As, Ctrl+S saves further edits to the new copy. A failed save keeps the latest draft. Wait for the result before saving again, reloading or quitting. Ctrl+C cannot undo a commit that storage already accepted.
+You can continue editing during a save. The save contains only the text at the time of the request. For example, `Saved r2 durable. Unsaved edits.` means revision 2 reached disk and later edits still need saving. A volatile save lives in memory. After a successful Save As, Ctrl+S saves further edits to the new copy. A failed save keeps the latest draft.
+
+**[Save and quit](../design/decisions.md#183--keep-the-terminal-editor-open-on-save)** applies to one save. Esc during the write cancels the exit. The save can still finish. Editing, even if the edit is undone or refused, also keeps the editor open. A conflict or a missing reply cancels the exit. Wait for the result before saving again, reloading or quitting. Ctrl+C cannot undo a commit that storage already accepted. If a rescue copy fails while the original save remains uncertain, check the original even if the text matches an earlier save.
 
 **Recovering a stopped edit.** After a stop or crash, use `edit` without a filename at the original prompt. Press Ctrl+] first if the title says input was lost. The [terminal](../design/decisions.md#079--keep-a-private-recovery-copy-in-each-terminal) restores the text and caret. If you saved `mine` and then typed `x`, the original file can contain `mine` while the recovered draft contains `minex`. A prior save marked unknown still needs checking. If the message includes `Older unknown`, the durable or absent result applies only to the most recent save. Check the earlier destination separately. Ctrl+S opens Save As. Choose an unused name.
 
 To release the draft without opening it, run `edit discard draft`. A nested workspace must resolve its own draft before exiting. If that workspace dies, the main shell can discard the orphan but cannot open it. Closing the window preserves its terminal. Resolve any pending draft before reboot or shutdown. The copy does not survive a reset.
 
-Press Ctrl+R or Ctrl+Q twice in succession to replace or discard a changed draft. Any other key received by the editor cancels the confirmation. Text such as `.save` has no special meaning. On the serial diagnostic path use Ctrl+P and Ctrl+N for vertical movement, Ctrl+B and Ctrl+F for left and right, Ctrl+A and Ctrl+E for Home and End and Ctrl+D for Delete.
+Press Ctrl+R or Ctrl+Q twice in succession to replace or discard a changed draft. Any other key received by the editor cancels the confirmation. Text such as `.save` has no special meaning. On the serial diagnostic path use Ctrl+P and Ctrl+N for vertical movement, Ctrl+B and Ctrl+F for left and right, Ctrl+A and Ctrl+E for Home and End and Ctrl+D for Delete. On serial, wait for the new prompt before typing a destination, resuming after Save As or entering a shell command after Quit. Serial discards pending input at these handoffs for up to 100 ms of guest time. It cannot distinguish a delayed or continuous transmission from fresh input after that boundary.
 
 The editor limits are 256 printable ASCII characters per line and 4 KiB in total including line endings. Existing LF and CRLF endings are preserved. Enter copies the current ending or, on the last line, the previous one. The default is CRLF. Saving adds no implicit newline. A refused insertion, split or join keeps the text and caret in place.
 
@@ -213,7 +217,7 @@ The workspace receives `launch` and output. On the grid it also receives a `comm
 
 ## 13.11 Stopping a command
 
-Press **Ctrl+C** in the focused grid terminal to interrupt file lookup, path completion, editor startup or a running program, including a command inside a workspace. The graphical editor keeps a [recovery copy](#138-the-editor) of acknowledged changes. Use Ctrl+S or Ctrl+Q for a normal return. Wait for the prompt before typing again. The shell clears pending keystrokes on a stop.
+Press **Ctrl+C** in the focused grid terminal to interrupt file lookup, path completion, editor startup or a running program, including a command inside a workspace. The graphical editor keeps a [recovery copy](#138-the-editor) of acknowledged changes. Use Ctrl+Q for a normal return. Wait for the prompt before typing again. The shell clears pending keystrokes on a stop.
 
 From a second desktop shell run `ps`. Each row shows the ID, state and name. A `preparing` row can be stopped before launch. The same ID follows the running or blocked task. For example, to stop ID 6 enter `stop 6`. A blocked program may simply be waiting for input. File operations and the editor run as `files`. If the command already finished, run `ps` again. IDs are unique within a boot.
 

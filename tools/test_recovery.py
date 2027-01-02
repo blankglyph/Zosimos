@@ -149,10 +149,16 @@ def wake_fault(plan, case):
         # Force a fresh arm, then lose exactly that one alarm. Later
         # independent interrupts and subsequent timer arms remain possible.
         code = plan.images["code"]
-        arm, = [int(x, 16) for x in re.findall(r"([0-9a-f]+):\s+mov\s+DWORD PTR ds:0x30000380,edx", code)
-                if 0 <= int(x, 16)-kernel["kernel::arm"] < 160]
-        cmd.extend([f"set {{long long}}{kernel['kernel::alarm_ns']} = -1",
-                    f"thbreak *{arm}", "continue", "if $edx == 0 || *(long long*)($task+728) != 7", "quit 7", "end", "set $edx = 0"])
+        # arm may be inlined into dispatch for both idle and running
+        # tasks. Only scheduler writes also publish the alarm deadline.
+        arms = re.findall(r"([0-9a-f]+):\s+mov\s+DWORD PTR ds:0x30000380,edx\n"
+                          r"[^\n]*\bmov\s+QWORD PTR [^\n]*<kernel::alarm_ns>", code)
+        assert len(arms) in (1, 2), arms
+        cmd.append(f"set {{long long}}{kernel['kernel::alarm_ns']} = -1")
+        cmd.extend(f"hbreak *0x{x}" for x in arms)
+        valid = " || ".join(f"$pc == 0x{x}" for x in arms)
+        cmd.extend(["continue", f"if !({valid}) || $edx == 0 || *(long long*)($task+728) != 7",
+                    "quit 7", "end", "delete breakpoints", "set $edx = 0"])
     cmd.extend(["shell touch rung",
                 f"thbreak *$after if {label('block')}", "continue",
                 f"shell cp ../../recovery-{case}.log trace",
@@ -191,6 +197,14 @@ def late_interrupt(plan, case):
     def deliver(name, code):
         # Slot 05 owns vector 48. Return from the kernel's own handler.
         stop(service, "$rdi == 48", code)
+        if name == "ordinary":
+            # A polled completion can leave a previous notification set.
+            # Observe a fresh transition without clearing it ourselves.
+            # Never skip a late vector, even if its state is wrong.
+            pending = f"*(unsigned char*){k['kernel::devices']+100}"
+            cmd.extend([f"if {pending}", "echo Prior disk notification pending\\n"])
+            stop(service, f"$rdi == 48 && !{pending}", code)
+            cmd.append("end")
         cmd.append(f"set $task = {k['kernel::tasks']} + 3424 * *(long long*){k['kernel::current']}")
         record(name)
         cmd.extend(["set $back = *(unsigned long long*)$rsp", "thbreak *$back", "continue"])
@@ -234,6 +248,7 @@ def check_late(folder, case, read, kernel):
         return state((folder/(name+"-device")).read_bytes(), (folder/(name+"-claim")).read_bytes())
 
     notes = (folder/"gdb.log").read_text()
+    print("Prior disk notification pending at first interrupt:", "Prior disk notification pending" in notes, flush=True)
 
     def apic(name):
         section, = re.findall(rf"^APIC {name}$(.*?)^APIC end$", notes, re.M | re.S)
@@ -293,8 +308,14 @@ def schedule(images, case):
     if case in WAKE:
         driver(2)
         driver(2)
+        # The saved reply resumes at invoke itself. A breakpoint there
+        # during the sleep can also trap the terminal's paint loop. Wait
+        # at the caller for this same acknowledgement, before device I/O.
+        plan.commands.append("set $resumed = *(long long*)$rsp")
         plan.delay(2)
-        driver(2)
+        plan.commands.extend([f"thbreak *$resumed if {label('block')}", "continue",
+                              "if $pc != $resumed || $rax != 0 || *(long long*)0x401fe010 != 2",
+                              "quit 31", "end"])
         wake_fault(plan, case)
     elif case in ("driver-write", "driver-flush"):
         driver(1 if case == "driver-write" else 2)
@@ -335,9 +356,22 @@ def schedule(images, case):
             driver(3, "$rsi > 0 && *(long long*)0x401fe018 == 1")
             plan.delay(10)
         elif case == "mount":
-            # Three delays individually below the command budget.
-            for index in (0, 42, 1):
-                driver(0, f"*(long long*)0x401fe018 == {index}")
+            # Three delays individually below the command budget. The
+            # invoke address also falls inside the terminal's paint loop.
+            # While the user edits, even a conditional stop there can
+            # spend the whole test waiting for GDB. Match the block read
+            # reply call site observed on the first read instead.
+            driver(0, "*(long long*)0x401fe018 == 0")
+            invoke = images["block"]["invoke"]
+            plan.commands.extend(["set $site = *(long long*)$rsp-5",
+                                  f"if *(unsigned char*)$site != 0xe8 || $site+5+*(int*)($site+1) != {invoke}",
+                                  "quit 28", "end"])
+            plan.delay(5.6)
+            for index in (42, 1):
+                plan.commands.extend([f"thbreak *$site if {label('block')} && $rdi == 4 && "
+                                      f"*(long long*)0x401fe010 == 0 && *(long long*)0x401fe018 == {index}",
+                                      "continue", "if $pc != $site", "quit 29", "end",
+                                      "stepi", f"if $pc != {invoke}", "quit 30", "end"])
                 plan.delay(5.6)
         elif case == "driver-irq":
             late_interrupt(plan, case)
@@ -415,6 +449,7 @@ def offline(g, left, right, case, started, token, read, kernel):
     left[-6:] = picker_rows("@projects/note-copy.txt")
     g.verify_pair("picker", 0, left, right)
     g.type("@temporary/rescue\n")
+    g.quit_copy("rescue", left, "@temporary/rescue", "my new base", 7, pane=0, volatile=True)
     left[-2:] = ["Save As > @temporary/rescue", "saved revision 1 (volatile)"]
     if unknown:
         left.append("Original save still uncertain.")
@@ -600,7 +635,7 @@ def journey(g, folder, images, case, before, lost=offline):
             # of which bits the kernel included in the wait snapshot.
             assert irq == (case == "timer")
             assert not closed and (expired or ready) and (irq or not ready)
-            left[-6:] = editor_rows("my new base", column=7, status="Saved (durable). New edits unsaved.")
+            left[-6:] = editor_rows("my new base", column=7, status="Saved r2 durable. Unsaved edits.")
             g.verify_pair("wake", 0, left, running)
         if case == "driver-irq":
             while not (folder/"retired").exists():
@@ -628,7 +663,7 @@ def journey(g, folder, images, case, before, lost=offline):
             held = stats(g)
             print("Expiry", held, flush=True)
             g.key("ctrl", "s")
-        message = "Not saved. ^S to retry." if case in REFUSED else "Saved (durable). New edits unsaved."
+        message = "Not saved. ^S to retry." if case in REFUSED else "Saved r2 durable. Unsaved edits."
         left[-6:] = editor_rows("my new base", column=7, status=message)
         g.verify_pair("checked", 0, left, right, timeout=5)
         if case in RECOVERY:
@@ -646,7 +681,7 @@ def journey(g, folder, images, case, before, lost=offline):
     if case == "retry":
         # The draft is still open and the driver works again. One more
         # ordinary save must publish all of it through the replacement.
-        g.key("ctrl", "s")
+        g.save_and_quit()
         left[-6:] = ["saved revision 2 (durable)", PROMPT]
         g.verify_pair("retried", 0, left, right, timeout=5)
         done = stats(g)
@@ -662,6 +697,7 @@ def journey(g, folder, images, case, before, lost=offline):
     left[-6:] = picker_rows("@projects/note-copy.txt")
     g.verify_pair("picker", 0, left, right)
     g.type("@temporary/rescue\n")
+    g.quit_copy("rescue", left, "@temporary/rescue", "my new base", 7, pane=0, volatile=True)
     left[-2:] = ["Save As > @temporary/rescue", "saved revision 1 (volatile)", PROMPT]
     g.verify_pair("rescued", 0, left, right)
     g.type("read @temporary/rescue\n")

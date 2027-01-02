@@ -62,6 +62,9 @@ draft_request :: proc "contextless" (d: ^Draft_Store, stack: ^Job_Stack, m: ^abi
 	if h.action == .Seed {
 		if d.owner != 0 || offset != d.size || count > len(d.bytes) || caret > count ||
 		   offset+len(data) > count || len(data) == 0 && count != 0 { return abi.INVALID }
+		// A fresh seed can follow a confirmed rescue in the same editor.
+		// Preserve the warning without retaining a clean draft or receipt.
+		d.earlier_unknown = d.earlier_unknown || h.earlier == 1
 		d.size += copy(d.bytes[offset:], data)
 		if d.size == count { d.caret, d.owner = caret, depth-1 }
 		return 0

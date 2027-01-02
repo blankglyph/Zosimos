@@ -4,6 +4,10 @@ The example command is [greet](../../examples/greet/main.odin), an Odin command 
 
 The [graphical launcher](getting-started.md#install-and-stop-an-application) puts the package in Downloads when it creates the workspace. After installation, `greet --wait` deliberately waits after printing a message. Press **Ctrl+C** to stop it.
 
+## Notices for a package
+
+A local package contains the executable and application metadata. Distribute notices alongside it. For `greet`, include the [MIT](../../LICENSES/MIT.txt) or [Apache-2.0](../../LICENSES/Apache-2.0.txt) terms for the example and linked code. [Field](../../examples/field/NOTICE.txt) and [Notepad](../../examples/notepad/NOTICE.txt) also need the [font notice](../../user/console/font-license.txt). Include that notice when using the masks from the optional controls library in your own program. Check the [file map and third-party notices](../../LICENSING.md) for your dependencies.
+
 ## Build and verify the example package
 
 Use the [Linux build tools](../../README.md#try-the-prototype) with Python 3.11 or later for TOML. Run these commands from the repository root.
@@ -15,6 +19,44 @@ make test-local-app
 ```
 
 The first command builds `build/greet.pkg` independently of the boot image. The second checks the packaged bytes without executing them. The [Q35 tests](../../tools/test_application.py) use disposable volumes. They cover transfer, validation, staging, installation, recovery, execution from persistent storage and uninstall. Your graphical workspace stays untouched.
+
+## Using the Odin heap
+
+To use ordinary Odin allocation in an output-only command, keep the same manifest and entry convention. Select the [application context](../../shared/native/heap.odin) before the first ordinary call. This example builds a complete result before writing it.
+
+```odin
+package sample
+
+import rt "os:native"
+
+@(export)
+user_main :: proc "c" () -> ! {
+	context = rt.app_context()
+	rt.exit(run())
+}
+
+run :: proc() -> int {
+	message: [dynamic]byte
+	defer delete(message)
+	text := "Ready.\r\n"
+	n, err := append(&message, ..transmute([]byte)text)
+	if err != nil || n != len(text) { return 1 }
+	written, status := rt.write(string(message[:]))
+	if status != 0 || written != n { return 2 }
+	return 0
+}
+```
+
+The build still defaults to a nil allocator. Keep `context = runtime.default_context()` with an import of `base:runtime` to manage your own storage. The supplied heap takes its first private reservation on demand. Temporary allocation stays separate. The current implementation assumes a single task with exclusive access to its own heap.
+
+- **Ownership.** A dynamic array retains its allocator, potentially even after a failed first request. Changing the context affects later defaults. For a slice, save the owner and release with `delete(slice, owner)`. Passing a slice to a nil allocator can silently leave it allocated. The supplied heap rejects detectable mismatches. An address reused for a new block cannot identify an old pointer.
+- **Stable storage.** Pass `owner := rt.app_allocator(true)` to `make([]byte, 4096, owner)` for an address that cannot move on resize. Growth may fail. Request a private region directly if you need specific address room. For movable storage, reacquire pointers after growth. Neither option promises real-time performance.
+- **Return.** Reducing length alone can keep capacity. Check both results from `shrink(&array)` after shortening. Whole unused pages of a large block return immediately. Small blocks can share pages. `rt.trim_heap()` returns the number of idle small-block pages released. Final free releases the empty reservation.
+- **Refusal.** Check the operation's result first. Append can accept a prefix. Use `map_insert` for a checked insertion. A fixed buffer can fill without an allocator call. Keep the original document and undo state until the new result is complete. A failed resize preserves the original block. A later retry can succeed.
+
+For diagnostics, compare `rt.allocation_failure().sequence` before and after the operation. A changed sequence identifies a new failure in the supplied heap. The last report survives cleanup and successful retries. With `import "os:heap"`, use `heap.advice(rt.allocation_failure().cause)` for an allocation-free explanation. This provisional helper cannot report errors from a different allocator or establish that output is complete. Heap statistics count payload and metadata pages separately from kernel mapping and record charges.
+
+See [the installed index example](../../tools/memory_index/allocator.odin) and run `make test-memory-heap` on a development host to exercise growth and return beside a live edit.
 
 ## Bring a package to the graphical terminal
 
@@ -52,6 +94,45 @@ make run-mvp
 While saving, keep Field selected if you want it to receive further typing. Changing focus cancels unread keys, including any still waiting in Field after a save. A pending click can also be cancelled. If the title says **Input lost. Waiting for app**, stop typing. Wait for **Input lost. F5 then Enter**, release held keys, press **F5** then **Enter**, and wait for focus. Check the text before retyping. Applied edits survive. The save covers only the text submitted with **Ctrl+S**.
 
 If the desktop reports a memory or connection limit, the two terminal slots remain available. A fixed desktop cannot open Field. An update changes the next launch. To try a second build use `make local-app APP=examples/field APP_DEFINES=-define:FIELD_EDITION=2 PACKAGE=build/field-two.pkg`, import it under a new name and follow the [update steps](#install-and-check-a-build). The open window still reads **One** until you close it. The replacement reads **Two**. Reinstall the exact first package with approval to return to **One**.
+
+## Try Notepad
+
+Use a disposable [paired workspace](#open-field-beside-two-terminals) with the current source build. With the guest shut down, run
+
+```sh
+make local-app APP=examples/notepad PACKAGE=build/notepad.pkg
+python3 tools/storage.py --folder .zosimos-mvp-paired import build/notepad.pkg @downloads/notepad.pkg
+make run-mvp
+```
+
+1. Run `install @downloads/notepad.pkg`. Check the fingerprint, window permission and selected-file editing request. Confirm with `yes` and **Enter**. Create a small sample with `write @projects/tide hello` in a fresh workspace.
+2. Press **F5**, type `notepad`, press **Enter**, check the name and press **Enter** again. Press **F4**, choose **R** to read or **E** to edit, enter `tide` and confirm the file and mode. You can also focus Notepad and press **Ctrl+O**. Only a selected editable file can be saved in place.
+3. Type text. Use **Left**, **Right**, **Home**, **End**, **Enter**, **Backspace** and **Delete**. Use **Shift** with the arrows to select, or click and drag. **Esc** during a drag restores the previous selection. The wheel scrolls without moving the caret. A star marks changes. Click **Save**, use **File** then **Save**, or press **Ctrl+S**. **Tab** moves between text, File and Save. **Enter** activates a focused control. You can also press **Space**. Saving with Space leaves focus on Save or the File menu. Clicking back into the text while holding Space keeps its repeats out of your draft. Release Space and wait for text focus before typing another space. After changing documents or returning from a dialog or menu by pointer, wait for text focus and press a key afresh. A repeat or an ambiguous batch during that transition can be ignored. **Esc** returns to the text. Unsupported Control shortcuts leave the text unchanged.
+4. Check the status at the bottom. You can keep typing during a save. Save later edits separately. If a save is unconfirmed, check the file before taking further action. **Ctrl+W** closes the window. When asked about changes, **Stay** has focus. Press **Esc** to keep editing. After any pending save finishes, choose **Discard** or press **Y** to give up remaining edits.
+
+Use **Ctrl+N** for a blank document. **Ctrl+S** asks for a name the first time you save it. Use **Ctrl+Shift+S** or **Ctrl+K** for Save As. An existing name is refused. The copy becomes the current file after a confirmed save and switch. To use the menu, press **Tab** until File has focus, press **Enter**, then choose Save, Save As, Open or New with **Up**, **Down** and **Enter**.
+
+If you choose a different file while editing, review both names. Use **Left** and **Right** to inspect long names. **Cancel** has focus. **Esc** keeps the draft. **Tab** moves among the actions. **Save** writes your draft to its own file before opening the other file. **Ctrl+K** saves it under a fresh name instead. **Discard** applies only if the new file opens. If the file changed, choose it again. Selecting the same file preserves your edits, including when you switch to read-only access.
+
+You can keep typing during publication. Editing cancels the pending switch, even if you undo the edit. **Esc** during that save cancels the switch and lets the save finish. When closing, choose **Save** to save and close. If you requested Close during an earlier save, check the result and answer again. If a save remains unconfirmed, check the file. Use **Ctrl+K** to rescue your draft separately.
+
+In the trusted strip, type a name directly under `@projects` or enter part of a name and press **Tab** to browse. Use **Up** and **Down** or click the arrows' labels. **F** copies the exact row into the field for editing. **Tab** from a row returns to the filter. Press **Enter** to review. Inspect every page with the arrows. **Enter** advances a page and approves only on the final page. The field follows the caret. Correct any overflow before submission. A filename can occupy 255 UTF-8 bytes. Unsupported bytes, spaces and the backslash appear as `\xHH` in hexadecimal. Never type the escape spelling as a substitute for a listed name. If a file changes, start again. **Esc** cancels.
+
+With focus in the text, press **Ctrl+A** to select all, **Ctrl+C** to copy, **Ctrl+X** to cut and **Ctrl+V** to paste. The clipboard lasts only within this running Notepad. It survives a file switch. You can select and copy from a read-only file.
+
+**Ctrl+Z** undoes one change and restores its selection. **Ctrl+Y** or **Ctrl+Shift+Z** redoes it. Saving keeps the history. A new change after undo replaces the redo branch. Opening another file clears the history. Notepad keeps the last 64 changes, counting each typed character as one and a whole paste as one.
+
+If Notepad says **No undo memory**, the edit did not happen. Keep the selection, free memory by closing another program and repeat the edit. Undo and redo still work. **Saved earlier** means an earlier save finished while the edit was refused. Check the text before saving again. If the note is full, shorten it or select enough text to replace. A refused edit stops a pending switch. **Saved earlier. Full at 256 bytes** means only the earlier text was saved.
+
+This [Notepad package](../../examples/notepad/) accepts up to 256 bytes of printable ASCII and line feeds. An unsupported or oversized file leaves the current draft intact. After **F3** withdraws access, use **Ctrl+K** for a new file. Use the matching desktop build. Earlier scenes may lack document selection support. The [desktop exercise](../manual/18-roadmap-and-limits.md#release-exercise) describes the full goal.
+
+### Use the optional controls
+
+Odin applications can import `ui "os:controls"`. [Notepad](../../examples/notepad/paint.odin) builds a fresh description for each update. The [direct Field client](../../examples/field/gestures.odin) uses the same window input without importing this library. Neither route changes the package grant.
+
+- Use a stable, nonzero key per control and a separate action number. Build up to eight items with [ui.add](../../shared/controls/frame.odin). A duplicate or excess key invalidates the whole frame. Labels borrow their strings through paint. Keep the focus key across reorderings.
+- Keep a distinct description or the data to rebuild it for the last **presented** image. [Check the input sample](../../examples/notepad/view.odin) against that image and the current document before matching the visible and live items with `ui.click`. Clear the press on cancellation. A matched click can explain a disabled command. Check availability again before acting.
+- Keep bytes and caret in the application. Keep the selection anchor and scroll offset in bytes. Supply [ui.measure](../../shared/controls/text.odin) with one position per byte plus the final caret. Use the same layout for clicking and painting. Scratch positions can be discarded after each use. When layout fails, display a refusal, keep the draft and suppress actions until a valid image is presented.
 
 ## Check a package in the guest
 
@@ -94,7 +175,7 @@ The installer checks the selected file itself. You can skip both `appcheck` and 
 
 - **To update**, run `install PATH` in a main terminal. Compare the old and new commands, the installed revision and both full SHA-256 fingerprints. Check the new fingerprint against one you trust. Anyone can copy an application UUID. The two `greet` builds request only terminal output (`os.output`). A window package also lists its window and selected file access. Use Space to advance through long, escaped names.
 - **To approve**, type `yes` and press Enter at the prompt. Enter alone or Esc cancels. Ctrl+C stops the command. The optional `--replace` spelling still requires confirmation. If another terminal changes the file or installation, check `apps` and the file before starting again.
-- **After an interruption**, use `apps` before retrying. If the provider restarted, use `cd @home` or an explicit collection path to get a fresh directory grant. If the installer cannot confirm what happened, compare the listed build with the expected digest. An update keeps the previous build for rollback. A rollback command is still pending.
+- **After an interruption**, use `apps` before retrying. If the provider restarted, use `cd @home` or an explicit collection path to get a fresh directory grant. If the installer cannot confirm what happened, compare the listed build with the expected digest. An update keeps the previous build for rollback. Use [Restore](#restore-a-previous-build) to switch back.
 - **To free space**, use `apps --prune`. This removes all unused private seals on the home volume, including standalone stages that no longer have a live grant. It keeps the active build, one previous build per installation and every build still loading or running. It never removes imported documents or uninstalls an app. Keep source files for any other builds you want to retain.
 
 If `apps` shows **Needs newer Zosimos**, the command remains reserved. You can still save documents and run other supported apps. Return to the version that installed the build before running it, changing installations or pruning that volume. Keep the current and previous packages. The v0.1.0 reader can refuse persistent changes when it encounters an unfamiliar app.
@@ -102,6 +183,22 @@ If `apps` shows **Needs newer Zosimos**, the command remains reserved. You can s
 If two apps claim the same build, Zosimos treats the volume as damaged. It refuses app operations and persistent changes. You can still read healthy documents. Anything you save in `@temporary` disappears at shutdown.
 
 Use current guest and host tools together. [Record a workspace from v0.1.0](../manual/14-storage.md#recording-an-older-workspace), or [convert one from before it](storage.md#convert-a-workspace-from-before-v010), before importing or installing packages.
+
+## Restore a previous build
+
+If `apps` lists **Rollback**, one previous package is kept on the home volume. In a main terminal, use the **current** command. Tab completes it. If the name is hidden, use `apps --restore-id ID` with the number shown by `apps`.
+
+```text
+zosimos> apps --restore greet
+```
+
+1. Compare **Now** and **Next**. Check both names and the full SHA-256 fingerprints against trusted copies. A matching application ID alone cannot identify the publisher. Use Space to advance through long names and review access.
+2. Check which of these builds were running when you started the review. Open instances keep their build. The compatibility check covers Zosimos and the requested interfaces. It cannot tell whether an older app understands a newer file. Keep a copy before editing that file.
+3. Press Esc to cancel, or type `yes` and press Enter at **Restore?**. Use `apps` to check the new revision. Launch the command shown as **Next**. To switch back, repeat with the current name and approve again.
+
+This works offline after deleting the imported packages and using `apps --prune`. The installation keeps its identity. Only the next launch changes. Documents and open drafts stay in place. Another update can displace the retained build.
+
+If the command is taken, the package cannot be verified, or the installation changed during review, check `apps` and resolve the conflict before starting again. If no build remains, use `install` with a verified package. Even a restore needs free space for a new record. On an uncertain outcome, check the active fingerprint and revision after storage recovery before deciding what to do. Repeating a successful restore would switch back.
 
 ## Run an installed command
 

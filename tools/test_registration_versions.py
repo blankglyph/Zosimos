@@ -184,6 +184,7 @@ def compare(folder, root):
     with visit(folder, "preserve") as g:
         pause_application(g, "other")
         g.submit("denied", "greet", NEEDS)
+        g.submit("restore-denied", "apps --restore greet", "app needs newer software", MANAGE)
         g.submit("peer", "other", HELLO)
         lines = list(inventory(future, 3))
         lines[1] = "Revision 3  Needs newer Zosimos  Rollback"
@@ -224,6 +225,7 @@ def compare(folder, root):
     normal.rename(boot)
     with visit(folder, "cold") as g:
         g.submit("read", "read @projects/proof", "edited")
+        g.submit("restore-incompatible", "apps --restore greet", CHECKING, NEEDS, FAILED)
         g.submit("ordinary", "greet", HELLO)
         g.submit("other", "other", HELLO)
         g.submit("prune", "apps --prune", "Unused builds removed 0")

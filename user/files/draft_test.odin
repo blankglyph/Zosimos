@@ -111,3 +111,35 @@ save_keeps_an_immutable_base_and_independent_caret :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, !continued && contents(&d) == contents(&frozen) && d.at == 6)
 }
+
+@(test)
+quit_feedback_fits_with_a_live_caret :: proc(t: ^testing.T) {
+	d := draft_from("first\nsecond")
+	edit_key(&d, protocol.KEY_DOWN)
+	frame: [protocol.LINE_MAX]u8
+	buf: [protocol.LINE_MAX-STATUS]u8
+	for text in ([]string{QUIT_PROMPT, QUITTING, saved_status(&buf, {revision=2, durable=1}, false, true)}) {
+		n, at := viewport(&d, &frame, text)
+		testing.expect(t, at == COLUMNS+GUTTER && string(frame[STATUS:n]) == text)
+	}
+	testing.expect_value(t, saved_status(&buf, {revision=max(u64)}, true, true), "r18446744073709551615 volatile dirty")
+	testing.expect_value(t, saved_status(&buf, {revision=1}, true, false), "Copy r1 volatile.")
+}
+
+@(test)
+quit_cancelled_even_when_bytes_match :: proc(t: ^testing.T) {
+	for serial in ([]bool{false, true}) {
+		d := draft_from("old")
+		stay := false
+		save_keys(&d, []u8{'z', 8}, serial, &stay)
+		testing.expect(t, stay && contents(&d) == "old")
+		stay = false
+		save_keys(&d, []u8{protocol.KEY_ESCAPE}, serial, &stay)
+		testing.expect(t, stay && contents(&d) == "old")
+		for d.size < protocol.LINE_MAX { edit_key(&d, 'a') }
+		before := d
+		stay = false
+		testing.expect_value(t, save_keys(&d, []u8{'z'}, serial, &stay), LINE_FULL)
+		testing.expect(t, stay && d == before)
+	}
+}

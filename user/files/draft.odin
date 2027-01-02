@@ -10,6 +10,7 @@ Draft :: struct {
 	start, at, line, goal: int,
 	checkpoint: int,
 	synced: bool,
+	earlier_unknown: bool, // Earlier publication warning, independent of the latest receipt.
 }
 
 contents :: proc "contextless" (d: ^Draft) -> string {

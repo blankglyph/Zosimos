@@ -527,7 +527,7 @@ def publication(folder):
         exit_on_reply(folder, images, "grid", lambda: move_pointer(g, 1777, 560),
                       label="renderer", observation=Replacement(box[2]))
         Replacement.verify(folder, box)
-        saved = a[:-6]+editor_rows("my new base", column=7, status="Saved (durable). New edits unsaved.")
+        saved = a[:-6]+editor_rows("my new base", column=7, status="Saved r2 durable. Unsaved edits.")
         def during(tag, focused, point=None, resize=None):
             # The guest can finish publishing at either service boundary.
             # Require one whole image, never a mixture of old and new pixels.
@@ -567,6 +567,7 @@ def publication(folder):
         a[-6:] = picker_rows("@projects/anchor-copy")
         g.verify_pixels("picker", terminal_grid(a, True, area=LEFT, caret=editor_caret(a)))
         g.type("@projects/newer\n")
+        g.quit_copy("newer", a, "@projects/newer", "my new base", 7, pane=0)
         a[-2:] = ["Save As > @projects/newer", "saved revision 1 (durable)", PROMPT]
         g.verify_pixels("save-as", terminal_grid(a[-8:], True, area=LEFT))
         g.type("shutdown\n")

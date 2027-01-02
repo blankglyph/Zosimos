@@ -110,20 +110,22 @@ review_build :: proc "contextless" (label, name: string, digest: [32]u8) {
 	print("\r\n"); print(string(key[:32])); print("\r\n"); print(string(key[32:])); print("\r\n")
 }
 
-confirm_update :: proc "contextless" (child, stage: int, old: ^fs.Registration, c: ^fs.Candidate) -> int {
+confirm_update :: proc "contextless" (child, stage: int, old: ^fs.Registration, c: ^fs.Candidate, restore: ^Restore) -> int {
 	p := Confirmation{child=child, stage=stage}
 	if rc := open_prompt(&p); rc != 0 { return rc }
 	defer close_prompt(&p)
 	before, after: [4*255]u8
 	a, b := escaped_name(&old.build, &before), escaped_name(c, &after)
+	current, target := "Old", "New"
+	if restore != nil { current, target = "Now", "Next" }
 	if old.id != 0 {
-		if rc := review_name(&p, "Old", a); rc != 0 { return rc }
+		if rc := review_name(&p, current, a); rc != 0 { return rc }
 	}
-	if rc := review_name(&p, "New", b); rc != 0 { return rc }
+	if rc := review_name(&p, target, b); rc != 0 { return rc }
 	window := protocol.window_request(c.requested)
-	if old.id != 0 { review_build("Old", a, old.build.digest) }
-	review_build("New", b, c.digest)
-	if !window && !protocol.window_request(old.build.requested) {
+	if old.id != 0 { review_build(current, a, old.build.digest) }
+	review_build(target, b, c.digest)
+	if restore == nil && !window && !protocol.window_request(old.build.requested) {
 		print("Rev "); print_number(old.revision); print(" Both use os.output\r\n")
 	} else {
 		if old.id != 0 {
@@ -134,9 +136,15 @@ confirm_update :: proc "contextless" (child, stage: int, old: ^fs.Registration, 
 			print("\r\n")
 			if rc != 0 { return rc }
 			if key != ' ' { return abi.CANCELLED }
-			print("Old "); print(protocol.request_text(old.build.requested)); print("\r\n")
+			print(current); print(" "); print(protocol.request_text(old.build.requested)); print("\r\n")
 		}
-		print("New "); print(protocol.request_text(c.requested)); print("\r\n")
+		print(target); print(" "); print(protocol.request_text(c.requested)); print("\r\n")
+		if restore != nil {
+			state := [4]string{"Neither", "Now only", "Next only", "Both"}
+			print("Next launch compatible with this OS.\r\nRunning when checked  ")
+			print(state[restore.running])
+			print("\r\nOpen instances keep their build.\r\n")
+		}
 		if window {
 			print("Older systems may block app changes\r\nor all disk writes. Keep this OS.\r\n")
 		}
@@ -145,7 +153,8 @@ confirm_update :: proc "contextless" (child, stage: int, old: ^fs.Registration, 
 			return prompt_yes(&p)
 		}
 	}
-	print("Replace? Type yes + Enter or Esc> ")
+	if restore != nil { print("Restore? Type yes + Enter or Esc> ") }
+	else { print("Replace? Type yes + Enter or Esc> ") }
 	return prompt_yes(&p)
 }
 

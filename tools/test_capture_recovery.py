@@ -203,7 +203,7 @@ def finish(g, d, case, left, right):
     g.verify_pair("finished", 1, left, right)
     g.key("ctrl", "bracket_right")
     g.verify_pair("editor-again", 0, left, right)
-    g.key("ctrl", "s")
+    g.save_and_quit()
     left = left[:-6]+["saved revision 2 (durable)", PROMPT]
     g.verify_pair("saved", 0, left, right)
     g.type("shutdown\n")

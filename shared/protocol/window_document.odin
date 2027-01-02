@@ -4,8 +4,8 @@ package protocol
 // resolved once. A separate, versioned notice enables exact pickup.
 WINDOW_PICK :: 0x5749_0011
 Window_Choice :: struct #packed {
-	version, edit: u8,
-	instance: u64,
+	version, edit, create: u8,
+	instance, scene: u64,
 	digest: [32]u8,
 }
 Window_File :: struct #packed {

@@ -126,7 +126,7 @@ flowchart TB
 | 3 | [Interrupts, exceptions and system calls](a-kernel-core/03-interrupts-exceptions-and-system-calls.md) | Partial | `int 0x80` system calls on one CPU. No SYSCALL path, x2APIC or interrupt remapping. |
 | 4 | [Processes and threads](a-kernel-core/04-processes-and-threads.md) | Partial | 32 single-threaded tasks. No multithreading or background jobs. |
 | 5 | [CPU scheduling](a-kernel-core/05-cpu-scheduling.md) | Partial | Equal-priority round robin with careful accounting. No priorities or multicore. |
-| 6 | [Memory management](a-kernel-core/06-memory-management.md) | Partial | Eager private address spaces with W^X. No paging to disk, shared memory or heap. |
+| 6 | [Memory management](a-kernel-core/06-memory-management.md) | Partial | Eager private address spaces with W^X. Private growth and an optional Odin heap. No disk paging. |
 | 7 | [Inter-process communication](a-kernel-core/07-inter-process-communication.md) | Implemented | Synchronous calls, readiness and revocable delegation. Async submission limited. |
 | 8 | [Synchronization and concurrency](a-kernel-core/08-synchronization-and-concurrency.md) | Partial | Single CPU masks interrupts. Multicore locking rules accepted, not built. |
 | 9 | [Time](a-kernel-core/09-time.md) | Partial | Monotonic clock and absolute deadlines. No wall-clock time. |
@@ -150,8 +150,8 @@ flowchart TB
 | 21 | [Auditing](d-security/21-auditing.md) | Not started | Nothing yet. |
 | | **[E · Running programs](e-programs/README.md)** | | |
 | 22 | [Program loading](e-programs/22-program-loading.md) | Implemented | Validated static ELF. No dynamic linking. |
-| 23 | [System libraries and ABI](e-programs/23-system-libraries-and-abi.md) | Partial | Odin runtime on ABI 22. Unstable by policy, no heap. |
-| 24 | [Application platform](e-programs/24-application-platform.md) | Partial | Terminal document actions and an experimental window API. Immediate-mode controls planned for Notepad. |
+| 23 | [System libraries and ABI](e-programs/23-system-libraries-and-abi.md) | Partial | Odin runtime on ABI 22. Unstable by policy, optional application heap. |
+| 24 | [Application platform](e-programs/24-application-platform.md) | Partial | Terminal document actions and an experimental window API. Notepad uses optional immediate-mode controls. |
 | 25 | [Resource limits and accounting](e-programs/25-resource-limits-and-accounting.md) | Partial | Recovery and foreground reservations. No general quotas. |
 | | **[F · User-facing](f-user-facing/README.md)** | | |
 | 26 | [Console, terminal and shell](f-user-facing/26-console-terminal-and-shell.md) | Implemented | Two supervised terminals with scrollback and session-controlled resizing on the paired desktop. |

@@ -264,6 +264,9 @@ select_window :: proc "contextless" (d: ^Grid_Desktop, i: int, transfer := false
 serve_view :: proc "contextless" (d: ^Grid_Desktop) {
 	m, n := rt.receive_offers(poll=true)
 	if m == nil { return }
+	when abi.OFFLINE_KIT {
+		if m.op == protocol.PICKER_LIFE { attach_picker(d,n); return }
+	}
 	if n != 0 || m.op < VIEW_BIND || m.op >= VIEW_ACTION+len(d.windows) { rt.reply(abi.DENIED); return }
 	bind := m.op < VIEW_ACTION
 	i := int(m.op)-(VIEW_BIND if bind else VIEW_ACTION)
@@ -528,6 +531,11 @@ boot_desktop :: proc "contextless" () -> ! {
 				confirm = 0
 			}
 		}
+		when abi.OFFLINE_KIT {
+			if !d.app.panel && (d.app.file.ticket != 0 || d.app.file.worker > 0 || d.app.file.request > 0) {
+				end_choice(&d,false)
+			}
+		}
 		if d.sessions != {} { session_losses(&d, extent) }
 		if confirm <= 0 { arm_sessions(&d, actions) }
 		watches := [8+protocol.GRID_WINDOWS]int{d.scene.completion, input_exit, actions, abi.SELF, d.recovery, 0, 0, 0, 0, 0}
@@ -536,6 +544,7 @@ boot_desktop :: proc "contextless" () -> ! {
 			watches[n] = d.source; n += 1
 			if d.app.factory > 0 { watches[n] = d.app.factory; n += 1 }
 			if d.app.file.request > 0 { watches[n] = d.app.file.request; n += 1 }
+			else if d.app.file.worker > 0 { watches[n] = d.app.file.worker; n += 1 }
 		}
 		for w in d.windows {
 			if w.completion > 0 { watches[n] = w.completion; n += 1 }
@@ -590,6 +599,11 @@ boot_desktop :: proc "contextless" () -> ! {
 			if rt.is_ready(&events,d.source) { read_tasks(&d,extent); read_panel(&d,actions) }
 			if rt.is_ready(&events,d.app.factory) { refresh_app(&d) }
 			if rt.is_ready(&events,d.app.file.request) { complete_choice(&d) }
+			else if rt.is_ready(&events,d.app.file.worker) {
+				_,_ = rt.wait(d.app.file.worker)
+				d.app.file.worker = 0
+				choice_failure(&d,abi.CLOSED)
+			}
 		}
 		for &w, i in d.windows {
 			if !rt.is_ready(&events, w.completion) { continue }
@@ -668,10 +682,10 @@ boot_desktop :: proc "contextless" () -> ! {
 		}
 		switch action {
 		case .Applications:
-			when abi.OFFLINE_KIT { cancel_choice(&d.app.file); client_status(&d) }
+			when abi.OFFLINE_KIT { end_choice(&d,false); client_status(&d) }
 		case .Choose_File,.Revoke_File:
 			when abi.OFFLINE_KIT {
-				cancel_choice(&d.app.file)
+				end_choice(&d,false)
 				if !d.app.shown || !protocol.window_access(d.app.state.requested,0) {
 					desktop_panel(&d,.Notice,"No open app with file access. Esc back.")
 				} else if action == .Revoke_File {
@@ -748,6 +762,14 @@ boot_desktop :: proc "contextless" () -> ! {
 			named := -1
 			when abi.OFFLINE_KIT {
 				if action == .Close_Window && d.app.active && rt.message().length == 0 {
+					// Ctrl+W on the already selected application. Keep the
+					// ordinary path for a pending selection or any refusal.
+					v := &d.windows[d.selected].control
+					if d.app.shown && d.app.id != 0 && !d.focused && !d.app.panel &&
+					   v.selection == 0 && v.due == 0 && send_client(&d,.Close_Focused) == 0 {
+						d.parked &~= task_bit(CLIENT_INDEX)
+						continue
+					}
 					select_app(&d,false)
 					_ = send_client(&d,.Close)
 					continue
@@ -798,7 +820,7 @@ boot_desktop :: proc "contextless" () -> ! {
 			when abi.OFFLINE_KIT {
 				if rt.message().length == 1 && rt.message().bytes[0] == CLIENT_INDEX+1 {
 					if d.app.panel {
-						cancel_choice(&d.app.file)
+						end_choice(&d,false)
 						desktop_panel(&d,.Notice,"Input lost. Choice cancelled. Esc back.")
 					} else {
 						_ = send_client(&d,.Lost)

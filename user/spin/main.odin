@@ -17,6 +17,30 @@ report :: proc "contextless" (suffix: string) {
 	rt.write(string(buf[:n]))
 }
 
+// Exercise the kernel-only part of a turn as well as the user loop.
+// Every round spans multiple PIT ticks, even on a fast host. A tick
+// serviced between steps must still count toward the worker's turn.
+check_growth_turns :: proc "contextless" () {
+	r, rc := rt.private_memory({op=abi.REGION_RESERVE, bytes=48<<20, alignment=abi.PAGE})
+	if rc != 0 { rt.exit(2) }
+	for _ in 0..<2 {
+		before := rt.invoke(abi.SYS_STATS)
+		start := rt.invoke(abi.SYS_MONOTONIC_NS)
+		for {
+			for op in ([2]u64{abi.REGION_COMMIT, abi.REGION_DECOMMIT}) {
+				result, status := rt.private_memory({op=op, id=r.id, revision=r.revision, bytes=r.bytes})
+				if status != 0 { rt.exit(3) }
+				r = result
+			}
+			if rt.invoke(abi.SYS_MONOTONIC_NS)-start >= 40_000_000 { break }
+		}
+		if rt.invoke(abi.SYS_STATS) == before {
+			report(" missed growth turn\r\n")
+			rt.exit(4)
+		}
+	}
+}
+
 @(export)
 user_main :: proc "c" () -> ! {
 	report(" started\r\n")
@@ -28,6 +52,7 @@ user_main :: proc "c" () -> ! {
 		for i in 0..<100_000 { value = (value * 1664525 + 1013904223) ~ (value>>16) }
 	}
 	if value == 0 { rt.exit(1) }
+	check_growth_turns()
 	report(" finished\r\n")
 	rt.exit(0)
 }

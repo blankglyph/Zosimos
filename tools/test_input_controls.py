@@ -151,7 +151,7 @@ def interrupt(folder):
         g.type("new ")
         left[-6:] = editor_rows("my new base", column=7)
         g.verify_pair("lowercase", 0, left, right)
-        g.key("ctrl", "s")
+        g.save_and_quit()
         left = left[:-6]+["saved revision 2 (durable)", PROMPT]
         g.verify_pair("saved", 0, left, right)
         g.key("ctrl", "bracket_right")

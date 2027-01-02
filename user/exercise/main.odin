@@ -66,6 +66,7 @@ user_main :: proc "c" () -> ! {
 	output := rt.handle(protocol.OUTPUT)
 	if stats < 0 || launcher < 0 || output < 0 || rt.handle(protocol.INPUT) != abi.NOT_FOUND { rt.exit(1) }
 	exercise_reports()
+	when RETIREMENT_TEST { exercise_retirement(stats) }
 	if rt.invoke(abi.SYS_POWER, abi.FACTORY, abi.POWER_OFF, abi.VERSION) != abi.DENIED ||
 	   rt.startup().private_pages != 0 ||
 	   rt.invoke(abi.SYS_START, launcher, abi.USER_BASE, 0, 1) != abi.DENIED ||

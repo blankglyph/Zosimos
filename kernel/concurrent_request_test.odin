@@ -75,7 +75,7 @@ independent_request_lifetimes :: proc(t: ^testing.T) {
 		testing.expect_value(t,collect_request(c,next,0),abi.WOULD_BLOCK)
 		notify_exit(first,{kind=.Faulted},peers[:])
 		testing.expect(t, collect_request(c,h,0) == 0 && request_result(c).kind == .Rejected)
-		// A free primary can be reused while the borrowed request is live.
+		// A free primary can be reused while the secondary request is live.
 		c.caps[8] = c.caps[5]
 		third := u64(submit(c,8,abi.REPLY_VALUE,0))
 		testing.expect(t, int(third) > 0 && c.request.peer == old)
@@ -84,26 +84,20 @@ independent_request_lifetimes :: proc(t: ^testing.T) {
 		drop_request(c,abi.slot_of(third))
 		testing.expect(t, pending_client(old,peers[:]) == nil)
 	}
-	// Fill ordinary, then protected capacity. Primary requests and close
-	// remain usable. No failure may leave a request or reply handle behind.
+	// Every owner can submit a pair even when all other task slots
+	// already have both records in use. A third submission still fails.
 	{
-		backing: [EXTRA_REQUESTS+1]Peer
+		backing := new([len(tasks)]Peer)
+		defer free(backing)
 		servers: [3]Task
-		reservation: Reservation
-		for &p, i in backing {
+		for &p in backing^ {
 			c := setup_peer(&p)
 			for &s, j in servers { c.caps[4+j] = {kind=.Endpoint,target=&s} }
 			testing.expect(t, submit(c,4,abi.REPLY_VALUE,0) > 0)
-			if i >= EXTRA_REQUESTS-PROTECTED_REQUESTS {
-				testing.expect_value(t,submit(c,5,abi.REPLY_VALUE,0),abi.NO_SPACE)
-				c.space.reservation = &reservation
-			}
-			if i < EXTRA_REQUESTS {
-				testing.expect(t, submit(c,5,abi.REPLY_VALUE,0) > 0)
-			}
+			testing.expect(t, submit(c,5,abi.REPLY_VALUE,0) > 0)
 			testing.expect_value(t,submit(c,6,abi.REPLY_VALUE,0),abi.NO_SPACE)
 		}
-		for &p in backing {
+		for &p in backing^ {
 			for cap, i in p.task.caps {
 				if cap.kind == .Request { drop_request(&p.task,u64(i)) }
 			}

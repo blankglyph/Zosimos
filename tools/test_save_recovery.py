@@ -85,6 +85,9 @@ def media(folder, retry):
             left[-6:] = editor_rows("my old", column=3, status="Not saved. ^S to retry.")
             g.verify_pair("absent", 0, left, right)
             g.key("ctrl", "s")
+        left[-6:] = editor_rows("my old", column=3, status="Saved r2 durable.")
+        g.verify_pair("receipt", 0, left, right)
+        g.key("ctrl", "q")
         left[-6:] = ["saved revision 2 (durable)", PROMPT]
         g.verify_pair("saved", 0, left, right)
         g.type("shutdown\n")
@@ -192,7 +195,7 @@ def delivery(folder, copy):
         g.key("ctrl", "bracket_right")
         g.verify_pair("back", 0, left, right)
         g.key("ctrl", "s")
-        status = ("Copy durable." if copy else "Saved (durable).")+" New edits unsaved."
+        status = ("Copy r1" if copy else "Saved r2")+" durable. Unsaved edits."
         left[-6:] = editor_rows("mine later", column=10, status=status)
         g.verify_pair("confirmed", 0, left, right)
         g.key("ctrl", "q")
@@ -239,6 +242,7 @@ def read_only(folder):
         left[-6:] = picker_rows("note-copy")
         g.verify_pair("picker", 0, left, right)
         g.type("@temporary/rescue\n")
+        g.quit_copy("rescue", left, "@temporary/rescue", "my old", 3, pane=0, volatile=True)
         left[-2:] = ["Save As > @temporary/rescue", "saved revision 1 (volatile)", PROMPT]
         g.verify_pair("rescued", 0, left, right)
         g.type("read @temporary/rescue\n")
@@ -301,8 +305,11 @@ def refused_writer(folder, name):
         g.key("ctrl", "bracket_right")
         g.verify_pair("back", 0, left, right)
         if rescue:
+            g.key("ctrl", "q")
+            left[-6:] = editor_rows(text, column=col, status="^S Check  ^Q Discard  Esc Cancel")
+            g.verify_pair("check-only", 0, left, right)
             g.key("ctrl", "s")
-            left[-6:] = editor_rows(text, column=col, status="Saved (durable). New edits unsaved.")
+            left[-6:] = editor_rows(text, column=col, status="Saved r2 durable. Unsaved edits.")
             g.verify_pair("confirmed", 0, left, right)
         g.key("ctrl", "c")
         left = (left + ["Command stopped. Check for changes.", DRAFT_NOTICE, PROMPT])[-8:]
@@ -312,7 +319,7 @@ def refused_writer(folder, name):
         left = left[-2:] + editor_rows(text, column=col, status="Recovered. ^S Save As  ^Q Quit")
         g.verify_pair("restored", 0, left, right)
         g.key("ctrl", "q")
-        left[-6:] = editor_rows(text, column=col, status="Ctrl+Q again to discard changes.")
+        left[-6:] = editor_rows(text, column=col, status="^S Save As  ^Q Discard  Esc Cancel")
         g.verify_pair("confirm", 0, left, right)
         g.key("ctrl", "q")
         left[-6:] = ["Closed without saving.", PROMPT]

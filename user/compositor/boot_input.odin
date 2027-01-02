@@ -75,6 +75,15 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 				publish_tasks(g.targets,list)
 				return 0
 			}
+			if offers == 0 && m.length == size_of(Client_Focus) && g.scene > 0 {
+				a: Client_Focus
+				copy((cast(^[size_of(a)]u8)&a)[:],m.bytes[:m.length])
+				if a.version != POINT_VERSION || !protocol.valid_focus(a.focus) ||
+				   a.focus.target != CLIENT_INDEX+1 { return abi.INVALID }
+				rc := reset_focus(g,reset,CLIENT_INDEX+1)
+				if rc == 0 { g.targets[CLIENT_INDEX].detailed = true }
+				return rc
+			}
 			if offers == 0 && m.length == size_of(Client_Receipt) && g.scene > 0 {
 				a: Client_Receipt
 				copy((cast(^[size_of(a)]u8)&a)[:],m.bytes[:m.length])
@@ -115,7 +124,11 @@ input_request :: proc "contextless" (g: ^Input_Group, reset: int, m: ^abi.Messag
 		}
 		if offers != 0 { return abi.INVALID }
 		if g.scene == 0 { return abi.CLOSED }
-		return reset_focus(g, reset, int(f.target), f.retry == 1)
+		rc := reset_focus(g, reset, int(f.target), f.retry == 1)
+		when abi.OFFLINE_KIT {
+			if rc == 0 && f.target == CLIENT_INDEX+1 { g.targets[CLIENT_INDEX].detailed = false }
+		}
+		return rc
 	}
 	if offers != 0 { return abi.INVALID }
 	length := m.length

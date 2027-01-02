@@ -3,6 +3,7 @@ package compositor
 
 import "os:abi"
 import "os:protocol"
+import sel "os:selection"
 import rt "os:native"
 import fs "os:storage"
 
@@ -33,7 +34,7 @@ when abi.OFFLINE_KIT {
 
 	send_client :: proc "contextless" (d: ^Grid_Desktop,action: Client_Command) -> int {
 		a := &d.app.state
-		q := Client_Control{action,a.id,a.scene,a.requested,a.length,a.selector}
+		q := Client_Control{action,a.id,a.scene,a.requested,a.length,a.selector,d.app.id}
 		packet := transmute([size_of(q)]u8)q
 		return rt.request(d.source,SOURCE,string(packet[:]))
 	}
@@ -42,9 +43,9 @@ when abi.OFFLINE_KIT {
 		clear_selection(d)
 		p := Panel_Request{mode=mode}
 		p.length = u8(copy(p.text[:],transmute([]u8)text))
-		if mode == .Confirm_File {
-			file := &d.app.file
-			p.length += u8(copy(p.text[p.length:],file.leaf[:file.length]))
+		if mode == .Leaf || mode == .Confirm_File || mode == .Browse {
+			p.name,p.row = d.app.file.leaf,d.app.file.row
+			p.overflow = mode == .Leaf && d.app.file.overflow
 		}
 		if mode == .Running || mode == .Start {
 			state := &d.app.state
@@ -104,7 +105,7 @@ when abi.OFFLINE_KIT {
 	refresh_app :: proc "contextless" (d: ^Grid_Desktop,restore := false) {
 		a := &d.app
 		phase := a.state.phase
-		if restore { cancel_choice(&a.file); drop_grant(&a.file.offered); drop_grant(&a.file.granted) }
+		if restore { a.file.ticket,a.file.create = 0,false; cancel_choice(&a.file); drop_grant(&a.file.offered); drop_grant(&a.file.granted) }
 		if restore { a.id,a.shown,a.active,a.panel,a.closing = 0,false,false,false,false }
 		if call_factory(d,.Inspect) != 0 { return }
 		switch a.state.phase {
@@ -115,6 +116,7 @@ when abi.OFFLINE_KIT {
 			if a.id == 0 { bind_instance(d,false) }
 		case .Ended:
 			if a.id != 0 || restore && a.state.id != 0 {
+				a.file.ticket,a.file.create = 0,false
 				cancel_choice(&a.file)
 				drop_grant(&a.file.offered)
 				drop_grant(&a.file.granted)
@@ -168,6 +170,7 @@ when abi.OFFLINE_KIT {
 				a.closing = false
 			}
 		}
+		requested_choice(d)
 		if !a.panel || rt.request(d.source,SOURCE,"A") != 0 { return }
 		p: Panel_Result
 		m := rt.message()
@@ -189,18 +192,35 @@ when abi.OFFLINE_KIT {
 			a.file.edit = u8(p.action == .Edit)
 			if p.instance != a.state.id || !protocol.window_access(a.state.requested,a.file.edit) {
 				desktop_panel(d,.Notice,"This build cannot use that mode.")
-			} else { desktop_panel(d,.Leaf,"Edit @projects/" if a.file.edit != 0 else "Read @projects/") }
-		case .Pick:
-			if p.instance != a.state.id || begin_choice(d,string(p.input[:p.length])) != 0 {
-				desktop_panel(d,.Notice,"File choice unavailable. Check access and storage.")
-			} else { desktop_panel(d,.Loading,"Checking file. Esc to cancel.") }
-		case .Grant:
-			if apply_choice(d,true) {
-				if a.file.request <= 0 { select_app(d,false) }
+			} else if rc := start_choice(d); rc != 0 { choice_failure(d,rc) }
+		case .Pick,.Browse,.Previous,.Next,.Choose,.Back,.Fill,.Grant:
+			file := &a.file
+			if p.instance != a.state.id || file.route <= 0 { choice_failure(d,abi.CLOSED); return }
+			#partial switch p.action {
+			case .Pick:
+				name := sel.Name{p.length,p.input}
+				listed := file.filled && name == file.leaf
+				file.leaf = name
+				step_choice(d,.Select if listed else .Resolve)
+			case .Browse:
+				file.row,file.filter = 0,sel.Name{p.length,p.input}
+				file.overflow = p.overflow
+				step_choice(d,.Browse)
+			case .Previous,.Next:
+				if p.action == .Previous && file.row > 0 { file.row -= 1 }
+				if p.action == .Next && file.row < fs.LIST_LIMIT-1 { file.row += 1 }
+				step_choice(d,.Browse)
+			case .Back:
+				file.leaf,file.filled = file.filter,false
+				choice_field(d)
+			case .Fill:
+				file.filled,file.overflow = true,false
+				choice_field(d)
+			case .Choose: step_choice(d,.Select)
+			case .Grant: step_choice(d,.Authorize)
 			}
-			else { cancel_choice(&a.file); desktop_panel(d,.Notice,"Could not grant file. Select again.") }
 		case .Cancel:
-			cancel_choice(&a.file)
+			end_choice(d,true)
 			if a.state.phase == .Loading || a.state.phase == .Prepared { _ = call_factory(d,.Cancel) }
 		case .None:
 		}

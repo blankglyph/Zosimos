@@ -28,7 +28,7 @@ user_main :: proc "c" () -> ! {
 ```
 
 - **Entry.** Export `user_main` with the C calling convention. It takes no arguments and must never return. End with `rt.exit(code)`. The code is a signed 64-bit word that the waiting parent receives exactly.
-- **No hosted runtime.** There is no heap, no `context` allocator, no file handles and no environment. Write `proc "contextless"` helpers. Use fixed arrays, stack values and package-level variables.
+- **No hosted runtime.** The build supplies a nil default allocator, no hosted file handles and no environment. Use fixed arrays, stack values, the [optional Odin heap](../guides/local-applications.md#using-the-odin-heap), [private regions](07-system-call-reference.md#private-memory-extension) or a custom allocator. Initialize the context before calling ordinary Odin procedures from the C entry point.
 - **Stack.** 64 KiB with a guard page. Put large buffers in package-level variables. For example, the terminal session keeps its text buffer in a global (`session_state`) rather than on the stack.
 - **Image size.** Code plus data plus BSS must fit in the 2,019,328-byte image window, and every page, including zero-initialized ones, is allocated at launch.
 - **Line endings.** Terminals treat `\n` as a line break. Programs in the tree write `\r\n` so the same output works on the serial console.
@@ -57,6 +57,8 @@ For the current command target, the [build recipe](../../tools/application.mk) f
 
 A package that declares another ABI is refused before approval. On launch, “Needs ABI” means the loader checked the whole registered package and confirmed the same selection at the end. Choose a matching build. A failed verification or a change of selection calls for checking the installation first. No implicit rollback or permission change occurs.
 
+**Optional Odin heap.** The [allocator decision](../design/decisions.md#choosing-an-application-allocator) keeps this entry point. The template line `context = rt.app_context()` selects the supplied heap before the first ordinary call. The [helper](../../shared/native/heap.odin) acquires no growth backing at entry. `context = runtime.default_context()` retains the nil allocator. It can refuse an allocation and report success for a slice release without freeing its storage. Pass the original allocator to `delete(slice, owner)`. Check both the error and accepted count on batch operations.
+
 ### Installed window applications
 
 The [Field walkthrough](../guides/local-applications.md#open-field-beside-two-terminals) uses the same official host compiler, startup record and linker layout. Build the application separately with `make local-app APP=examples/field`. It never enters the boot catalog. The desktop admits one instance with one main window while keeping both terminal command slots.
@@ -76,6 +78,55 @@ Use `rt.next_window` for the [current offer and ordered input](../../shared/prot
 After the first event, a window v1 client with selected file access can call `rt.enable_previews`. On success, use `rt.inspect_file` for a new document serial. The [preview](../../shared/protocol/window_document.odin) reports the approved identity, mode and length. It contains the whole file only up to 256 bytes. Validate it against the current draft and pending close. Call `rt.decline_file` to keep the previous binding, or commit with `rt.selected_file`. Pass a Boolean pointer as the second argument of `rt.enable_previews` to learn whether pickup checks the selection. On the paired system the provider publishes a level for each selected method. It clears a stale level before acknowledging a move or replacement. After reserving the reply and copying the proposed handle, the scene accepts at a successful zero-time check of that exact level. No storage call delays the scene. A refusal leaves the current grant alone. A later change affects the new document, and its next save can report a conflict. An older preview service may require a metadata check only after it has released the original. Handle explicit revocation separately. Without this extension, approval can end the old grant before pickup.
 
 On trusted selection, `rt.selected_file` returns the announced file and mode for this instance. Check its identity and revision before reading or replacing. Treat revocation, a changed file or scene loss as loss of authority. [Field](../../examples/field/selected.odin) shows the guarded save and error paths. A reader that can only preserve the registration may still save unrelated documents, while refusing launch and registry maintenance.
+
+#### Choosing a document
+
+The optional [selection v1 messages](../../shared/protocol/selection.odin) extend the [window stream](../../shared/protocol/window_events.odin). The caller needs checked previews and the matching declared access. A direct client can keep the F4 workflow. No package header or kernel interface changes. A toolkit is optional.
+
+Call [`rt.choose_file`](../../shared/native/selection.odin) once for a user action, with `.Open` or `.Save_As`. Keep the entire returned identifier with that window. On window events, `rt.selection_result` returns `abi.WOULD_BLOCK` while waiting. Continue drawing and handling events. Use `rt.cancel_selection` to retire a request. Cancellation is distinct from a lookup error. Retire all identifiers when the window ends. Never use a saved ticket number against a different instance or scene.
+
+For Open, match the announced serial, [inspect the preview](../../examples/notepad/file.odin) and call `rt.proposal_name` for the approved name. The name is for display. Only the checked method gives access. Pick up or decline the proposal. A separate Save As can run while a proposal waits. The paired provider accepts an absent leaf under `@projects`. Obtain its one-use method with `rt.destination`, submit the snapshot with revision zero and check the receipt. Adopt with `rt.destination` and the confirmed object only after success. A refused adoption can leave a saved copy on disk. Check it before retrying. A confirmed switch retires the previous writer. An uncertain publication never authorizes replay.
+
+The optional [handoff helper](../../shared/selection/handoff.odin) keeps the pending action in application memory. [Notepad](../../examples/notepad/selection.odin) records the exact Open or Close serial, or uses zero for New. Treat Save and Discard as answers to the displayed question. Retain the original text, selection, undo and access until the alternative is valid. Cancel continuation on edits, loss of input or failure. Check current ownership and the actual offer again after a confirmed save, even when the draft looks unchanged. For New, release the previous binding with `rt.clear_document` before clearing local state. The helper cannot switch or authorize a document.
+
+#### Keeping a window responsive while saving
+
+[Field's progress variant](../../examples/field/progress.odin) copies a snapshot and calls `fs.start_selected_save` on a writable selected document. Keep the snapshot alive and immutable. While `save.tx.request` is positive, include it in `rt.wait_events` and call `fs.advance_selected_save` on readiness. Rebuild the wait list after each completion. Only `fs.selected_saved` confirms the submitted revision. Keep subsequent edits dirty. An uncertain commit can cause one check on the same live grant. Bound this check with `rt.wait_until` and preserve the draft if the grant or reply is lost.
+
+Keep the unresolved outcome separate from notices that typing can clear. [Field](../../examples/field/main.odin) includes it in the discard question even if Close arrived before the check ended. Escape keeps the draft and warning. Wait for a fresh answer to the displayed question. Distinguish confirmed success, edits made after submission, a refused save and interrupted typing. A close request during a save alone says nothing about whether a key was cancelled.
+
+Use `rt.start_window_frame` with the same arguments as `rt.submit_window`. A positive return is the frame ticket. Watch that ticket in place of the stream while the scene owns the writer. Call `rt.finish_window_frame` on readiness. While `window.frame` remains positive the loan is outstanding. Reacquire the writer before painting. Keep the latest draft on refusal and redraw on a fresh scene event. When the loan ends, watch the stream and use `rt.try_next_window` to take ordered input. The scene read is a synchronous call to a ready service. It shares a server with frame submission. Neither a returned buffer nor a save completion proves that a close question was displayed.
+
+#### Ordered window input
+
+The [optional window-v1 read](../../shared/protocol/window_events.odin) keeps the same grant and startup checks. Choose the reply form on the first successful read and repeat it until the stream closes. On a new scene start again. A previous scene can reject the initial extension request. [Field](../../examples/field/main.odin) can then use the original interface. An application that requires extended input must explain if it is unavailable.
+
+```odin
+detail: protocol.Window_Input
+rc := rt.next_window(&window, &detail)
+if rc != 0 { return rc }
+e := &window.event
+at := 0
+for i in 0..=int(e.count) {
+    for at < int(detail.count) && int(detail.points[at].after) == i {
+        on_pointer(detail.points[at])
+        at += 1
+    }
+    if i < int(e.count) { on_key(e.keys[i], detail.modifiers[i]) }
+}
+```
+
+The fragment illustrates ordering. The application supplies both handlers. Process interruption, deactivation, changed documents and close requests first. A pointer cancellation ends the hold and discards the pointer batch. Preserve separately authorized keys. If dispatch pauses, recheck with `rt.resume_window_input` before using the suffix. With several event sources, wait on the stream alongside the other handles. Use `rt.try_next_window` on readiness and return to waiting on `WOULD_BLOCK`. It makes a synchronous call to the scene. Storage and writer submission can still block.
+
+The packed little-endian reply is 497 bytes. The first 142 bytes are the usual event, with no legacy click. Input detail version 1 adds a cancellation flag, one modifier byte per key and up to ten points. Each point gives the number of preceding keys, a receipt time in guest nanoseconds, modifier bits and a displayed submission number. The scene combines only stationary drag samples with the same view, key position, modifiers and clipping. Reversals are retained. An unrepresentable sequence cancels the gesture.
+
+- Shift and Control are bits 0 and 1. Navigation retains the original byte codes, with Page Up and Page Down at 128 and 129. Shift+Tab carries Tab and Shift. Ctrl+A, C, F, N, O, V, X, Y and Z carry lowercase letters with Control. Save, Save As and the existing desktop commands retain their codes. Ctrl+C still interrupts a terminal command.
+- Only a focused content press starts a gesture. Down, Drag, Up and vertical Wheel use local pixels. Edge bits 1, 2, 4 and 8 mean left, right, above and below. A held pointer clips at the edge until release or cancellation. A focused wheel event has a signed delta. The client decides how to scroll and how two taps select a word.
+- Match `point.view` or the batch's `key_view` against the retained layout. Zero means uncertain. A client with a single layout can call `protocol.matches_window_view`. Recheck the document and enabled action too. A release can end a gesture without authorizing an action. Never turn a pending or withdrawn submission into a new hit target. Layout-independent text and navigation can still proceed.
+- For a discard prompt, retain its successful submission and the close serial. Require a fresh answer on that confirmed prompt. Check Control even when the letter matches. Recheck the delivered batch with `rt.resume_window_input` before discarding. The paired scene also checks the key view for this recheck on the original read during close. A batch containing automatic repeats cannot approve a new question. An older scene cannot supply the same evidence. Keep Escape available to stay.
+
+Build the [selection example](../../examples/field/gestures.odin) with `make local-app APP=examples/field APP_DEFINES=-define:FIELD_INPUT=true PACKAGE=build/field-input.pkg`. It uses a private clipboard, moves the caret one line with the wheel and keeps the 256-byte pad limit. The standard build uses ordinary window events. The [guest check](../../tools/test_window_detail.py) exercises the optional build on the paired kit.
+
 
 ## 8.3 Startup data
 
@@ -183,7 +234,7 @@ A parent hosting a child's output must answer writes while the child runs. Use t
 | `rt.write_all(output, text) -> (n, status)` | Write everything, waiting on backpressure and retrying only the unacknowledged suffix. On a later error it returns the count already accepted. |
 | `rt.write(text)` | `write_all` to `os.output`. |
 | `rt.try_read(input, dst) -> (n, status)` | One READ of up to 256 bytes, or WOULD_BLOCK. |
-| `rt.fresh_input(input)` | Clear queued input before ordinary Save. The grid requires the active editor and renews its input generation. The serial console clears its byte queue. |
+| `rt.fresh_input(input)` | Clear queued input at an explicit boundary. Ordinary Save keeps queued text. The grid requires the active editor and renews its input generation. The serial console clears its byte queue. |
 | `rt.read(input, dst)` | Wait for at least one byte, return what is available. |
 | `rt.read_byte(input) -> (byte, status)` | Read one byte. |
 
@@ -359,7 +410,7 @@ See [Storage](14-storage.md) for sessions, revisions, tokens and recovery.
 
 | The runtime and services already | Applications still have to |
 |---|---|
-| Parse the launch vector into string views without copying | Live without a heap and keep large buffers static |
+| Parse the launch vector into string views without copying | Choose storage and preserve allocator ownership through last use |
 | Resolve grants by name and protect names against slot reuse | Copy IPC results before the next call |
 | Split output at UTF-8 boundaries and retry partial writes | Check every handle and report missing grants |
 | Require value replies for byte counts | Reacquire grants after a service restart (old ones return CLOSED) |

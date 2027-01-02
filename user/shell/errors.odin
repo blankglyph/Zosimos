@@ -61,6 +61,7 @@ storage_hint :: proc "contextless" (rc: int) -> string {
 	case fs.NOT_EMPTY: return "Use ls to check the directory first."
 	case fs.CONFLICT: return "Read the latest version before retrying."
 	case fs.NEWER_APP: return "Use a newer Zosimos to manage apps."
+	case fs.NO_PREVIOUS: return "Use install with a verified package."
 	case fs.CORRUPT: return "Stop writes and check the volume offline."
 	case fs.MOVE_UNCERTAIN: return "Use ls and info before retrying."
 	case fs.UNCERTAIN: return "" // The provider already advises reopening.

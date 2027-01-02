@@ -27,7 +27,7 @@ That division matters when something stops. If a terminal window fails, another 
 | [Recover both terminals after compositor or input failure](12-terminal-and-input.md#128-recovery) | Q35 grid with faults injected in a test image | Implemented |
 | [Paired Virtio-GPU 2D display](11-graphics-and-display.md#paired-scanout) | Q35 release guest with Vulkan or GTK on the host | Implemented |
 | HarfBuzz text shaping in the terminal view | Optional shaped-terminal image | Diagnostic |
-| [Exclusive keyboard delivery](../../tools/test_grid.py#L2994) with two line editors | Q35 routing diagnostic | Diagnostic |
+| [Exclusive keyboard delivery](../../tools/test_grid.py#L3031) with two line editors | Q35 routing diagnostic | Diagnostic |
 | [Personal installation, execution and uninstall](../guides/local-applications.md#uninstall-a-personal-app) | Persistent Q35 grid | Implemented |
 | [Shutdown and reboot](../design/decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes) | Main graphical shells on Q35. The [Start menu](../guides/desktop.md) can also shut down the floating desktop. | Implemented |
 
@@ -155,6 +155,6 @@ On a **serial boot** the console service owns COM1, and the shell talks to it. O
 
 ## 1.6 Language and conventions in the code
 
-Guest Odin code is compiled freestanding: there is no hosted runtime, no heap (the default allocator is nil), no thread-local storage and no reflection. Procedures are `contextless` or use an explicit C calling convention. Bounds checks stay enabled. State lives in fixed arrays, explicit frames or static variables. The loader targets the Win64 freestanding ABI that UEFI requires, while the kernel and programs target System V. See [Building and running](02-build-and-run.md#22-compiler-and-linker-configuration) for the exact flags.
+Guest Odin code is compiled freestanding: there is no hosted runtime, a nil default allocator with an [optional application heap](../guides/local-applications.md#using-the-odin-heap), no thread-local storage and no reflection. Application entry uses the C calling convention. Initialize the context before calling ordinary Odin procedures. Bounds checks stay enabled. State lives in fixed arrays, explicit frames or static variables. The loader targets the Win64 freestanding ABI that UEFI requires, while the kernel and programs target System V. See [Building and running](02-build-and-run.md#22-compiler-and-linker-configuration) for the exact flags.
 
 The source favours short procedures that validate a whole request before changing anything. A recurring pattern in services is: copy the incoming message, check every field, stage the change, then commit it in one step and reply.

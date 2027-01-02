@@ -39,6 +39,8 @@ GUTTER :: 6
 WIDTH :: COLUMNS-GUTTER-1
 STATUS :: COLUMNS*VISIBLE
 HELP :: "^S Save  ^K Save As  ^R Load ^Q Quit"
+QUIT_PROMPT :: "^S Save & quit ^Q Discard Esc Cancel"
+#assert(STATUS+len(QUIT_PROMPT) <= protocol.LINE_MAX)
 #assert(STATUS+len(HELP) <= protocol.LINE_MAX)
 #assert(STATUS+len(DAMAGED_DRAFT) <= protocol.LINE_MAX)
 
@@ -98,9 +100,35 @@ draw_editor :: proc "contextless" (d: ^Draft, editor: int, status: string) -> in
 	return 0
 }
 
-finish_editor :: proc "contextless" (editor: int) {
+// The diagnostic UART has no reader generations. Clearing its software
+// queue once can leave the tail of the same burst in flight. Wait for
+// two quiet clock intervals before showing the next prompt, with a
+// fixed deadline even under continuous traffic. Never do this on Save.
+serial_handoff :: proc "contextless" (input: int) -> int {
+	end := rt.monotonic_ns()+100_000_000
+	for {
+		if rc := rt.fresh_input(input); rc != 0 { return rc }
+		now := rt.monotonic_ns()
+		if now >= end { return 0 }
+		events, rc := rt.wait_until([]int{input}, min(now+20_000_000, end))
+		if rc != 0 { return rc }
+		if rt.is_closed(&events, input) { return abi.CLOSED }
+		if !rt.is_ready(&events, input) { return 0 }
+	}
+}
+
+finish_editor :: proc "contextless" (editor, input: int) {
 	if editor > 0 { rt.replace_line(editor, nil, 0) }
-	else { rt.write("\r\n") }
+	else {
+		rt.write("\r\n")
+		if serial_handoff(input) != 0 { rt.exit(1) }
+	}
+}
+
+report_save :: proc "contextless" (result: fs.Header, original_unknown, copy_unknown: bool) {
+	saved(result)
+	if original_unknown { rt.write("Original save still uncertain.\r\n") }
+	if copy_unknown { rt.write("Earlier copy still uncertain.\r\n") }
 }
 
 save_issue :: proc "contextless" (code: int, copy_to_new: bool) -> string {
@@ -151,6 +179,8 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 		pending = rc == 0
 	} else { rt.write(HELP) }
 	confirm: u8
+	last_save: fs.Header
+	notice: [protocol.LINE_MAX-STATUS]u8
 	status := ""
 	uncertain, copy_unknown := false, false
 	// Only the most recent unresolved publication has a recheckable
@@ -168,6 +198,9 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 	}
 	redraw := true
 	for {
+		// A clean publication retires the session copy. A later edit
+		// starts a fresh copy, still in this editor's history.
+		d.earlier_unknown = original_unknown || copy_unknown
 		if status == "" {
 			if proof != .None { status = save_issue(check_status, proof == .Copy) }
 			else if uncertain { status = "Save unknown. ^K Save As  ^R Load" }
@@ -199,15 +232,26 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 				status = "Check the file in another terminal." if uncertain else "No saved revision. Draft kept."
 				continue
 			}
-			if (doc == 0 || proof != .None || contents(&d) != contents(&base)) && prior != key {
+			dirty := creating || doc == 0 || proof != .None || contents(&d) != contents(&base)
+			if dirty && prior != key {
 				confirm = key
-				status = "Ctrl+R again to replace draft." if reload else "Ctrl+Q again to discard changes."
+				if reload { status = "Ctrl+R again to replace draft." }
+				else if proof != .None || uncertain {
+					status = "^Q Discard  Esc Cancel"
+					if proof != .None && check_status != protocol.SAVE_UNCHECKABLE {
+						status = "^S Check  ^Q Discard  Esc Cancel"
+					}
+				} else if doc == 0 { status = "^S Save As  ^Q Discard  Esc Cancel" }
+				else { status = QUIT_PROMPT }
 				continue
 			}
 			if !reload {
 				release_copy(&d)
-				finish_editor(editor)
-				if uncertain || proof == .Copy || copy_unknown || original_unknown { rt.write("Closed. Check uncertain saves.\r\n") }
+				finish_editor(editor, input)
+				// A failed rescue can replace the receipt without settling
+				// the original, even if the user restores the old text.
+				if !dirty && !uncertain && last_save.revision != 0 { report_save(last_save, original_unknown, copy_unknown) }
+				else if uncertain || proof == .Copy || copy_unknown || original_unknown { rt.write("Closed. Check uncertain saves.\r\n") }
 				else { rt.write("Closed without saving.\r\n") }
 				return 0
 			}
@@ -215,6 +259,7 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 			if error != "" { status = error; continue }
 			release_copy(&d)
 			d, revision, uncertain = base, next, false
+			last_save = {}
 			copy_unknown, proof = copy_unknown || proof == .Copy, .None
 			d.checkpoint = rt.handle(protocol.DRAFT_HANDLE)
 		case protocol.KEY_CTRL_S, protocol.KEY_SAVE_AS:
@@ -230,6 +275,10 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 			} else if copy_to_new {
 				graphical := editor > 0
 				destination = 1-slot
+				if !graphical && serial_handoff(input) != 0 {
+					status = "Input unavailable. Draft kept."
+					continue
+				}
 				target = rt.choose_document(rt.handle(protocol.SAVE_AS), &input, &editor, destination)
 				expected = 0
 				if input <= 0 { return input }
@@ -238,6 +287,9 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 					_, rc := rt.try_read(input, first[:])
 					if rc != 0 && rc != abi.WOULD_BLOCK { return rc }
 					pending = rc == 0
+				} else if serial_handoff(input) != 0 {
+					status = "Input unavailable. Draft kept."
+					continue
 				}
 				if target < 0 {
 					status = "Save As cancelled. Draft kept." if target == abi.CANCELLED else save_issue(target, true)
@@ -246,17 +298,12 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 			} else if uncertain { status = "Save unknown. Check before retrying."; continue }
 			else if !creating && contents(&d) == contents(&base) {
 				release_copy(&d)
-				finish_editor(editor)
-				rt.write("No local changes.\r\n")
-				if original_unknown { rt.write("Original save still uncertain.\r\n") }
-				if copy_unknown { rt.write("Earlier copy still uncertain.\r\n") }
-				return 0
+				status = "No local changes."
+				continue
 			}
-			// Returning from the graphical picker already started a fresh
-			// generation. Ordinary Save keeps the same reader and line.
-			if recheck || !copy_to_new || editor <= 0 {
-				if rc := rt.fresh_input(input); rc != 0 { status = "Input unavailable. Draft kept."; continue }
-			}
+			// Ctrl+S and Check keep the same reader. Do not drop the
+			// next keystroke. The picker and shell own real handoffs.
+			quit := prior == protocol.KEY_CTRL_Q && !recheck && !copy_to_new
 			seed(&d)
 			// A rescue can be refused while more keys arrive. Preserve
 			// both the old receipt's bytes and the proposed new version.
@@ -265,7 +312,7 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 				if proof != .None { submitted = &candidate }
 				submitted^ = d
 			}
-			result, code, continued, started := save_snapshot(&d, contents(submitted), &target, destination, expected, input, editor, copy_to_new, first[:int(pending)], recheck)
+			result, code, stay, started := save_snapshot(&d, contents(submitted), &target, destination, expected, input, editor, copy_to_new, first[:int(pending)], recheck, quit)
 			if started && proof != .None {
 				snapshot = candidate
 				copy_unknown, proof = copy_unknown || proof == .Copy, .None
@@ -278,25 +325,25 @@ edit :: proc "contextless" (initial: int, new_name: bool, check := false) -> int
 				if d.synced { checkpoint(&d, {action=.Resolved}) }
 			}
 			if code == 0 {
-				if continued || recheck {
-					if d.synced && !recheck { checkpoint(&d, {action=.Resolved}) }
-					if copy_to_new {
-						// First publication turns the pending grant into a
-						// document. Later saves must follow that exact object.
-						if doc > 0 { rt.close(doc) }
-						doc, slot = target, destination
-						original_unknown = original_unknown || uncertain
-					}
-					base, revision, creating, uncertain = snapshot, result.revision, false, false
-					status = saved_status(result.durable == 1, copy_to_new, contents(&d) != contents(&base))
-					continue
+				if !stay {
+					release_copy(&d)
+					finish_editor(editor, input)
+					report_save(result, original_unknown, copy_unknown)
+					return 0
 				}
-				release_copy(&d)
-				finish_editor(editor)
-				saved(result)
-				if uncertain || original_unknown { rt.write("Original save still uncertain.\r\n") }
-				if copy_unknown { rt.write("Earlier copy still uncertain.\r\n") }
-				return 0
+				if copy_to_new {
+					// The picker has authorized only this particular copy.
+					if doc > 0 { rt.close(doc) }
+					doc, slot = target, destination
+					original_unknown = original_unknown || uncertain
+				}
+				base, revision, creating, uncertain = snapshot, result.revision, false, false
+				last_save = result
+				dirty := contents(&d) != contents(&base)
+				if !dirty { release_copy(&d) }
+				else if d.synced && !recheck { checkpoint(&d, {action=.Resolved}) }
+				status = saved_status(&notice, result, copy_to_new, dirty)
+				continue
 			}
 			if started && d.synced && code != fs.UNCERTAIN && code != protocol.SAVE_UNCHECKABLE && !uncertain && !copy_unknown && !original_unknown {
 				checkpoint(&d, {action=.Resolved})

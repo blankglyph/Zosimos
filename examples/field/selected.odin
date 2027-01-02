@@ -14,6 +14,10 @@ release_file :: proc "contextless" (p: ^Pad) {
 // Decide on the same serialized turn as pickup. A clean image on the
 // screen is no proof that the current draft is safe to replace.
 receive_file :: proc "contextless" (p: ^Pad) -> string {
+	if saving(p) {
+		if p.guarded { rt.decline_file(&p.ui) }
+		return "Saving. Choose again later"
+	}
 	if !p.guarded { return legacy_file(p) }
 	v: protocol.Window_Preview
 	rc := rt.inspect_file(&p.ui,&v)
@@ -56,6 +60,10 @@ receive_file :: proc "contextless" (p: ^Pad) -> string {
 	when CHECK_SCOPE { check_selected(h,q) }
 	next.focused = p.body.focused
 	p.body,p.file,p.identity = next,h,q
+	p.pending.failed = false
+	when CHECK_SCOPE {
+		if check_reselection(h,q) { return "New selection. Receipt refused" }
+	}
 	return "Read only" if q.edit == 0 else "Ctrl+S saves"
 }
 
@@ -82,6 +90,7 @@ legacy_file :: proc "contextless" (p: ^Pad) -> string {
 	if edit(&next,.Insert,data) != .OK { return "Needs plain ASCII text" }
 	next.focused = p.body.focused
 	p.body,p.file,p.identity = next,h,q
+	p.pending.failed = false
 	return "Read only" if q.edit == 0 else "Ctrl+S saves"
 }
 
@@ -96,6 +105,9 @@ save :: proc "contextless" (p: ^Pad) -> string {
 	s.packet.action = .Begin_Save
 	for {
 		reply,_,rc := fs.rpc(p.file,s.packet,s.part,guard=p.file)
+		when CHECK_SCOPE {
+			if rc == 0 && s.packet.action == .Begin_Save { prior_save = reply }
+		}
 		if !fs.next_part(&s,reply,rc) { break }
 	}
 	h := &s.info
@@ -106,6 +118,7 @@ save :: proc "contextless" (p: ^Pad) -> string {
 		release_file(p)
 		return "Check file. Save unconfirmed"
 	}
+	when CHECK_SCOPE { check_saved(p.file,h^) }
 	p.dirty,q.revision = false,h.revision
 	return "Saved (durable)"
 }

@@ -145,6 +145,7 @@ def edit_with_blocked_sibling(g):
             left[-2:] = editor_rows("my base", column=3, status="Name taken. Ctrl+K for another.")
         else:
             g.type("copy.txt\n")
+            g.quit_copy("copy.txt", left, "copy.txt", "my base", 3, pane=0)
             left[-2:] = ["Save As > copy.txt", "saved revision 1 (durable)", PROMPT]
         frame = g.verify_pair(attempt, 0, left, right)
         check_terminal_focus(frame, 0)
@@ -411,7 +412,7 @@ def point_during_save(g, left, history, earlier):
     g.verify_pair("escape-during-save", 1, pending, right)
     half = writes()
     throttle(0)
-    saved = left[:-6]+["saved revision 2 (durable)", PROMPT]
+    saved = left[:-6]+editor_rows("a new draft", column=6, status="Saved r2 durable.")
     g.verify_pair("saved", 1, saved, right)
     end = writes()
     assert start < half < end, (start, half, end)
@@ -485,6 +486,16 @@ def point_between_drafts(folder):
         g.key("ret")
         right = right[2:]+["rightz", PROMPT]
         g.verify_pair("right-only", 1, left, right)
+        # The saved document is clean but its editor is still a live job.
+        g.type("shutdown\n")
+        right[-1] += "shutdown"
+        right = (right+["Checking jobs and flushing storage...", "Busy. Finish other commands first.", PROMPT])[-8:]
+        g.verify_pair("editor-running", 1, left, right)
+        g.key("ctrl", "bracket_right")
+        g.verify_pair("return-clean", 0, left, right)
+        g.key("ctrl", "q")
+        left[-6:] = ["saved revision 2 (durable)", PROMPT]
+        g.verify_pair("quit-clean", 0, left, right)
         g.type("shutdown\n")
         assert vm.wait(timeout=15) == 0
     with guest(folder, "pointing-cold", A) as (g, vm):

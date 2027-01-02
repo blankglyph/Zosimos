@@ -10,7 +10,7 @@ Frame :: struct {
 }
 #assert(size_of(Frame) == 22*8)
 Fx_State :: [512]u8
-State :: enum { Free, Building, Ready, Receiving, Calling, Waiting, Sleeping, Watching, Exited }
+State :: enum { Free, Building, Ready, Receiving, Calling, Waiting, Sleeping, Watching, Exited, Draining, Stopping }
 Kind :: enum { Empty, Receive, Factory, Delegate_Port, Port, Control, Endpoint, Wait, Request, Task_Access, Frame_Stats, Interrupt, Device_IRQ, Closed, Host_Notice }
 Cap :: struct {
 	kind: Kind,
@@ -231,8 +231,15 @@ scan_waits :: proc "contextless" (peers: []Task, now: int, change: Wait_Change =
 	return next, expired
 }
 
+// Ready can return to user mode. Draining only runs the kernel steps that
+// release its private memory. Both spend ordinary turns, so selection and
+// early rotation must agree on them. A service handoff requires Ready.
+takes_turns :: proc "contextless" (task: ^Task) -> bool {
+	return task.state == .Ready || task.state == .Draining
+}
+
 early_rotation :: proc "contextless" (task: ^Task, expired: bool) -> bool {
-	if !expired || task.state != .Ready || task.budget.remaining == 0 || task.budget.rotated { return false }
+	if !expired || !takes_turns(task) || task.budget.remaining == 0 || task.budget.rotated { return false }
 	task.budget.rotated = true
 	return true
 }
@@ -288,7 +295,7 @@ select_task :: proc "contextless" (peers: []Task, running: int, first: ^int, now
 	}
 	for i in 0..<len(peers) {
 		index := (first^+i)%len(peers)
-		if peers[index].state == .Ready { return index, due }
+		if takes_turns(&peers[index]) { return index, due }
 	}
 	return -1, due
 }
@@ -300,7 +307,14 @@ dispatch :: proc "contextless" (rotate: bool, preferred: ^Task = nil, change: Wa
 	check := change
 	for {
 		scan := monotonic_ns()
+		when TRACE_SCHEDULER {
+			before := schedule_log.count
+			continuing := first == current && tasks[current].state == .Draining && chain.until == 0
+		}
 		selected, due := select_task(tasks[:], current, &first, scan, &chain, hint, check)
+		when TRACE_SCHEDULER {
+			if continuing && schedule_log.count > before { trace_drain_choice(selected) }
+		}
 		when abi.OFFLINE_KIT { due = pending_deadline(scan, due) }
 		if chain.until == 0 { hint = nil }
 		now := monotonic_ns()
@@ -320,11 +334,46 @@ dispatch :: proc "contextless" (rotate: bool, preferred: ^Task = nil, change: Wa
 		arm(now, earlier(end, due), true)
 		when TRACE_SCHEDULER { trace_dispatch(selected, monotonic_ns()) }
 		started_ns = monotonic_ns()
+		owner := &growth_owners[selected]
+		if owner.book != nil && owner.book.work.phase != .Idle {
+			// A private continuation runs instead of the owning thread.
+			// Reload CR3 even when the prior turn belonged to this task.
+			load_tables(kernel_root)
+			phase := owner.book.work.phase
+			done, result, rc := growth_step(owner,table(task.space.directory))
+			if done && task.state != .Draining {
+				(cast(^abi.Region_Result)uintptr(buffer(task)))^ = result
+				task.frame.rax = u64(rc)
+			}
+			// Return the pending vector without nesting dispatch. Account
+			// for a PIT tick before picking the next turn, even on drain.
+			finished := monotonic_ns()
+			vector := boot_irq_window()
+			finished = service_running_interrupt(vector, finished)
+			if book := owner.book; book != nil {
+				book.steps += 1
+				elapsed := finished-started_ns
+				book.longest_ns = max(book.longest_ns,elapsed)
+				if phase == .Prepare { book.prepare_ns += elapsed }
+				if phase == .Remove { book.remove_ns += elapsed }
+			}
+			exhausted := charge(task,started_ns,finished)
+			when TRACE_SCHEDULER { trace_charge(started_ns,finished,false,exhausted) }
+			if done && task.state == .Draining {
+				owner^ = {}
+				complete_retirement(task,task.completion)
+				exhausted = true
+			}
+			check, hint = {}, nil
+			first = current
+			if exhausted || vector != 0 && vector != 32 { first += 1 }
+			continue
+		}
 		resume(&task.frame, &task.fx, task.space.root)
 	}
 }
 
-finish :: proc "contextless" (task: ^Task, completion: abi.Completion) -> ! {
+finish :: proc "contextless" (task: ^Task, completion: abi.Completion, entry: int) -> ! {
 	if task.critical {
 		report_fatal(.Essential_Exit)
 		if completion.kind == .Faulted {
@@ -341,14 +390,33 @@ finish :: proc "contextless" (task: ^Task, completion: abi.Completion) -> ! {
 		halt()
 	}
 	load_tables(kernel_root)
-	retire_task(task, completion)
+	draining := prepare_retirement(task, completion)
+	// Neither exit nor a synchronous fault returns to the syscall epilogue.
+	// Close the running interval once, before completion can clear the slot.
+	charge_exit(task, entry, monotonic_ns())
+	if !draining { complete_retirement(task, completion) }
 	dispatch(true)
 }
 
-// A remote victim is never the running task. Its user mappings can be
-// released without switching away from the caller's address space.
-retire_task :: proc "contextless" (task: ^Task, completion: abi.Completion) {
+charge_exit :: proc "contextless" (task: ^Task, entry, end: int) {
+	exhausted := charge(task, started_ns, end)
 	when TRACE_SCHEDULER {
+		trace_charge(entry, end, false, exhausted)
+		schedule_log.retirement.charged[int(task.state == .Draining)][int(task.frame.vector != 128)] += 1
+	}
+}
+
+// A remote stop already runs on the requester's syscall allowance. Preserve
+// the target's own balance for any subsequent private cleanup turns.
+prepare_retirement :: proc "contextless" (task: ^Task, completion: abi.Completion) -> bool {
+	detach(task)
+	when abi.BULK { detach_loans(task) }
+	return begin_drain(task, completion)
+}
+
+complete_retirement :: proc "contextless" (task: ^Task, completion: abi.Completion) {
+	when TRACE_SCHEDULER {
+		final_start := monotonic_ns()
 		for &peer, i in tasks {
 			if &peer == task {
 				trace_expected[i], trace_request[i], trace_pending[i] = {}, {}, nil
@@ -356,14 +424,17 @@ retire_task :: proc "contextless" (task: ^Task, completion: abi.Completion) {
 			}
 		}
 	}
-	detach(task)
-	when abi.BULK { detach_loans(task) }
 	destroy_space(&task.space)
 	for cap, i in task.caps {
 		if cap.kind != .Empty && cap.kind != .Receive { close_handle(task, u64(handle_at(task, u64(i)))) }
 	}
 	task.caps[abi.SELF] = {}
 	notify_exit(task, completion, tasks[:])
+	when TRACE_SCHEDULER {
+		// Diagnostic only. No task reference or second debit after retirement.
+		schedule_log.retirement.completed += 1
+		schedule_log.retirement.final_ns += monotonic_ns()-final_start
+	}
 }
 
 notify_exit :: proc "contextless" (task: ^Task, completion: abi.Completion, peers: []Task) {
@@ -386,6 +457,8 @@ notify_exit :: proc "contextless" (task: ^Task, completion: abi.Completion, peer
 		if other.peer == task {
 			if other.state == .Waiting {
 				completion_slot(&other)^ = completion
+				wake(&other, 0)
+			} else if other.state == .Stopping {
 				wake(&other, 0)
 			} else {
 				wake(&other, abi.CLOSED)
@@ -426,14 +499,13 @@ trap :: proc "c" (frame: ^Frame, fx: ^Fx_State) -> ! {
 	task.fx = fx^
 	switch frame.vector {
 	case 32, 35, 36, 48, 49, 50, 51, 52, 53, 54, 55:
-		service_interrupt(frame.vector)
-		if ticks_per_slice == 0 { entry = pit_ns }
+		entry = service_running_interrupt(frame.vector, entry)
 		exhausted := charge(task, started_ns, entry)
 		when TRACE_SCHEDULER { trace_charge(entry, entry, false, exhausted) }
 		dispatch(exhausted || frame.vector != 32, nil, {limited=frame.vector == 32})
 	case 128:
 		op, caller := frame.rax, task.caller
-		result := syscall(task)
+		result := syscall(task, entry)
 		task.frame.rax = u64(result)
 		// Charge even a denied call or one that already parked the caller.
 		end := monotonic_ns()
@@ -451,8 +523,16 @@ trap :: proc "c" (frame: ^Frame, fx: ^Fx_State) -> ! {
 		finish(task, abi.Completion{
 			kind=.Faulted,
 			fault={vector=frame.vector, error_code=frame.error, instruction_pointer=frame.rip, address=address},
-		})
+		}, entry)
 	}
+}
+
+// Q35 charges up to interrupt entry. The PC clock advances only when
+// the PIT is serviced, so include that tick in the interrupted turn.
+// Idle has no owner and uses service_interrupt directly.
+service_running_interrupt :: proc "contextless" (vector: u64, entry: int) -> int {
+	if vector != 0 { service_interrupt(vector) }
+	return pit_ns if ticks_per_slice == 0 else entry
 }
 
 serial_pending: bool

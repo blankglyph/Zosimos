@@ -145,6 +145,12 @@ def lifetime(g):
     button(g,False)
     control("title-close",2,area)
     scene(g,"clean-close",lines,[LEFT,RIGHT],None,cursor=(100,100))
+    # The final motion during Close and an independent later motion
+    # must both paint, with neither terminal implicitly taking focus.
+    move_pointer(g,156,160)
+    scene(g,"after-close-motion",lines,[LEFT,RIGHT],None,cursor=(156,160))
+    move_pointer(g,100,100)
+    scene(g,"after-close-return",lines,[LEFT,RIGHT],None,cursor=(100,100))
     g.key("ctrl","bracket_right")
     scene(g,"deliberate",lines,[LEFT,RIGHT],1,cursor=(100,100))
     g.key("ret")

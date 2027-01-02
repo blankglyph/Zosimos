@@ -2,7 +2,7 @@
 
 [Design by topic](../README.md) › [E · Running programs](README.md) · Previous: [22 · Program loading](22-program-loading.md) · Next: [24 · Application platform](24-application-platform.md)
 
-**Status: Partial.** The Odin native runtime and ABI 22 work, but the ABI is unstable by policy and applications have no heap.
+**Status: Partial.** The Odin native runtime and ABI 22 work, including the optional Odin heap. The ABI is unstable by policy.
 
 ## Overview
 
@@ -34,7 +34,7 @@ flowchart TB
 
 **Versioning.** The [native ABI](../../../../shared/abi/abi.odin) is currently 22. Init checks it at boot. Under [ADR 169](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately), a breaking change to the binary contract requires a new ABI. Version service interfaces separately. A private change requires matching internal participants while preserving unaffected application binaries. The [project policy](../../decisions.md#project-policy) makes no general promise of backward compatibility during experimentation. See [ABI migration](../../../guides/abi-migration.md).
 
-**Writing a program today.** Applications live without a heap and keep large buffers static. They must copy IPC results before the next call and reacquire grants after a service restart ([manual 8.12](../../../manual/08-native-runtime-and-apps.md#812-what-the-platform-does-for-you-and-what-it-does-not-yet)). Pure logic can be tested on the host with `odin test`.
+**Writing a program today.** Applications may use static buffers, select the [SDK heap](../../../guides/local-applications.md#using-the-odin-heap) or build an allocator on [private regions](../../../manual/07-system-call-reference.md#private-memory-extension). They must copy IPC results before the next call and reacquire grants after a service restart ([manual 8.12](../../../manual/08-native-runtime-and-apps.md#812-what-the-platform-does-for-you-and-what-it-does-not-yet)). Pure logic can be tested on the host with `odin test`.
 
 ## Design decisions
 
@@ -50,7 +50,7 @@ flowchart TB
 ## Missing and open
 
 - **Stability.** No stable ABI commitment.
-- **Memory.** No application heap.
+- **Memory.** [ADR 175](../../decisions.md#choosing-an-application-allocator) calls for an explicitly selected Odin heap with lazy backing. The [installed test](../../../../tools/test_memory_heap.py) exercises both resize policies. Keep allocator values out of the OS ABI.
 - **Languages.** Only Odin. No runtimes for other languages.
 - **CPU features.** x86-64-v3 state is not enabled. Only FXSAVE is ([HW-02](../../hardware-profiles.md#accepted-choices)).
 - **Foreign APIs.** A C library or POSIX layer would belong to an optional compatibility environment ([37 · Virtualization and compatibility](../g-lifecycle/37-virtualization-and-compatibility.md)).
@@ -81,6 +81,7 @@ flowchart TB
 - [045 · Wait for events until an absolute deadline](../../decisions.md#045--wait-for-events-until-an-absolute-deadline)
 - [050 · Report each closed endpoint in a wait](../../decisions.md#050--report-each-closed-endpoint-in-a-wait)
 - [051 · Return wait results in the private buffer page](../../decisions.md#051--return-wait-results-in-the-private-buffer-page)
+- [183 · Keep the terminal editor open on Save](../../decisions.md#183--keep-the-terminal-editor-open-on-save)
 
 **Partial**
 
@@ -92,6 +93,13 @@ flowchart TB
 - [154 · Limit device addresses to verified paths](../../decisions.md#154--limit-device-addresses-to-verified-paths)
 - [166 · Bound v0.2.0 to one desktop and an installed editor](../../decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor)
 - [169 · Keep one exact native ABI and version application interfaces separately](../../decisions.md#169--keep-one-exact-native-abi-and-version-application-interfaces-separately)
+- [171 · Account for work in hierarchical resource groups](../../decisions.md#171--account-for-work-in-hierarchical-resource-groups)
+- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
+- [180 · Use an immediate-mode API with selectively retained state](../../decisions.md#180--use-an-immediate-mode-api-with-selectively-retained-state)
+- [181 · Select a replacement before resolving unsaved work](../../decisions.md#181--select-a-replacement-before-resolving-unsaved-work)
+- [184 · Combine exact filename entry with optional browsing](../../decisions.md#184--combine-exact-filename-entry-with-optional-browsing)
+- [185 · Run the system picker independently of the file manager](../../decisions.md#185--run-the-system-picker-independently-of-the-file-manager)
+- [186 · Protect interactive progress during slow operations](../../decisions.md#186--protect-interactive-progress-during-slow-operations)
 - [190 · License the OS under MPL-2.0 and application code permissively](../../decisions.md#190--license-the-os-under-mpl-20-and-application-code-permissively)
 - [HW-02 · Instruction set](../../hardware-profiles.md#accepted-choices)
 - [HW-03 · Architecture](../../hardware-profiles.md#accepted-choices)
@@ -104,18 +112,10 @@ flowchart TB
 **Design**
 
 - [167 · Use a custom Odin compiler for applications only](../../decisions.md#167--use-a-custom-odin-compiler-for-applications-only)
-- [171 · Account for work in hierarchical resource groups](../../decisions.md#171--account-for-work-in-hierarchical-resource-groups)
-- [175 · Back committed memory and reclaim idle caches by agreement](../../decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement)
 - [176 · Share accelerators fairly and bound interactive preference](../../decisions.md#176--share-accelerators-fairly-and-bound-interactive-preference)
 - [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
 - [178 · Reserve timed service and verify end-to-end bounds separately](../../decisions.md#178--reserve-timed-service-and-verify-end-to-end-bounds-separately)
 - [179 · Negotiate complete resource configurations for each job](../../decisions.md#179--negotiate-complete-resource-configurations-for-each-job)
-- [180 · Use an immediate-mode API with selectively retained state](../../decisions.md#180--use-an-immediate-mode-api-with-selectively-retained-state)
-- [181 · Select a replacement before resolving unsaved work](../../decisions.md#181--select-a-replacement-before-resolving-unsaved-work)
-- [183 · Keep the terminal editor open on Save](../../decisions.md#183--keep-the-terminal-editor-open-on-save)
-- [184 · Combine exact filename entry with optional browsing](../../decisions.md#184--combine-exact-filename-entry-with-optional-browsing)
-- [185 · Run the system picker independently of the file manager](../../decisions.md#185--run-the-system-picker-independently-of-the-file-manager)
-- [186 · Protect interactive progress during slow operations](../../decisions.md#186--protect-interactive-progress-during-slow-operations)
 - [187 · Recover recording segments independently of the selected edit](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit)
 - [188 · Pursue atomic incremental file revisions](../../decisions.md#188--pursue-atomic-incremental-file-revisions)
 - [189 · Compose capabilities per application action](../../decisions.md#189--compose-capabilities-per-application-action)

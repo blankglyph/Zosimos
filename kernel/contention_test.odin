@@ -256,6 +256,46 @@ handoff_requires_time_and_no_expired_wait :: proc(t: ^testing.T) {
 }
 
 @(test)
+early_rotation_and_selection_admit_the_same_states :: proc(t: ^testing.T) {
+	// Park for later than any scan below, so that no state changes by itself.
+	enter :: proc(t: ^testing.T, p: ^Peer, source: ^Task, state: State, due: int) -> Task {
+		task := setup_peer(p)
+		task.budget = {remaining=70}
+		task.caps[2] = {kind=.Endpoint, target=source}
+		if state == .Watching {
+			testing.expect_value(t, wait_any(task, 4, due, 0, abi.WAIT_ABSOLUTE), 0)
+		} else {
+			task.state, task.events.due_ns = state, due
+		}
+		return task^
+	}
+	checked := 0
+	for state in State {
+		a, b: Peer
+		source: Task
+		peers := [3]Task{enter(t, &a, &source, state, 100), {state=.Ready}, enter(t, &b, &source, .Watching, 10)}
+		runs := state == .Ready || state == .Draining
+		first := 0
+		next, _ := select_task(peers[:], 0, &first, 9)
+		testing.expectf(t, next == (0 if runs else 1) && first == 0, "%v selected %v", state, next)
+		next, _ = select_task(peers[:], 0, &first, 10)
+		testing.expectf(t, next == 1 && peers[2].state == .Ready, "%v selected %v on expiry", state, next)
+		testing.expectf(t, first == (1 if runs else 0) && peers[0].budget == Budget{70, runs}, "%v: %v", state, peers[0].budget)
+		// Cleanup spends turns but cannot serve a call. Only a Ready
+		// service may skip the ordinary order.
+		peers[0] = {state=.Calling}
+		peers[2] = enter(t, &b, &source, state, 100)
+		active: Handoff
+		first = 1
+		next, _ = select_task(peers[:], 0, &first, 11, &active, &peers[2])
+		testing.expectf(t, next == (2 if state == .Ready else 1), "%v took handoff to %v", state, next)
+		testing.expect_value(t, active != {}, state == .Ready)
+		checked += 1
+	}
+	testing.expect_value(t, checked, len(State))
+}
+
+@(test)
 limited_wait_scan_keeps_every_deadline :: proc(t: ^testing.T) {
 	a, b: Peer
 	peers := [3]Task{setup_peer(&a)^, setup_peer(&b)^, {state=.Sleeping}}

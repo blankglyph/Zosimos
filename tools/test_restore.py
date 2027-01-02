@@ -33,7 +33,7 @@ from volume import Volume
 PLAN = "@projects/plan"
 HELLO = ("greet", "Hello from a local application!")
 RESTORED, OLDER = "record was restored or copied", "record is from an earlier version"
-WHOLE, FILES = "cp -a ../backup/. .", "cp -p ../backup/* ."
+WHOLE, FILES = "cp -a ../backup/. .", "cp -pR ../backup/* ."
 # What docs/guides/storage.md tells a person to take from the current ZIP.
 LAUNCHER = ("run.py", "interactive.py", "pairing.py", "provision.py", "release.py", "presenter-interactive", "presenter-gtk")
 
@@ -50,7 +50,10 @@ class Used(Kept):
         self.saved = self.everything(self.root/"backup")
 
     def everything(self, folder=None):
-        return {p.name: p.read_bytes() for p in (folder or self.folder).iterdir() if p.is_file() and p.name != "lock"}
+        root = folder or self.folder
+        # The kit also contains nested license and font notices.
+        return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*")
+                if p.is_file() and p != root/"lock"}
 
     def newer(self, crash=False):
         """Work goes on without a question. Withdraw an application and a document, then shut down or lose the VM."""

@@ -693,14 +693,14 @@ when abi.BULK {
 		testing.expect_value(t, private_frame(&ordinary), 0)
 		if testing.failed(t) || !check_live_read(t, f, first, leaves[:], pages[:]) { return }
 
-		// Lose the owner in retire_task's order. The buffer leaves its account
-		// before destroy_space restores the reservation.
+		// The overlap covers the buffer as soon as the owner detaches.
+		// Only the five live address-space frames await destroy_space.
 		orphaned :: proc(o: ^Memory_Object, loan: ^Buffer_Loan, reader: ^Task, reading: [len(o.mappings)]Object_Mapping) -> bool {
 			return o.owner == &loan.orphan && o.mappings == reading && loan^ == Buffer_Loan{reader=reader}
 		}
 		detach_loans(owner)
 		testing.expect(t, orphaned(o, loan, reader, reading), "the loan still names its old owner")
-		if !expect_frames(t, credit, SPACE_FREE, SPACE_CREDIT, SPACE_CREDIT) { return }
+		if !expect_frames(t, credit, SPACE_FREE, SPACE_FREE, SPACE_FREE) { return }
 		destroy_space(&owner.space)
 		testing.expect(t, owner.space == {}, "the owner kept its address space")
 		if !expect_frames(t, credit, REUSE_LIMIT, REUSE_LIMIT, REUSE_LIMIT) { return }
@@ -808,5 +808,125 @@ when abi.BULK {
 	@(test)
 	completed_object_reuses_exact_frames :: proc(t: ^testing.T) {
 		for reserved in ([2]bool{false, true}) { check_reuse(t, .Complete, reserved) }
+	}
+
+	// A reserved producer may need several turns to retire while a reader
+	// still holds its buffer. Keep the replacement funded on every turn.
+	check_loan_during_drain :: proc(t: ^testing.T, prepaid, early, populated: bool) {
+		f := start_reuse(t)
+		if f == nil { return }
+		old_id := last_region
+		defer last_region = old_id
+		bulk_store, loans = {}, {}
+		owner, reader := request_pair(f.peers[:], &f.peer_pages[0], &f.peer_pages[1])
+		// Leave room in the test pool for the producer's private pages.
+		LIMIT :: 600
+		credit := &f.child_credit
+		credit^ = {limit=LIMIT, held=LIMIT}
+		held_frames = LIMIT
+		reader.space.user_pd = u64(uintptr(&f.peer_pds[1]))
+		reader_credit := Reservation{limit=LOAN_COST, held=LOAN_COST}
+		if prepaid {
+			reader.space.reservation = &reader_credit
+			held_frames += LOAN_COST
+		}
+		request := message(owner)^
+		owner.space = {reservation=credit}
+		if !testing.expect(t, new_space(&owner.space, false)) { return }
+		if !testing.expect(t, map_page(&owner.space, abi.BUFFER, abi.R|abi.W, 0, 0)) { return }
+		message(owner)^ = request
+		owner.state = .Building
+		control := Cap{kind=.Control, target=owner}
+		ticket := init_buffer(&tasks[0], control, LOAN_PAGES, 0)
+		o := object_ticket(&bulk_store, &owner.space, ticket)
+		if !testing.expect(t, o != nil) { return }
+		rc, ok := step_buffer(t, control, o, ticket, 0, LOAN_PAGES)
+		if !ok || !testing.expect_value(t, rc, 0) { return }
+		owner.state = .Ready
+		acct: Growth_Owner
+		dir := table(owner.space.directory)
+		r := run_region(t, &acct, dir, fresh_region(65))
+		growth := 1 // An empty reservation still needs a ledger.
+		if populated {
+			r = run_region(t, &acct, dir, change_region(r, abi.REGION_COMMIT, 0, 65))
+			growth += 65+2 // Data, directory and leaf.
+		}
+		reader.state = .Receiving
+		handle := submit_buffer(owner, 4)
+		if !testing.expect(t, handle > 0) { return }
+		if !testing.expect_value(t, read_buffer(reader, LOAN_PAGES), buffer_address(o)) { return }
+		loan := &loans[buffer_slot(o)]
+		testing.expect_value(t, loan.reader_credit, LOAN_COST if prepaid else 0)
+		testing.expect_value(t, loan.reserve, 0 if prepaid else LOAN_COST)
+		for alloc() != 0 {}
+		held := LIMIT-SPACE_COST
+		testing.expect(t, free_count == held && held_frames == held)
+
+		// Follow retirement order using the memory and request operations
+		// directly. The hosted fixture has no device or interrupt handles.
+		detach_loans(owner)
+		drain_growth(acct.book)
+		drop_request(owner, abi.slot_of(u64(handle)))
+		testing.expect(t, reader.abandoned && reader.caller == nil && loan.reader == reader)
+		testing.expect(t, credit.held == held && held_frames == held && free_count == held)
+		// Even the first frame of a competing reservation must be refused.
+		rival: Growth_Owner
+		_, status := reserve_region(&rival, fresh_region(1))
+		if !testing.expect_value(t, status, abi.REGION_BACKING) { return }
+		if early {
+			testing.expect_value(t, reply(reader, 0, 0), abi.ABANDONED)
+			if prepaid { held += LOAN_COST }
+		}
+		testing.expect_value(t, free_count, LIMIT-SPACE_COST+(LOAN_COST if early else 0))
+		testing.expect_value(t, held_frames, held)
+		testing.expect_value(t, credit.held, LIMIT-SPACE_COST)
+		if prepaid { testing.expect_value(t, reader_credit.held, LOAN_COST if early else 0) }
+		// Each missing directory costs one iteration. In the populated
+		// case one directory and one leaf each expand to 512 entries.
+		units := int((GROW_END-GROW_BASE)/GROW_SPAN)
+		if populated { units += 2*(len(Table)-1) }
+		max_steps := (units+OBJECT_STEP_PAGES-1)/OBJECT_STEP_PAGES
+		steps := 0
+		for acct.book != nil {
+			steps += 1
+			if !testing.expect(t, steps <= max_steps) { return }
+			done, _, result := growth_step(&acct, dir)
+			testing.expect(t, result == 0 && done == (acct.book == nil))
+			remaining := 0
+			if g := acct.book; g != nil { remaining = 1+g.data+g.leaves+g.directories }
+			testing.expect_value(t, free_count, LIMIT-SPACE_COST+growth-remaining+(LOAN_COST if early else 0))
+			testing.expect(t, held_frames == held && held_frames <= free_count)
+			testing.expect_value(t, credit.held, LIMIT-SPACE_COST)
+			testing.expect(t, (loan.reader == reader) == !early)
+		}
+		if populated { testing.expect(t, steps > 1) }
+		destroy_space(&owner.space)
+		notify_exit(owner, {kind=.Faulted}, f.peers[:])
+		testing.expect(t, owner.state == .Free && credit.held == LIMIT)
+		testing.expect_value(t, held_frames, held+SPACE_COST)
+		testing.expect_value(t, free_count, LIMIT+growth+(LOAN_COST if early else 0))
+
+		// Spend the full replacement reservation before a late reader replies.
+		replacement := Space{reservation=credit}
+		for _ in 0..<LIMIT {
+			if !testing.expect(t, private_frame(&replacement) != 0) { return }
+		}
+		if !early { testing.expect_value(t, reply(reader, 0, 0), abi.ABANDONED) }
+		testing.expect_value(t, reply(reader, 0, 0), abi.INVALID)
+		testing.expect(t, loans == {} && credit.held == 0)
+		testing.expect_value(t, held_frames, LOAN_COST if prepaid else 0)
+		if prepaid { testing.expect_value(t, reader_credit.held, LOAN_COST) }
+		testing.expect_value(t, free_count, growth+LOAN_COST)
+	}
+
+	@(test)
+	reserved_restart_survives_private_drain :: proc(t: ^testing.T) {
+		for prepaid in ([2]bool{false, true}) {
+			for early in ([2]bool{false, true}) {
+				for populated in ([2]bool{false, true}) {
+					check_loan_during_drain(t, prepaid, early, populated)
+				}
+			}
+		}
 	}
 }

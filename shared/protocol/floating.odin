@@ -56,3 +56,10 @@ Final_Image :: struct {
 }
 #assert(size_of(Final_Image) != size_of(Output_Batch) && size_of(Final_Image) != size_of(Bulk_Output))
 #assert((size_of(Final_Image)-size_of(Rect))%size_of(RGB) != 0)
+
+// The payload describes a complete frame, with a conservative changed
+// span against the preceding output of the same isolated worker.
+Staged_Pixels :: struct {
+	id, base: Frame_Id,
+	damage: Rect,
+}

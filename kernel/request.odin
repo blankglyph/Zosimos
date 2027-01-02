@@ -2,7 +2,7 @@ package kernel
 
 import "os:abi"
 
-// One guaranteed record per task and at most one borrowed record.
+// One primary record and capacity for one independent request per task.
 // The saved message and returned capability remain private until collection.
 Request :: struct {
 	peer: ^Task,
@@ -16,12 +16,11 @@ request_busy :: proc "contextless" (r: ^Request) -> bool {
 	return r.peer != nil || r.result.kind != .None
 }
 
-// The kernel serializes admission, completion and reclamation. The last
-// two loan records are unavailable to ordinary unreserved clients. A
-// primary request, collection and cancellation never use this pool.
-EXTRA_REQUESTS :: 8
-PROTECTED_REQUESTS :: 2
-request_pool: [EXTRA_REQUESTS]Request
+// Every live owner can occupy at most one secondary record. Size the
+// table for every task slot, including init, draining tasks and services.
+// No borrowing or registration is needed. Keeping it out of Task leaves
+// the common path and the saved context layout unchanged.
+request_pool: [len(tasks)]Request
 
 request_record :: proc "contextless" (task: ^Task, cap: Cap) -> ^Request {
 	return task.extra if cap.op == 1 else &task.request
@@ -41,9 +40,7 @@ reserved_reply :: proc "contextless" (task: ^Task, slot: u64) -> bool {
 available_request :: proc "contextless" (client: ^Task) -> ^Request {
 	if !request_busy(&client.request) { return &client.request }
 	if client.extra != nil { return nil }
-	limit := EXTRA_REQUESTS
-	if client.space.reservation == nil && client != &tasks[0] { limit -= PROTECTED_REQUESTS }
-	for &r in request_pool[:limit] {
+	for &r in request_pool {
 		if !request_busy(&r) { return &r }
 	}
 	return nil

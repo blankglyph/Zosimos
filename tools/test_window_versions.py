@@ -17,6 +17,7 @@ from bundle import BUILD
 from desk import CHECKING as POWER_CHECK
 from mvp_vm import FUNCTIONAL, select_profile
 from test_application import CHECKING, FAILED, REMOVED, UPDATED, review_lines
+from test_app_restore import RESTORED, identities, permissions
 from test_grid import PROMPT, terminal_grid
 from test_floating import redraw
 from fixture_io import copy_image
@@ -89,6 +90,21 @@ class Pair:
         self.show(name+"-rights",1,app=app)
         self.command(name+"-accepted","yes",UPDATED,app=app)
 
+    def restore(self,name,old,new,revision,*,cancel=False):
+        self.g.type("apps --restore field\n")
+        right=self.lines[1]
+        right[:]=identities(old,new,revision)
+        self.show(name+"-identities",1)
+        self.g.key("spc")
+        right[:]=permissions(right,"Now only",window=True)
+        self.show(name+"-rights",1)
+        if cancel:
+            self.g.key("esc")
+            right[:]=(right+["Installation cancelled.",PROMPT])[-8:]
+            self.show(name+"-cancelled",1)
+        else:
+            self.command(name+"-accepted","yes",RESTORED)
+
     def start(self,name):
         launch(self.g,step=name)
         self.show(name+"-appeared",None)
@@ -140,6 +156,68 @@ def roll_back(g,one,two):
     d.edition="One"
     d.start("restored")
     d.close("restored")
+
+
+def offline_restore(one,two):
+    with workspace(dict(one=one,two=two)) as folder:
+        with visit(folder,"restore-field-setup") as g:
+            register(g,one)
+            g.type("install two\n")
+            g.lines=review_lines(one,two,1)[:6]+["Revision 1","Space to review access, Esc to cancel"]
+            g.verify("field-update")
+            g.key("spc")
+            g.lines=(g.lines+["Old window v1, edit selected file","New window v1, edit selected file",
+                              "Older systems may block app changes","or all disk writes. Keep this OS.",
+                              "Replace? Type yes + Enter or Esc> "])[-8:]
+            g.verify("field-review")
+            g.type("yes\n")
+            g.lines[-1]+="yes"
+            g.lines=(g.lines+[UPDATED,PROMPT])[-8:]
+            g.verify("field-installed")
+            g.submit("document","write @projects/tide latest","saved revision 2 (durable)")
+            g.submit("drop-one","remove one")
+            g.submit("drop-two","remove two")
+            g.submit("prune","apps --prune","Unused builds removed 0")
+        current=registration(folder,two,2,one)
+        for rev,old,new,active,target in [(2,two,one,"Two","One"),(3,one,two,"One","Two")]:
+            v=Volume(folder/DISK)
+            assert "home/one" not in v.paths and "home/two" not in v.paths and v.read("projects/tide")==b"latest"
+            with visit(folder,"restore-live-"+active) as g:
+                d=Pair(g)
+                d.edition=active
+                d.start(active)
+                g.type("mine")
+                d.content+="mine"
+                d.notice="Modified"
+                d.show("dirty",2)
+                d.terminal("peer")
+                d.command("right","","right")
+                d.restore("decline",old,new,rev,cancel=True)
+                d.restore("restore",old,new,rev)
+                d.command("keep","apps --prune","Unused builds removed 0")
+                d.command("latest","read @projects/tide","latest")
+                d.activate("retained")
+                g.type("z")
+                d.content+="z"
+                d.show("same-build-and-edit",2)
+                d.close(active)
+                d.edition=target
+                d.start(target)
+                d.close(target)
+                g.key("ctrl","bracket_right")
+                g.verify_pair("left-draft",0,*d.lines)
+                g.type("\n")
+                d.lines[0].extend(["left",PROMPT])
+                g.verify_pair("left-alive",0,*d.lines)
+            changed=registration(folder,new,rev+1,old)
+            assert changed.installation==current.installation and changed.oid==current.oid
+            assert changed.token!=current.token and (changed.active,changed.rollback)==(current.rollback,current.active)
+            assert Volume(folder/DISK).generation==v.generation+1
+            current=changed
+        with visit(folder,"restore-live-cold") as g:
+            g.submit("document","read @projects/tide","latest")
+        assert registration(folder,two,4,one)==current
+        print("PASS direct offline reversal both ways with an open dirty app, terminal draft and later file")
 
 
 def retention(g):
@@ -229,6 +307,7 @@ def main(reader):
     assert one[:12]==two[:12] and one[:5]==b"NAPP\x02"
     future=two[:12]+struct.pack("<I",0x2000e)+two[16:]
     print("Incompatible replacement",sha256(future).hexdigest(),flush=True)
+    offline_restore(one,two)
     with workspace(dict(one=one,two=two,future=future)) as folder:
         with visit(folder,"install-versions") as g:
             register(g,one)

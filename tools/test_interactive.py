@@ -228,7 +228,7 @@ class Interactive(Grid):
         self.verify(step)
 
     def save(self, step, output):
-        self.key("ctrl", "s")
+        self.save_and_quit()
         self.lines = self.lines[:-6]+[output, PROMPT]
         self.verify(step)
 

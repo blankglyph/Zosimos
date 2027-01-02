@@ -13,7 +13,7 @@ LINK = ("ld.lld -nostdlib -static --wrap=memcpy -s -T arch/x86_64/user.ld "
         "build/syscall.o build/memcpy.o")
 LINKED = ("arch/x86_64/user.ld", "arch/x86_64/syscall.asm", "arch/x86_64/memcpy.asm")
 FONT = ROOT / "user/console/ascii.bin"
-FONT_USERS = {ROOT / "examples/field"}
+FONT_USERS = {ROOT / "examples/field", ROOT / "shared/controls"}
 
 COMMENT = re.compile(r'("(?:\\.|[^"\\\n])*"|`[^`]*`)|//[^\n]*|/\*.*?\*/', re.S)
 IMPORT = re.compile(r'\bimport\s+(?:\w+\s+)?(?:"([^"]+)"|`([^`]+)`)')
@@ -66,16 +66,22 @@ class LicensingTests(unittest.TestCase):
         self.allowed = permissive((ROOT / "LICENSING.md").read_text())
 
     def test_the_map_names_real_files(self):
-        # A reworded row would otherwise drop its files from the check and still pass.
-        for name in ("examples", "shared/abi", "shared/native", "shared/protocol", "shared/storage", "shared/tiling"):
-            self.assertIn(ROOT / name, self.allowed, f"LICENSING.md needs a plain MIT OR Apache-2.0 row for {name}")
+        packages = {"abi", "controls", "heap", "native", "protocol", "selection", "storage", "tiling"}
+        expected = {ROOT / "shared" / p for p in packages} | {ROOT / "examples"}
+        self.assertEqual(expected | {ROOT / p for p in LINKED}, self.allowed)
         for path in self.allowed:
             self.assertTrue(path.exists(), path)
         for name in ("LICENSE", "LICENSES/MIT.txt", "LICENSES/Apache-2.0.txt", "LICENSES/Unicode-3.0.txt",
                      "user/console/font-license.txt"):
             self.assertTrue((ROOT / name).is_file(), name)
-        for folder in FONT_USERS:
+        for folder in FONT_USERS | {ROOT / "examples/notepad"}:
             self.assertIn("user/console/font-license.txt", (folder / "NOTICE.txt").read_text())
+
+    def test_packaged_terms(self):
+        from mvp import NOTICES
+        files = {str(p.relative_to(ROOT)) for p in (ROOT / "LICENSES").rglob("*") if p.is_file()}
+        self.assertEqual(files | {"LICENSE", "LICENSING.md", "user/console/font-license.txt"}, set(NOTICES))
+        self.assertEqual(len(NOTICES), len(set(NOTICES)))
 
     def test_applications_use_only_permissive_code(self):
         sources = [p for root in self.allowed if root.is_dir() for p in root.rglob("*.odin")

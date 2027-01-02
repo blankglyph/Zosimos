@@ -53,10 +53,32 @@ lookup :: proc "contextless" () -> bool {
 @(export)
 user_main :: proc "c" () -> ! {
 	if rt.startup().version != abi.VERSION || rt.startup().private_pages != 0 { rt.exit(1) }
+	when #config(INDEX_RECOVERY,false) {
+		context = rt.app_context()
+		run_recovery()
+		rt.exit(0)
+	}
+	when #config(INDEX_HEAP,false) {
+		context = rt.app_context()
+		run_heap()
+		rt.exit(0)
+	}
 	context = runtime.default_context()
 	storage: rt.Args
 	args := rt.args(&storage)
 	if len(args) > 1 { rt.exit(5) }
+	when #config(INDEX_WINDOW,false) {
+		// The installed editor already occupies the ordinary construction
+		// routes. Omit the static control table and use a fitting command.
+		if len(args) != 1 || (args[0] != "hole" && args[0] != "crash") { rt.exit(5) }
+		index_growth(args[0])
+	} else when #config(INDEX_CREDIT,false) {
+		pressure_index()
+	} else when #config(INDEX_GROWTH,false) {
+		if len(args) == 1 && (args[0] == "churn" || args[0] == "grow" || args[0] == "hole" || args[0] == "crash" || args[0] == "leave" || args[0] == "empty") {
+			index_growth(args[0])
+		}
+	}
 	if len(args) == 1 && args[0] == "stream" {
 		hash := fill(FULL, false)
 		text: [18]u8

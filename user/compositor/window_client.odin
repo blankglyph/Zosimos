@@ -7,13 +7,14 @@ import "os:render"
 import term "os:terminal"
 import rt "os:native"
 
-Client_Command :: enum u8 { Bind, Detach, Close, Poll, Panel, Lost, File_Result }
+Client_Command :: enum u8 { Bind, Detach, Close, Poll, Panel, Lost, File_Result, Inquiry, Close_Focused }
 Client_Control :: struct #packed {
 	action: Client_Command,
 	instance, scene: u64,
 	requested: u32,
 	length: u8,
 	name: [255]u8,
+	window: Window_Id,
 }
 
 when abi.OFFLINE_KIT {
@@ -22,10 +23,15 @@ when abi.OFFLINE_KIT {
 		lease: protocol.Frame_Lease,
 		identity: Client_Control,
 		file: protocol.Window_File,
+		selections: Selections,
 		grant, offered: int,
 		preview: protocol.Window_Preview,
 		guarded, inspected: bool,
 		event: protocol.Window_Event,
+		read_started, detailed: bool,
+		shown_ns, delivered_proposal, delivered_document: u64,
+		hold: Client_Hold,
+		input: protocol.Window_Input,
 		ready, retry, refused: bool,
 		last_close, generation, delivered, resume_revision: u64,
 		lost: bool,
@@ -42,11 +48,16 @@ when abi.OFFLINE_KIT {
 	clear_client_input :: proc "contextless" (interrupted: bool) {
 		e := &scene_app.event
 		e.count,e.keys,e.click,e.click_at,e.point,e.interrupted = 0,{},0,0,{},u8(interrupted)
-		scene_app.generation = 0
+		scene_app.generation,scene_app.input = 0,{}
+		if interrupted { scene_app.hold = {} }
 	}
 
 	client_generation :: proc "contextless" (generation: u64) {
-		if scene_app.generation != generation { clear_client_input(false) }
+		if scene_app.generation != generation {
+			if !scene_app.detailed { clear_client_input(false) }
+			else if scene_app.generation != 0 { clear_client_input(true) }
+		}
+		if scene_app.hold.generation != 0 && scene_app.hold.generation != generation { cancel_client_pointer() }
 		scene_app.generation = generation
 	}
 
@@ -66,7 +77,7 @@ when abi.OFFLINE_KIT {
 		active := u8(k.target == CLIENT_INDEX+1 && panel.request.mode == .None &&
 		             (!scene_app.lost || scene_app.resume_revision == k.revision))
 		if active != e.active {
-			if active == 0 { scene_app.delivered = 0 }
+			if active == 0 { scene_app.delivered = 0; cancel_client_pointer() }
 			if active == 0 && (e.count != 0 || e.click != 0) {
 				clear_client_input(true)
 			}
@@ -82,8 +93,7 @@ when abi.OFFLINE_KIT {
 
 	clear_slot :: proc "contextless" () {
 		require(output_queue.request == 0 && rt.invoke(abi.BUFFER_SELF,protocol.CLIENT_SCENE_PAGES) > 0)
-		backing := (cast([^]u8)raw_data(floating.storage))[:protocol.CLIENT_SCENE_PAGES*abi.PAGE]
-		for &b in backing[protocol.CLIENT_SLOT*3:] { b = 0 }
+		clear_client_tail(cast(^[protocol.CLIENT_SCENE_PAGES*abi.PAGE]u8)raw_data(floating.storage))
 	}
 
 	prior_body :: proc "contextless" (restore: bool) {
@@ -94,7 +104,7 @@ when abi.OFFLINE_KIT {
 
 	client_header :: proc "contextless" (s: ^Surface, mode: term.Input_Mode, paper: protocol.RGB) {
 		width := int(s.area.width)
-		for &p in s.pixels[:FRAME_HEADER*width] { p = paper }
+		render.compose_row([]render.Bound_Layer{},0,0,s.pixels[:FRAME_HEADER*width],paper)
 		columns := int(title_buttons(s.area.width).x)/term.CELL_W
 		origin,header_target = s.area,s
 		defer header_target = nil
@@ -172,6 +182,7 @@ when abi.OFFLINE_KIT {
 		require(rt.revoke(protocol.WINDOW_STREAM) == 0 && rt.revoke(protocol.WINDOW_DOCUMENT) == 0)
 		require(rt.set_ready(protocol.WINDOW_STREAM,false) == 0)
 		require(detach_window(&floating.members,CLIENT_INDEX,key))
+		drop_creator()
 		drop_grant(&scene_app.offered)
 		drop_grant(&scene_app.grant)
 		rt.close(key.authority)
@@ -213,7 +224,6 @@ when abi.OFFLINE_KIT {
 		require(valid && protocol.submit_frame(&scene_app.lease,id))
 		require(take_submission(t,t.wanted,p.call.sequence,&scene_app.lease,id,addr))
 		scene_app.previous = s^
-		if s.visible { prior_body(false) }
 		clear_slot()
 		source := (cast([^]u8)uintptr(addr))[:protocol.CLIENT_BYTES]
 		require(render.copy_client(client_slot(e.size),e.size,img,source))
@@ -238,8 +248,9 @@ when abi.OFFLINE_KIT {
 		n := m.length
 		m^ = {}
 		c := p.call
+		read := c.action == .Next || c.action == .Next_Input
 		if c.version != protocol.WINDOW_VERSION || c.instance != e.instance ||
-		   (c.epoch != e.epoch && !(c.action == .Next && c.epoch == 0)) { rt.reply(abi.DENIED); return }
+		   (c.epoch != e.epoch && !(read && c.epoch == 0)) { rt.reply(abi.DENIED); return }
 		if c.action == .Submit && n == size_of(p) {
 			rc := submit_client(p,s)
 			if rc != 0 { rt.reply(rc); return }
@@ -252,25 +263,47 @@ when abi.OFFLINE_KIT {
 			return
 		}
 		if n != size_of(c) { rt.reply(abi.INVALID); return }
+		if c.action >= .Choose_Open && c.action <= .Choose_Clear { rt.reply(choose_call(c)); return }
 		if c.action == .Preview || c.action == .Decline { rt.reply(inspect_file(c,m)); return }
 		if c.action == .Resume {
 			valid := e.active != 0 && !scene_app.lost && c.sequence == e.close &&
+			         (!scene_app.detailed && e.close == 0 || e.proposal == scene_app.delivered_proposal &&
+			          e.document == scene_app.delivered_document) &&
 			         scene_app.delivered != 0 && client_receipt(scene_app.delivered,0,0)
 			m^ = {}
 			rt.reply(0 if valid else abi.CANCELLED)
 			return
 		}
-		if c.action == .Next && c.sequence == 0 {
+		if read && c.sequence == 0 {
+			detailed := c.action == .Next_Input
+			if scene_app.read_started && detailed != scene_app.detailed { rt.reply(abi.INVALID); return }
 			if !scene_app.ready { rt.reply(abi.WOULD_BLOCK); return }
-			if (e.count != 0 || e.click != 0) && !client_receipt(scene_app.generation,e.count,e.click) { clear_client_input(true) }
+			if (e.count != 0 || e.click != 0 || scene_app.input.count != 0) && !client_receipt(scene_app.generation,e.count,e.click) { clear_client_input(true) }
 			m^ = {length=size_of(e^)}
 			copy(m.bytes[:],(cast(^[size_of(e^)]u8)e)[:])
+			if detailed {
+				d := &scene_app.input
+				d.version = protocol.INPUT_DETAIL_VERSION
+				m.length = size_of(protocol.Window_Batch)
+				copy(m.bytes[size_of(e^):],(cast(^[size_of(d^)]u8)d)[:])
+			}
 			rc := rt.try_reply(0)
-			if rc == abi.ABANDONED { return }
+			if rc == abi.ABANDONED {
+				if detailed { clear_client_input(true) }
+				return
+			}
+			scene_app.read_started,scene_app.detailed = true,detailed
 			require(rc == 0 && rt.set_ready(protocol.WINDOW_STREAM,false) == 0)
 			if scene_app.lost && e.interrupted != 0 { floating.dirty = true }
 			// The next staged prefix may belong to a different activation.
 			scene_app.delivered = scene_app.generation
+			// The original event cannot carry a key view. A client checking
+			// Resume before confirming close must still be able to refuse
+			// a stale or repeated answer without suppressing Escape.
+			if e.close != 0 && e.count != 0 && !protocol.matches_window_view(e,scene_app.input.key_view,e.presented) {
+				scene_app.delivered = 0
+			}
+			scene_app.delivered_proposal,scene_app.delivered_document = e.proposal,e.document
 			clear_client_input(false)
 			scene_app.ready = false
 			return
@@ -344,6 +377,7 @@ when abi.OFFLINE_KIT {
 			require(settle_correction(t,floating.job.id.output,true))
 			retire_place(&scene_point,CLIENT_INDEX,scene_app.disputed,u64(rt.monotonic_ns()))
 			scene_app.disputed = {}
+			scene_app.shown_ns = u64(rt.monotonic_ns())
 			notify_client()
 		}
 		if t.pending == {} { return }
@@ -359,6 +393,11 @@ when abi.OFFLINE_KIT {
 			require(rt.set_ready(SOURCE,true) == 0)
 		}
 		f.published,e.presented = e.settled,e.settled
+		scene_app.shown_ns = u64(rt.monotonic_ns())
+		// The old mirror survived until successful matching publication.
+		// Refresh from the released scene, never the client's writer.
+		// A hidden first frame was already saved when it was parked.
+		if hidden[CLIENT_INDEX] == 0 { prior_body(false) }
 		notify_client()
 	}
 
@@ -377,9 +416,20 @@ when abi.OFFLINE_KIT {
 			e.active = 0
 			notify_client()
 			return 0
+		case .Inquiry:
+			if cmd.scene != e.epoch { return abi.DENIED }
+			if r := active_choice(); r != nil {
+				write_result(r)
+				r.state = .Picking
+				return 0
+			}
+			return abi.NOT_FOUND
 		case .File_Result:
 			if cmd.scene != e.epoch { return abi.DENIED }
 			if scene_app.offered > 0 { return 0 }
+			// New and Save As can retire the last controller-supplied
+			// grant without accepting a replacement Open.
+			if scene_app.grant <= 0 || scene_app.file.serial == 0 { return 3 }
 			return 1 if scene_app.grant > 0 && scene_app.file.serial == e.document else 2
 		case .Poll:
 			if f.published == 0 { return 0 }
@@ -390,9 +440,30 @@ when abi.OFFLINE_KIT {
 			drain_output(screen,k,surfaces,frames)
 			unbind_client(windows,s,f)
 			return 0
-		case .Close:
+		case .Close, .Close_Focused:
+			if cmd.action == .Close_Focused {
+				// The same withdrawal and retained selection as separate
+				// requests. Nothing can submit the neutral cue in between.
+				// A lost target, busy frame or pending close uses the normal
+				// route. Do not affect focus on this refusal.
+				if !can_reselect_for_close(k,cmd.window,windows.ids[CLIENT_INDEX],cmd.scene,e,
+				                           s.visible,f.published,scene_app.last_close) ||
+				   scene_app.lost || panel.request.mode != .None || floating.windows[CLIENT_INDEX].parked ||
+				   output_queue.request != 0 || scene_app.turn.pending != {} || scene_app.turn.correction {
+					return abi.BUSY
+				}
+				rc := select_scene(0,false,k,windows,surfaces,frames,screen)
+				client_focus(k)
+				if rc > 0 {
+					rc = select_scene(CLIENT_INDEX+1,true,k,windows,surfaces,frames,screen)
+					client_focus(k)
+				}
+				update_key_readiness(k,surfaces)
+				if rc <= 0 { return rc if rc != 0 else abi.CLOSED }
+			}
 			if e.close != 0 { return abi.BUSY }
 			if scene_app.last_close == max(u64) { return abi.NO_SPACE }
+			cancel_client_pointer()
 			scene_app.last_close += 1
 			e.close = scene_app.last_close
 			// A close supersedes an in-flight draft image. It cannot
@@ -407,9 +478,53 @@ when abi.OFFLINE_KIT {
 }
 
 when abi.OFFLINE_KIT {
-	client_samples :: proc "contextless" (k: ^Keyboard, answer: ^Point_Answer,receipt: Point_Receipt) {
+	client_view :: proc "contextless" (time: u64) -> u64 {
+		t := &scene_app.turn
+		return input_view(scene_app.event.presented,scene_app.shown_ns,time,
+		                  t.pending != {} || t.withdrawn || t.correction || t.confirmed.size != scene_app.event.size)
+	}
+
+	cancel_client_pointer :: proc "contextless" () {
+		if cancel_points(&scene_app.input,&scene_app.hold) {
+			scene_app.delivered = 0
+			notify_client()
+		}
+	}
+
+	detailed_samples :: proc "contextless" (q: ^Point_Question, a: ^Point_Answer, r: Point_Receipt) {
 		e := &scene_app.event
-		if e.active == 0 || k.target != CLIENT_INDEX+1 || receipt.clicks == 0 { return }
+		if e.interrupted != 0 { return }
+		if r.cancelled {
+			cancel_client_pointer()
+			scene_app.input.cancelled = 1
+			notify_client()
+			return
+		}
+		if r.changes != 0 { client_generation(r.generation) }
+		if e.interrupted != 0 { notify_client(); return }
+		id := CLIENT_INDEX
+		if a.windows[id] != scene_app.turn.confirmed.window.id || a.mappings[id] != floating.windows[id].mapping ||
+		   scene_app.turn.confirmed.size != e.size { cancel_client_pointer(); return }
+		route := Client_Hold{r.generation,a.mappings[id],a.origins[id]}
+		for result,i in a.results[:a.count] {
+			if q.escapes & (u32(1)<<uint(i)) != 0 { cancel_client_pointer() }
+			admitted := r.changes & (u32(1)<<uint(i)) != 0
+			if !admitted { route.generation = scene_app.hold.generation }
+			else { route.generation = r.generation }
+			key,ok := bound_hit(&floating.members,result,a)
+			content := ok && key == scene_app.turn.confirmed.window && !result.hit.frame
+			sample := q.samples[i]
+			if client_point(&scene_app.input,&scene_app.hold,sample,result,admitted,content,
+			                route,e.size,client_view(sample.time_ns),e.count,r.modifiers[i]) { notify_client() }
+		}
+		if q.escapes & (u32(1)<<uint(a.count)) != 0 { cancel_client_pointer() }
+	}
+
+	client_samples :: proc "contextless" (k: ^Keyboard, q: ^Point_Question,answer: ^Point_Answer,receipt: Point_Receipt) {
+		e := &scene_app.event
+		if e.active == 0 || k.target != CLIENT_INDEX+1 { return }
+		if scene_app.detailed { detailed_samples(q,answer,receipt); return }
+		if receipt.clicks == 0 { return }
 		for result,i in answer.results[:answer.count] {
 			if receipt.clicks & (u32(1)<<uint(i)) == 0 { continue }
 			key,ok := bound_hit(&floating.members,result,answer)
@@ -430,6 +545,7 @@ when abi.OFFLINE_KIT {
 		if t.wanted.proposal == max(u64) { return false }
 		next := Client_Offer{t.confirmed.window,t.confirmed.epoch,t.wanted.proposal+1,size}
 		if !request_size(t,next) { return false }
+		cancel_client_pointer()
 		e.size,e.proposal = next.size,next.proposal
 		notify_client()
 		return true

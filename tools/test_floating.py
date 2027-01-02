@@ -332,7 +332,7 @@ def save(folder):
         check(g, "cancel-during-save", raised(), (40, 40))
         middle = writes()
         throttle(0)
-        left[-6:] = ["saved revision 2 (durable)", PROMPT]
+        left[-6:] = editor_rows("my new base", column=7, status="Saved r2 durable.")
         move_pointer(g, 40, 40)
         check(g, "published", raised(), (40, 40))
         end = writes()
@@ -342,7 +342,10 @@ def save(folder):
         right[-1] += "z"
         check(g, "sibling-edit", raised(), (40, 40))
         g.key("ctrl", "bracket_right")
-        check(g, "revealed", [(peer, right, False, None), (area, left, True, None)], (40, 40))
+        check(g, "revealed", [(peer, right, False, None), (area, left, True, editor_caret(left))], (40, 40))
+        g.key("ctrl", "q")
+        left[-6:] = ["saved revision 2 (durable)", PROMPT]
+        check(g, "quit", [(peer, right, False, None), (area, left, True, None)], (40, 40))
         g.type("shutdown\n")
         assert vm.wait(timeout=15) == 0
     disk = Volume(folder/"volume-0.img")
@@ -563,7 +566,7 @@ def covered_press(g, folder, position, *, closing=False):
         (folder/marker).unlink()
     question, answer = (folder/"question").read_bytes(), (folder/"answer").read_bytes()
     version, count, _, reset, ticket = struct.unpack_from("<4IQ", question)
-    assert version == 11 and count in (1, 2) and reset == 0 and ticket
+    assert version == 13 and count in (1, 2) and reset == 0 and ticket
     assert struct.unpack_from("<IIQ", answer) == (version, count, ticket)
     assert struct.unpack_from("<HHi", question, 40+16*(count-1)) == (1, 0x110, 1)
     at = 88+48*(count-1)

@@ -288,7 +288,13 @@ registry_request :: proc "contextless" (v: ^Volume, s: ^Session, h: ^fs.Header, 
 		if h^ != (fs.Header{version=h.version, action=h.action, volume=h.volume}) { return "", abi.INVALID }
 		if h.volume != 0 && h.volume != v.device.id { return "", fs.OFFLINE }
 		i := -1
-		if h.action == .Lookup && len(data) == 16 {
+		if (h.action == .Lookup || h.action == .Confirm_Registration) && len(data) == 16 {
+			// A remount can see a new root through a volatile device cache.
+			// Reconciliation needs a successful barrier. Browsing does not.
+			if h.action == .Confirm_Registration {
+				if h.volume == 0 { return "", abi.INVALID }
+				if !transfer(v, .Flush, 0, nil) { return "", fs.IO }
+			}
 			id: [16]u8
 			copy(id[:], transmute([]u8)data)
 			i = lookup(v, id)

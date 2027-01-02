@@ -2,7 +2,6 @@ package init
 
 import "os:abi"
 import "os:catalog"
-import fs "os:storage"
 import "os:protocol"
 import rt "os:native"
 
@@ -163,7 +162,6 @@ when abi.OFFLINE_KIT {
 
 	serve_window :: proc "contextless" (index: catalog.Index,m: ^abi.Message,offers: int) {
 		w := &installed_window
-		if offers != 0 { m^ = {}; rt.reply(abi.DENIED); return }
 		if m.op == protocol.WINDOW_PICK {
 			q: protocol.Window_Choice
 			if m.length != size_of(q) { m^ = {}; rt.reply(abi.INVALID); return }
@@ -171,17 +169,18 @@ when abi.OFFLINE_KIT {
 			m^ = {}
 			if stopped != .None || w.state.phase != .Running || !w.connected ||
 			   q.version != protocol.WINDOW_VERSION || q.instance != w.state.id ||
+			   offers != 1 || q.create > 1 || q.create > q.edit || q.scene == 0 ||
+			   q.scene != w.state.scene || q.scene != scene_service.instance ||
 			   q.digest != w.state.digest || !protocol.window_access(w.state.requested,q.edit) {
 				rt.reply(abi.DENIED)
 				return
 			}
-			provider := root_provider(fs.PROJECTS)
-			if provider <= 0 { rt.reply(fs.OFFLINE); return }
-			method := fs.PICK_EDIT if q.edit == 1 else fs.PICK_READ
-			h := rt.invoke(abi.SYS_CONTROL_ENDPOINT,provider,method,1)
+			h := start_picker(q)
+			m^ = {}
 			if h > 0 { rt.reply(0,h) } else { rt.reply(h) }
 			return
 		}
+		if offers != 0 { m^ = {}; rt.reply(abi.DENIED); return }
 		if m.op == protocol.WINDOW_CONNECT {
 			h := client_endpoint(m)
 			if h > 0 { rt.reply(0,h) } else { m^ = {}; rt.reply(h) }

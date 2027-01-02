@@ -125,6 +125,22 @@ See [passing capabilities](06-capabilities-and-ipc.md#66-passing-capabilities) f
 | 30 | `REARM_SERIAL(interrupt)` | Interrupt | 0. Clears the pending COM1 event and unmasks IRQ4. | DENIED |
 | 31 | `DEVICE_IRQ(handle = 0)` | With 0: an activated Q35 driver reopening its reserved route. With a handle: Device_IRQ. | With 0: a new Device_IRQ handle for the device's MSI or MSI-X vector. With a handle: 0 after clearing the pending flag. | NOT_FOUND (no active routed grant or changed device), BUSY (already acquired), INVALID, NO_SPACE, DENIED |
 
+### Private memory extension
+
+The optional [private region call](../../shared/abi/region.odin) uses number `0x4d5201` with four zero arguments on ABI 22. [The runtime wrapper](../../shared/native/region.odin) preserves the message prefix it uses. Pass a `Region_Request` at the start of BUFFER. Read the signed status from RAX and the `Region_Result` there on success. A kernel without the extension returns INVALID. No call takes an application pointer, another owner or a launch ticket. See [current internal limits](04-memory.md#growth-and-memory-pressure).
+
+| Operation | Request and outcome |
+|---|---|
+| RESERVE | Supply positive page-multiple bytes and power-of-two alignment from one page to 1 GiB. Zero other inputs. Returns an opaque lifetime, revision, address, extent and account. |
+| COMMIT | Supply the ID and captured revision with a page-aligned byte offset and nonempty page-multiple length. All pages must be holes. Success supplies zeroes and writable, non-executable memory. |
+| QUERY | Use the same range fields. Get separate counts of committed, readable and writable pages. |
+| DECOMMIT | Use the same range fields. Retain the addresses, skip existing holes and report the number of newly withdrawn data pages. |
+| RELEASE | Supply the ID and revision only. Retire all backing and give up the addresses. The returned identity is expired. |
+
+Set unused fields to zero. The response counts the account's record frames, directories, leaves and data pages after settlement. All active reservations in one application share a single bookkeeping frame. Runtime growth draws only on ordinary spare capacity. On failure, distinguish INVALID, unsupported options, lack of a gap, exhausted records, the policy limit, insufficient backing, overlapping commitment and stale work using the [status constants](../../shared/abi/region.odin).
+
+Capture the revision before queuing work and keep the affected pages out of local reuse. STALE changes nothing in this submission. It can report the current revision of a still-owned reservation. Re-evaluate ownership and intent before issuing a new request. Never blindly resubmit an old trim. [The ordering rule](../design/decisions.md#freshness-within-a-private-reservation) explains when a sequence may carry forward the previous result.
+
 ### Private build extensions
 
 **Host window notices.** On paired Q35, init can use GRANT from Factory with `HOST_READER` for the input service or `HOST_RETRY` for the keyboard driver. These private [Host_Notice handles](../../kernel/host_notice.odin) support WAIT_ANY, IN and OUT. Only the current owner may use them. Offset and unused arguments must be zero. IN returns the pending byte, WOULD_BLOCK if none is pending or CLOSED on link failure. OUT must answer a notice already read, preserving the request identity. An invalid answer returns DENIED. A busy transmitter returns WOULD_BLOCK. The handle grants no access to other UART registers.

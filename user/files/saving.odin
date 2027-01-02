@@ -8,11 +8,16 @@ import fs "os:storage"
 // Keep fast saves from flashing a progress bar. This deadline controls
 // feedback only. It never times out storage or delays a completed reply.
 SHOW_SAVE_NS :: 100_000_000
+QUITTING :: "Saving & quitting... Esc stays open"
+#assert(STATUS+len(QUITTING) <= protocol.LINE_MAX)
 
 save_keys :: proc "contextless" (d: ^Draft, keys: []u8, serial: bool, continued: ^bool) -> string {
 	status := ""
 	for c in keys {
 		switch c {
+		case protocol.KEY_ESCAPE:
+			continued^ = true
+			status = "Saving... Staying open."
 		case protocol.KEY_CTRL_S, protocol.KEY_SAVE_AS:
 			status = "Already saving. Keep editing."
 		case protocol.KEY_CTRL_Q, protocol.KEY_CTRL_R:
@@ -71,7 +76,8 @@ collect_save :: proc "contextless" (d: ^Draft, tx: ^fs.Replacement, target: ^int
 // The busy editor still owns its interactive pair. Work on at most one
 // batch of keys and one storage reply per turn. Capture the reply and
 // handle fresh input before deciding whether to return to the shell.
-save_snapshot :: proc "contextless" (d: ^Draft, snapshot: string, target: ^int, slot: int, revision: u64, input, line: int, copy_to_new: bool, first: []u8, recheck := false) -> (info: fs.Header, code: int, continued, started: bool) {
+save_snapshot :: proc "contextless" (d: ^Draft, snapshot: string, target: ^int, slot: int, revision: u64, input, line: int, copy_to_new: bool, first: []u8, recheck := false, quit := false) -> (info: fs.Header, code: int, stay, started: bool) {
+	stay = !quit
 	progress := "Saving copy... You can keep editing." if copy_to_new else "Saving... You can keep editing."
 	due := rt.monotonic_ns()+SHOW_SAVE_NS
 	picker := rt.handle(protocol.SAVE_AS)
@@ -89,9 +95,13 @@ save_snapshot :: proc "contextless" (d: ^Draft, snapshot: string, target: ^int, 
 		tx.request = submit_save(picker, {action=.Recover_Save})
 	} else if beginning {
 		tx.request = submit_save(picker, {action=.Begin_Save, offset=u64(slot), revision=revision, length=u64(len(snapshot))})
-		if tx.request < 0 { return {}, tx.request, false, false }
+		if tx.request < 0 { return {}, tx.request, true, false }
 	} else { started = true; fs.submit_part(&tx) }
-	if len(first) > 0 { save_keys(d, first, line <= 0, &continued) }
+	if len(first) > 0 { save_keys(d, first, line <= 0, &stay) }
+	if !stay && tx.request > 0 {
+		if draw_editor(d, line, QUITTING) != 0 { rt.exit(1) }
+		due = 0
+	}
 	for tx.request > 0 {
 		watches := [2]int{input, tx.request}
 		events: rt.Events
@@ -114,7 +124,8 @@ save_snapshot :: proc "contextless" (d: ^Draft, snapshot: string, target: ^int, 
 			} else {
 				fs.advance_replace(&tx)
 				if tx.request == 0 && tx.status == fs.UNCERTAIN && picker > 0 {
-					checking = true
+					// A check can resolve the write, never authorize exit.
+					checking, stay = true, true
 					tx.request = submit_save(picker, {action=.Recover_Save})
 					progress = "Checking save... Keep editing."
 					redraw = due == 0
@@ -123,30 +134,42 @@ save_snapshot :: proc "contextless" (d: ^Draft, snapshot: string, target: ^int, 
 		}
 		// Check the reader once more at the close boundary, including a
 		// key arriving just after a completion-only wait snapshot.
-		if rt.is_ready(&events, input) || tx.request == 0 && tx.status == 0 && !continued {
+		if rt.is_ready(&events, input) || tx.request == 0 && tx.status == 0 && !stay {
 			keys: [protocol.MAX_READ]u8
 			n, err := rt.try_read(input, keys[:])
 			if err != 0 && err != abi.WOULD_BLOCK { rt.exit(1) }
 			if n > 0 {
-				status = save_keys(d, keys[:n], line <= 0, &continued)
+				status = save_keys(d, keys[:n], line <= 0, &stay)
+				// A full read can leave more input at the exit boundary.
+				// Keep this bounded even under continuous key traffic.
+				if n == len(keys) { stay = true }
 				redraw = true
 			}
 		}
 		if redraw && tx.request > 0 {
-			if status == "" { status = progress }
+			if !stay { status = QUITTING }
+			else if status == "" { status = progress }
 			if draw_editor(d, line, status) != 0 { rt.exit(1) }
 			due = 0
 		}
 	}
 	if picker <= 0 && tx.status == fs.UNCERTAIN { tx.status = protocol.SAVE_UNCHECKABLE }
-	return tx.info, tx.status, continued, started
+	return tx.info, tx.status, stay, started
 }
 
-saved_status :: proc "contextless" (durable, copy_to_new, dirty: bool) -> string {
-	if copy_to_new {
-		if dirty { return "Copy durable. New edits unsaved." if durable else "Copy volatile. New edits unsaved." }
-		return "Copy saved (durable)." if durable else "Copy saved (volatile)."
+saved_status :: proc "contextless" (buf: ^[protocol.LINE_MAX-STATUS]u8, result: fs.Header, copy_to_new, dirty: bool) -> string {
+	number_buf: [20]u8
+	revision := digits(result.revision, &number_buf)
+	label := "Copy r" if copy_to_new else "Saved r"
+	kind := " durable" if result.durable == 1 else " volatile"
+	suffix := ". Unsaved edits." if dirty else "."
+	if len(label)+len(revision)+len(kind)+len(suffix) > len(buf) {
+		label, suffix = "r", " dirty" if dirty else ""
 	}
-	if dirty { return "Saved (durable). New edits unsaved." if durable else "Saved (volatile). New edits unsaved." }
-	return "Saved (durable)." if durable else "Saved (volatile)."
+	#assert(len("r18446744073709551615 volatile dirty") <= protocol.LINE_MAX-STATUS)
+	n := copy(buf[:], transmute([]u8)label)
+	n += copy(buf[n:], transmute([]u8)revision)
+	n += copy(buf[n:], transmute([]u8)kind)
+	n += copy(buf[n:], transmute([]u8)suffix)
+	return string(buf[:n])
 }

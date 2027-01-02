@@ -37,7 +37,11 @@ when abi.OFFLINE_KIT {
 		}
 		if a.count > PANEL_ROOM || a != (Point_Answer{version=POINT_VERSION,count=a.count}) { return abi.INVALID }
 		if g.selected == CLIENT_INDEX && s.active && s.count != 0 && !points.reset &&
-		   a.count != 0 && s.staged < CLIENT_ROOM { return collect_keys(s,m,a.count) }
+		   a.count != 0 && s.staged < CLIENT_ROOM {
+			room := a.count
+			if room != PANEL_ROOM { room = min(room,u32(keys_before_point(&points,s))) }
+			if room > 0 { return collect_keys(s,m,room) }
+		}
 		if s.adjust.turn.count != 0 && !points.reset {
 			if points.ticket == max(u64) { return abi.NO_SPACE }
 			points.ticket += 1
@@ -114,7 +118,10 @@ when abi.OFFLINE_KIT {
 		if point_call(&answer) != 0 { return }
 		answer.count = 0
 		m := rt.message()
-		if m.length == size_of(Client_Keys) { deliver_keys(k,m); return }
+		if m.length == PLAIN_KEYS || m.length == size_of(Client_Keys) {
+			if (m.length == size_of(Client_Keys)) == (!panel.armed && scene_app.detailed) { deliver_keys(k,m) }
+			return
+		}
 		if m.length == size_of(Window_Turn) {
 			turn: Window_Turn
 			copy((cast(^[size_of(turn)]u8)&turn)[:],m.bytes[:m.length])
@@ -128,6 +135,7 @@ when abi.OFFLINE_KIT {
 		copy((cast(^[size_of(q)]u8)&q)[:],m.bytes[:size_of(q)])
 		scene := published_scene(windows,surfaces,frames)
 		if q.reset != 0 && scene.floating {
+			cancel_client_pointer()
 			frame_boundary(&live_drag.stream,&q,0,&floating.windows[live_drag.slot].geometry)
 			withdraw_grab()
 		}
@@ -138,7 +146,10 @@ when abi.OFFLINE_KIT {
 			menu.tasks,menu.tasks_at = active_tasks(),strip.changed_at
 			menu.start,menu.start_at = start_menu.shown,start_menu.changed_at
 			menu.start_pending = start_menu.shown != start_menu.mode || start_menu.shown != start_menu.flight
-			if panel.request.mode != .None || panel.shown != 0 { menu.start = .Disabled }
+			if panel.request.mode != .None || panel.shown != 0 {
+				menu.start = .Disabled
+				if layout,ok := strip_plan(extent,FLOATING_LIMIT); ok { menu.panel = layout.guide }
+			}
 			menu.changing = closing || scene_app.turn.correction || scene_app.turn.withdrawn || requested_parking() != strip.shown.parked || menu.tasks != strip.sent || menu.focus != strip.shown_focus ||
 			                floating.step != .Idle && (strip.flight_focus != strip.shown_focus ||
 			                strip.flight.frames != strip.shown.frames ||
@@ -150,16 +161,17 @@ when abi.OFFLINE_KIT {
 		}
 		if !resolve_points(&scene_point,extent,&scene,k.revision,&q,&answer,menu) { return }
 		if point_call(&answer) != 0 {
-			if scene.floating { withdraw_grab(&q) }
+			if scene.floating { withdraw_grab(&q); cancel_client_pointer() }
 			return
 		}
 		if scene.floating {
 			receipt: Point_Receipt
-			if m.length != size_of(receipt) { withdraw_grab(&q); return }
+			if m.length != size_of(receipt) { withdraw_grab(&q); cancel_client_pointer(); return }
 			copy((cast(^[size_of(receipt)]u8)&receipt)[:],m.bytes[:m.length])
-			if receipt.ticket != q.ticket { withdraw_grab(&q); return }
+			if receipt.ticket != q.ticket { withdraw_grab(&q); cancel_client_pointer(); return }
+			panel_points(menu.panel,&q,&answer,receipt)
 			live_frame_samples(&q,&answer,receipt)
-			client_samples(k,&answer,receipt)
+			client_samples(k,&q,&answer,receipt)
 		}
 		if q.cue != scene_cue {
 			scene_cue = q.cue
@@ -187,6 +199,7 @@ when abi.OFFLINE_KIT {
 		require(rc == 0 && !rt.is_closed(&ev,screen))
 		if start_menu.wait > 0 && rt.is_ready(&ev,start_menu.wait) { finish_shutdown() }
 		if rt.is_closed(&ev,scene_focus) {
+			cancel_client_pointer()
 			dismiss_start()
 			stop_adjustment()
 			if floating.factory > 0 { withdraw_grab() }

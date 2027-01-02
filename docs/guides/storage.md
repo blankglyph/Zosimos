@@ -197,14 +197,14 @@ info README.md
 edit README.md
 ```
 
-The editor opens at the start of `Day one`. Press **End**, type ` complete` and press **Ctrl+S**. Wait for `saved revision 2 (durable)` on disk. A RAM volume reports `volatile`. Use `help edit` for the keys.
+The editor opens at the start of `Day one`. Press **End**, type ` complete` and press **Ctrl+S**. Wait for `Saved r2 durable.` and press **Ctrl+Q** when finished. A RAM volume reports `volatile`. Use `help edit` for the keys.
 
 - **Arrows**, **Home** and **End** move the caret. Type to insert. **Enter** splits the line. **Backspace** at the beginning or **Delete** at the end joins neighboring lines.
-- **Ctrl+S** saves and exits if you make no further edits. For a new file this saves even an empty draft. With an unchanged existing file it exits without writing. Lines such as `.save` are ordinary document text.
+- **Ctrl+S** saves and keeps the editor open. It saves a new file even when empty and skips the write for an unchanged existing file. Lines such as `.save` are ordinary document text.
 - **Ctrl+Shift+S** or **Ctrl+K** opens **Save As**. Press Enter to use the suggested name, type a new path to replace it, or use the arrows to edit the suggestion. Enter spaces literally. Esc returns to your draft. A successful save creates a new document. On serial use Ctrl+K.
-- **Ctrl+R** reloads the latest revision. **Ctrl+Q** quits without saving. With unsaved changes press the same shortcut twice to confirm. Until the first save, a new name has no stored revision. Quitting leaves it absent.
+- **Ctrl+R** reloads the latest revision. **Ctrl+Q** quits a clean document. For an unsaved draft, choose **Ctrl+S** to save and quit, **Ctrl+Q** again to discard, or **Esc** to cancel. Until the first save, a new name has no stored revision. Quitting leaves it absent.
 
-**You can keep editing while a save runs.** The save includes the text you had when you requested it. If you keep editing, the editor stays open. After a successful Save As you’re editing the new copy. When you see `New edits unsaved`, press **Ctrl+S** again to save those changes. If you make no further edits, a successful save returns you to the shell.
+**You can keep editing while a save runs.** The save includes the text you had when you requested it. If you keep editing, the editor stays open. After a successful Save As you’re editing the new copy. When you see `Unsaved edits`, press **Ctrl+S** again to save those changes. During Save and quit, Esc or another edit cancels the exit while the save continues.
 
 If the editor shows `Checking save...`, you can keep typing. It checks the original operation after a lost reply.
 
@@ -259,7 +259,7 @@ If another terminal renames your project, `pwd` shows its current name. Relative
 - `open NAME with files` passes one read-only document to the bundled reader. Use [`open NAME with appcheck`](local-applications.md#check-a-package-in-the-guest) to validate a local package. A path used as an ordinary application argument conveys no access.
 - `info NAME` shows identity, revision and byte length. `write NAME "text"` replaces the document in one save. Wait for `durable` on a data volume. `volatile` means the contents disappear if that provider stops.
 - `copy SOURCE DEST` creates a new document or tree. A trailing slash selects an existing directory and keeps the original name. Copies stream one file at a time and refuse to overwrite. A failed staging write leaves no placeholder for that document. A tree can still be partially copied. Inspect the destination after a stop or an uncertain result.
-- `move OLD NEW` moves a document between folders on the same volume in one step. It keeps the document ID. An editor that already has the document open will save to the new location. The target name must be free. If the result is uncertain, check both paths with `ls` and `info` before retrying. See [recovery tests](../../tools/test_grid.py#L2522).
+- `move OLD NEW` moves a document between folders on the same volume in one step. It keeps the document ID. An editor that already has the document open will save to the new location. The target name must be free. If the result is uncertain, check both paths with `ls` and `info` before retrying. See [recovery tests](../../tools/test_grid.py#L2554).
 - Across volumes, `move` copies and verifies the document, then keeps the source. Inspect the destination and its durability before using `remove OLD`. A directory can be renamed within its parent. Use `copy` or offline migration to transfer a tree. `remove` accepts files and empty directories.
 - If a save reports an uncertain outcome, reopen the file and check `info` and the contents before another write. A disconnected session must be reopened with fresh authority.
 

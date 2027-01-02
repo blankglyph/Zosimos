@@ -83,7 +83,7 @@ def editor_capacity(s):
     # 15 lines plus CRLF leave 226 bytes. Saving adds no terminator.
     send(b"b"*226 + b"x")
     s.expect("Draft full (4096). Shorten text.\r\n16> " + "b"*226)
-    send(b"\x08z\x13")
+    send(b"\x08z\x11\x13")
     s.expect("saved revision 1 (volatile)\r\nzosimos> ")
     s.command("read limit", (line + "\r\n")*15 + "b"*225 + "z\r\n")
     s.command("remove limit", "")
@@ -103,10 +103,69 @@ def editor_save_as(s):
     send(b"\x0b")
     s.expect("> new-copy.txt")
     send(b"\r")
-    s.expect("saved revision 1 (volatile)\r\nzosimos> ")
-    s.command("read new-copy.txt", "mine\r\n")
+    s.expect("Copy r1 volatile.\r\n1> mine")
+    send(b"more\x13")
+    s.expect("Saved r2 volatile.\r\n1> minemore")
+    send(b"\x13")
+    s.expect("No local changes.\r\n1> minemore")
+    send(b"x\x11")
+    s.expect("^S Save & quit ^Q Discard Esc Cancel\r\n1> minemorex")
+    send(b"\x1b")
+    s.expect("\r\n1> minemorex")
+    send(b"\x11y\x11")
+    s.expect("^S Save & quit ^Q Discard Esc Cancel\r\n1> minemorexy")
+    send(b"\x11")
+    s.expect("Closed without saving.\r\nzosimos> ")
+    s.command("read new-copy.txt", "minemore\r\n")
     s.command("read new.txt", "not found\r\nCheck names with ls or collections.\r\n")
     s.command("remove new-copy.txt", "")
+
+
+def serial_handoffs():
+    """Each write is a synthetic UART burst. Only a fresh prompt may start the next interaction."""
+    from test_display import configure_q35
+
+    for profile in ("pc", "q35"):
+        with patch.dict(os.environ):
+            if profile == "q35":
+                configure_q35(serial="stdio", cpus=1)
+            print("Serial handoff", profile, os.environ["QEMU_FLAGS"], flush=True)
+            with boot("serial-handoff-"+profile, BUILD/"zosimos.img") as s:
+                def send(data):
+                    s.process.stdin.write(data)
+                    s.process.stdin.flush()
+
+                s.prompt()
+                s.command("write note base", "saved revision 1 (volatile)\r\n")
+                for i in range(30):
+                    send(b"edit note\r")
+                    s.expect("1> |base")
+                    send(b"\x0bwrong")
+                    s.expect("> note-copy")
+                    send(b"\x1bwrongtext")
+                    # An old destination suffix must neither choose a new
+                    # name nor become text in the resumed editor.
+                    assert s.expect("Save As cancelled. Draft kept.\r\n1> |base") == b"\r\n"
+                    send(b"\x11echo wrong\r")
+                    assert s.expect("Closed without saving.\r\nzosimos> ") == b"\r\n"
+                    s.command("echo fresh", "fresh\r\n")
+                s.command("read note", "base\r\n")
+                for i in range(8):
+                    send(b"edit next\r")
+                    s.expect("1> ")
+                    # Save retains its reader, including the next typed
+                    # character regardless of completion order.
+                    send(b"a\x13b")
+                    s.expect("Saved r1 volatile.")
+                    s.expect("1> ab")
+                    send(b"\x13")
+                    s.expect("Saved r2 volatile.\r\n1> ab")
+                    send(b"\x11echo wrong\r")
+                    s.expect("saved revision 2 (volatile)\r\nzosimos> ")
+                    s.command("echo fresh", "fresh\r\n")
+                    s.command("read next", "ab\r\n")
+                    s.command("remove next", "")
+                print("PASS", profile, "30 picker and clean returns, 8 saved returns and same-reader typing", flush=True)
 
 
 def ram():
@@ -158,7 +217,7 @@ def ram():
         s.process.stdin.write(b"edit note\r")
         s.process.stdin.flush()
         s.expect("1> |hello world")
-        s.process.stdin.write(b"\x04"*11 + b"new line\r\x13")
+        s.process.stdin.write(b"\x04"*11 + b"new line\r\x11\x13")
         s.process.stdin.flush()
         s.expect("saved revision 2 (volatile)\r\nzosimos> ")
         s.command("read note", "new line\r\n\r\n")
@@ -459,6 +518,7 @@ def far_disk(base, name, profile, boundary, options=""):
 
 if __name__ == "__main__":
     ram()
+    serial_handoffs()
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         base=Path(tmp)
         metadata_recovery(base)

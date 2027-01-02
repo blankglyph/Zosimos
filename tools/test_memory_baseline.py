@@ -146,7 +146,7 @@ def exercise():
             print("PASS streaming reference", digest, "with live draft, cancellation and restored balances")
             g.key("ctrl", "bracket_right")
             g.verify_pair("return", 0, left, right)
-            g.key("ctrl", "s")
+            g.save_and_quit()
             left[-6:] = [SAVED, PROMPT]
             g.verify_pair("saved", 0, left, right)
         with visit(folder, "line-index-cold") as g:

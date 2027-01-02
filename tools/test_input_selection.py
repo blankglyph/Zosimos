@@ -136,11 +136,11 @@ def verify_press(folder, *, left_hit, console=False):
     q = observation(folder, "question", 144)
     version, count, mode, reset, ticket = struct.unpack_from("<4IQ", q)
     kind, code, value, pressed = struct.unpack_from("<HHIQ", q, 40)
-    assert (version, count, mode, reset) == (11, 1, 2 if console else 1, 0) and ticket and pressed
+    assert (version, count, mode, reset) == (13, 1, 2 if console else 1, 0) and ticket and pressed
     assert (kind, code, value) == (1, 0x110, 1)
     a = observation(folder, "answer", 424)
     version, count, reply, revision = struct.unpack_from("<IIQQ", a)
-    assert (version, count, reply) == (11, 1, ticket) and revision
+    assert (version, count, reply) == (13, 1, ticket) and revision
     x, y, hit, local_x, local_y, frame, mapping, slot = struct.unpack_from("<IIQII?7xQI", a, 88)
     left, right = struct.unpack_from("<QQ", a, 64)
     assert left and right and left != right
@@ -356,7 +356,7 @@ def throttle(g, rate):
 def save_case(g, folder, images):
     left, right = drafts(g, True)
     pending = left[:-6]+editor_rows("left base", column=5, status="Saving... You can keep editing.")
-    saved = left[:-6]+["saved revision 2 (durable)", PROMPT]
+    saved = left[:-6]+editor_rows("left base", column=5, status="Saved r2 durable.")
 
     def busy(step, focus):
         try:
@@ -399,6 +399,11 @@ def save_case(g, folder, images):
     print("Selection data0 writes", start, before, during, final, flush=True)
     assert start < before <= during <= final
     require_overlap(during < final, "no remaining write after sibling progress")
+    g.key("ctrl", "bracket_right")
+    g.verify_pair("active-clean", 0, saved, right)
+    g.key("ctrl", "q")
+    saved[-6:] = ["saved revision 2 (durable)", PROMPT]
+    g.verify_pair("quit-clean", 0, saved, right)
 
 
 def saved_state(disk, identity):

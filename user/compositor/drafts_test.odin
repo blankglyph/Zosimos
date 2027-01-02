@@ -145,3 +145,25 @@ only_a_delivered_writer_changes_recovery_history :: proc(t: ^testing.T) {
 		testing.expect_value(t, draft_request(&d, &stack, &m), abi.DENIED)
 	}
 }
+
+@(test)
+earlier_warning_belongs_to_the_seeded_draft :: proc(t: ^testing.T) {
+	stack := Job_Stack{count=2}
+	stack.jobs[1].role = .Editor
+	d: Draft_Store
+	m: abi.Message
+	for earlier in ([]u8{1, 0}) {
+		protocol.draft_packet(&m, protocol.DRAFT_EDIT, {action=.Seed, count=2, earlier=earlier}, []u8{'a'})
+		testing.expect_value(t, draft_request(&d, &stack, &m), 0)
+		testing.expect_value(t, draft_access(&d, 1), abi.NOT_FOUND)
+		protocol.draft_packet(&m, protocol.DRAFT_EDIT, {action=.Seed, count=2, offset=1}, []u8{'b'})
+		testing.expect_value(t, draft_request(&d, &stack, &m), 0)
+		protocol.draft_packet(&m, protocol.DRAFT_EDIT, {action=.Read})
+		testing.expect_value(t, draft_request(&d, &stack, &m), 0)
+		h, text, ok := protocol.draft_body(&m)
+		testing.expect(t, ok && string(text) == "ab" && h.earlier == earlier && d.proof_size == 0)
+		protocol.draft_packet(&m, protocol.DRAFT_EDIT, {action=.Clear})
+		testing.expect_value(t, draft_request(&d, &stack, &m), 0)
+		testing.expect(t, d == {})
+	}
+}

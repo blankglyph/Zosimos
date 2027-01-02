@@ -142,7 +142,7 @@ def close_survivor(folder, g, menu, delayed, lines, outgoing):
     expect(g, "alone" if menu else "vacant", pane, pos, slots=slots)
     if delayed:
         version, count, absolute, reset, ticket = header
-        assert held and version == 11 and 0 < count <= 6 and absolute == 1 and reset == 0 and ticket
+        assert held and version == 13 and 0 < count <= 6 and absolute == 1 and reset == 0 and ticket
     if menu:
         # This press belongs to the surviving window. One click opens one
         # menu. One Escape must return to the focused command line.

@@ -40,7 +40,7 @@ Every task shares both the low supervisor directory (`kernel_pd`) and the high s
 
 ## 4.3 A task's address space
 
-Every task has its own top-level table (CR3). User memory lives in the second gigabyte.
+Every task has its own top-level table (CR3). The fixed user windows live in the second gigabyte. Private growth has its own high window.
 
 | Virtual range | Contents | Access |
 |---|---|---|
@@ -57,6 +57,7 @@ Every task has its own top-level table (CR3). User memory lives in the second gi
 | `0x48022000–0x48023fff` | Optional [display timing pages](10-devices-and-drivers.md#104-the-virtio-gpu-grant) in the timing experiment | R then RW, NX |
 | `0x50000000–0x503fffff` | The boot bundle, **init only** | R, NX |
 | `0x60000000–0x63ffffff` | Display window, only for the display service | RW, NX. Only the Bochs mapping is uncached. |
+| `0x100000000–0x8ffffffff` | Private growth reservations, committed pages only | RW, NX |
 | From `0xffff800000000000` | Sparse RAM slot, 512 GiB address span | supervisor only, NX |
 
 The image, stack and startup window `0x40000000–0x401fffff` is 2 MiB and is mapped by one leaf page table per task. Programs therefore share virtual addresses: `echo` and `shell` both run at `0x40000000`, in different address spaces.
@@ -66,6 +67,7 @@ flowchart TB
     PML4["PML4 (root)"] -->|"entry 0"| PDPT["PDPT (directory)"]
     PML4 -->|"entry 256"| RAM["Sparse supervisor RAM"]
     PDPT -->|"entry 0: 0–1 GiB"| KPD["kernel_pd<br/>shared, supervisor"]
+    PDPT -->|"entries 4–35"| GROW["Private growth directories as needed"]
     PDPT -->|"entry 1: 1–2 GiB"| UPD["user_pd<br/>private"]
     UPD -->|"entry 0: 0x40000000"| LEAF["leaves<br/>image, guard, stack,<br/>buffer, startup"]
     UPD -.->|"entries 2–3: 0x40400000"| PRIV["private launch memory<br/>(authorized roles only)"]
@@ -155,7 +157,7 @@ The [paired grid](11-graphics-and-display.md#bulk-composition) has a private [ca
 
 A reply or reader exit withdraws read access and restores the original writer. Remote termination of the owner returns BUSY during a loan. Cancelling before mapping restores the writer immediately. Cancelling an active read detaches the reply but preserves protection through the reader’s eventual reply or exit. BUFFER_SELF reports BUSY while the mapping is suspended.
 
-For an asynchronous read from a reserved owner the kernel holds enough free capacity for a replacement allocation, including its leaf tables. The kernel transfers the reader’s replacement credit to the loan once. A reader without this credit needs spare capacity. If the owner exits, the kernel detaches the object from the old task slot and returns the full restart budget. The old pages remain allocated until the reader finishes. The [loan tests](../../kernel/bulk_test.odin) exercise cancellation, insufficient capacity, reader loss and owner loss.
+For an asynchronous read from a reserved owner the kernel holds enough free capacity for a replacement allocation, including its leaf tables. The kernel transfers the reader’s replacement credit to the loan once. A reader without this credit needs spare capacity. If the owner exits, the kernel [transfers the existing hold](../../kernel/bulk.odin) to the owner’s restart reservation before private cleanup can yield. The global held total stays unchanged. No other allocator can spend these frames between cleanup steps. The rest of the restart credit returns as the address space retires. When the read ends, its released pages replenish any credit the reader contributed. The old pages remain allocated until the reader finishes. The [loan tests](../../kernel/bulk_test.odin) exercise cancellation, insufficient capacity, reader loss and owner loss.
 
 The [pressure test](../../tools/test_pressure.py) follows two routes on the paired desktop. On the 96 MiB guest the display reads the scene directly and contributes 334 frames for 333 pages and one leaf. On the 256 MiB flat and 512 MiB split guests the renderer reads the scene and contributes 1,647 frames for 1,643 pages and four leaves. The display also reads the renderer’s existing final image synchronously (1,519 pages and three leaves). That call suspends the renderer’s write access without spending the display’s 334 frames. Adding the final image to the replacement charge would count its storage twice.
 
@@ -190,6 +192,7 @@ The scheduler test init verifies that 20 rounds of CREATE, MAP and CLOSE return 
 | Usable RAM | One 512 GiB physical address span, at most 33,554,432 candidate 4 KiB pages, subject to low metadata capacity | [Boot tables and stack](../../kernel/physical.odin) |
 | Image per program | 2,019,328 bytes including code, data and BSS | `abi.IMAGE_LIMIT - abi.USER_BASE` |
 | Private launch memory | Up to 1,024 pages (4 MiB), with at most two additional leaf tables | `abi.PRIVATE_MAX_PAGES` |
+| Growth per running application | 48 reservations up to 1 GiB each in a shared 32 GiB address window. Up to 16,384 frames including one bookkeeping page and mapping tables | [Private growth](../../kernel/region.odin) |
 | Stack per program | 64 KiB with one guard page | `abi.STACK_PAGES` |
 | Boot bundle | 4 MiB | `abi.MAX_BUNDLE` |
 | Load segments | 8 per image | `abi.Image` |
@@ -202,13 +205,31 @@ An [installed output command](../../tools/memory_index/main.odin) can keep 8,192
 
 **[Private regions and independent storage](../design/decisions.md#private-regions-and-independent-memory-objects).** A runtime will normally reserve one region for many small allocations. It keeps an address for ordinary data access and an identity for changing the reservation. For example, a collector can decommit the middle 2 MiB of a 6 MiB run while leaving the first and last blocks in place. The gap stays reserved and inaccessible. If a later commitment succeeds, that same range reads as zero. If it fails, both live blocks remain usable.
 
+**Explicit growth today.** The [installed command](../../tools/memory_index/growth.odin) can also call [private memory operations](07-system-call-reference.md#private-memory-extension) directly. It builds the full table while running, gives back its middle and verifies the live offsets. This path is independent of the SDK default allocator. The current limits above can change. A reservation does not guarantee backing.
+
+A commitment checks every page and secures all required data and table frames before preparation. The kernel runs bounded steps on behalf of the caller and lets interrupts and other tasks run between steps. It excludes the sole user thread until completion. Changing CR3 to the kernel root invalidates the old private translations on this single processor. Cleanup follows sparse entries, including on a fault or forced stop. Once a task cannot resume, each removal can skip up to 63 more empty entries within the same leaf. The caller that requested the stop still waits for final cleanup. Other requests to init can queue during that wait. A directory or leaf shared by several reservations stays charged once until its last use.
+
+**[Address placement](../design/decisions.md#placement-of-private-reservations).** A runtime requests a size and alignment and receives the address the kernel selected. For example, two libraries may each reserve 6 MiB with 2 MiB alignment. Each can divide its own range into three aligned arenas. Neither can assume where the other sits or that it can extend into the next page. A failed request for one contiguous range may succeed as several smaller requests if the application can use separate blocks.
+
+The v0.2.0 x86-64 design starts the new window at 4 GiB, separate from the current image and device windows. A 256 MiB guest can use such virtual addresses. Applications must use the returned address and check refusal even if physical memory is plentiful.
+
+**[Choosing an allocator](../design/decisions.md#choosing-an-application-allocator).** The [Odin application template](../guides/local-applications.md#using-the-odin-heap) selects the supplied heap explicitly before ordinary code runs. It obtains growth backing on demand. An application can keep the nil default, pass its own allocator or work with private regions directly. All draw on the same application account. Changing the default leaves existing allocations with their original owners.
+
+**[Supplied heap layout](../design/decisions.md#organizing-the-supplied-heap).** The [heap](../../shared/heap/heap.odin) packs small blocks and allows larger ones room to grow. An unrelated allocation may use that space. If a new block cannot fit any contiguous gap, another reservation can provide room. The heap can reclaim idle pages and retry once. Without idle pages, a limit or backing refusal can instead trigger one attempt at a closer fit in the same reservation. This can save a mapping table at the cost of another block’s growth room.
+
+**[Resizing](../design/decisions.md#growing-and-shrinking-private-allocations).** The default allocator can grow a block in spare space or copy it to a replacement. Use the returned pointer and rebuild views after a move. Choose stable allocation when a library retains a pointer. Growth then fails if the block cannot stay put. Either policy preserves the original block on refusal. A stable address alone gives no timing guarantee.
+
+An array can reduce its length while retaining all its capacity. A capacity shrink can return whole unused pages without moving the retained elements or allocating a replacement. With other small allocations on the same page, the allocator may keep it until they too are free. A later increase can still fail even if the reservation retained the addresses.
+
 Choose an independent object when the data must survive removal of a view. A private database can map different portions of one object in turn. A video editor can separately authorize a compositor to read a frozen preview. Closing the editor's view leaves the active reader protected. The existing fixed launch window and restricted desktop buffers do not yet provide these general operations.
+
+**[Tracking private pages](../design/decisions.md#tracking-committed-private-pages).** In the v0.2.0 design the kernel can consult page tables to find completed private commitments. A program cannot use an unfinished mapping. Two independent reservations in one process can use the same page table. Returning the last page of one reservation must preserve the other's mapping. When the entire table becomes unused the kernel can also recover the table itself.
 
 **[Preparation and faults](../design/decisions.md#preparing-memory-and-handling-faults).** The v0.2.0 design prepares writable private pages before growth succeeds. In the longer term a backed page may first need kernel work on access. A recorder that needs uninterrupted writes must request both preparation and protection for the recording interval. A viewer can load an image asynchronously and keep the previous image if decoding fails. Neither case needs an external service to answer a private page fault.
 
-**Required for v0.2.0, pending.** [ADR 166](../design/decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) requires ordinary Odin applications to acquire backed memory after launch, handle a refused resize and return backing before exit. Require page-aligned interior return even at zero spare capacity. The hole stays reserved and inaccessible until successfully recommitted. Check allocator return separately while two other allocations stay live. The [release exercise](18-roadmap-and-limits.md#runtime-memory-exercise) checks accounting and recovery with swap off. Approved residency and idle cache discard remain later work.
+**Ordinary allocator exercise.** Run [the installed check](../../tools/test_memory_heap.py) with `make test-memory-heap`. [ADR 166](../design/decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor) requires ordinary Odin applications to acquire backed memory after launch, handle a refused resize and return backing before exit. Require page-aligned interior return even at zero spare capacity. The hole stays reserved and inaccessible until successfully recommitted. Check allocator return separately while two other allocations stay live. The [release exercise](18-roadmap-and-limits.md#runtime-memory-exercise) checks accounting and recovery with swap off. Approved residency and idle cache discard remain later work.
 
-In the [accepted design](../design/decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement), an application can reserve addresses, commit memory as it grows and return unused memory. Only commitment secures backing for the contents. A separately approved residency request keeps specified pages in RAM. The minimum desktop must work with swap disabled. These operations remain unimplemented.
+In the [accepted design](../design/decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement), an application can reserve addresses, commit memory as it grows and return unused memory. Only commitment secures backing for the contents. The current private memory operations prepare pages eagerly with swap disabled. A separate residency request to keep specified pages in RAM under future reclamation policies remains unimplemented.
 
 Applications will use their own allocators. The kernel will enforce the memory account assigned under user-space policy. An editor can supply a fixed preview buffer to a decoder. If the decoder needs to choose scratch sizes independently, the editor can also fund that work from its own allowance. Giving another process permission to read the result leaves the charge with the original payer.
 

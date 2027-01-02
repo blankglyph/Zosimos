@@ -238,7 +238,7 @@ def journey(folder, k, before, size):
         g.verify_pair("back", 0, left, running)
         right = stop_sibling(g, read, k, left, running)
         g.verify_pair("escaped", 0, left, right)
-        g.key("ctrl", "s")
+        g.save_and_quit()
         left = left[:-6]+[SAVED, PROMPT]
         g.verify_pair("saved", 0, left, right)
         g.type("shutdown\n")

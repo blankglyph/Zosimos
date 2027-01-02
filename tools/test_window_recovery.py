@@ -14,6 +14,7 @@ from test_hardware_move import A, profile
 from test_offline import machine
 from test_grid import BANNER, PROMPT, recovery_panel, terminal_grid
 from test_input_reuse import Witness, verify_owners
+from test_input_selection import Inconclusive
 from test_recovery import Schedule, label
 from test_registration_versions import visit
 from test_selection import media, wait
@@ -221,24 +222,51 @@ def client_loss(g,folder,img):
     scene(g,"worked",lines,[LEFT,RIGHT],1)
 
 
-def stopped_counts(plan,name):
+def stopped_counts(plan,name,*,private=None):
     # Use the schedule's existing stop. A separate QMP stop would also
     # interrupt GDB, invalidating a later observation in this same plan.
     k=plan.images["kernel"]
     regions={}
     for label,n,skip in (("tasks",32*3424,0),("reservations",32*32,0),("loans",12*96,0),
-                         ("bulk_store",12*840,8),*((s,8,0) for s in
+                         ("growth_owners",32*24,0),("bulk_store",12*840,8),*((s,8,0) for s in
                          ("free_count","held_frames","reserved_slots","key_hold"))):
         at=k["kernel::"+label]+skip
         path=name+"-"+label
         plan.commands.append(f"dump binary memory {path} {at:#x} {at+n:#x}")
         regions[at,n]=path
+    # Fixed-storage clients still require zero private books. An editor
+    # that has grown must keep exactly the account observed before Save.
+    expected = private if private is not None else {}
+    for slot in expected:
+        ptr = k["kernel::growth_owners"]+24*slot+16
+        plan.commands.extend([f"set $book = *(unsigned long long*){ptr:#x}",
+                              f"dump binary memory {name}-book-{slot} $book $book+2040"])
     def get(trace):
-        data=accounting(lambda a,n: (trace/regions[a,n]).read_bytes(),k)
+        owners=(trace/(name+"-growth_owners")).read_bytes()
+        assert len(owners)==32*24
+        books = {slot:book for slot,(_,_,book) in enumerate(struct.iter_unpack("<3Q",owners)) if book}
+        assert books.keys() == expected.keys()
+        captured = dict(regions)
+        for slot,book in books.items():
+            captured[book,2040] = f"{name}-book-{slot}"
+        data=accounting(lambda a,n: (trace/captured[a,n]).read_bytes(),k)
+        assert data["private"] == expected
         print("Owners",name,json.dumps(data,separators=(",",":")),flush=True)
         assert data["held"]==data["accounted"]
         return data
     return get
+
+
+def controller_job(initial,received):
+    # render.Job starts with scene epoch and revision. A retry can map
+    # an entirely new scene's first job after the old one has exited.
+    assert len(initial)==len(received)==504
+    submitted=struct.unpack_from("<QQ", initial)
+    mapped=struct.unpack_from("<QQ", received)
+    if submitted != mapped:
+        raise Inconclusive(f"INCONCLUSIVE controller submitted {submitted}, mapped {mapped}")
+    assert initial==received, "renderer job changed under the same identity"
+    return submitted
 
 
 def renderer_loss(g,folder,img,case):
@@ -259,11 +287,15 @@ def renderer_loss(g,folder,img,case):
     plan.stop("grid","$rdi == 0x425506 && *(long long*)0x401fe000 == 0x524e4401","scene")
     plan.commands.append("dump binary memory initial 0x401fe010 0x401fe208")
     if scene_lost:
+        plan.commands.extend(["set $epoch = *(unsigned long long*)0x401fe010",
+                              "set $revision = *(unsigned long long*)0x401fe018"])
         plan.stop("grid","$rdi == 17","scene")
         plan.commands.append("set $rdi = 1")
         plan.delay(2)
     plan.stop("grid","$rdi == 0x425503 && $rsi == 1643","renderer")
     plan.commands.append("dump binary memory received 0x401fe010 0x401fe208")
+    if scene_lost:
+        plan.commands.append("set $same = $epoch == *(unsigned long long*)0x401fe010 && $revision == *(unsigned long long*)0x401fe018")
     plan.stop("grid","$rdi == 2 && *(long long*)0x401fe000 == 0x534724","renderer")
     if case=="staged":
         plan.stop("grid","$rdi == 4","renderer")
@@ -276,8 +308,12 @@ def renderer_loss(g,folder,img,case):
     if scene_lost:
         # This wait is reachable only after a replacement factory request
         # returned BUSY. Observe the retained read before init signals.
+        # Skip this breakpoint on a missed overlap. Let the host
+        # classify the captured packets before waiting for the scene.
+        plan.commands.append("if $same")
         plan.stop("grid","$rdi == 17 && $rsi == 1 && $rdx == 5000","scene")
         waiting=stopped_counts(plan,"lost-controller")
+        plan.commands.append("end")
     else:
         plan.stop("grid","$rdi == 0x425503 && $rsi == 1643","renderer")
         plan.commands.append("dump binary memory replacement 0x401fe010 0x401fe208")
@@ -289,6 +325,10 @@ def renderer_loss(g,folder,img,case):
         g.key("b")
         wait(trace/"mapped")
         mapped=observed(trace)
+        if scene_lost:
+            job=controller_job((trace/"initial").read_bytes(),(trace/"received").read_bytes())
+            print("Matching controller job",job,flush=True)
+            assert [t[1] for t in mapped["tasks"].values() if t[0]=="scene"]==[6], "old scene must be asleep"
         [s]=reading(mapped,"scene")
         assert s["credit"]==1647 and not s["reserve"] and s["writer"]
         [(reader,_,write)]=s["mappings"]

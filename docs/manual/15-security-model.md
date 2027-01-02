@@ -119,7 +119,7 @@ flowchart TD
 | Scheduler scenario object tests | Per-session objects stay isolated across delegation, read-only grants, revocation, reuse and faults. |
 | `fsprobe` (storage tests) | A delegated read-only document cannot reach a sibling, write, or attach a device. Sessions are reclaimed and reopened. |
 | `make test-grid` recovery image | On the graphical boot an output-only command cannot read keys, edit the line or attach the keyboard. Private window roles cannot be launched from the shell. |
-| [Delayed writer](../../tools/test_grid.py#L1262) | A workspace helper loses its terminal writer and a duplicate after return. An independent grant remains usable. |
+| [Delayed writer](../../tools/test_grid.py#L1289) | A workspace helper loses its terminal writer and a duplicate after return. An independent grant remains usable. |
 | [Installed window grants](../../tools/test_window_document.py) (`make -j1 test-installed-window`) | An installed application starts without collection, keyboard, display, power or desktop grants. A selected file exposes no sibling. A read-only choice refuses a save, and revocation ends access. |
 | Compositor experiment | A client cannot read a sibling surface's keys, inject keys, or use stale focus revisions or old endpoints after compositor replacement. |
 | `fatal-init`, `fatal-console` | An essential fault halts with a diagnostic. |

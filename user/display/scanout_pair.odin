@@ -10,6 +10,7 @@ Scanout_Pair :: struct {
 	front: []u32,
 	hidden: u32,
 	repair, changed: protocol.Rect,
+	back_ready: bool,
 	cursor: render.Cursor_Sprite,
 	under: [16][12]u32,
 }
@@ -19,6 +20,22 @@ cover :: proc "contextless" (a, b: protocol.Rect) -> protocol.Rect {
 	if b == {} { return a }
 	x, y := min(a.x, b.x), min(a.y, b.y)
 	return {x, y, max(a.x+a.width,b.x+b.width)-x, max(a.y+a.height,b.y+b.height)-y}
+}
+
+// Once the switch and flush have succeeded, the previous front is
+// writable. Pay for a large partial repair after replying instead of on
+// the next small edit. No device access here. The hidden host resource
+// still needs the entire repair on its next transfer. Do not speculate on
+// full replacements or small writes, where overlap is often cheaper.
+prepare_back :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout) {
+	d, r := s.layout, pair.repair
+	if pair.changed != {} || pair.back_ready || r.width*r.height < 256*256 ||
+	   (r.width == d.width && r.height == d.height) { return }
+	for y in r.y..<r.y+r.height {
+		at := y*d.stride+r.x
+		copy(s.pixels[at:][:r.width],pair.front[at:][:r.width])
+	}
+	pair.back_ready = true
 }
 
 // Called only for validated tiles. On the first partial write bring the
@@ -34,6 +51,7 @@ stage :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout, r: protocol.Rect,
 	if pair.changed == {} {
 		old := pair.repair
 		if old == {} { return false }
+		if pair.back_ready { old = {} }
 		// Only repair stale pixels that the first write will leave
 		// untouched. The host transfer still includes the whole repair.
 		right := old.x+old.width
@@ -139,6 +157,8 @@ stage_cursor :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout, update: pr
 	return true
 }
 
+// Stage and stage_cursor already included the old and new rectangles
+// where needed. Do not enlarge damage here for an unchanged overlay.
 // Called once per publication, after caret and header updates. A retry
 // after GPU reset transfers the exact same finished image.
 overlay_cursor :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout) {
@@ -155,7 +175,6 @@ overlay_cursor :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout) {
 			}
 		}
 	}
-	pair.changed = cover(pair.changed, c)
 }
 
 stage_batch :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout, batch: ^protocol.Output_Batch,
@@ -202,14 +221,26 @@ stage_output :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout, p: ^protoc
 
 Switch :: #type proc "contextless" (d: abi.Display_Layout, r: protocol.Rect, resource: u32) -> bool
 
-commit :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout, flip: Switch) -> bool {
+Upload :: #type proc "contextless" (r: protocol.Rect, stride, resource: u32) -> bool
+
+commit :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout, flip: Switch, upload: Upload = nil) -> bool {
 	if pair.changed == {} { return false }
 	// The hidden host resource needs the repaired pixels too. Carry only
 	// this batch's damage forward or every update would stay full-screen.
-	if !flip(s.layout, cover(pair.repair, pair.changed), pair.hidden) { return false }
+	old, new := pair.repair, pair.changed
+	all := cover(old,new)
+	// A small edit and a distant pointer can enclose most of the
+	// screen. Spend at most one extra fence, only for a large saving.
+	// Both rectangles come from the same finished hidden backing.
+	if upload != nil && all.width*all.height > old.width*old.height + new.width*new.height + 256*256 {
+		if !upload(old,s.layout.stride,pair.hidden) { return false }
+		all = new
+	}
+	if !flip(s.layout, all, pair.hidden) { return false }
 	s.pixels, pair.front = pair.front, s.pixels
 	pair.hidden = 3-pair.hidden
 	pair.repair, pair.changed = pair.changed, {}
+	pair.back_ready = false
 	return true
 }
 
@@ -243,7 +274,11 @@ publish :: proc "contextless" (pair: ^Scanout_Pair, s: ^Scanout) -> bool {
 			drop_switch = small_edits == 1 || small_edits == 4
 		}
 	}
-	if commit(pair, s, switch_gpu) { return true }
+	when abi.OFFLINE_KIT {
+		if commit(pair, s, switch_gpu, transfer) { return true }
+	} else {
+		if commit(pair, s, switch_gpu) { return true }
+	}
 	if reset_attempted { return false }
 	reset_attempted = true
 	d, ok := start_gpu()

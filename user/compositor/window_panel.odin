@@ -3,19 +3,24 @@ package compositor
 
 import "os:abi"
 import "os:protocol"
+import sel "os:selection"
 import rt "os:native"
 
-Panel_Mode :: enum u8 { None, Name, Loading, Start, Running, Stop, Notice, Mode, Leaf, Confirm_File }
+Panel_Mode :: enum u8 { None, Name, Loading, Start, Running, Stop, Notice, Mode, Leaf, Confirm_File, Browse }
 Panel_Request :: struct #packed {
 	mode: Panel_Mode,
 	length: u8,
 	text: [2*TASK_CELLS]u8,
+	name: sel.Name,
+	row: u16,
+	overflow: bool,
 }
-Panel_Action :: enum u8 { None, Cancel, Launch, Start, Focus, Stop, Read, Edit, Pick, Grant }
+Panel_Action :: enum u8 { None, Cancel, Launch, Start, Focus, Stop, Read, Edit, Pick, Grant, Browse, Previous, Next, Choose, Back, Fill }
 Panel_Result :: struct #packed {
 	action: Panel_Action,
 	length: u8,
-	input: [protocol.WINDOW_NAME]u8,
+	input: [255]u8,
+	overflow: bool,
 	instance: u64,
 }
 // Private to the confirmed scene and input owner, never exposed to a
@@ -23,6 +28,7 @@ Panel_Result :: struct #packed {
 // consumes immediately and does not borrow the application's prefix.
 CLIENT_ROOM :: len(protocol.Window_Event{}.keys)
 PANEL_ROOM :: CLIENT_ROOM+1
+Client_Focus :: struct #packed { version: u8, focus: protocol.Focus }
 Client_Receipt :: struct #packed {
 	version, count, click: u8,
 	generation: u64,
@@ -31,7 +37,13 @@ Client_Keys :: struct #packed {
 	generation: u64,
 	count: u8,
 	bytes: [CLIENT_ROOM]u8,
+	first_key_ns: u64,
+	modifiers: [CLIENT_ROOM]u8,
 }
+PLAIN_KEYS :: u64(offset_of(Client_Keys,modifiers))
+#assert(PLAIN_KEYS == 81 && PLAIN_KEYS != size_of(Point_Question) && PLAIN_KEYS != size_of(Window_Turn))
+#assert(size_of(Client_Keys) == 145 && size_of(Client_Keys) != size_of(Point_Question))
+#assert(size_of(Client_Keys) != size_of(Window_Turn))
 
 when abi.OFFLINE_KIT {
 	panel: struct {
@@ -39,11 +51,14 @@ when abi.OFFLINE_KIT {
 		result: Panel_Result,
 		sequence, flight, shown: u64,
 		armed: bool,
+		field: sel.Field,
+		offset: int,
+		pressed: u8,
 	}
 
 	dismiss_panel :: proc "contextless" () {
 		if panel.request.mode == .None { return }
-		panel.armed,panel.result,panel.request = false,{},{}
+		panel.armed,panel.result,panel.request,panel.pressed = false,{},{},0
 		floating.dirty = true
 	}
 
@@ -55,6 +70,8 @@ when abi.OFFLINE_KIT {
 			if panel.sequence == max(u64) { return abi.NO_SPACE }
 			panel.sequence += 1
 			panel.request = request
+			panel.field,panel.offset = {name=request.name,at=int(request.name.count)},0
+			if request.overflow { panel.field.error = .Overflow }
 			panel.result.instance = scene_app.event.instance
 			floating.dirty = true
 		}
@@ -65,8 +82,12 @@ when abi.OFFLINE_KIT {
 		q := &panel.request
 		paper,ink := protocol.RGB{23,37,53},protocol.RGB{240,243,249}
 		line := task_line(area,offset,paper)
+		if q.mode == .Confirm_File || q.mode == .Browse || q.mode == .Leaf {
+			display_choice(line,q,ink)
+			return
+		}
 		task_text(line,0,string(q.text[:q.length]),ink)
-		if q.mode == .Name || q.mode == .Leaf {
+		if q.mode == .Name {
 			v := &panel.result
 			task_text(line,int(q.length),string(v.input[:v.length]),{104,221,207})
 			task_text(line,int(q.length+v.length),"_",ink)
@@ -84,6 +105,7 @@ when abi.OFFLINE_KIT {
 
 	panel_key :: proc "contextless" (key: u8) {
 		if !panel.armed { return }
+		panel.pressed = 0
 		v := &panel.result
 		if key == protocol.KEY_ESCAPE { v.action = .Cancel }
 		else {
@@ -91,16 +113,15 @@ when abi.OFFLINE_KIT {
 			case .Mode:
 				if key == 'r' || key == 'R' { v.action = .Read }
 				if key == 'e' || key == 'E' { v.action = .Edit }
-			case .Confirm_File:
-				if key == 13 { v.action = .Grant }
-			case .Name, .Leaf:
+			case .Confirm_File,.Browse,.Leaf:
+				choice_key(key)
+			case .Name:
 				if key == 8 && v.length > 0 {
 					v.length -= 1
 					v.input[v.length] = 0
-				} else if key == 13 && panel.request.mode == .Leaf && v.length > 0 { v.action = .Pick }
-				else if key == 13 && panel.request.mode == .Name && protocol.valid_selector(string(v.input[:v.length])) { v.action = .Launch }
+				} else if key == 13 && panel.request.mode == .Name && protocol.valid_selector(string(v.input[:v.length])) { v.action = .Launch }
 				else if key >= 32 && key < 127 {
-					if v.length == len(v.input) { v.action = .Cancel }
+					if int(v.length) == protocol.WINDOW_NAME { v.action = .Cancel }
 					else { v.input[v.length] = key; v.length += 1 }
 				}
 				floating.dirty = true
@@ -136,7 +157,8 @@ when abi.OFFLINE_KIT {
 		// A device reset discards the previous generation at the owner.
 		q := Client_Keys{generation=s.generation}
 		if room != PANEL_ROOM {
-			q.count = u8(stage_client_keys(s,q.bytes[:room]))
+			q.first_key_ns = s.first_key_ns
+			q.count = u8(stage_client_keys(s,q.bytes[:room],q.modifiers[:]))
 		} else {
 			for q.count < len(q.bytes) && s.count > 0 {
 				key := read_input(s,s.generation)
@@ -146,8 +168,8 @@ when abi.OFFLINE_KIT {
 			}
 		}
 		if q.count == 0 { return abi.WOULD_BLOCK }
-		m.length = size_of(q)
-		copy(m.bytes[:],(cast(^[size_of(q)]u8)&q)[:])
+		m.length = size_of(q) if s.detailed && room != PANEL_ROOM else PLAIN_KEYS
+		copy(m.bytes[:],(cast(^[size_of(q)]u8)&q)[:m.length])
 		return 0
 	}
 
@@ -163,6 +185,11 @@ when abi.OFFLINE_KIT {
 		if k.target != CLIENT_INDEX+1 || e.active == 0 || e.instance == 0 { return }
 		client_generation(q.generation)
 		require(int(q.count) <= len(e.keys)-int(e.count))
+		d := &scene_app.input
+		view := client_view(q.first_key_ns)
+		if e.count == 0 { d.key_view = view }
+		else if d.key_view != view { d.key_view = 0 }
+		if scene_app.detailed { copy(d.modifiers[e.count:],q.modifiers[:q.count]) }
 		copy(e.keys[e.count:],q.bytes[:q.count])
 		e.count += q.count
 		notify_client()

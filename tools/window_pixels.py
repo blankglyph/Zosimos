@@ -39,7 +39,7 @@ def client_text(text,paper,ink):
     return [b"".join(colors[v] for cell in cells for v in cell[y:y+13]) for y in range(0,364,13)]
 
 
-def field(frame,area,active,content,*,notice="",closing=False,edition="One",caret=None,title=None,restore=False,body_active=None,pressed=None):
+def chrome(frame,area,active,title,closing,restore,pressed,command="field"):
     x,y,w,h = area
     paper = FOCUSED_TITLE if active else INACTIVE_TITLE
     ink = (224,234,245)
@@ -48,9 +48,14 @@ def field(frame,area,active,content,*,notice="",closing=False,edition="One",care
     window_edges(frame,area,paper,accent)
     title_icons(frame,area,restore,pressed)
     put(frame,x+12,y+8,[b"".join(bytes(accent if c == "#" else paper) for c in row) for row in MERCURY])
-    put(frame,x+36,y+6,label(title or "App field",paper,ink))
+    put(frame,x+36,y+6,label(title or "App "+command,paper,ink))
     if closing and not title:
         put(frame,x+13*((w-110)//13-11),y+6,label("Closing...",paper,ink))
+
+
+def field(frame,area,active,content,*,notice="",closing=False,edition="One",caret=None,anchor=None,title=None,restore=False,body_active=None,pressed=None):
+    chrome(frame,area,active,title,closing,restore,pressed)
+    x,y,w,h = area
     x,y,w,h = x+8,y+40,w-16,h-48
     assert 640 <= w <= 960 and 384 <= h <= 576
     # The trusted title can move focus before a stalled client repaints.
@@ -71,9 +76,11 @@ def field(frame,area,active,content,*,notice="",closing=False,edition="One",care
     cx,cy = positions[-1 if caret is None else caret]
     rows=(h-80)//32
     top=max(0,cy+1-rows)
-    for (col,row),c in zip(positions,content):
-        if c > " " and top <= row < top+rows:
-            put(frame,x+20+13*col,y+20+(row-top)*32,client_text(c,PAPER,INK))
+    for i,((col,row),c) in enumerate(zip(positions,content)):
+        selected = anchor is not None and min(anchor,caret) <= i < max(anchor,caret)
+        if (c > " " or selected and c == " ") and top <= row < top+rows:
+            bg = (181,225,215) if selected else PAPER
+            put(frame,x+20+13*col,y+20+(row-top)*32,client_text(c,bg,INK))
     if active:
         rect(frame,x+19+cx*13,y+21+(cy-top)*32,2,24,TEAL)
     bg,fg = ((224,241,232),TEAL) if active else ((235,237,237),(78,88,97))
@@ -91,7 +98,7 @@ def field(frame,area,active,content,*,notice="",closing=False,edition="One",care
 
 
 def three(lines,focus,*,area=INITIAL,content=START,order=(2,1,0),parked=(),enlarged=(),
-          highlight=None,tip=None,resize=None,beam=False,areas=(LEFT,RIGHT),panel=None,**options):
+          highlight=None,tip=None,resize=None,beam=False,areas=(LEFT,RIGHT),panel=None,client=field,**options):
     frame=redraw([],slots=())
     assert set(order)=={0,1,2} and len(order)==3
     live=[i for i,r in enumerate((*areas,area)) if r]
@@ -99,7 +106,7 @@ def three(lines,focus,*,area=INITIAL,content=START,order=(2,1,0),parked=(),enlar
         if i not in live or i in parked:
             continue
         if i == 2:
-            field(frame,area,focus==2,content,restore=2 in enlarged,**options)
+            client(frame,area,focus==2,content,restore=2 in enlarged,**options)
             continue
         x,y,w,h=areas[i]
         terminal=redraw([(areas[i],lines[i],i==focus,editor_caret(lines[i]))],slots=(),maximized=(0,) if i in enlarged else ())

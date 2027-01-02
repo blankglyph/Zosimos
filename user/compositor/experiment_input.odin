@@ -68,7 +68,15 @@ apply_focus :: proc "contextless" (target: int) -> int {
 	}
 	arg := transmute([size_of(f)]u8)f
 	if scene_focus > 0 {
-		rc := rt.request(scene_focus, protocol.INPUT_FOCUS, string(arg[:]))
+		rc := abi.INVALID
+		// A panel uses the same slot but always asks for ordinary focus.
+		when abi.OFFLINE_KIT {
+			if target == CLIENT_INDEX+1 && panel.request.mode == .None && scene_app.detailed {
+				route := Client_Focus{POINT_VERSION,f}
+				packet := transmute([size_of(route)]u8)route
+				rc = rt.request(scene_focus,protocol.INPUT_FOCUS,string(packet[:]))
+			} else { rc = rt.request(scene_focus,protocol.INPUT_FOCUS,string(arg[:])) }
+		} else { rc = rt.request(scene_focus,protocol.INPUT_FOCUS,string(arg[:])) }
 		if rc != abi.CLOSED { return rc }
 		rt.close(scene_focus)
 		scene_focus = 0
@@ -90,6 +98,78 @@ apply_focus :: proc "contextless" (target: int) -> int {
 	return rc
 }
 
+update_key_readiness :: proc "contextless" (k: ^Keyboard, surfaces: []Surface) {
+	for _, i in surfaces {
+		require(rt.set_ready(KEYS+u64(i), input_ready(k, i+1)) == 0)
+	}
+}
+
+// Caller checked the live selection and recovery state. The retained
+// request cannot enable input until its exact image has been confirmed.
+select_scene :: proc "contextless" (target: int, deliberate: bool, k: ^Keyboard, windows: ^Grid_Windows,
+                                    surfaces: []Surface, frames: []Copy_Frame, screen: int) -> int {
+	rc := abi.INVALID
+	when BOOT_GRID {
+		if target == 0 {
+			when abi.OFFLINE_KIT {
+				// The initial selection of an inactive title clears
+				// the old focus. Do not revoke the new title's grab.
+				dismiss_panel()
+				stop_adjustment()
+				strip.remember = 0
+				if strip.highlight != 0 { strip.highlight,floating.dirty = 0,true }
+				if k.target == live_drag.slot+1 { withdraw_grab() }
+			}
+			when abi.PRESENT_TRACE {
+				selecting := false
+				for f in frames { if f.activation != 0 { selecting = true } }
+			}
+			cancel_selection(frames)
+			require(change_focus(k, surfaces, 0))
+			rc = int(k.revision)
+			if apply_focus(0) != 0 { rc = abi.CLOSED }
+			when abi.PRESENT_TRACE {
+				if output_queue.request > 0 {
+					// Record loss of input authority separately from
+					// renderer and device completion (tag zero).
+					held := rt.invoke(abi.BUFFER_SELF, protocol.FRONT_PAGES) == abi.BUSY
+					phase := 1+int(output_queue.committing)+2*int(selecting)
+					rt.invoke(abi.TRACE_FRAME, 0, phase, int(held), k.target)
+				}
+			}
+			when !ROUTING_TEST { clear_indicators(screen, surfaces, frames) }
+		} else {
+			// A bulk front can become visible to composition before
+			// its first switch has been acknowledged.
+			if frames[target-1].published == 0 { rc = abi.NOT_FOUND }
+			else {
+				when ROUTING_TEST {
+					if k.target == 0 { probe_focus_press(rt.message(), windows, surfaces, target) }
+				}
+				rc = prepare_selection(k, frames, target)
+				when abi.OFFLINE_KIT {
+					if rc > 0 {
+						i := target-1
+						if i == CLIENT_INDEX && scene_app.lost {
+							// Confirmed change_focus advances the selection once.
+							scene_app.resume_revision = u64(rc)+1
+						}
+						strip.remember = windows.ids[i] if deliberate else 0
+						if floating.windows[i].parked {
+							floating.windows[i].parked = false
+							floating.dirty = true
+						}
+						draw_indicator(screen,i,&surfaces[i],frames[i].caret,.Focused)
+					}
+				}
+			}
+		}
+	} else {
+		if change_focus(k, surfaces, target) { rc = int(k.revision) }
+	}
+	return rc
+}
+
 serve_input :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, surfaces: []Surface, frames: []Copy_Frame, m: ^abi.Message, screen: int) {
 	rc := abi.INVALID
 	if m.op == SOURCE {
@@ -104,64 +184,7 @@ serve_input :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, surface
 					m^ = {}; rt.reply(abi.BUSY); return
 				}
 			}
-			when BOOT_GRID {
-				if target == 0 {
-					when abi.OFFLINE_KIT {
-						// The initial selection of an inactive title clears
-						// the old focus. Do not revoke the new title's grab.
-						dismiss_panel()
-						stop_adjustment()
-						strip.remember = 0
-						if strip.highlight != 0 { strip.highlight,floating.dirty = 0,true }
-						if k.target == live_drag.slot+1 { withdraw_grab() }
-					}
-					when abi.PRESENT_TRACE {
-						selecting := false
-						for f in frames { if f.activation != 0 { selecting = true } }
-					}
-					cancel_selection(frames)
-					require(change_focus(k, surfaces, 0))
-					rc = int(k.revision)
-					if apply_focus(0) != 0 { rc = abi.CLOSED }
-					when abi.PRESENT_TRACE {
-						if output_queue.request > 0 {
-							// Record loss of input authority separately from
-							// renderer and device completion (tag zero).
-							held := rt.invoke(abi.BUFFER_SELF, protocol.FRONT_PAGES) == abi.BUSY
-							phase := 1+int(output_queue.committing)+2*int(selecting)
-							rt.invoke(abi.TRACE_FRAME, 0, phase, int(held), k.target)
-						}
-					}
-					when !ROUTING_TEST { clear_indicators(screen, surfaces, frames) }
-				} else {
-					// A bulk front can become visible to composition before
-					// its first switch has been acknowledged.
-					if frames[target-1].published == 0 { rc = abi.NOT_FOUND }
-					else {
-						when ROUTING_TEST {
-							if k.target == 0 { probe_focus_press(m, windows, surfaces, target) }
-						}
-						rc = prepare_selection(k, frames, target)
-						when abi.OFFLINE_KIT {
-							if rc > 0 {
-								i := target-1
-								if i == CLIENT_INDEX && scene_app.lost {
-									// Confirmed change_focus advances the selection once.
-									scene_app.resume_revision = u64(rc)+1
-								}
-								strip.remember = windows.ids[i] if deliberate else 0
-								if floating.windows[i].parked {
-									floating.windows[i].parked = false
-									floating.dirty = true
-								}
-								draw_indicator(screen,i,&surfaces[i],frames[i].caret,.Focused)
-							}
-						}
-					}
-				}
-			} else {
-				if change_focus(k, surfaces, target) { rc = int(k.revision) }
-			}
+			rc = select_scene(target,deliberate,k,windows,surfaces,frames,screen)
 		case size_of(Injected):
 			when BOOT_GRID { m^ = {}; rt.reply(abi.DENIED); return }
 			packet: Injected
@@ -184,9 +207,7 @@ serve_input :: proc "contextless" (k: ^Keyboard, windows: ^Grid_Windows, surface
 			copy(m.bytes[:], (cast(^[size_of(event)]u8)&event)[:])
 		}
 	}
-	for _, i in surfaces {
-		require(rt.set_ready(KEYS+u64(i), input_ready(k, i+1)) == 0)
-	}
+	update_key_readiness(k,surfaces)
 	rt.reply(rc)
 }
 
