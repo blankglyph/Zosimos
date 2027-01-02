@@ -144,6 +144,7 @@ Init watches the drivers. The normal kit provides a dormant spare for each confi
 **Partial**
 
 - [024 · Qualify hardware by profile](../../decisions.md#024--qualify-hardware-by-profile)
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
 - [029 · Separate terminal text from interactive operations](../../decisions.md#029--separate-terminal-text-from-interactive-operations)
 - [034 · Run a dedicated input service per graphical session](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session)
 - [038 · Let the session control grid resizing](../../decisions.md#038--let-the-session-control-grid-resizing)

@@ -160,6 +160,7 @@ Native user-space GPU services, staged from Virtio-GPU 2D to virtualized Vulkan 
 **Partial**
 
 - [024 · Qualify hardware by profile](../../decisions.md#024--qualify-hardware-by-profile)
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
 - [030 · Support grid and flowing terminal sessions](../../decisions.md#030--support-grid-and-flowing-terminal-sessions)
 - [034 · Run a dedicated input service per graphical session](../../decisions.md#034--run-a-dedicated-input-service-per-graphical-session)
 - [038 · Let the session control grid resizing](../../decisions.md#038--let-the-session-control-grid-resizing)

@@ -176,6 +176,7 @@ The [scene](../../../../user/compositor/composition.odin) uses a separate size g
 
 **Partial**
 
+- [027 · Manage installations in user space](../../decisions.md#027--manage-installations-in-user-space)
 - [029 · Separate terminal text from interactive operations](../../decisions.md#029--separate-terminal-text-from-interactive-operations)
 - [030 · Support grid and flowing terminal sessions](../../decisions.md#030--support-grid-and-flowing-terminal-sessions)
 - [038 · Let the session control grid resizing](../../decisions.md#038--let-the-session-control-grid-resizing)

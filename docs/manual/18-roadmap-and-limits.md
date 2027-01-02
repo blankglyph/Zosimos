@@ -62,7 +62,7 @@ A [first save](../../tools/test_grid.py#L2464) publishes the name and complete c
 
 The [local application guide](../guides/local-applications.md) shows how to build and transfer a package independently of the boot image. The guest validates the manifest and executable without running the program. It seals a private copy, then registers the build for the current user.
 
-The [application tests](../../tools/test_application.py) cover cold restarts, updates and provider recovery. Running commands keep their original builds. Removing a registration preserves user documents.
+The [application tests](../../tools/test_application.py) cover cold restarts, updates and provider recovery. Running commands keep their original builds. Removing a registration preserves user documents. [Browsing `@applications` and keeping two versions](#application-versions-exercise) are v0.2.0 requirements.
 
 ### M7 · Lifecycle and reliability
 
@@ -145,7 +145,7 @@ Run `make test-mvp` for the persistent Virtio-GPU guest or [`make test-mvp-paire
 | Storage | Filesystem v2: metadata pages, B+ trees, migration |
 | Init and recovery | Move remaining subsystem policy out of init, broader supervision, hang detection |
 | System updates | [Voluntary network updates](../design/decisions.md#122--keep-system-updates-voluntary) and offline rollback |
-| Applications | [Repository search and installation](../design/decisions.md#application-sources), automatic updates, retention beyond [one previous build](../guides/local-applications.md#restore-a-previous-build), side-by-side installations, relocation, managed profiles, multiple users and authentication |
+| Applications | [Repository search and installation](../design/decisions.md#application-sources), automatic updates, retention beyond [one previous build](../guides/local-applications.md#restore-a-previous-build), [side-by-side installations in v0.2.0](#application-versions-exercise), relocation, managed profiles, multiple users and authentication |
 | Kernel and power | SMP, growing private memory after launch, demand paging, swap, ARM and mobile ports, suspend and power management |
 | Userland | Background jobs, multiprocess job control, on-device application development, rebuilding the OS locally, third-party ports, optional isolated Linux, POSIX or Windows compatibility |
 
@@ -232,6 +232,15 @@ Check [request freshness](../design/decisions.md#freshness-within-a-private-rese
 Check [commitment tracking](../design/decisions.md#tracking-committed-private-pages) with an interrupted first insertion into a new leaf and directory. Verify that the program cannot use unfinished pages and that all provisional charges return. With two reservations in one table, return the final page of one and check the other. Return the last live entry and reconcile both table levels. Include scattered single-page returns and measure input progress during cleanup.
 
 The 4 MiB threshold exceeds the current extra launch allowance. It specifies a test workload. Also verify the larger grants in the [everyday limits exercise](#everyday-limits-exercise). Keep [the rest of the memory policy](../design/decisions.md#175--back-committed-memory-and-reclaim-idle-caches-by-agreement), including cache discard and protected residency, for later qualification.
+
+### Application versions exercise
+
+**Required for v0.2.0 and still open.** Use the ordinary offline desktop and one personal home volume. Today [`apps`](../guides/local-applications.md#install-and-check-a-build) lists one installation per product. [Restore](../guides/local-applications.md#restore-a-previous-build) changes which build starts next within that installation.
+
+1. Install two distinguishable builds of the same editor from different folders. Keep the same application UUID and command. Choose to install the second alongside the first. Delete the installers. Find both through [`@applications`](../design/decisions.md#local-installations-in-v020) by keyboard and pointer. Compare the terminal, app manager and launcher.
+2. Choose the newer installation as the default and explicitly open the older one. Run both together. Edit different documents, keep one draft unsaved and run an independent terminal command. Confirm which build each window uses.
+3. Update and restore only the newer installation. Interrupt a change and recover offline. Verify the running instances keep their exact builds and access. Save the draft, prune unused builds and restart. Check both choices, the default, the exact builds and saved bytes.
+4. Remove the older installation while the newer one is in use. Verify the survivor and its rollback history. Check that the default still works when the other installation is removed. Reject an obsolete selection even if the command is still present. Repeat with a terminal tool whose two builds print different results. An ambiguous request must explain the choices without running an arbitrary build.
 
 ### Native controls for Notepad
 
