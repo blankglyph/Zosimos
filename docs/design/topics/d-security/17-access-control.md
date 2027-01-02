@@ -145,6 +145,7 @@ flowchart TD
 - [105 · Select windows by lifetime](../../decisions.md#105--select-windows-by-lifetime)
 - [106 · Present final pixels from the isolated renderer](../../decisions.md#106--present-final-pixels-from-the-isolated-renderer)
 - [110 · Grant the renderer independent read access to surfaces](../../decisions.md#110--grant-the-renderer-independent-read-access-to-surfaces)
+- [112 · Share desktop capacity and protect essential operations](../../decisions.md#112--share-desktop-capacity-and-protect-essential-operations)
 - [131 · Keep PCI ownership checks in the kernel](../../decisions.md#131--keep-pci-ownership-checks-in-the-kernel)
 - [132 · Select drivers from approved declarations](../../decisions.md#132--select-drivers-from-approved-declarations)
 - [133 · Identify live PCI functions by lifetime](../../decisions.md#133--identify-live-pci-functions-by-lifetime)
@@ -186,6 +187,7 @@ flowchart TD
 - [187 · Recover recording segments independently of the selected edit](../../decisions.md#187--recover-recording-segments-independently-of-the-selected-edit)
 - [188 · Pursue atomic incremental file revisions](../../decisions.md#188--pursue-atomic-incremental-file-revisions)
 - [189 · Compose capabilities per application action](../../decisions.md#189--compose-capabilities-per-application-action)
+- [191 · Admit terminals and applications by available resources](../../decisions.md#191--admit-terminals-and-applications-by-available-resources)
 - [HW-05 · Platform](../../hardware-profiles.md#accepted-choices)
 
 **Tentative**

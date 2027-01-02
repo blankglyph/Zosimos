@@ -212,5 +212,6 @@ The [scene](../../../../user/compositor/composition.odin) uses a separate size g
 - [173 · Share CPU time fairly and bound interactive preference](../../decisions.md#173--share-cpu-time-fairly-and-bound-interactive-preference)
 - [177 · Share storage I/O fairly and advance urgent dependencies](../../decisions.md#177--share-storage-io-fairly-and-advance-urgent-dependencies)
 - [189 · Compose capabilities per application action](../../decisions.md#189--compose-capabilities-per-application-action)
+- [191 · Admit terminals and applications by available resources](../../decisions.md#191--admit-terminals-and-applications-by-available-resources)
 
 <!-- /decision-index -->

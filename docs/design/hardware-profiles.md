@@ -47,6 +47,16 @@
 
 ## Processor and platform requirements
 
+### Paired desktop configurations
+
+For [v0.2.0](decisions.md#166--bound-v020-to-one-desktop-and-an-installed-editor), start the same paired Q35 kit with one active guest CPU and one output. Repeat with multiple active guest CPUs, with two independent guest displays, and with both changes together. Vary one dimension at a time before combining them. Use the normal launcher and discovery paths. Keep the existing host presentation choices and keyboard recovery. This qualification applies to Q35. Physical Intel and AMD qualification remains separate.
+
+- Show independent tasks executing concurrently on different guest cores. Check per-CPU entry and extended state, interrupts, clocks, wakeups from idle, migration, cancellation and remote translation invalidation before reuse. Counting firmware entries or configuring extra virtual CPUs proves only the setup.
+- Show different live content on each output in one session. Check the confirmed layout, per-output work areas, input coordinates, focus and window recovery as an output disappears and returns. Two host front ends, duplicate images or a pair of backing buffers for one output cannot demonstrate this.
+- Repeat the [combined exercise](../manual/18-roadmap-and-limits.md#multicore-and-multiple-displays) with a pending save. Keep a working single-output path and distinguish a lost output from loss of the entire display service and a confirmed kernel stop.
+
+### Platform capabilities
+
 **Q35 guest power.** The [kernel](../../kernel/power.odin) checks the Q35 host bridge, ICH9 LPC and power management base against the firmware timer. Only the supported QEMU grid uses the fixture's S5 encoding and reset control. [Guest tests](../../tools/test_grid.py#L2331) cover an in-process reboot and power-off after [storage preparation](decisions.md#078--require-a-live-storage-barrier-before-guest-power-changes). Physical machines require separate platform discovery and qualification.
 
 These mechanisms apply to the x86-64 PC. Future SoCs need equivalent protection and suitable discovery, interrupt and timing mechanisms.
